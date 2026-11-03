@@ -86,11 +86,17 @@ func (c *codeStore) redeem(code string) bool {
 	return c.now().Before(exp)
 }
 
-// cookieMAC is the HMAC-SHA256, keyed by the auth token, of the cookie's
-// version and expiry. The token never leaves the machine in the cookie;
-// because the token is stable, cookies stay valid across restarts.
+// cookieMAC is the HMAC-SHA256, keyed by session.key, of the cookie's
+// version and expiry. session.key is stable, so cookies stay valid across
+// restarts and updates; rotating it (POST /auth/sign-out-all) invalidates
+// every cookie at once. It is not auth.token, so a cookie leaked to another
+// local server (cookies are not port-scoped) never says anything about the
+// CLI token, and can be revoked without changing it.
 func (s *Server) cookieMAC(exp int64) string {
-	m := hmac.New(sha256.New, []byte(s.cfg.Token))
+	s.keyMu.RLock()
+	key := s.sessionKey
+	s.keyMu.RUnlock()
+	m := hmac.New(sha256.New, []byte(key))
 	m.Write([]byte("tally-session-v1|" + strconv.FormatInt(exp, 10)))
 	return hex.EncodeToString(m.Sum(nil))
 }
@@ -127,6 +133,27 @@ func (s *Server) handleAuthCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"code": code, "expires_at": exp.UTC(), "path": PathAuth + "?code=" + code})
+}
+
+// handleSignOutAll rotates the session key (bearer only): every browser
+// session cookie stops working; outstanding one-time codes are dropped too.
+func (s *Server) handleSignOutAll(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.RotateSessionKey == nil {
+		problem(w, http.StatusNotImplemented, "session key rotation is not configured")
+		return
+	}
+	key, err := s.cfg.RotateSessionKey()
+	if err != nil || len(key) < 32 {
+		problem(w, http.StatusInternalServerError, "could not rotate the session key")
+		return
+	}
+	s.keyMu.Lock()
+	s.sessionKey = key
+	s.keyMu.Unlock()
+	s.codes.mu.Lock()
+	clear(s.codes.codes)
+	s.codes.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"signed_out": true})
 }
 
 // handleAuth exchanges a code for the session cookie and redirects to /.

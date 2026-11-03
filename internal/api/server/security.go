@@ -76,7 +76,7 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 		switch {
 		case p == PathAuth:
 			next.ServeHTTP(w, r)
-		case p == PathAuthCode || strings.HasPrefix(p, "/control/"):
+		case p == PathAuthCode || p == PathSignOutAll || strings.HasPrefix(p, "/control/"):
 			if !s.bearerOK(r) {
 				w.Header().Set("WWW-Authenticate", `Bearer realm="tally"`)
 				problem(w, http.StatusUnauthorized, "this endpoint needs the CLI bearer token")

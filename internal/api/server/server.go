@@ -17,7 +17,7 @@
 //     session cookie (browser). The browser gets the cookie from a one-time
 //     code: `tally open` asks POST /auth/code (bearer) for a code valid 60 s
 //     and opens GET /auth?code=…, which sets an HttpOnly, SameSite=Strict
-//     cookie holding an HMAC of the token (valid 30 days, so it survives
+//     cookie holding an HMAC keyed by session.key (valid 30 days, so it survives
 //     restarts and updates) and redirects to /. Unauthenticated UI requests
 //     get a small static page saying "Run `tally open`"; unauthenticated
 //     API requests get a 401 problem document.
@@ -26,6 +26,7 @@
 //
 //	GET  /auth?code=…      exchange a one-time code for the session cookie
 //	POST /auth/code        bearer only: issue a one-time code
+//	POST /auth/sign-out-all  bearer only: rotate session.key (all browsers signed out)
 //	GET  /control/health   bearer only: pid, version, port
 //	POST /control/stop     bearer only: shut the daemon down (exit 0)
 package server
@@ -41,6 +42,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -54,8 +56,10 @@ import (
 const (
 	PathAuth     = "/auth"
 	PathAuthCode = "/auth/code"
-	PathHealth   = "/control/health"
-	PathStop     = "/control/stop"
+	// PathSignOutAll rotates the session key: every browser is signed out.
+	PathSignOutAll = "/auth/sign-out-all"
+	PathHealth     = "/control/health"
+	PathStop       = "/control/stop"
 )
 
 // DefaultVitePort is the Vite dev server port when VITE_PORT is unset.
@@ -65,8 +69,14 @@ const DefaultVitePort = 5173
 type Config struct {
 	// Port is the port the listener is bound to (it defines the allowed Hosts).
 	Port int
-	// Token is the auth.token secret (hex).
+	// Token is the auth.token secret (hex): the CLI's bearer token.
 	Token string
+	// SessionKey (session.key, hex) keys the session cookie's HMAC. It is
+	// separate from Token so it can be rotated; empty uses Token (tests).
+	SessionKey string
+	// RotateSessionKey replaces session.key and returns the new key, for
+	// POST /auth/sign-out-all. Nil disables that endpoint.
+	RotateSessionKey func() (string, error)
 	// Version is reported by /control/health.
 	Version string
 	// Dev enables the Vite dev-server allowances for VitePort.
@@ -94,6 +104,9 @@ type Server struct {
 	codes   *codeStore
 	handler http.Handler
 	stopped chan struct{}
+
+	keyMu      sync.RWMutex
+	sessionKey string
 	// base is every request's parent context; CloseStreams cancels it so
 	// long-lived SSE handlers return and Shutdown can finish.
 	base       context.Context
@@ -123,7 +136,10 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Deps.Live.Hub == nil {
 		cfg.Deps.Live.Hub = live.NewHub(0)
 	}
-	s := &Server{cfg: cfg, hub: cfg.Deps.Live.Hub, codes: newCodeStore(cfg.Now), stopped: make(chan struct{})}
+	if cfg.SessionKey == "" {
+		cfg.SessionKey = cfg.Token
+	}
+	s := &Server{cfg: cfg, hub: cfg.Deps.Live.Hub, codes: newCodeStore(cfg.Now), stopped: make(chan struct{}), sessionKey: cfg.SessionKey}
 	s.base, s.cancelBase = context.WithCancel(context.Background())
 
 	mux := http.NewServeMux()
@@ -133,6 +149,7 @@ func New(cfg Config) (*Server, error) {
 	})
 	mux.HandleFunc("GET "+PathAuth, s.handleAuth)
 	mux.HandleFunc("POST "+PathAuthCode, s.handleAuthCode)
+	mux.HandleFunc("POST "+PathSignOutAll, s.handleSignOutAll)
 	mux.HandleFunc("GET "+PathHealth, s.handleHealth)
 	mux.HandleFunc("POST "+PathStop, s.handleStop)
 	mux.Handle("/", cfg.UI)
