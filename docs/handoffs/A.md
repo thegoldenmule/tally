@@ -2,7 +2,8 @@
 
 | | |
 |---|---|
-| Branch | `wp/A` (from `origin/main` at `ac90229`), PR #6 |
+| Branch | `wp/A`, rebased onto `origin/main` at `0ff8daf` (after PR #5, calendar), PR #6 |
+| Revision | 2: the PR #6 review fixes are applied (§8) |
 | Worktree | `/Users/benjaminjordan/projects/thegoldenmule/tally/.claude/worktrees/agent-ad0f2900bd5b0da93` |
 | Date | 2026-11-03 |
 | Local OS | macOS (Darwin 25.3.0 arm64, Apple M4 Max), Go 1.27.0, Claude Code 2.1.317 |
@@ -80,7 +81,7 @@ WP A is complete: A1 through A4 are done and there are no CCRs.
   - `cmd/hook.go`, `cmd/claude.go`, `cmd/claudeInstall.go`, `cmd/claudeStatus.go`, `cmd/claudeUninstall.go`, `cmd/claudeRepair.go`
   - `Taskfile.yml`: only the body of `bench:hook`
 
-There are no contract changes and no new dependencies (`oklog/ulid` was already in go.mod).
+Revision 2 added `cmd/claude_test.go` and `internal/hook/git_fifo_test.go`. It also made one contract edit, approved by the orchestrator: `internal/spool/record.go` now checks for free-text keys inside `tool_calls[]` (§8 item 4). There are no other contract changes and no new dependencies (`oklog/ulid` was already in go.mod).
 
 ## 3. Commands run and results
 
@@ -129,8 +130,11 @@ There are no contract changes and no new dependencies (`oklog/ulid` was already 
 
 ## 6. Open questions
 
-1. Should `tally claude status` exit non-zero when health is `broken`, for scripts? Today it always exits 0.
-2. CLI-run `tally claude …` commands emit no `integration.*` events because there is no daemon or store. Should they go through the daemon API when it runs? That would be J's Integrations actions.
+The orchestrator answered both questions from revision 1:
+1. `tally claude status` exits 1 when health is `broken`, and 0 otherwise. The `--json` output is unchanged. Done.
+2. Once the daemon exists, CLI `tally claude …` commands go through the daemon API when it is running. That is Phase 3 / J work and is not done here. Until then, CLI-run commands emit no `integration.*` events.
+
+No new questions.
 
 ## 7. Suggested follow-ups
 
@@ -144,6 +148,40 @@ There are no contract changes and no new dependencies (`oklog/ulid` was already 
   - `EnsureDaemon` must stay fast and silent; the hook gives it 2 s;
   - keep the root `PersistentPreRun` warnings away from `tally hook` (`hookCmd` already overrides them);
   - `tally install` should copy the binary to `<data>/bin` before `Render`, so `HookCommand` picks the installed copy.
-- **B:** records may carry `payload._truncated: true` (a salvaged payload over 4 MB). Treat it like any unknown field.
+  - **Phase 3 too:** the daemon's renders must point the hooks at `<data>/bin/tally` once `tally install` has copied it there, never at a downloaded or Homebrew copy. Since revision 2, `HookCommand` no longer resolves symlinks. It does pick `<data>/bin/tally` whenever that file exists, so the daemon must not run `Render` before the copy.
+- **Phase 3 (deferred review finding 6):** `bench:hook` never measures `EnsureDaemon`. It runs with `TALLY_HOOK_NO_DAEMON=1` because D's implementation is not merged. Once D lands, add a SessionStart bench case with a running daemon (`daemon.json` plus a live pid) to check that the fast path stays inside the budget.
+- **B:** records may carry `payload._truncated: true` (a salvaged payload over 4 MB). Treat it like any unknown field. Review finding 10 (ULIDs minted in the same millisecond are not ordered) is handled by B, which sorts by `received_at`, then id.
 - **J:** read and act on `StatusService.OnStatus` for SSE; use `ManualInstallCommands` for the no-CLI fallback.
 - Optional: read the macOS MDM plist and the Windows policy key in the policy checks.
+
+## 8. Review fixes (revision 2, PR #6 review)
+
+1. **MED: relative data dir.**
+   - `tally hook` writes nothing, not even the error log, when `--data-dir` or `TALLY_DATA_DIR` is not absolute (`hook.Main` and `hook.Run`).
+   - `cmd/claude.go` `resolveDataDir` and `claudeplugin.New` apply `filepath.Abs`.
+   - `RenderFiles` rejects a non-absolute `DataDir`, and `RenderTo` rejects a non-absolute marketplace dir.
+   - Tests: `TestNoDataDir` (relative dirs leave the cwd empty), `TestBinaryRelativeDataDir` (execs the binary with a relative flag and env, and the cwd stays empty), `TestDataDirIsAbsolute`, `TestResolveDataDirIsAbsolute`.
+2. **MED: Homebrew pinning.** `HookCommand` uses the path as invoked, made absolute, with no `EvalSymlinks`. `TestHookCommandKeepsSymlinks` checks it (Unix only). §7 carries the note for WP D and Phase 3.
+3. **LOW: FIFO.** `.git` must be a directory or a regular file, and HEAD and gitdir files must be regular files; this is checked with `Stat` before opening. Otherwise the repo root is returned with no branch. `git_fifo_test.go` covers it (Unix only).
+4. **LOW: free text in `tool_calls[]`.** The redactor drops `error` and every `spool.FreeTextPayloadKeys` key from each call.
+   - **Contract edit, approved by the orchestrator:** `internal/spool/record.go` `validatePayload` now flags `tool_calls[i].error` and `tool_calls[i].<free-text key>`, and the `ToolCallsKey` godoc says so. That is the only change to `record.go`.
+   - Its test, `TestValidateBatchFreeText`, is in WP A's `writer_test.go`; the contract test file `record_test.go` is untouched.
+   - All 46 goldens still validate and round-trip.
+5. **LOW: Windows spool rename.** `spool.Write` retries the rename up to 5 times on Windows (5, 10, … 25 ms; about 75 ms worst case) when it hits a sharing violation from antivirus or the indexer. A missing directory is still returned at once.
+6. **Deferred to Phase 3:** EnsureDaemon in the bench (§7).
+7. **LOW: manual commands per action.** `explainNoCLI` takes the action's commands: `ManualInstallCommands`, `ManualRepairCommands` (marketplace remove, add, install, enable) or `ManualUninstallCommands`. `TestClaudeManualCommandsPerAction` covers it.
+8. **LOW: install over an older version.** `install` lists the plugins first. If the plugin is missing it runs `plugin install`. If an older version is installed it runs `plugin update` (an install would be a no-op). `integration.claude_plugin_installed` then records the version the CLI reports afterwards. `TestInstallOverOlderVersion` covers it, including a no-op update, where the event records the CLI's old version.
+9. **LOW: retention edit.**
+   - A symlinked `settings.json` is resolved, and the edit is written to its target, so the link stays a link.
+   - Backups are created `O_EXCL` as `settings.json.tally-backup-<UTC>`, with `-1`, `-2`, … on collision, so the pristine backup is never overwritten.
+   - `TestRetentionBackupsAndSymlinks` covers both: two edits in the same second.
+10. **Handled by B:** same-millisecond ULID order (§7).
+- **Also done:** `tally claude status` exits 1 when health is broken (`TestClaudeStatusExitsNonZeroWhenBroken`).
+
+**Revision 2 runs**, all local on macOS:
+- **Rebase:** onto `origin/main` at `0ff8daf`. The only conflict was `internal/store/db/models.go`; I took main's side and ran `sqlc generate` (no diff afterwards). `go mod tidy` made no change.
+- **`task check`:** green; the only output is the existing oxlint warning.
+- **`TestRealClaude` and `TestClaudeValidateStrict`:** pass, with an empty `CLAUDE_CONFIG_DIR`. Afterwards `~/.claude` has no `tally-local` entries, no tally cache and no `settings.json.tally-backup*`.
+- **`task bench:hook`:** pass. ALL n=800: p50 4.67 ms, p95 5.08 ms, p99 5.38 ms, max 5.82 ms; the benchmark gives 4.75 ms/op.
+
+CI results for revision 2 are in the PR.
