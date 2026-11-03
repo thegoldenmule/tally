@@ -7,9 +7,13 @@
 //   predecessor returns instead.
 // - Before a result is merged into the cache, in-flight refetches of the day are cancelled, so a
 //   late response can never put stale versions back; the day is refetched once its queue drains.
-// - On 409 the queue is dropped, the day refetched and a toast explains why; 423 likewise.
-// - Every successful action records one undo step (its correlation ids). Undo and redo are queued
-//   too, so they act on the stack as it is after every earlier command has recorded its step.
+// - On 409 the queue is dropped, the day refetched and a toast explains why. On 423 (approved day)
+//   likewise, and the refused command is kept: `reopen()` reopens the day (WP I's
+//   POST /api/days/{date}/reopen) and retries it (PLAN.md §5.2).
+// - Every successful action records one undo step (its correlation ids; a command that changed
+//   nothing returns none and records nothing). A multi-delete is one request (POST
+//   /api/entries/delete), so it is one correlation id. Undo and redo are queued too, so they act on
+//   the stack as it is after every earlier command has recorded its step.
 import { useMemo } from 'react'
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { announce } from '@react-aria/live-announcer'
@@ -71,6 +75,8 @@ interface DayQueue {
 }
 
 const queues = new Map<string, DayQueue>()
+/** The last command each day refused with 423, retried by `reopen()`. */
+const refused = new Map<string, Command>()
 /** The latest version the server returned for each entry id. */
 const knownVersions = new Map<string, number>()
 let seq = 0
@@ -88,11 +94,27 @@ function queueOf(date: string): DayQueue {
 export function resetCommandState(): void {
   queues.clear()
   knownVersions.clear()
+  refused.clear()
 }
 
 function errorDetail(e: unknown): string | undefined {
   if (e && typeof e === 'object' && 'detail' in e && typeof (e as ErrorModel).detail === 'string') return (e as ErrorModel).detail
   return undefined
+}
+
+/**
+ * Applies a patch body to an entry locally: absent fields are kept, and a null (or empty)
+ * project_id / task_id clears the field, as the API does. Exported for tests.
+ */
+export function applyPatch(e: Entry, p: Omit<PatchEntryBody, 'expected_version'>): Entry {
+  const next: Entry = { ...e }
+  if (p.start !== undefined) next.start = p.start
+  if (p.end !== undefined) next.end = p.end
+  if (p.description !== undefined) next.description = p.description
+  if (p.billable !== undefined) next.billable = p.billable
+  if (p.project_id !== undefined) next.project_id = p.project_id || undefined
+  if (p.task_id !== undefined) next.task_id = p.task_id || undefined
+  return next
 }
 
 /** Merges a command result into the cached day model. Exported for tests. */
@@ -162,8 +184,8 @@ async function handleFailure(qc: QueryClient, date: string, q: DayQueue, reply: 
       toast('This day changed in another window or by the daemon. Showing the latest version; please redo your edit.', 'warning')
       announce('Edit not saved: the day changed elsewhere. The latest version is shown.', 'polite')
     } else {
-      toast('This day is approved. Reopen it to make changes.', 'warning')
-      announce('Edit not saved: the day is approved.', 'polite')
+      toast('This day is approved. Choose “Reopen day” to change it; your edit is then retried.', 'warning')
+      announce('Edit not saved: the day is approved. Reopen the day to retry it.', 'polite')
     }
     return
   }
@@ -233,8 +255,9 @@ function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<Comman
       }
       if (results.length) {
         cmd.onSuccess?.(results)
-        undoStore.set(recordStep(undoStore.get(), results.map((r) => r.correlation_id)))
+        undoStore.set(recordStep(undoStore.get(), results.map((r) => r.correlation_id).filter(Boolean)))
       }
+      if (failure && failure !== 'network' && failure.response.status === 423 && results.length === 0) refused.set(date, cmd)
       if (failure) {
         await handleFailure(qc, date, q, failure)
         return undefined
@@ -313,6 +336,8 @@ export interface DayCommands {
   dismiss(ids: string[]): Promise<void>
   undo(): Promise<void>
   redo(): Promise<void>
+  /** Reopens the (approved) day, then retries the edit it refused with 423, if any. */
+  reopen(): Promise<boolean>
   canUndo: boolean
   canRedo: boolean
 }
@@ -352,7 +377,7 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
 
   const patch: DayCommands['patch'] = async (id, p, done = 'Entry updated.', base) => {
     await run({
-      op: { apply: (es, r) => es.map((e) => (e.id === r(id) ? { ...e, ...p, start: p.start ?? e.start, end: p.end ?? e.end } : e)) },
+      op: { apply: (es, r) => es.map((e) => (e.id === r(id) ? applyPatch(e, p) : e)) },
       touches: [id],
       base,
       requests: [
@@ -419,19 +444,30 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
     })
   }
 
-  // The API deletes one entry per request, so a multi-delete is a chain of requests that stops at
-  // the first failure and records one undo step holding every correlation id it produced.
+  // One request whatever the count: a multi-delete is one command on the server (POST
+  // /api/entries/delete), all or nothing, with one correlation id and so one undo step.
   const remove: DayCommands['remove'] = async (ids, base) => {
     const gone = new Set(ids)
     await run({
       op: { apply: (es, r) => es.filter((e) => !gone.has(e.id) && ![...gone].some((g) => r(g) === e.id)) },
       touches: ids,
       base,
-      requests: ids.map((id) => (ctx: SendContext) => {
-        const e = ctx.entry(id)
-        if (!e) return undefined
-        return api.DELETE('/api/entries/{id}', { params: { path: { id: e.id }, query: { expected_version: ctx.expected(id) } } })
-      }),
+      requests: [
+        (ctx) => {
+          const live = ids.filter((id) => ctx.entry(id))
+          if (live.length === 0) return undefined
+          if (live.length === 1) {
+            const e = ctx.entry(live[0])!
+            return api.DELETE('/api/entries/{id}', { params: { path: { id: e.id }, query: { expected_version: ctx.expected(live[0]) } } })
+          }
+          return api.POST('/api/entries/delete', {
+            body: {
+              entry_ids: live.map(resolveId),
+              expected_versions: Object.fromEntries(live.map((id) => [resolveId(id), ctx.expected(id)])),
+            },
+          })
+        },
+      ],
       done: ids.length === 1 ? 'Entry deleted.' : `${ids.length} entries deleted.`,
     })
   }
@@ -552,6 +588,31 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
     })
   }
 
+  const reopen: DayCommands['reopen'] = async () => {
+    let reply: { error?: unknown; response: Response }
+    try {
+      reply = await api.POST('/api/days/{date}/reopen', { params: { path: { date } } })
+    } catch {
+      toast('Could not reach the tally daemon.', 'error')
+      return false
+    }
+    if (!reply.response.ok) {
+      toast(errorDetail(reply.error) ?? `Could not reopen the day (${reply.response.status}).`, 'error')
+      return false
+    }
+    await qc.refetchQueries(dayPredicate(date))
+    const retry = refused.get(date)
+    refused.delete(date)
+    if (!retry) {
+      announce('Day reopened.', 'polite')
+      return true
+    }
+    announce('Day reopened. Retrying your edit.', 'polite')
+    // Versions are captured again from the refetched day (reopening changes no entry).
+    await runCommand(qc, date, { ...retry, base: undefined })
+    return true
+  }
+
   return {
     create,
     patch,
@@ -570,6 +631,7 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
     redo: async () => {
       await runUndoRedo(qc, date, 'redo')
     },
+    reopen,
   }
 }
 

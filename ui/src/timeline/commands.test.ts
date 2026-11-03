@@ -6,7 +6,7 @@ import { dayQueryKey } from '@/api/queryKeys'
 import type { DayModel } from '@/api/types'
 import { MockDb, type MockReply } from '@/mocks/db'
 import { parseInstant } from '@/lib/intervals'
-import { createDayCommands, resetCommandState } from './commands'
+import { applyPatch, createDayCommands, resetCommandState } from './commands'
 import { emptyUndo, undoStore } from './undoStack'
 
 type Init = { params?: { path?: Record<string, string>; query?: Record<string, number> }; body?: never }
@@ -44,6 +44,10 @@ vi.mock('@/api/client', () => {
         return reply(db.deleteEntry(id, init.params?.query?.expected_version))
       case 'POST /api/entries/{id}/split':
         return reply(db.splitEntry(id, b['at'], b['expected_version']))
+      case 'POST /api/entries/delete':
+        return reply(db.deleteEntries(b['entry_ids'], b['expected_versions']))
+      case 'POST /api/days/{date}/reopen':
+        return reply(db.reopen(date))
       case 'POST /api/entries/merge':
         return reply(db.mergeEntries(b['entry_ids'], b['expected_versions']))
       case 'POST /api/entries/shift':
@@ -223,27 +227,67 @@ describe('multi-delete', () => {
     return [a, b, E]
   }
 
-  it('is one undo step, and one undo restores every entry', async () => {
+  it('is one request, one correlation id and one undo step that restores every entry', async () => {
     const c = createDayCommands(qc, D)
     const ids = await threeEntries(c)
+    h.calls = []
     await c.remove(ids)
+    expect(calls('/api/entries/delete')).toHaveLength(1)
     expect(h.db.getDay(D).entries).toHaveLength(0)
-    expect(undoStore.get().undo).toHaveLength(1)
-    expect(undoStore.get().undo[0]).toHaveLength(3)
+    expect(undoStore.get().undo).toEqual([[expect.any(String)]])
     await c.undo()
     expect(h.db.getDay(D).entries).toHaveLength(3)
-    expect(cidsSent('/api/undo')).toHaveLength(3)
+    expect(cidsSent('/api/undo')).toHaveLength(1)
   })
 
-  it('stops at the first failure with one toast and keeps what succeeded undoable', async () => {
+  it('is all or nothing: one stale version deletes nothing, with one toast', async () => {
     const c = createDayCommands(qc, D)
     const [a, b] = await threeEntries(c)
-    h.db.bumpVersion(b) // the second delete will be a 409
-    h.calls = []
+    h.db.bumpVersion(b) // the batch will be a 409
     await c.remove([a, b, E])
-    expect(calls('/api/entries/{id}').filter((x) => x.method === 'DELETE')).toHaveLength(2)
-    expect(h.db.getDay(D).entries.map((e) => e.id).sort()).toEqual([b, E].sort())
+    expect(h.db.getDay(D).entries).toHaveLength(3)
     expect(h.toasts).toHaveLength(1)
-    expect(undoStore.get().undo).toEqual([[expect.any(String)]])
+    expect(undoStore.get().undo).toEqual([])
+  })
+
+  it('deletes a single entry with DELETE /api/entries/{id}', async () => {
+    const c = createDayCommands(qc, D)
+    h.calls = []
+    await c.remove([E])
+    expect(calls('/api/entries/{id}').filter((x) => x.method === 'DELETE')).toHaveLength(1)
+    expect(h.db.getDay(D).entries).toHaveLength(0)
+  })
+})
+
+describe('approved days and patches', () => {
+  it('reopen() reopens the day and retries the edit refused with 423', async () => {
+    const c = createDayCommands(qc, D)
+    h.db.approve(D, h.db.getDay(D).entries_hash!)
+    seed()
+    const before = server()!.start
+    await c.move([E], HOUR, 'moved')
+    expect(server()!.start).toBe(before)
+    expect(await c.reopen()).toBe(true)
+    expect(h.db.getDay(D).status).toBe('open')
+    expect(parseInstant(server()!.start) - parseInstant(before)).toBe(HOUR)
+    expect(undoStore.get().undo).toHaveLength(1)
+  })
+
+  it('reopen() without a refused edit only reopens', async () => {
+    const c = createDayCommands(qc, D)
+    h.db.approve(D, h.db.getDay(D).entries_hash!)
+    expect(await c.reopen()).toBe(true)
+    expect(h.db.getDay(D).status).toBe('open')
+    expect(undoStore.get().undo).toEqual([])
+  })
+
+  it('a null task_id clears the task locally and on the server', () => {
+    const e = { ...server()!, task_id: 't-1', project_id: 'p-1' }
+    expect(applyPatch(e, { task_id: null }).task_id).toBeUndefined()
+    expect(applyPatch(e, { task_id: null }).project_id).toBe('p-1')
+    expect(applyPatch(e, {}).task_id).toBe('t-1')
+    const r = h.db.patchEntry(E, { expected_version: server()!.version, task_id: null })
+    expect(r.status).toBe(200)
+    expect(server()!.task_id).toBeUndefined()
   })
 })

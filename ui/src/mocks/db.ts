@@ -334,16 +334,18 @@ export class MockDb {
     const end = body.end ?? found.e.end
     const bad = this.validRange(start, end)
     if (bad) return bad
+    // null (or "") clears project_id / task_id, as the daemon does.
+    const fields = Object.entries(body).filter(([k, v]) => v !== undefined && k !== 'expected_version')
     const next: Entry = {
       ...found.e,
-      ...Object.fromEntries(Object.entries(body).filter(([k, v]) => v !== undefined && k !== 'expected_version')),
+      ...Object.fromEntries(fields.map(([k, v]) => [k, (k === 'project_id' || k === 'task_id') && !v ? undefined : v])),
       start: formatInstant(Date.parse(start)),
       end: formatInstant(Date.parse(end)),
       version: found.e.version + 1,
       date: this.dateOf(Date.parse(start)),
     }
     if (body.project_id !== undefined && body.billable === undefined && body.project_id !== found.e.project_id) {
-      next.billable = this.billableDefault(body.project_id)
+      next.billable = this.billableDefault(body.project_id ?? undefined)
     }
     const lock = this.locked(next.date)
     if (lock) return lock
@@ -359,6 +361,16 @@ export class MockDb {
     if (st) return st
     const ch = this.begin(found.e.date)
     this.putEntry(ch, null, id)
+    return this.commit(ch)
+  }
+
+  /** POST /api/entries/delete: all or nothing, one correlation id. */
+  deleteEntries(ids: string[], versions: Record<string, number>): MockReply {
+    if (ids.length === 0) return problem(422, 'Unprocessable Entity', 'no entries to delete')
+    const r = this.checkMany(ids, versions)
+    if ('reply' in r) return r.reply
+    const ch = this.begin(r.list[0].date)
+    for (const e of r.list) this.putEntry(ch, null, e.id)
     return this.commit(ch)
   }
 
