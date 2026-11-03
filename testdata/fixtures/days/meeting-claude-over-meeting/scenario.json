@@ -1,0 +1,16 @@
+{
+  "name": "meeting-claude-over-meeting",
+  "description": "The meeting-overlap inputs with meeting_precedence = claude_over_meeting: Claude attention wins the overlap with the standup and the rest of the meeting is kept; prompting during it is still multitasking.",
+  "date": "2026-11-02",
+  "timezone": "America/Chicago",
+  "settings": {
+    "identity": {
+      "emails": [
+        "me@example.com"
+      ]
+    },
+    "meeting_precedence": "claude_over_meeting",
+    "timezone": "America/Chicago"
+  },
+  "expected": "golden"
+}

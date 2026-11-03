@@ -1,0 +1,47 @@
+{
+  "spool_v": 1,
+  "id": "01M6H3K080G3PAASNKP3HCHNTW",
+  "received_at": "2026-11-03T16:24:00Z",
+  "hook_version": "0.3.0",
+  "plugin_version": "0.3.0",
+  "os": "darwin",
+  "pid": 40004,
+  "ppid": 48600,
+  "env": {
+    "AI_AGENT": "claude-code_2-1-317_harness",
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "CLAUDE_CODE_SESSION_ATTENDED": "1",
+    "CLAUDE_CODE_SESSION_ID": "cb6dd1d8-7cc5-4674-af27-af70f053f0a0",
+    "CLAUDE_EFFORT": "medium",
+    "CLAUDE_PID": "48600",
+    "CLAUDE_PLUGIN_ROOT": "/Users/me/tally-capture/plugin",
+    "CLAUDE_PROJECT_DIR": "/Users/me/src/acme-api"
+  },
+  "git": {
+    "repo_root": "/Users/me/src/acme-api",
+    "branch": "feature/ABC-123",
+    "detached": false
+  },
+  "payload": {
+    "background_tasks": {
+      "_count": 0
+    },
+    "cwd": "/Users/me/src/acme-api",
+    "effort": {
+      "level": "medium"
+    },
+    "hook_event_name": "Stop",
+    "permission_mode": "default",
+    "prompt_id": "9998d5ec-576b-4232-af11-d60f9da36fbc",
+    "scratchpad_dir": "/private/tmp/claude-501/-Users-me-src-acme-api/cb6dd1d8-7cc5-4674-af27-af70f053f0a0/scratchpad",
+    "session_crons": {
+      "_count": 0
+    },
+    "session_id": "cb6dd1d8-7cc5-4674-af27-af70f053f0a0",
+    "stop_hook_active": false,
+    "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/cb6dd1d8-7cc5-4674-af27-af70f053f0a0.jsonl"
+  },
+  "text": {
+    "last_assistant_message": "Added /healthz and a test; all tests pass."
+  }
+}

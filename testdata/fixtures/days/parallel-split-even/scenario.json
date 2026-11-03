@@ -1,0 +1,16 @@
+{
+  "name": "parallel-split-even",
+  "description": "The two-parallel-repos inputs with parallel_attribution = split_even: overlapping time is shared equally (weight 0.5 each) between the acme-api and acme-web sessions.",
+  "date": "2026-11-02",
+  "timezone": "America/Chicago",
+  "settings": {
+    "identity": {
+      "emails": [
+        "me@example.com"
+      ]
+    },
+    "parallel_attribution": "split_even",
+    "timezone": "America/Chicago"
+  },
+  "expected": "golden"
+}

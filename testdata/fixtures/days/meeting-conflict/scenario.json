@@ -1,0 +1,16 @@
+{
+  "name": "meeting-conflict",
+  "description": "The meeting-overlap inputs with meeting_precedence = conflict: neither side wins the overlap; overlapping cells get no proposal and the standup is flagged multitasking.",
+  "date": "2026-11-02",
+  "timezone": "America/Chicago",
+  "settings": {
+    "identity": {
+      "emails": [
+        "me@example.com"
+      ]
+    },
+    "meeting_precedence": "conflict",
+    "timezone": "America/Chicago"
+  },
+  "expected": "golden"
+}

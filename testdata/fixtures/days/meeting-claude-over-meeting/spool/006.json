@@ -1,0 +1,36 @@
+{
+  "spool_v": 1,
+  "id": "01M6EENQ4JH1JP96DB990S378V",
+  "received_at": "2026-11-02T15:40:00.018Z",
+  "hook_version": "0.3.0",
+  "plugin_version": "0.3.0",
+  "os": "darwin",
+  "pid": 61727,
+  "ppid": 32773,
+  "env": {
+    "AI_AGENT": "claude-code_2-1-317_harness",
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "CLAUDE_CODE_SESSION_ATTENDED": "1",
+    "CLAUDE_CODE_SESSION_ID": "bd8ec9a1-f803-45ed-bd7c-9ec7081ab44d",
+    "CLAUDE_PID": "32773",
+    "CLAUDE_PLUGIN_ROOT": "/Users/me/tally-capture/plugin",
+    "CLAUDE_PROJECT_DIR": "/Users/me/src/acme-api"
+  },
+  "git": {
+    "repo_root": "/Users/me/src/acme-api",
+    "branch": "feature/ABC-123",
+    "detached": false
+  },
+  "payload": {
+    "session_id": "bd8ec9a1-f803-45ed-bd7c-9ec7081ab44d",
+    "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/bd8ec9a1-f803-45ed-bd7c-9ec7081ab44d.jsonl",
+    "cwd": "/Users/me/src/acme-api",
+    "scratchpad_dir": "/private/tmp/claude-501/-Users-me-src-acme-api/bd8ec9a1-f803-45ed-bd7c-9ec7081ab44d/scratchpad",
+    "prompt_id": "3fa41206-b3aa-4227-9b96-b06dcbaed239",
+    "permission_mode": "default",
+    "hook_event_name": "UserPromptSubmit"
+  },
+  "text": {
+    "prompt": "Fix it by using a fixed clock"
+  }
+}

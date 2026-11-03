@@ -1,0 +1,16 @@
+{
+  "name": "tentative-not-counted",
+  "description": "count_tentative = false: a meeting with STATUS:TENTATIVE and one the user answered tentatively are not counted, so Claude keeps that time; an accepted meeting the user organizes is counted and mapped by a calendar_organizer rule; the user prompted during it (multitasking).",
+  "date": "2026-11-03",
+  "timezone": "America/Chicago",
+  "settings": {
+    "count_tentative": false,
+    "identity": {
+      "emails": [
+        "me@example.com"
+      ]
+    },
+    "timezone": "America/Chicago"
+  },
+  "expected": "golden"
+}

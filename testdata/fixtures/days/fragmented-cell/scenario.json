@@ -1,0 +1,16 @@
+{
+  "name": "fragmented-cell",
+  "description": "30-minute cells. Three sessions in three repos (acme-api, acme-web, acme-docs) take turns inside the 10:00–10:30 cell; last_prompt splits the overlaps. The unmapped acme-docs session wins the cell with 13 of 30 minutes, so the proposal is low confidence with fragmented and needs_project conflicts.",
+  "date": "2026-11-03",
+  "timezone": "America/Chicago",
+  "settings": {
+    "grid_minutes": 30,
+    "identity": {
+      "emails": [
+        "me@example.com"
+      ]
+    },
+    "timezone": "America/Chicago"
+  },
+  "expected": "golden"
+}

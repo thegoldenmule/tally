@@ -1,0 +1,15 @@
+{
+  "name": "declined-and-free",
+  "description": "Meetings that do not count as busy time while Claude work goes on: declined, transparent (free), cancelled, an unanswered invitation (needs_action) and an accepted all-day event. Claude keeps all of that time; no multitasking conflicts.",
+  "date": "2026-11-03",
+  "timezone": "America/Chicago",
+  "settings": {
+    "identity": {
+      "emails": [
+        "me@example.com"
+      ]
+    },
+    "timezone": "America/Chicago"
+  },
+  "expected": "golden"
+}

@@ -1,0 +1,36 @@
+{
+  "spool_v": 1,
+  "id": "01M6GYS6C00NMAXXCBP7S5VC2Y",
+  "received_at": "2026-11-03T15:00:00Z",
+  "hook_version": "0.3.0",
+  "plugin_version": "0.3.0",
+  "os": "darwin",
+  "pid": 40001,
+  "ppid": 31600,
+  "env": {
+    "AI_AGENT": "claude-code_2-1-317_harness",
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "CLAUDE_CODE_SESSION_ATTENDED": "1",
+    "CLAUDE_CODE_SESSION_ID": "b3e0afc6-5561-4fa2-a455-76e43e6e4691",
+    "CLAUDE_PID": "31600",
+    "CLAUDE_PLUGIN_ROOT": "/Users/me/tally-capture/plugin",
+    "CLAUDE_PROJECT_DIR": "/Users/me/src/acme-api"
+  },
+  "git": {
+    "repo_root": "/Users/me/src/acme-api",
+    "branch": "feature/ABC-123",
+    "detached": false
+  },
+  "payload": {
+    "cwd": "/Users/me/src/acme-api",
+    "hook_event_name": "UserPromptSubmit",
+    "permission_mode": "default",
+    "prompt_id": "6ab71438-c5ef-4d37-af61-5407caa8b72c",
+    "scratchpad_dir": "/private/tmp/claude-501/-Users-me-src-acme-api/b3e0afc6-5561-4fa2-a455-76e43e6e4691/scratchpad",
+    "session_id": "b3e0afc6-5561-4fa2-a455-76e43e6e4691",
+    "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/b3e0afc6-5561-4fa2-a455-76e43e6e4691.jsonl"
+  },
+  "text": {
+    "prompt": "missing-stop-fallbacks: prompt 1 of session a"
+  }
+}

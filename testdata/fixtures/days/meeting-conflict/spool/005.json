@@ -1,0 +1,47 @@
+{
+  "spool_v": 1,
+  "id": "01M6EDH380HMZJFKCN1P13QK13",
+  "received_at": "2026-11-02T15:20:00Z",
+  "hook_version": "0.3.0",
+  "plugin_version": "0.3.0",
+  "os": "darwin",
+  "pid": 80993,
+  "ppid": 32773,
+  "env": {
+    "AI_AGENT": "claude-code_2-1-317_harness",
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "CLAUDE_CODE_SESSION_ATTENDED": "1",
+    "CLAUDE_CODE_SESSION_ID": "bd8ec9a1-f803-45ed-bd7c-9ec7081ab44d",
+    "CLAUDE_EFFORT": "medium",
+    "CLAUDE_PID": "32773",
+    "CLAUDE_PLUGIN_ROOT": "/Users/me/tally-capture/plugin",
+    "CLAUDE_PROJECT_DIR": "/Users/me/src/acme-api"
+  },
+  "git": {
+    "repo_root": "/Users/me/src/acme-api",
+    "branch": "feature/ABC-123",
+    "detached": false
+  },
+  "payload": {
+    "session_id": "bd8ec9a1-f803-45ed-bd7c-9ec7081ab44d",
+    "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/bd8ec9a1-f803-45ed-bd7c-9ec7081ab44d.jsonl",
+    "cwd": "/Users/me/src/acme-api",
+    "scratchpad_dir": "/private/tmp/claude-501/-Users-me-src-acme-api/bd8ec9a1-f803-45ed-bd7c-9ec7081ab44d/scratchpad",
+    "prompt_id": "f25dc993-90f2-4b82-be91-532917857e08",
+    "permission_mode": "default",
+    "effort": {
+      "level": "medium"
+    },
+    "hook_event_name": "Stop",
+    "stop_hook_active": false,
+    "background_tasks": {
+      "_count": 0
+    },
+    "session_crons": {
+      "_count": 0
+    }
+  },
+  "text": {
+    "last_assistant_message": "The flake is a time-zone assumption."
+  }
+}
