@@ -39,7 +39,7 @@ test.describe('browser in America/Los_Angeles with a fixed clock', () => {
 
   test('home opens today and the now-line sits at the day-zone time', async ({ page }) => {
     await page.clock.install({ time: new Date('2026-11-02T16:30:00Z') })
-    await page.goto('/?scenario=meeting-overlap#/')
+    await page.goto('/?scenario=sample:meeting-overlap#/')
     await expect(page).toHaveURL(/#\/day\/2026-11-02$/)
     const line = page.getByTestId('now-line')
     await expect(line).toHaveAttribute('title', 'Now 10:30')

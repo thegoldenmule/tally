@@ -12,8 +12,8 @@ import type { DayCommands } from './commands'
 import { emptySelection, selectionReducer, type SelectionState } from './selection'
 import { Timeline } from './Timeline'
 
-const day: DayModel = scenarios['meeting-overlap'].day
-const catalog = { projects: scenarios['meeting-overlap'].catalog.projects, tasks: scenarios['meeting-overlap'].catalog.tasks }
+const day: DayModel = scenarios['sample:meeting-overlap'].day
+const catalog = { projects: scenarios['sample:meeting-overlap'].catalog.projects, tasks: scenarios['sample:meeting-overlap'].catalog.tasks }
 const ENTRY = 'entry:01M6F4DGR04RE2FNA6Z78Y6YCF'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 

@@ -56,7 +56,7 @@ runs:
           echo "tools-hash=$tools_hash"
         } >> "$GITHUB_OUTPUT"
 
-    - uses: actions/setup-go@v5
+    - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
       with:
         go-version-file: go.mod
         cache: false
@@ -80,7 +80,7 @@ runs:
     # still starts from the last cache instead of from nothing.
     - name: Go module and build cache
       if: inputs.go-cache != '' && inputs.go-cache-save == 'true'
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: |
           ${{ runner.temp }}/go-mod
@@ -91,7 +91,7 @@ runs:
 
     - name: Go module and build cache (restore only)
       if: inputs.go-cache != '' && inputs.go-cache-save != 'true'
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: |
           ${{ runner.temp }}/go-mod
@@ -100,7 +100,7 @@ runs:
         key: go-${{ runner.os }}-${{ inputs.go-cache }}-${{ steps.goenv.outputs.goversion }}-${{ hashFiles('go.sum') }}
         restore-keys: go-${{ runner.os }}-${{ inputs.go-cache }}-${{ steps.goenv.outputs.goversion }}-
 
-    - uses: arduino/setup-task@v2
+    - uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2.0.0
       with:
         version: ${{ steps.pins.outputs.task }}
         repo-token: ${{ github.token }}
@@ -110,7 +110,7 @@ runs:
     - name: Tool binary cache
       id: tools-cache
       if: inputs.tools == 'true'
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: |
           ${{ steps.goenv.outputs.gobin }}/sqlc
@@ -125,12 +125,12 @@ runs:
       shell: bash
       run: GOCACHE="$RUNNER_TEMP/tools-build" GOMODCACHE="$RUNNER_TEMP/tools-mod" task setup:tools:check
 
-    - uses: pnpm/action-setup@v4
+    - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
       if: inputs.node == 'true'
       with:
         version: 10
 
-    - uses: actions/setup-node@v4
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
       if: inputs.node == 'true'
       with:
         node-version: 22

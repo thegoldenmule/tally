@@ -133,11 +133,11 @@ tasks:
         cmd: GOOS={{.ITEM}} go vet ./...
 
   bench:hook:
-    desc: Hook cold-start gate (exec p95 < 30 ms macOS/Linux, < 60 ms Windows; fails over budget) plus inittrace and a Go benchmark
+    desc: Hook cold-start gate (exec p95 < 30 ms macOS/Linux, < 60 ms Windows; fails over budget), also SessionStart with a running daemon, plus inittrace and a Go benchmark
     env:
       TALLY_HOOK_BENCH: '1'
     cmds:
-      - go test ./internal/hook -run '^(TestColdStartBudget|TestBinaryNeverPrints)$' -bench '^BenchmarkHookColdStart$' -benchtime 100x -count 1 -v
+      - go test ./internal/hook -run '^(TestColdStartBudget|TestColdStartBudgetWithDaemon|TestBinaryNeverPrints)$' -bench '^BenchmarkHookColdStart$' -benchtime 100x -count 1 -v
 
   release:snapshot:
     desc: Test packaging with a GoReleaser snapshot build
