@@ -1,0 +1,1315 @@
+# Local Time Tracker: Implementation Plan
+
+| | |
+|---|---|
+| **Name** | `tally`: binary `tally` (`tally.exe` on Windows), data directory `tally`, Claude plugin `tally@tally-local` |
+| **Updated** | 2026-11-03 |
+| **Status** | Ready for Phase 0 |
+| **Scope** | Everything except the Bizinta integration, which gets a seam (§18) and nothing more |
+| **Audience** | Implementing agents and their orchestrator |
+
+---
+
+## 0. How to use this document
+
+- **Orchestrator:** read the whole thing. You own sequencing, merges, and contract changes (§15).
+- **Track agents:** read §1, §2, §13, §14, §15 and §16, the sections named in your work package, and the contracts in the repo. Do not read ahead and build other tracks' work.
+- **Copy into the repo:** this file goes to `docs/PLAN.md` in Phase 0. It is the source of truth. When reality disagrees with it, the orchestrator updates the plan first, then the code.
+- **Facts marked `[verify]`** were not confirmed during research (2026-11-02). Confirm them before depending on them. The C0 spike (Phase 1) confirms most of them.
+- **Generators first.** When a tool can create a skeleton (project, config file, migration, client code), run the tool. Only hand-edit what it produces. §14 lists the commands.
+
+---
+
+## 1. Goals, non-goals, constraints
+
+### Goals
+1. **Capture** Claude Code activity across every repo on the machine through user-scope hooks, without slowing Claude down.
+2. **Infer** a best-guess timesheet per day from Claude activity, calendar meetings, git commits and system sleep.
+3. **Review** in a local web UI: lanes of evidence above an editable timesheet lane. Users drag, resize, split, merge and shift blocks that snap to a configurable grid (15 minutes by default), and fill gaps and resolve conflicts.
+4. **Approve** days and export approved entries (CSV and JSON now; Bizinta later).
+5. **Operate** as a single self-contained, self-updating binary on Windows, macOS and Linux, with a visible and repairable Claude hook install and version.
+
+### Non-goals (v1)
+- No Bizinta API work (§18 defines the seam only).
+- No multi-machine sync and no team features.
+- No OS-level idle or keyboard tracking.
+- No cloud or web Claude sessions. User-level hooks cannot see them.
+- No OAuth calendar providers or macOS EventKit. These are Phase 6.
+- No LLM-written descriptions. `claude -p` would send work summaries to Anthropic, which breaks the local-only rule. Descriptions come from deterministic templates (§6.5); opt-in summaries are a Phase 6 item.
+- No code-signing certificates (Apple Developer ID, Windows Azure Artifact Signing). Binaries are unsigned in v1 (§12.4). EventKit in Phase 6 will need Apple signing.
+
+### Hard constraints
+- **Local only.** Nothing leaves the machine except:
+  - fetching calendar data from the user's own calendar provider;
+  - fetching update artifacts from the configured update source.
+  Both are enforced in code by an egress allowlist (§10.6).
+- **No telemetry.** The UI loads nothing from a CDN.
+- **The hook never blocks or alters Claude.**
+  - It is always async where Claude Code allows it.
+  - It always exits 0.
+  - It never writes to stdout. On `SessionStart` and `UserPromptSubmit`, stdout is injected into Claude's context.
+- **Append-only event store.** Every state change is an event. Projections can be rebuilt from events at any time.
+
+---
+
+## 2. Architecture overview
+
+```mermaid
+flowchart LR
+  subgraph Claude["Claude Code (any repo, any session)"]
+    H1[hook events]
+  end
+  H1 -- "exec: tally hook (async)" --> HK["tally hook<br/>fast path"]
+  HK -- "atomic file per event" --> SP[("spool/incoming/*.json")]
+
+  subgraph Daemon["tally daemon (127.0.0.1)"]
+    ING[spool ingester] --> ES[("SQLite<br/>events (append-only)")]
+    BF[transcript backfill] --> ES
+    CAL[calendar poller] --> ES
+    GIT[git scanner] --> ES
+    SYS[sleep detector] --> ES
+    API[REST + SSE API] -- commands --> ES
+    ES --> PROJ[projections]
+    PROJ --> ENG[inference engine<br/>pure, deterministic]
+    ENG --> API
+    PROJ --> API
+    UPD[self-updater] -.-> ES
+    PLG[Claude plugin manager] -.-> ES
+  end
+  SP --> ING
+  API <--> UI["Web UI (embedded SPA)<br/>timeline editor"]
+  CAL -. "ICS / CalDAV (provider only)" .-> NET((network))
+  UPD -. "signed releases" .-> NET
+```
+
+**Process model.** One binary, `tally`, runs in several roles:
+
+| Role | Invoked by | Characteristics |
+|---|---|---|
+| `tally hook` | Claude Code, on every hook event | Opens no DB and no network. Writes one spool file. Budget: p95 under 30 ms on macOS/Linux, under 60 ms on Windows |
+| `tally daemon` | Service manager or lazy spawn | Long-running and the single writer to SQLite. Serves the UI and API |
+| `tally <cmd>` | User | Calls the daemon API when it is running. A few offline commands (`rebuild`, `doctor`) take the lock instead |
+
+The spool directory is the only interface between hook and daemon. This means:
+- The hook works when the daemon is down.
+- The daemon can be updated or restarted at any time.
+- Spool files become events in the database on the daemon's next run.
+
+---
+
+## 3. Technology stack
+
+Versions were checked on 2026-11-02. Agents may add only these dependencies without a contract change request (CCR, §15.4).
+
+### Go (backend and CLI)
+| Purpose | Library | Version |
+|---|---|---|
+| Language | Go | 1.27.x (`go 1.27` in go.mod; go-selfupdate requires 1.26+) |
+| SQLite (pure Go, no cgo) | `modernc.org/sqlite` | v1.61.1 |
+| Migrations | `github.com/pressly/goose/v3` | v3.29.0 |
+| Typed queries (generated) | `sqlc` (tool) | v1.31.1, engine `sqlite` |
+| CLI | `github.com/spf13/cobra` + `cobra-cli` (scaffolder) | v1.10.2 / v1.3.0 |
+| HTTP API, OpenAPI 3.1, SSE | `github.com/danielgtaylor/huma/v2` (+ `humago` adapter, `sse`) | v2.40.0 |
+| CSRF protection | `net/http.CrossOriginProtection` (stdlib, Go 1.25+) | — |
+| User services, macOS/Linux | `github.com/kardianos/service` (`UserService: true`) | v1.3.0 |
+| Windows autostart without admin | `golang.org/x/sys/windows/registry` (HKCU Run key) | latest |
+| Self-update | `github.com/creativeprojects/go-selfupdate` | v1.7.0 |
+| Update signatures | `aead.dev/minisign` | v0.3.0 |
+| Data directories | `github.com/adrg/xdg` | v0.5.3 |
+| Single instance | `github.com/gofrs/flock` | v0.13.1 |
+| File watching | `github.com/fsnotify/fsnotify` | v1.10.1 |
+| IDs | `github.com/oklog/ulid/v2` | latest |
+| ICS parsing | `github.com/arran4/golang-ical` | v0.3.8 |
+| RRULE expansion | `github.com/teambition/rrule-go` | v1.8.2 |
+| CalDAV client | `github.com/emersion/go-webdav` | v0.7.0 |
+| Secrets | `github.com/zalando/go-keyring` (headless Linux falls back to a 0600 file, §7.3) | v0.2.8 |
+| OAuth (Phase 6) | `golang.org/x/oauth2` | v0.37.0 |
+| Releases | GoReleaser (tool) | v2.19.0 |
+| Task runner | go-task (`task`) | v3 latest |
+| Lint | `go vet`, `staticcheck` | latest |
+
+### Web UI (embedded SPA)
+| Purpose | Library | Version |
+|---|---|---|
+| Build | Vite + React + TypeScript (`react-ts` template) | Vite 8.x, React 19.x |
+| Styles and components | Tailwind CSS v4 (`@tailwindcss/vite`) + shadcn/ui (React Aria base if offered) | 4.3.x / shadcn 4.x |
+| Routing | TanStack Router (hash history; no server fallback needed) | 1.170.x |
+| Server state | TanStack Query | 5.105.x |
+| API client (generated) | `openapi-typescript` + `openapi-fetch` + `openapi-react-query` | 7.13 / 0.17 / latest |
+| Dates | `date-fns` v4 + `@date-fns/tz` (`TZDate`) | 4.4 / 1.5 |
+| Accessibility primitives | `react-aria` (`useMove`, `useKeyboard`), `@react-aria/live-announcer` | 3.53.x |
+| Timeline | **Custom.** No permissively licensed library fits (see Appendix A.3) | — |
+| API mocking (UI track only) | MSW v2 (`msw init`). Handlers are written by hand, typed against the generated `schema.d.ts`, and serve the C5 fixtures. They are **not** generated from OpenAPI | latest `[verify]` |
+| Unit and browser tests | Vitest 5 (+ `@vitest/browser-playwright`); run with `--passWithNoTests` until tests exist | 5.1.x |
+| End-to-end tests | Playwright | 1.64.x |
+| Package manager | pnpm | 10.x |
+
+---
+
+## 4. Capture: Claude Code hooks
+
+### 4.1 Hook registration
+
+The hooks ship as a Claude Code plugin in a local-directory marketplace that the daemon generates (§11). The daemon writes `hooks/hooks.json` at install time with absolute paths filled in. Every hook uses **exec form** (`command` + `args`, no shell). On Windows, exec form needs a real `.exe`, and the Go binary is one. This avoids Git Bash and PowerShell entirely.
+
+| Event | Mode | Why |
+|---|---|---|
+| `SessionStart` | sync, `timeout: 5` | Session opened, resumed, cleared, compacted or forked. Lazily starts the daemon if it is down. Only `command` and `mcp_tool` hooks are allowed here. Whether async is allowed is `[verify]`, so keep it sync and fast |
+| `UserPromptSubmit` | async | **The human-presence signal.** Starts a turn |
+| `Stop`, `StopFailure` | async | Ends a turn |
+| `PostToolUse`, `PostToolUseFailure` | async, matcher `*` | Heartbeat inside a turn. Also gives file paths for attribution |
+| `SubagentStart`, `SubagentStop` | async | Subagent work belongs to the parent turn |
+| `Notification` | async | `permission_prompt` and `idle_prompt` show Claude waiting on the human. Used for away detection in v1.1 |
+| `CwdChanged` | async | Repo switch inside a session |
+| `PreCompact`, `PostCompact` | async | Diagnostics only |
+| `SessionEnd` | sync, `timeout: 5` | The default budget is 1.5 s. A sync hook makes sure the record is written before the process exits |
+
+`PreToolUse` is **not** registered. A turn already spans from `UserPromptSubmit` to `Stop`, so long tool runs are covered. Leaving it out removes any chance of blocking a tool. HTTP hooks are **not** used: they cannot be async, and a down daemon would delay turns.
+
+Example of the generated output (do not hand-maintain; §11 renders it):
+```json
+{
+  "description": "tally capture hooks — generated by tally v0.3.0, do not edit",
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command",
+      "command": "/Users/me/Library/Application Support/tally/bin/tally",
+      "args": ["hook", "--data-dir", "/Users/me/Library/Application Support/tally", "--plugin-version", "0.3.0"],
+      "timeout": 5 }]}],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "…/tally",
+      "args": ["hook", "--data-dir", "…", "--plugin-version", "0.3.0"], "async": true }]}],
+    "PostToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "…/tally",
+      "args": ["hook", "--data-dir", "…", "--plugin-version", "0.3.0"], "async": true }]}]
+  }
+}
+```
+
+### 4.2 What Claude Code sends (verified common fields)
+
+Every event includes `session_id`, `prompt_id` (absent before the first prompt), `transcript_path`, `cwd`, `permission_mode`, `hook_event_name`, and sometimes `scratchpad_dir` and `effort`. Tool events add `tool_name`, `tool_input` and `tool_use_id`. Subagent events add `agent_id` and `agent_type`. `SessionStart` adds `source` (`startup|resume|clear|compact|fork`) and optionally `model`, `agent_type` and `seconds_since_last_response`. `Stop` adds `last_assistant_message`.
+
+**No timestamp is included, so the hook stamps one.** The git branch is not included either, so the hook derives it (§4.3).
+
+`[verify]` in C0: the `SessionEnd` reason field name, `UserPromptSubmit` `prompt`, the `PostToolUse` response field name, the `Notification` type field, and the `StopFailure` and `CwdChanged` payloads.
+
+### 4.3 The `tally hook` fast path
+
+Package `internal/hook`. It must not import the store, API, calendar or UI packages.
+
+1. If `TALLY_CHILD=1` is set (recursion guard for future `claude -p` use), exit 0.
+2. Read stdin, up to 4 MB. Discard anything beyond.
+3. Parse the JSON and **redact for size and privacy**:
+   - Keep all top-level fields except `tool_input`, `tool_response` and `last_assistant_message`.
+   - From `tool_input` keep only these keys: `file_path`, `path`, `notebook_path`, `pattern`, `glob`, `command` (truncated to 2 KB), `description`, `url`, `query`, `subagent_type`, `skill`. Record the names of dropped keys in `_dropped`.
+   - Replace `tool_response` with `{ "_present": true, "_bytes": n }`.
+   - Truncate `last_assistant_message` to 2 KB and `prompt` to 16 KB.
+   - Move the three free-text fields (`prompt`, `tool_input.command`, `last_assistant_message`) into a separate `text` object in the spool record. The daemon stores each one as its own blob, and the rest of the record never contains free text. That way retention purges (§5.5) really remove them.
+4. **Git enrichment without spawning git.** Walk up from `cwd`, at most 64 levels, to find `.git`. It may be a directory, or a file containing `gitdir: …` (worktrees and submodules). Read `HEAD`: `ref: refs/heads/<branch>` gives the branch; anything else is detached. Record `repo_root`, `branch` and `detached`.
+5. Build the spool record (§4.4). Write it to `spool/tmp/<ulid>.json`, then rename it to `spool/incoming/<ulid>.json`. The rename is atomic on all three OSes within one volume. There is no fsync.
+6. On `SessionStart` only: read `daemon.json` and check whether the pid is alive. If not, start the daemon and do not wait (`runtime.EnsureDaemon`, contract C6):
+   - **If an autostart service is installed**, ask the service manager: `launchctl kickstart gui/<uid>/<label>` on macOS, `systemctl --user start tally` on Linux. Then it stays supervised.
+   - **Otherwise spawn `tally daemon --data-dir <data>` detached:**
+     - Unix: `SysProcAttr{Setsid: true}`.
+     - Windows: `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`.
+     - stdin, stdout and stderr go to the null device.
+     - The working directory is `<data>`, never the repo. Windows locks a process's working directory, so the repo could not be renamed or deleted.
+     - Strip `CLAUDECODE`, `CLAUDE_*` and `TALLY_CHILD` from the environment.
+7. Any error goes to `logs/hook-errors.log`, a size-capped file. Always exit 0. **Never write to stdout or stderr.**
+
+**Cold start.** Package `init()` work in heavy dependencies (sqlite, huma) runs even for `tally hook`. A4 measures this with `GODEBUG=inittrace=1` and a benchmark. If the budget is exceeded, the fallback is a second small binary, `tally-hook`, shipped in the same archive. The plugin renderer points at whichever binary exists.
+
+### 4.4 Spool record (contract C1)
+
+```json
+{
+  "spool_v": 1,
+  "id": "01JBX6Q3W8K2…",
+  "received_at": "2026-11-02T21:34:07.123456Z",
+  "hook_version": "0.3.0",
+  "plugin_version": "0.3.0",
+  "os": "darwin", "pid": 12345, "ppid": 12001,
+  "env": { "CLAUDE_CODE_REMOTE": "", "CLAUDE_PROJECT_DIR": "/Users/me/src/acme-api",
+           "CLAUDE_CODE_CHILD_SESSION": "1", "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST": "" },
+  "git": { "repo_root": "/Users/me/src/acme-api", "branch": "feature/ABC-123", "detached": false },
+  "payload": { "...": "Claude's stdin JSON, redacted per §4.3, with free text removed; unknown fields are kept verbatim" },
+  "text": { "prompt": "…", "command": "…", "last_assistant_message": "…" }
+}
+```
+Unknown payload fields are kept on purpose, so new Claude Code fields are captured without a release.
+
+### 4.5 Coverage gaps and how the plan handles them
+
+| Gap | Mitigation |
+|---|---|
+| Hooks not installed yet, or daemon down | The spool survives. Transcript backfill (§7.2) covers history within Claude's retention window |
+| Managed policy blocks user hooks (`allowManagedHooksOnly`, `disableAllHooks`, `strictPluginOnlyCustomization`) | The Integrations page detects and explains it. Backfill still works |
+| Cloud sessions, desktop-app WSL sessions | Out of scope; documented in the UI |
+| Brief window during a Windows self-update when the exe is being renamed | Rare lost events; backfill reconciles them |
+
+---
+
+## 5. Event store
+
+### 5.1 Schema (contract C3, migration 0001)
+
+```sql
+CREATE TABLE events (
+  seq            INTEGER PRIMARY KEY AUTOINCREMENT,
+  id             TEXT    NOT NULL UNIQUE,      -- ULID; idempotency key (spool id for hook events)
+  stream         TEXT    NOT NULL,             -- 'session:<uuid>', 'entry:<ulid>', 'day:2026-11-02', 'calendar:<src>', 'settings', 'system'
+  stream_version INTEGER NOT NULL,
+  type           TEXT    NOT NULL,             -- e.g. 'claude.hook', 'entry.created'
+  type_version   INTEGER NOT NULL DEFAULT 1,
+  occurred_at    TEXT    NOT NULL,             -- RFC3339Nano UTC
+  recorded_at    TEXT    NOT NULL,
+  source         TEXT    NOT NULL,             -- hook|backfill|calendar|git|user|engine|system
+  actor          TEXT,                         -- user|daemon|cli
+  causation_id   TEXT,
+  correlation_id TEXT,                         -- groups one user action (split = several events)
+  data           TEXT    NOT NULL CHECK (json_valid(data)),
+  UNIQUE (stream, stream_version)
+);
+CREATE INDEX events_type_time   ON events(type, occurred_at);
+CREATE INDEX events_stream      ON events(stream, stream_version);
+CREATE TRIGGER events_no_update BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
+CREATE TRIGGER events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
+
+CREATE TABLE blobs (                      -- deletable payloads (prompts, commands); events reference them by hash
+  hash TEXT PRIMARY KEY, kind TEXT NOT NULL, bytes BLOB NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE projection_checkpoints (name TEXT PRIMARY KEY, last_seq INTEGER NOT NULL, schema_version INTEGER NOT NULL);
+```
+
+**Connection settings:**
+- DSN: `file:<db>?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)&_txlock=immediate`
+- One writer connection (`SetMaxOpenConns(1)` on the writer handle) and a separate read-only pool.
+
+### 5.2 Event envelope and typing (contract C2)
+
+- Go envelope struct in `internal/events`. Payloads are typed through a registry: `events.Register[EntryCreatedV1]("entry.created", 1)`.
+- **Versioning:**
+  - Never change a published payload shape.
+  - Add `type_version` 2 and an upcaster `func(v1) v2` that is applied when reading.
+  - Tests replay old fixtures through the upcasters.
+- **Commands:**
+  - A command is validated against current projections, then appends one or more events.
+  - Projections are updated in the **same transaction**.
+  - Optimistic concurrency: user commands carry `expected_version` (the entry's stream version). Multi-entry commands (merge, shift, accept) carry an `expected_versions` map. A mismatch returns HTTP 409.
+  - Commands that touch entries on an **approved** day are rejected with HTTP 423 (Locked). The UI offers "Reopen day", which emits `day.reopened`, and then retries.
+- **Forward compatibility:** the store accepts any event type. Projectors **skip types and versions they don't know** and count them. This is what lets an older binary keep events a newer binary wrote after a rollback (§12.3).
+
+### 5.3 Event catalog (v1)
+
+**Observations**, produced by sensors; facts about the world:
+
+| Type | Stream | Data |
+|---|---|---|
+| `claude.hook` | `session:<id>` | Normalized fields (`hook_event`, `prompt_id`, `cwd`, `repo_root`, `branch`, `tool_name`, `tool_use_id`, `file_paths[]`, `agent_id`, `source`/`reason`, `permission_mode`, `hook_version`, `plugin_version`, `received_at`), plus `prompt_blob`/`command_blob`/`assistant_blob` hashes (from the spool `text` object) and `raw_blob` (the redacted `payload`, which has no free text) |
+| `claude.transcript_seen` | `session:<id>` | Backfill: `uuid`, `timestamp`, `type`, `cwd`, `git_branch`, `entrypoint`, `version`. Deduplicated against hook events (§7.2) |
+| `repo.discovered` | `repo:<hash(root)>` | `root`, `remote_url` (from `.git/config`), `name`, `user_email` (from `git -C <root> config user.email`, which includes the global config) |
+| `git.commit_seen` | `repo:<…>` | `sha`, `author_time`, `committer_time`, `subject`, `files_changed`, `author_email` |
+| `calendar.source_added` / `_updated` / `_removed` | `calendar:<src>` | Kind (`ics_url`, `ics_file`, `caldav`), display name, secret reference (keyring key, never the URL itself) |
+| `calendar.event_upserted` | `calendar:<src>` | Normalized occurrence (§7.3) + content hash. Emitted **only when the hash changes** |
+| `calendar.event_removed` | `calendar:<src>` | `occurrence_key` |
+| `system.suspended` | `system` | `{start, end}` detected from daemon clock gaps (§7.5) |
+
+**User actions**, produced by the user or by accepting an engine suggestion:
+
+| Type | Stream | Data |
+|---|---|---|
+| `entry.created` | `entry:<ulid>` | `date`, `start`, `end`, `project_id`, `task_id`, `description`, `billable`, `origin` (`user|proposal|import`), `proposal_snapshot` (when origin is proposal: engine version, evidence refs, confidence) |
+| `entry.updated` | `entry:<ulid>` | Patch of any of the above (moves and resizes are start/end patches) |
+| `entry.split` | `entry:<ulid>` | `at`, `new_entry_id` (paired with an `entry.created` for the new id, same correlation id) |
+| `entry.merged` | `entry:<ulid>` | `absorbed_ids[]` (each absorbed entry also gets an `entry.deleted`, same correlation id) |
+| `entry.deleted` | `entry:<ulid>` | `reason` |
+| `gap.marked` / `gap.unmarked` | `day:<date>` | `gap_id` (ULID), `start`, `end`, `kind` (`break|personal|non_billable|unknown_ack`) |
+| `day.approved` / `day.reopened` | `day:<date>` | `entries_hash` (snapshot of what was approved) |
+| `export.completed` | `day:<date>` | `exporter`, `entry_ids[]`, `artifact` (file path) |
+| `client.*`, `project.*`, `task.*` (`created`, `updated`, `archived`) | `catalog:<id>` | `code`, `name`, `billable_default`, `external_refs{}` (for example `{"bizinta": "…"}` later) |
+| `rule.created` / `_updated` / `_deleted` | `rule:<id>` | §6.4 |
+| `settings.changed` | `settings` | `key`, `value` |
+| `undo.applied` / `redo.applied` | (target stream) | `target_correlation_id`; the compensating (or re-applied) events follow with a new correlation id |
+
+**System and integration:**
+`system.daemon_started {version}`, `system.updated {from, to}`, `system.migrated {from, to}`, `system.backup_created {path}`, `integration.claude_plugin_rendered {version, path}`, `integration.claude_plugin_installed {version, scope, cli_version}`, `integration.claude_plugin_uninstalled`, `integration.claude_status_changed {…}` (emitted only on change).
+
+### 5.4 Projections
+
+Package `internal/projections` (framework, owned by B). Each projector declares its name, schema version, the event types it handles, its tables, and `Apply(tx, envelope)`. The framework:
+- Applies projectors synchronously, in the same transaction as the append.
+- Keeps `projection_checkpoints`.
+- **Rebuilds** a projection when its schema version changes: `DELETE FROM` its tables, then replay from seq 0.
+
+`tally rebuild [--projection x]` does the same manually, with the daemon stopped or through `POST /api/system/rebuild`.
+
+**Where tables live.** Projection tables are created and changed **only by goose migrations**, because sqlc reads the schema from the migrations. Rebuild deletes rows; it never drops tables. File-level ownership keeps parallel tracks apart:
+- Each WP adds its own migration files, named `<timestamp>_<wp>_<name>.sql`, in `internal/store/migrations/`.
+- Each WP keeps its own query file, `internal/store/queries/<wp>.sql`.
+- Each projector's Go code lives in its own package.
+- Trigger bodies need `-- +goose StatementBegin` / `-- +goose StatementEnd`.
+
+| Projection | Tables | Projector owner |
+|---|---|---|
+| sessions | `sessions(session_id, started_at, ended_at, last_seen_at, surface, first_cwd, plugin_version_last)` | B |
+| turns | `turns(session_id, prompt_id, started_at, ended_at NULL, last_heartbeat_at, repo_id, branch, tool_count, subagent_count, file_paths_json, cwd_changes_json)` | B |
+| repos | `repos(id, root, remote_url, name, user_email, first_seen, last_seen, ignored)` | B |
+| entries | `entries(id, version, date, start, end, project_id, task_id, description, billable, origin, deleted)` | B (projector); H (command handlers) |
+| days | `days(date, status, approved_at, entries_hash)`, `gap_marks(gap_id, date, start, end, kind, deleted)` | B |
+| catalog and rules | `clients`, `projects`, `tasks`, `rules` | B (projector); I (command handlers) |
+| settings | `settings(key, value)` | B |
+| calendar | `calendar_sources(…)`, `calendar_events(occurrence_key, source_id, start, end, all_day, title, status, my_rsvp, transparency, organizer_is_me, attendee_count, meeting_url, hash)` | F |
+| commits | `commits(repo_id, sha, author_time, subject, …)` | K |
+| backfill | `backfill_offsets(path, offset, size, mtime)` (bookkeeping, not event-derived) | K |
+| integration | `claude_integration(…)` (latest status snapshot) | A |
+
+Engine proposals are **not stored**. They are computed on demand (§6) and cached in memory, keyed by an inputs hash.
+
+### 5.5 Privacy, retention, backups
+- Prompt text and Bash command text live in `blobs`, not in event data. `tally purge --kind prompt --before <date>` and the retention setting (default 90 days) delete blobs. Events remain, and projections tolerate missing blobs.
+- Backups:
+  - Daily `VACUUM INTO backups/daily-YYYY-MM-DD.db`, keeping 7.
+  - `backups/pre-migrate-<schema_from>-<schema_to>.db` **whenever migrations are pending at startup**, however the binary got there (self-update, manual copy, reinstall).
+  - All local.
+- `tally export-events --format jsonl` gives a portable dump.
+
+---
+
+## 6. Inference engine
+
+Package `internal/engine`. It is a **pure function** with no I/O and no clock reads:
+
+```
+Propose(day LocalDate, tz *time.Location, in Inputs, s Settings) DayModel
+Inputs   = turns, hook interactions, meetings, commits, suspended intervals,
+           entries (pinned), gap marks, rules, catalog
+DayModel = evidence lanes, proposals, gaps, conflicts, totals, engine_version
+```
+
+The engine depends on `internal/intervals`, an interval-algebra package: union, subtract, intersect, split, merge, snap, sweep. That package is mirrored in TypeScript and tested against **shared JSON vectors** (`testdata/vectors/intervals/*.json`).
+
+### 6.1 Algorithm (`engine_version` 1)
+
+1. **Turns to engaged intervals, per session.** For turn *k*:
+   - `start = prompt_k − lead_in`.
+   - `turn_end` is the `Stop`/`StopFailure` with the same `prompt_id`; otherwise the session's next `UserPromptSubmit`; otherwise last heartbeat + 1 min.
+   - `end = min(turn_end, prompt_k + max_unattended_turn) + tail_after_stop`.
+   - If the next prompt in the same session comes within `idle_threshold` of `turn_end`, bridge the gap.
+   - Split at `CwdChanged` or cwd changes seen in heartbeats. Each piece is tagged with `repo_id`, or `dir:<path>` when there is no git repo, plus `branch`.
+2. **Resolve overlap across sessions (human attention).** Sweep the timeline. The `parallel_attribution` setting decides who gets overlapping time:
+   - `last_prompt` (default): the session whose **latest human interaction** (`UserPromptSubmit` or `SessionStart` startup/resume) at or before time *t* is most recent.
+   - `split_even`: the overlap is divided equally among the concurrent sessions' keys. Each gets `1/n` of the coverage weight in step 7.
+   - `longest`: the session whose whole engaged interval is longest wins the overlap.
+   
+   The result is a non-overlapping Claude attention timeline, or weighted coverage for `split_even`.
+3. **Subtract** `system.suspended` intervals.
+4. **Meetings.** Qualifying occurrences are busy and accepted (tentative only if `count_tentative`). Excluded: all-day, declined, transparent/free. `meeting_precedence` decides overlaps with Claude attention:
+   - `meeting_over_claude` (default): the meeting wins the overlap. If a `UserPromptSubmit` happened **during** the meeting, raise a `multitasking` conflict.
+   - `claude_over_meeting`: Claude attention wins the overlap. The rest of the meeting is kept.
+   - `conflict`: neither wins. Overlapping cells get no proposal and are flagged `multitasking` for the user to decide.
+5. **Map to projects** with rules (§6.4). Unmatched segments become `project = null` ("needs project").
+6. **Respect user edits.** Subtract every non-deleted entry (all entries are pinned) and every gap mark. What the user entered always wins.
+7. **Snap to the grid.** For each `grid_minutes` cell of the local day:
+   - Add up the coverage per `(project, task, billable)` key.
+   - The key with the most coverage wins if it covers at least `min_cell_fill × cell`.
+   - Ties go to the meeting, then to the earliest-starting evidence.
+   - **Cells partly covered by an entry or gap mark:** the free part of the cell is a "partial cell". It is eligible only if the free part is at least `min_cell_fill × cell` **and** the winner covers at least `min_cell_fill` of that free part. A winning partial cell's proposal edge sits on the entry or gap edge, not the grid line.
+   - So proposal boundaries are always either grid lines or entry/gap-mark edges. Off-grid entries come from Alt-drags or an earlier grid size.
+   - Changing `grid_minutes` never moves existing entries. The UI offers "Snap selected to grid" as an explicit action.
+8. **Merge** adjacent cells with the same key into **proposals**. Each proposal has a deterministic id `hash(date, start, end, key)` so UI selection is stable across regeneration, plus:
+   - `evidence[]`: turn ids, meeting keys and commit shas, with the exact minutes each contributed.
+   - `confidence`: `high | medium | low`.
+   - `description`: from the template (§6.5).
+9. **Gaps.** Cells inside `work_hours` with no proposal, entry or gap mark become gap regions.
+10. **Conflicts:**
+    - `multitasking`: prompting during a meeting.
+    - `overlap`: user entries overlapping each other.
+    - `fragmented`: three or more keys competing inside one cell.
+    - `unattended_cap`: a turn was capped by `max_unattended_turn`.
+    - `needs_project`.
+    - `meeting_unmapped`.
+
+**Confidence:**
+- `high`: one source, average cell coverage of at least 0.8, no conflicts.
+- `low`: tentative meetings, an unattended cap, fragmentation, or `needs_project`.
+- `medium`: otherwise.
+
+**v1.1 refinement (not v1):** a `Notification(permission_prompt)` followed by a wait longer than `idle_threshold` before the next `PostToolUse` means the human was away. Subtract that wait.
+
+### 6.2 Settings and defaults (Appendix B lists all of them)
+
+`grid_minutes=15`, `min_cell_fill=0.34`, `lead_in=2m`, `tail_after_stop=3m`, `idle_threshold=10m`, `max_unattended_turn=30m`, `work_hours=Mon–Fri 08:00–18:00`, `parallel_attribution=last_prompt`, `meeting_precedence=meeting_over_claude`, `count_tentative=true` (low confidence), `timezone=system`.
+
+### 6.3 Day boundaries and time zones
+- Store UTC instants. Compute days and cells in the configured IANA zone. DST days are 23 or 25 hours long, so cells follow wall-clock time.
+- Entries that span midnight are split at midnight on creation.
+
+### 6.4 Rules
+```json
+{ "id": "…", "priority": 100, "enabled": true,
+  "match": { "kind": "repo|branch_regex|path_glob|calendar_title_regex|calendar_organizer|dir", "value": "…", "repo_id": "optional scope" },
+  "then":  { "project_id": "…", "task_id": "…", "billable": true, "description_template": "optional" } }
+```
+- Evaluate rules in descending priority; the first match wins. A tie at equal priority is a configuration error and is shown in the UI.
+- When the user assigns a project to a block, the UI offers a "Remember this" option that creates a rule.
+
+### 6.5 Descriptions (deterministic)
+- Default template: `{repo} · {branch_ticket|branch} — {top_commit_subjects|top_paths}`.
+- Ticket ids are extracted with a configurable regex (default `[A-Z][A-Z0-9]+-\d+`).
+- The meeting template is `{title}`.
+- No LLM-written descriptions in v1 (§1, Non-goals).
+
+---
+
+## 7. Evidence sources
+
+### 7.1 Live Claude capture (spool ingester, package `internal/sources/claude`)
+- Watch `spool/incoming/` with fsnotify, and also poll every 30 s because fsnotify events can be merged or dropped.
+- Ingest files in ULID order. Each file becomes an `claude.hook` event (id = spool id, idempotent), with blobs.
+- **Delete the file after commit.** If the daemon crashes between commit and delete, the file is re-ingested and deduplicated by id.
+- A malformed file moves to `spool/quarantine/`. Count it and show it in `doctor`.
+- On a new `repo_root`, emit `repo.discovered` (read `.git/config` for the remote URL and `user.email`).
+
+### 7.2 Transcript backfill
+- **Source:** `~/.claude/projects/<encoded-cwd>/<session-id>.jsonl`, plus `<session-id>/subagents/*.jsonl`. **Learn the real root from `transcript_path` in hook payloads**, because `CLAUDE_CONFIG_DIR` may relocate it and the daemon's environment may differ from the user's shell. Fall back to `~/.claude/projects`.
+- **Format is internal and changes between versions; parse defensively.** Observed fields per line: `timestamp` (ISO UTC), `type` (`user|assistant|…`), `sessionId`, `cwd`, `gitBranch`, `uuid`, `parentUuid`, `isSidechain`, `entrypoint`, `version`. Unknown lines are skipped and counted.
+- **Algorithm:**
+  - Per file, store the byte offset (`backfill_offsets` table). If the file got shorter, treat it as truncated and rescan.
+  - Turn `user` records with human text into synthetic `UserPromptSubmit`-equivalent interactions, and later `assistant` records into heartbeats.
+  - Emit `claude.transcript_seen`.
+  - The turns projection deduplicates: if hook events already cover a session's time range, transcript events only fill holes. The tolerance is ±2 s on the same `session_id`.
+- **Retention:** Claude deletes transcripts after `cleanupPeriodDays` (default 30). The Integrations page shows the current value and offers a one-click change to 365. That action makes a backup of `~/.claude/settings.json`, edits only that key, and requires an explicit confirmation. Nothing is changed automatically.
+
+### 7.3 Calendars (v1: no app registration; package `internal/sources/calendar`)
+| Source | How |
+|---|---|
+| ICS URL (Google "secret address", Outlook published link, any webcal) | Poll every 10 min with `ETag`/`If-Modified-Since`. The URL is a secret: keep it in the keyring and never log it |
+| Local `.ics` file | Watch with fsnotify |
+| CalDAV (iCloud with an app-specific password, Fastmail, Nextcloud) | `go-webdav/caldav`: discovery via `/.well-known/caldav`, then time-range query over the window. Poll the calendar change tag; there is no `sync-collection` |
+
+- **Window:** −21 days to +2 days. Only the past matters, plus today.
+- **Diffing is window-scoped.** Only occurrences whose start falls inside the window just fetched can produce `calendar.event_removed`. Occurrences that age out of the window keep their last known state forever. Past meetings must not "disappear" from approved days.
+- **Recurrence engine** (about 200 lines, owned by F1):
+  - Parse with golang-ical and expand RRULE with rrule-go.
+  - Apply EXDATE, including comma lists.
+  - Merge RECURRENCE-ID overrides by UID + original start.
+  - Treat `STATUS:CANCELLED` instances as removals.
+  - All-day (DATE) and floating times are handled.
+  - Clamp expansion to the window.
+- **Time zones:**
+  - Windows TZIDs map through a generated CLDR `windowsZones` table (`go generate`, §14).
+  - Unknown custom VTIMEZONE definitions map by matching STANDARD/DAYLIGHT offsets, falling back to a fixed offset.
+- **Normalized occurrence fields:** `occurrence_key`, `start`, `end`, `all_day`, `title`, `status`, `my_rsvp` (from `ATTENDEE;PARTSTAT` matched against the user's configured emails), `transparency` (`TRANSP` and `X-MICROSOFT-CDO-BUSYSTATUS`), `organizer_is_me`, `attendee_count`, `meeting_url` (regex over LOCATION/DESCRIPTION).
+- **Secrets:**
+  - `zalando/go-keyring`. On Windows, entries are limited to about 2.5 KB, so long secrets are split into chunks.
+  - Headless Linux without Secret Service falls back to `<data>/secrets.json`, mode 0600, with a visible warning in `doctor` and the Sources page. An autostarted daemon cannot ask for a passphrase, so passphrase encryption is not offered.
+  - On macOS, `go-keyring` shells out to `/usr/bin/security`, so the keychain item's trusted app is `security`, not our binary. Unsigned self-updates should therefore not trigger new keychain prompts. `[verify]` in F.
+
+### 7.4 Git commits (package `internal/sources/git`)
+- For each known repo, every 15 minutes and on `Stop`: `git -C <root> log --all --since=<last_scan> --author=<email> --format=…`, running the git binary locally.
+- `<email>` comes from the `identity.emails[]` setting plus `git -C <root> config user.email`. Repeat `--author` once per address. **If no email is known, skip the repo and say why in `doctor`. Never run with an empty `--author`, which matches every author.**
+- Emit `git.commit_seen`.
+- Commits are point evidence. They do not create time on their own in v1, but they feed descriptions and confidence.
+
+### 7.5 Sleep and suspend detection
+- The daemon ticks every 30 s. If the **wall-clock** time between two ticks exceeds the tick interval by more than 2 minutes, emit `system.suspended {start: last_tick, end: now}`. Compare `time.Now().Round(0)` values, which strip the monotonic reading.
+- Do not compare against Go's monotonic clock. Whether it pauses during sleep differs by OS: on Windows it may include sleep time.
+- This works on all three OSes, but only while the daemon runs.
+
+---
+
+## 8. Web UI
+
+### 8.1 Screens (TanStack Router, hash history)
+| Route | Purpose |
+|---|---|
+| `#/day/:date` (home = today) | The timeline editor (§8.2) and review |
+| `#/week/:isoWeek` | Days × projects totals, day status chips, unresolved counts; click through to a day |
+| `#/live` | What is being tracked right now: open sessions, repo, branch, turn timer, last hook event, plugin version per session |
+| `#/projects` | Clients, projects and tasks catalog (with `external_refs` for later). Internal non-billable work (admin, learning) is ordinary projects with `billable=false` |
+| `#/rules` | Rule list, priority ordering, test a rule against a past day |
+| `#/sources` | Calendars (add ICS, file or CalDAV; test; sync now) and repos (discovered; ignore toggle) |
+| `#/integrations` | Claude plugin status and actions (§11.4), transcript retention, backfill coverage |
+| `#/settings` | Grid, thresholds, work hours, time zone, retention, update channel |
+| `#/system` | Version, update available, release notes, install/rollback, data dir, DB size, backups, event log viewer (`/api/events`), `doctor` output |
+
+### 8.2 Day timeline editor
+
+**Layout (horizontal time axis):**
+- **Header:** date navigation, zoom (work hours or 24 h), grid selector (5/6/10/15/30/60, matching Appendix B), day total and per-project totals, day status, buttons "Accept all suggestions", "Approve day"/"Reopen day" and "Export".
+- **Lanes, top to bottom:**
+  1. Calendar.
+  2. Claude activity, one sub-lane per repo, coloured, showing turns and the bridged attention.
+  3. Git commits, as point markers.
+  4. Suggested: engine proposals as ghost blocks, with ✓ accept and ✕ dismiss. Confidence shows as border style.
+  5. Timesheet: solid, editable entries. Gap regions are hatched within work hours.
+- **Right panel (selection):**
+  - Project/task picker, description, billable toggle.
+  - Start and end time inputs. These are the non-drag alternative required by WCAG 2.5.7.
+  - The **evidence list**, explaining why a block is there.
+  - "Remember this" to create a rule.
+- **Conflicts:** drawn with a red outline, a hatch pattern and an icon. Never colour alone. A conflicts drawer lists each conflict with resolution buttons: give the time to A, give it to B, split evenly, ignore.
+- **Now line.** Today's view updates live over SSE.
+
+**Pointer interactions** (one custom state machine using `setPointerCapture`):
+
+| Gesture | Result |
+|---|---|
+| Drag a timesheet block | Move it; snaps to the grid. Hold **Alt** for 1-minute precision |
+| Drag a block edge | Resize it (snapped) |
+| Click-drag on an empty part of the timesheet lane | Create an entry and open the project picker |
+| Drag an evidence block (calendar, activity or suggestion) onto the timesheet lane | Create an entry from it, with its mapped project |
+| Click a gap | Quick-fill popover: recent projects; break; personal; non-billable; leave unknown |
+| Shift-click or marquee | Multi-select; then arrow keys shift all selected blocks by one grid step |
+| Context menu | Split at cursor, merge with next, duplicate, delete |
+
+**Keyboard** (react-aria `useMove`/`useKeyboard`; `aria-keyshortcuts`; `?` opens a help dialog):
+- **Navigation:** each lane is a `role="group"` with a label and one tab stop. ←/→ move between blocks, ↑/↓ between lanes.
+- **Editing:**
+  - Enter grabs a block. Then ←/→ move it one grid step, Shift+←/→ resize its end, Alt+←/→ resize its start. Enter commits and Esc cancels.
+  - `S` splits at the midpoint or at the cursor time. `M` merges with the next block. `Del` deletes. `A` accepts the selected suggestion.
+  - Ctrl/Cmd+Z undoes; Ctrl/Cmd+Shift+Z redoes.
+  - `G` snaps the selected blocks to the current grid.
+- **Labels:** each block has `aria-roledescription="time entry"` and a full label, for example "acme-api, 9:00–10:15, overlaps Standup".
+- **Announcements:** results are announced in a polite live region.
+
+**Client-side model:**
+- The UI computes snapping, splits and merges locally with `ui/src/lib/intervals.ts`, which passes the shared vectors, for instant feedback.
+- It then sends the command to the API with `expected_version`. On 409 it refetches the day and shows a toast.
+- Undo sends `POST /api/undo {correlation_id}`, and the server appends compensating events. Redo sends `POST /api/redo {correlation_id}`, and the server re-applies them. The UI keeps the undo/redo stack of correlation ids per tab.
+
+### 8.3 End-of-day review
+- At `review_time` (default 17:30 local), the daemon marks the day "ready for review": an in-app badge, plus an optional desktop notification (Phase 4 L3; evaluate a cross-platform notification library or skip it).
+- Review mode filters the day view to unresolved items (gaps, conflicts, `needs_project`, low-confidence suggestions), then offers "Approve day".
+
+### 8.4 Look and feel
+- Dense, calm and keyboard-first.
+- Light and dark themes through CSS tokens.
+- All fonts and assets are bundled. CSP is `default-src 'self'`.
+
+---
+
+## 9. API (huma, OpenAPI 3.1; contract C4)
+
+The API is code-first. `tally openapi > api/openapi.yaml` generates the spec, and `openapi-typescript` generates `ui/src/api/schema.d.ts`. Both are committed. CI fails on drift.
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/days/{date}` | `DayModel`: lanes, proposals, entries (with versions), gaps, conflicts, totals, status, settings snapshot |
+| `POST /api/entries` · `PATCH /api/entries/{id}` · `DELETE /api/entries/{id}` | Create, patch, delete (`expected_version` in body or `If-Match`) |
+| `POST /api/entries/{id}/split` · `POST /api/entries/merge` · `POST /api/entries/shift` · `POST /api/entries/snap` | Split, merge, bulk shift, snap to grid (multi-entry: `expected_versions{id: v}`) |
+| `POST /api/days/{date}/accept` | Accept proposals (`ids[]` or `all`); one correlation id |
+| `POST /api/days/{date}/approve` · `/reopen` | Day status. Entry commands on approved days return 423 |
+| `POST /api/gaps` · `DELETE /api/gaps/{gap_id}` | Mark or unmark gaps |
+| `POST /api/undo` · `POST /api/redo` | Undo or redo by `correlation_id` |
+| `GET /api/weeks/{isoWeek}` | Week totals |
+| CRUD `/api/clients`, `/api/projects`, `/api/tasks`, `/api/rules` | Catalog and rules; `POST /api/rules/{id}/test?date=` |
+| `GET /api/live` | Open sessions and current turns |
+| `GET/PUT /api/settings` | Settings |
+| `GET/POST /api/calendars`, `POST /api/calendars/{id}/sync`, `POST /api/calendars/test` | Calendar sources |
+| `GET /api/repos`, `PATCH /api/repos/{id}` | Repos (ignore toggle) |
+| `GET /api/integrations/claude`, `POST …/install` · `…/repair` · `…/uninstall` · `…/retention` | §11 |
+| `GET /api/system`, `POST /api/system/update/check` · `…/apply` · `…/rollback` | §12 |
+| `POST /api/system/rebuild` · `POST /api/system/purge` · `POST /api/system/backup` | Rebuild projections, purge blobs per retention, take a backup now |
+| `GET /api/events?after_seq=&limit=` | Audit log viewer |
+| `POST /api/export` | `{from, to, format: csv|json}` → file in `exports/` (approved days only). Durations are exported as stored, with no extra rounding; the grid already governs them |
+| `GET /api/stream` (SSE) | Events: `day.changed {date}`, `live.changed`, `integration.changed`, `update.status`, `toast`; carries `Last-Event-ID` = seq |
+
+**Rules for the API:**
+- Writes are REST. On an SSE event, the UI calls `invalidateQueries`.
+- Use one `EventSource` per tab. Plain HTTP/1.1 on loopback allows only 6 connections per origin.
+- Authentication is covered in §10.5.
+
+---
+
+## 10. Daemon runtime
+
+### 10.1 Data directory layout
+`<data>` is `xdg.DataHome/tally`. That is `~/Library/Application Support/tally` on macOS, `~/.local/share/tally` on Linux and `%LOCALAPPDATA%\tally` on Windows. Override with `--data-dir` or `TALLY_DATA_DIR`.
+
+```
+<data>/
+  bin/tally[.exe]                 installed binary (self-update target)
+  bin/tally.prev[.exe]            previous binary kept for rollback (go-selfupdate OldSavePath)
+  auth.token                      256-bit per-install secret, 0600, stable across restarts and updates
+  update-state.json               start attempts since last update (rollback logic)
+  tally.db, tally.db-wal, -shm
+  backups/                        daily + pre-update snapshots
+  spool/{tmp,incoming,quarantine}/
+  claude-marketplace/             generated local marketplace (§11)
+  exports/
+  logs/daemon.log, logs/hook-errors.log   (size-rotated)
+  daemon.lock                     flock / LockFileEx (held by daemon)
+  daemon.json                     {pid, port, version, started_at}, 0600, write-temp-then-rename (no secrets)
+```
+`daemon.json` is a **separate file** from the lock. Windows locks are mandatory, so other processes cannot read a locked file.
+
+### 10.2 Single instance and discovery
+- On start: `TryLock(daemon.lock)`. If it fails, another daemon owns the lock, so exit 0 with a message. Exit 0 means "don't restart" to the service managers, configured as in §10.3.
+- Bind `127.0.0.1:<preferred_port>` (default 47615; `--port` / `TALLY_PORT` override). If that fails, bind `127.0.0.1:0`. Write the chosen port to `daemon.json`.
+- **Tests always use port 0 and a temporary `--data-dir`.** Each worktree's `task dev` reads `TALLY_PORT` and `VITE_PORT`, so parallel agents never collide.
+- CLI commands read `daemon.json` (port) and `auth.token` (secret) to talk to the daemon.
+
+### 10.3 Autostart per OS (`tally install` / `tally uninstall`)
+| OS | Mechanism | Notes |
+|---|---|---|
+| macOS | kardianos/service `UserService: true` → `~/Library/LaunchAgents/<label>.plist`, `RunAtLoad` | Supply our own plist through kardianos' `LaunchdConfig` template option `[verify]`, with `KeepAlive = {SuccessfulExit = false}`. Then exit 0 (lock lost, clean stop) is not restarted, and exit 75 (after update) or a crash is |
+| Linux | kardianos/service `UserService: true` → `systemctl --user` | Supply our own unit through the `SystemdScript` option `[verify]`, with `Restart=on-failure`, `RestartSec=2`, `SuccessExitStatus=0`. Don't rely on kardianos defaults. Warn that the service stops at logout unless `loginctl enable-linger` is set. Without systemd, fall back to `~/.config/autostart/tally.desktop` |
+| Windows | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` value (no admin) | No crash restart, so the hook's lazy spawn on `SessionStart` covers it. kardianos uses the Service Control Manager on Windows, which needs admin: **do not use it there** |
+
+What `tally install` does:
+1. Copies itself to `<data>/bin/`.
+2. **Puts the installed copy on PATH** so the user never keeps running the downloaded copy, which never self-updates:
+   - Windows: add `<data>\bin` to the user `Path` in `HKCU\Environment`, then broadcast `WM_SETTINGCHANGE`.
+   - macOS/Linux: symlink `~/.local/bin/tally` → `<data>/bin/tally` if `~/.local/bin` is on PATH. Otherwise print the one line to add. Never edit shell profiles.
+   - Every CLI command warns when it isn't running from `<data>/bin`.
+3. Registers autostart and starts the daemon.
+4. Renders the Claude plugin.
+5. Asks before installing the plugin into Claude Code (`--claude` or `--no-claude` for non-interactive use).
+6. Prints the UI URL and runs `tally open`.
+
+`tally uninstall [--purge-data]` reverses each step. The Claude plugin is uninstalled **first**, so hooks never point at a missing binary. On Windows a running exe cannot delete itself, so `--purge-data` schedules removal after exit with a detached `cmd /c` that waits a few seconds and then deletes `<data>`.
+
+### 10.4 Lifecycle commands
+`tally daemon` (foreground; what service managers run), `tally start|stop|restart|status`, `tally open`, `tally doctor` (checks everything in §11.4 plus DB integrity, spool backlog, quarantine count, clock and time zone, egress config; `--bundle` writes a local zip and never uploads it).
+
+### 10.5 Localhost security
+- Bind the literal `127.0.0.1`, never `0.0.0.0`.
+- **Host header allowlist:** only `127.0.0.1:<port>` and `localhost:<port>`, otherwise 421/403. This blocks DNS rebinding.
+- Wrap all handlers in `http.NewCrossOriginProtection()`. In dev mode, `AddTrustedOrigin("http://localhost:<VITE_PORT>")` and also allow `localhost:<VITE_PORT>` as a Host. The Vite proxy is configured with `changeOrigin: true`, so it forwards `Host: 127.0.0.1:<port>`.
+- Requests to `localhost:<port>` are redirected to `127.0.0.1:<port>`. Cookies are per host, so this gives one canonical origin.
+- **Authentication:**
+  - The 256-bit token lives in `auth.token`. It is created at install and stays the same across restarts and updates. CLI requests use `Authorization: Bearer <token>`.
+  - Browser: `tally open` gets a one-time code from the daemon (valid 60 seconds) and opens `GET /auth?code=…`. The daemon sets an `HttpOnly; SameSite=Strict` cookie, an HMAC of the token, valid 30 days, and redirects to `/`.
+  - Because the cookie survives restarts, updates and bookmarks (on the preferred port), users rarely need `tally open` again.
+  - Any unauthenticated UI request gets a small static page that says "Run `tally open`" and explains why.
+- No CORS headers. Strict CSP. `X-Frame-Options: DENY`.
+
+### 10.6 Egress allowlist
+- Every outbound HTTP request goes through `runtime/egress` (contract C6).
+- **Allow rules are per source.** Each calendar source and the update source registers its own host patterns, exact or `*.suffix`.
+- The client's `Transport` and `CheckRedirect` both enforce them, so redirects are checked too. Examples:
+  - The GitHub update source needs `github.com`, `api.github.com` and the release-asset CDN hosts (`*.githubusercontent.com`; exact hosts `[verify]` in G).
+  - iCloud CalDAV needs `caldav.icloud.com` plus `*.icloud.com` for the per-account `pNN-caldav` hosts returned by discovery.
+  - ICS URLs allow their own host plus any redirect target the user approves the first time in the Sources UI.
+- The update check sends a plain GET with `User-Agent: tally/<version>` and no machine identifiers.
+- A unit test asserts that the transport rejects any other host.
+
+### 10.7 Logging
+- `log/slog`, JSON format, size-rotated, 5 × 5 MB.
+- Never log calendar URLs, tokens, prompt text or commands. A redaction helper enforces this and is tested.
+
+---
+
+## 11. Claude plugin: install and version tracking
+
+### 11.1 Generated local marketplace
+The template is embedded in the binary (`internal/claudeplugin/template/`, Go `text/template`). It is rendered atomically (temp directory, then rename) on every daemon start and after every update:
+```
+<data>/claude-marketplace/
+  .claude-plugin/marketplace.json   {"name":"tally-local","owner":{"name":"tally"},
+                                     "plugins":[{"name":"tally","source":"./plugins/tally"}]}
+  plugins/tally/.claude-plugin/plugin.json   {"name":"tally","version":"<daemon version>",
+                                              "description":"Local time-tracking capture (generated; do not edit)"}
+  plugins/tally/hooks/hooks.json             (§4.1, absolute binary path + --data-dir + --plugin-version)
+  plugins/tally/README.md
+```
+- `claude plugin init` makes a skills-directory plugin, **not** a marketplace plugin, so it is not used.
+- The rendered output is validated with `claude plugin validate <dir> --strict` in tests. That test is skipped when the `claude` CLI is absent.
+- According to the docs, a relative-path plugin in a local marketplace **loads in place**, so a re-render takes effect at the next Claude session start (or `/reload-plugins`) with no reinstall. **C0 verifies this.**
+- If C0 finds the plugin is copied into `~/.claude/plugins/cache/…` instead, every re-render (after each update) must be followed by:
+  `claude plugin marketplace update tally-local` and `claude plugin update tally@tally-local -s user -y --json`.
+- Either way, the "observed" signal in §11.3 shows the truth.
+
+### 11.2 Install, upgrade, uninstall
+```bash
+claude plugin marketplace add "<data>/claude-marketplace" --scope user
+claude plugin install tally@tally-local --scope user -y --json
+# status
+claude plugin list --json            # find id "tally@tally-local": version, scope, enabled, installPath, errors
+claude plugin marketplace list --json
+# uninstall
+claude plugin uninstall tally@tally-local -s user -y --json
+claude plugin marketplace remove tally-local --scope user
+```
+- **Discovery:** look for `claude` on `PATH` (`claude.exe` on Windows) and capture `claude --version`.
+- **Fallback when the CLI is missing:** the UI shows the exact commands to run, and the user can click "Re-check".
+- **Ownership:** the daemon never edits `~/.claude/settings.json` for plugin installs. It always goes through the CLI. The only direct edit is the opt-in retention change in §7.2.
+
+### 11.3 Version tracking (three independent signals)
+1. **Rendered:** the plugin version on disk equals the daemon version (`integration.claude_plugin_rendered`).
+2. **Installed:** `claude plugin list --json` reports the version, enabled flag and errors. It is checked at startup, every 30 minutes and on demand.
+3. **Observed:** every spool record carries `hook_version` and `plugin_version`. Per session, the latest observed `plugin_version` shows which sessions still run an older plugin. They pick up the new one when they next start.
+
+### 11.4 Integrations page and `tally claude status --json`
+```json
+{
+  "claude_cli": {"found": true, "path": "/opt/homebrew/bin/claude", "version": "2.1.290"},
+  "marketplace_registered": true,
+  "plugin": {"installed": true, "enabled": true, "scope": "user", "version": "0.3.0", "errors": []},
+  "rendered_version": "0.3.0", "daemon_version": "0.3.0",
+  "last_event": {"at": "2026-11-02T21:40:11Z", "plugin_version": "0.3.0", "session_id": "…"},
+  "stale_sessions": [{"session_id": "…", "plugin_version": "0.2.4", "last_seen": "…"}],
+  "policy_blockers": [],
+  "transcripts": {"root": "/Users/me/.claude/projects", "cleanup_period_days": 30, "oldest_available": "2026-10-03"},
+  "health": "ok | degraded | broken", "advice": ["…"]
+}
+```
+- **Policy checks (read-only):** the managed settings files for each OS (Appendix A.1) and user settings, for `allowManagedHooksOnly`, `disableAllHooks`, `strictPluginOnlyCustomization`, `strictKnownMarketplaces`, `blockedMarketplaces`, and `enabledPlugins["tally@tally-local"] == false`.
+- **Actions:** Install, Repair (re-render, re-add the marketplace, reinstall, enable), Uninstall, and Set transcript retention.
+
+---
+
+## 12. Self-update and releases
+
+### 12.1 Update source and check
+- **Setting `update.source`:** `github://<owner>/<repo>` | `https://host/path/` (GoReleaser HTTP layout) | `file:///abs/dir` | `off`.
+- **Default:** GitHub Releases of the repo tally is published from, baked in at build time as `DefaultSource` (§12.5). Dev builds, snapshot builds and any build made before the repo owner is set default to `off`, so nothing contacts GitHub until there is a real release.
+- **Channel:** `stable | beta`.
+- **Check timing:** every 24 h with jitter, and on demand. The check only reads release metadata.
+
+### 12.2 Verification
+- Releases publish `checksums.txt` and `checksums.txt.minisig`.
+- The binary embeds one or more trusted minisign public keys, so keys can be rotated.
+- A custom `go-selfupdate` `Validator` checks the minisign signature over `checksums.txt`, then the SHA-256 of the archive. **Unsigned or mismatched updates are refused.**
+
+**Signing key:**
+- **Phase 0 generates a development key pair** with the reference `minisign` CLI (Homebrew, apt, Scoop):
+  `minisign -G -W -p release/minisign.pub -s ~/.config/tally-release/minisign.key`
+  - `-W` leaves the secret key without a password so CI can sign unattended. `[verify]` the flag on the installed version.
+  - Commit only `release/minisign.pub`. The secret key **never** goes in the repo, a handoff report or a log. The Phase 0 handoff states where the file is, not what it contains.
+  - When the repo exists, the secret key becomes the Actions secret `MINISIGN_SECRET_KEY` (§12.5).
+- The public key is embedded in the trusted-key list at build time (§12.4).
+- **Rotation:** generate a new pair, ship one release that trusts **both** keys and is signed with the old one, then sign later releases with the new key only. Do this before the first release to other people if the development key is not kept.
+
+### 12.3 Apply, restart, rollback
+1. **Replace the binary.** `go-selfupdate` replaces `<data>/bin/tally` **by rename**, never by overwriting in place, with `OldSavePath = <data>/bin/tally.prev`. Without `OldSavePath`, the old binary is deleted and rollback is impossible. On macOS, a fresh file renamed into place avoids code-signature "killed 9" crashes.
+2. **Record the switch.** Write `update-state.json {from, to, attempts: 0, started_at}`.
+3. **Restart and confirm health.** The new process starts, backs up if migrations are pending (§5.5), migrates, re-renders the plugin, emits `system.updated` and `system.migrated`, and writes `update-ok` to `update-state.json` after 30 s of health.
+   - **Supervised (macOS launchd, Linux systemd):** exit 75 and the service manager relaunches. Each start increments `attempts`. If `attempts ≥ 3` without `update-ok`, the starting process rolls back (step 4) instead of running.
+   - **Unsupervised (Windows Run key, lazily spawned daemons):** the old process supervises:
+     1. Release the lock and spawn `<data>/bin/tally daemon --takeover <oldpid>`.
+     2. Wait up to 90 s for `update-ok`.
+     3. On success, exit.
+     4. On failure, kill the new process and roll back (step 4).
+4. **Rollback.** It must not lose data:
+   1. If the current DB opens, export every event with `seq` greater than the pre-migration backup's maximum seq to `backups/rollback-<ts>.jsonl`.
+   2. Swap `tally.prev` back into place and restore the pre-migration DB.
+   3. Re-append the exported events. Same ids, so this is idempotent. Projectors skip unknown types (§5.2).
+   4. Emit `system.updated {rolled_back: true}`.
+5. **Downgrade guard:** if the DB schema version is newer than the binary supports, refuse to start and offer to restore the matching `pre-migrate` backup with the same event re-append.
+6. Only the daemon self-updates. The hook never does network or update work.
+7. `tally update check|apply|rollback` and `tally update --from-file <archive>` (offline; still verified).
+
+### 12.4 Release pipeline (GoReleaser)
+- **Targets:** `CGO_ENABLED=0`, darwin/{amd64,arm64}, linux/{amd64,arm64}, windows/{amd64,arm64}.
+- **Packaging:** tar.gz or zip archives, `checksums.txt`, and a `signs:` step running minisign over the checksums (`artifacts: checksum`). The step reads the secret key path from `MINISIGN_KEY_FILE`; in CI the workflow writes the `MINISIGN_SECRET_KEY` secret to a temp file first.
+- **Build steps:** `before.hooks` runs `task gen:check build:ui`. `ldflags` inject version, commit, date, `DefaultSource` (§12.5) and the trusted key list (from `release/minisign.pub`, plus any keys kept for rotation).
+- **Snapshot builds** (`goreleaser release --snapshot --clean`) skip signing and publishing, so CI and local testing work before the repo or secrets exist.
+- **Code signing:** none in v1 (§1, Non-goals). The Go linker's ad-hoc signature is enough to run on Apple Silicon.
+- **Gatekeeper and SmartScreen:** they only check browser-downloaded files (quarantine attribute / Mark of the Web). Self-updates and `curl`/PowerShell installs avoid both. Document `xattr -d com.apple.quarantine` for manual browser downloads.
+- **Optional install scripts:** `install.sh` and `install.ps1`, each about 40 lines. They download, verify minisign and run `tally install`.
+
+### 12.5 Repo coordinates and first release
+Releases come from GitHub Releases of the repo tally is published from. The repo owner is not chosen yet and doesn't need to be until the first release. It is set in **one place**, and everything else reads it:
+
+- **Go module path:** `tally` until the repo exists (`go mod init tally`). Building, testing and GoReleaser all work with it.
+- **`Taskfile.yml` vars:** `REPO_OWNER` (empty until the repo exists) and `REPO_NAME` (`tally`), passed to GoReleaser as environment variables.
+- **GoReleaser:** `release.github.owner: '{{ .Env.REPO_OWNER }}'` and `name: '{{ .Env.REPO_NAME }}'`.
+- **Default update source:** baked in with ldflags as `-X <module>/internal/update.DefaultSource=github://{{ .Env.REPO_OWNER }}/{{ .Env.REPO_NAME }}`. When `REPO_OWNER` is empty, `DefaultSource` is `off`. The user can still change `update.source` in settings.
+- **Egress allowlist:** derived from the update source (§10.6), so there is no host list to edit.
+
+**When the repo is created** (also a checklist in `docs/OPERATIONS.md`):
+1. Set `REPO_OWNER` in `Taskfile.yml`.
+2. `go mod edit -module github.com/<owner>/tally`, then find-and-replace `"tally/` → `"github.com/<owner>/tally/` in Go imports, then `task check`.
+3. Add `MINISIGN_SECRET_KEY` to the repo's Actions secrets (§12.2).
+4. Cut the first release.
+
+---
+
+## 13. Repository layout and ownership
+
+```
+tally/
+  main.go                       (cobra-cli)          owner: P0
+  cmd/                          (cobra-cli add …)    one file per command; owner = WP that implements it
+  internal/
+    model/                      C6   shared types: DayModel, Proposal, Entry, Settings, Inputs, LocalDate (no logic)
+    app/                        C6 interface, D skeleton, Phase 3 wiring   Service{Start,Stop} registry + daemon composition root
+    hook/                       A    fast path (no heavy imports)
+    spool/                      C1→A,B  record type (contract), writer (A), reader (B)
+    claudeplugin/               C6 interface → A  template + renderer + CLI wrapper + status (Manager interface used by D's install)
+    events/                     C2→B catalog, envelope, registry, upcasters
+    store/                      C6 interface (Appender, Reader) → B  open, pragmas, append, read
+      migrations/               per-file ownership: <timestamp>_<wp>_<name>.sql
+      queries/                  per-file ownership: <wp>.sql
+    projections/                C6 interface + fake → B  framework; projectors in their owners' packages (§5.4)
+    sources/claude/             B (ingest), K (backfill)
+    sources/calendar/           F    ics, recurrence, tz (generated table), caldav, file, keyring
+    sources/git/                K
+    intervals/                  C
+    engine/                     C
+    api/                        C4 stubs → D (server, security, SSE) → H0/H/I/J/K/L (handlers in api/<slice>/)
+    web/                        D    embed.go (`//go:embed all:dist`), dist/.gitkeep, dist/app/ (Vite output)
+    runtime/                    C6 signatures → D   paths, lock, daemon.json, auth.token, autostart, EnsureDaemon, sleep detector, logging
+    runtime/egress/             C6 signature → D    allowlisted HTTP client (used by F, G, K)
+    update/                     G    selfupdate, minisign validator, backup, restart, rollback
+    export/                     I    exporter interface, csv, json
+  ui/                           E (foundation, timeline) → H/I/J/K/L (screens)
+    src/lib/intervals.ts        E    mirrors internal/intervals; shared vectors
+    src/api/schema.d.ts         generated
+  api/openapi.yaml              generated (committed)
+  testdata/vectors/intervals/   C5   shared Go/TS vectors
+  testdata/fixtures/hooks/      C0   real (anonymized) hook payloads and spool records
+  testdata/fixtures/days/       C5 → C   day scenarios and golden DayModels
+  docs/PLAN.md, docs/ccr/, docs/handoffs/
+  release/minisign.pub          P0   development public key (§12.2); secret key lives outside the repo
+  .goreleaser.yaml              (goreleaser init) G
+  sqlc.yaml                     (sqlc init) B
+  Taskfile.yml                  (task --init) P0; later edits via orchestrator only
+  .github/workflows/ci.yml      P0, then G
+```
+
+---
+
+## 14. Scaffolding with generators (Phase 0)
+
+**Rules:**
+- Run each tool with `--help` first. Flags drift between versions. If a flag differs, adapt and note it in the handoff.
+- Hand-edit only generated files, and only what is listed.
+
+```bash
+# Prerequisites: Go 1.27+, Node 22+ LTS, pnpm 10+, git. Run from an empty parent directory.
+mkdir tally && cd tally && git init -b main
+go mod init tally          # renamed to github.com/<owner>/tally when the repo exists (§12.5)
+
+# Pinned developer tools (Taskfile "setup" repeats these)
+go install github.com/spf13/cobra-cli@v1.3.0
+go install github.com/pressly/goose/v3/cmd/goose@v3.29.0
+go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
+go install github.com/goreleaser/goreleaser/v2@v2.19.0
+go install github.com/go-task/task/v3/cmd/task@latest
+go install aead.dev/minisign/cmd/minisign@v0.3.0        # [verify] cmd path; else use the minisign CLI from a package manager
+go install honnef.co/go/tools/cmd/staticcheck@latest
+
+# CLI skeleton
+cobra-cli init --license mit --author "tally contributors"
+cobra-cli add daemon;  cobra-cli add hook;    cobra-cli add install; cobra-cli add uninstall
+cobra-cli add start;   cobra-cli add stop;    cobra-cli add restart; cobra-cli add status
+cobra-cli add open;    cobra-cli add doctor;  cobra-cli add rebuild; cobra-cli add purge
+cobra-cli add openapi; cobra-cli add exportEvents
+cobra-cli add claude;  cobra-cli add update;  cobra-cli add events
+cobra-cli add claudeInstall   -p claudeCmd;  cobra-cli add claudeUninstall -p claudeCmd
+cobra-cli add claudeStatus    -p claudeCmd;  cobra-cli add claudeRepair    -p claudeCmd
+cobra-cli add updateCheck     -p updateCmd;  cobra-cli add updateApply     -p updateCmd
+cobra-cli add updateRollback  -p updateCmd;  cobra-cli add eventsTail      -p eventsCmd
+# Hand-edit: set each subcommand's Use to its short name (claudeInstall → "install", exportEvents → "export-events").
+
+# Store
+mkdir -p internal/store/migrations internal/store/queries
+goose -dir internal/store/migrations -s create init sql      # 00001_init.sql (filled in by C3)
+sqlc init                                                    # then edit sqlc.yaml: engine sqlite, schema=migrations, queries=queries, out=internal/store/db
+
+# Release + tasks
+goreleaser init                                              # edit per §12.4 in G1
+task --init                                                  # edit tasks below
+
+# UI
+pnpm create vite@latest ui --template react-ts --no-interactive --no-immediate
+cd ui
+pnpm add -D tailwindcss @tailwindcss/vite
+#   hand-edit vite.config.ts: tailwindcss() plugin, "@" alias, build.outDir "../internal/web/dist/app", emptyOutDir true,
+#   server.port from VITE_PORT; server.proxy "/api" and "/auth" → http://127.0.0.1:${TALLY_PORT:-47615} with changeOrigin: true;
+#   src/index.css: @import "tailwindcss"; tsconfig paths "@/*"
+pnpm dlx shadcn@latest init --help                           # choose the React Aria base if offered (-b aria), else radix; use -y
+pnpm add @tanstack/react-router @tanstack/react-query openapi-fetch openapi-react-query \
+         date-fns @date-fns/tz react-aria @react-aria/live-announcer
+pnpm add -D openapi-typescript vitest @vitest/browser-playwright msw
+pnpm dlx msw init public --save
+pnpm create playwright@latest --quiet --browser=chromium --lang=ts --no-examples   # [verify] pnpm passthrough; npm form: npm init playwright@latest -- --quiet …
+cd ..
+
+# Embed placeholder
+mkdir -p internal/web/dist && touch internal/web/dist/.gitkeep   # embed.go: //go:embed all:dist ; serve dist/app or a "UI not built" page
+
+# Development release-signing key (§12.2). Never commit, print or log the secret key.
+mkdir -p release ~/.config/tally-release
+minisign -G -W -p release/minisign.pub -s ~/.config/tally-release/minisign.key
+```
+
+**Taskfile tasks** (edited after `task --init`):
+
+| Task | Does |
+|---|---|
+| `setup` | Pinned tool installs + `pnpm -C ui install` |
+| `gen` | `sqlc generate`; `go run . openapi > api/openapi.yaml`; `pnpm -C ui exec openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts`; `go generate ./...` (Windows time zone table) |
+| `gen:check` | Runs `gen`, then `git diff --exit-code` on the generated paths |
+| `build:ui` | `pnpm -C ui build` |
+| `build` | `build:ui` + `go build -o bin/tally .` |
+| `dev` | Daemon with `--dev --data-dir ./.devdata` + `pnpm -C ui dev` |
+| `test` | `go test ./...` |
+| `test:ui` | `pnpm -C ui exec vitest run --passWithNoTests` |
+| `e2e` | `pnpm -C ui exec playwright test` (starts a fixture daemon) |
+| `lint` | `go vet ./...`, `staticcheck ./...`, `pnpm -C ui exec tsc -b` (the Vite root tsconfig only holds references, so `--noEmit` would check nothing), Oxlint/ESLint from the template |
+| `bench:hook` | Hook cold-start benchmark |
+| `check` | `gen:check` + `lint` + `test` + `test:ui`. Every agent runs this before handing off |
+
+**Generated in later phases**, not hand-written:
+- Windows time zone table: `go generate` with a small fetch-and-emit program for CLDR `windowsZones.xml` (dev-time network only).
+- Golden files: `go test ./internal/engine -update`.
+- The OpenAPI spec and TS client: `task gen`.
+
+**CI** (`.github/workflows/ci.yml`, written by hand because no generator fits):
+- Matrix: ubuntu, macos and windows. Each runs `task setup check bench:hook`.
+- On ubuntu only: `task e2e`, plus `goreleaser release --snapshot --clean` to test packaging.
+- Hosted runners may not run a usable `systemctl --user` session `[verify]`. Test autostart there by generating the unit or plist and checking it (`systemd-analyze --user verify`, `plutil -lint`). Test the Windows Run key with a read-back. Real start/stop/restart belongs to the Phase 5 VM checklist.
+
+---
+
+## 15. Orchestration: phases, parallelism and agent protocol
+
+### 15.1 Roles
+- **Orchestrator.** One long-lived agent. It:
+  - holds this plan;
+  - is the only one that edits contracts: `internal/events`, `internal/spool/record.go`, `internal/model`, the C6 interface files, the `api/` operation signatures, and `testdata/vectors`;
+  - is also the only one that edits `Taskfile.yml`, CI and `go.mod` conflicts;
+  - merges branches one at a time.
+- **Generated files are the exception to ownership.** Any WP may commit regenerated `api/openapi.yaml`, `ui/src/api/schema.d.ts` and `internal/store/db/*` (sqlc output) when its own owned sources changed them. That way its `task check`, which includes `gen:check`, passes. On merge conflicts in generated files, the orchestrator never hand-merges: it takes either side and runs `task gen`.
+- **Track agents.** One per work package (WP). Each runs in its **own git worktree** (`isolation: "worktree"` in Claude Code's Agent tool) on a branch `wp/<id>`, and edits only the paths it owns.
+- **Verifier agent.** A fresh agent that has not seen the implementation. After each phase it reviews the merged result against the DoD and §16. The orchestrator never grades its own merges.
+
+### 15.2 When to go parallel and when to stay serial
+| Go parallel when… | Stay serial when… |
+|---|---|
+| WPs own disjoint directories (§13) | A contract changes (event catalog, spool format, API shape, interval vectors) |
+| WPs depend only on merged contracts, not on each other's code | Editing `Taskfile.yml`, CI, `go.mod` beyond approved deps, or migration ordering |
+| The UI can work against MSW mocks typed against the generated OpenAPI types | Merging (one branch at a time, `task check` after each) |
+| Research or spikes are independent | One WP needs the other's runtime behaviour to test (integration) |
+
+**How to launch a parallel batch in Claude Code:**
+- Send **one message containing several Agent tool calls**, one per WP. Each call uses `isolation: "worktree"` and the prompt template in §15.5.
+- Limit each batch to the WPs listed for that phase. 7 is the maximum in Phase 2; 4–5 is comfortable.
+- Wait for every handoff report before merging. Merge in the order given.
+- Do not start Phase 3 while any Phase 2 WP is still open.
+
+### 15.3 Phases and work packages
+
+```mermaid
+flowchart TD
+  P0[Phase 0: Scaffold<br/>serial, 1 agent] --> C0[C0 Payload discovery spike]
+  C0 --> P1[Phase 1: Contracts C1–C6<br/>serial, 1 agent]
+  P1 --> A[A Capture]
+  P1 --> B[B Store and ingest]
+  P1 --> C[C Intervals and engine]
+  P1 --> D[D Runtime and server]
+  P1 --> E[E UI foundation and timeline]
+  P1 --> F[F Calendar]
+  P1 --> G[G Update and release]
+  A & B & C & D & E & F & G --> P3[Phase 3: Integration + daemon wiring<br/>serial]
+  P3 --> H[H Day editing]
+  P3 --> I[I Catalog, rules, week, approve, export]
+  P3 --> J[J Integrations, system, settings]
+  P3 --> K[K Backfill, git, sources UI]
+  H --> L[L Gaps, conflicts, review flow<br/>starts after H merges]
+  H & I & J & K & L --> P5[Phase 5: Hardening<br/>serial + parallel checks]
+  P5 --> P6[Phase 6: Later]
+```
+
+#### Phase 0: Scaffold (serial, 1 agent)
+- **P0.1:** Run §14 exactly, including the development signing key (§12.2). Leave `REPO_OWNER` empty (§12.5). Copy this plan to `docs/PLAN.md`.
+- **P0.2:** Minimal wiring:
+  - `tally --version` (via `rootCmd.Version` and ldflags).
+  - `tally daemon` serves the embedded placeholder UI on 127.0.0.1.
+  - The Taskfile tasks exist, even as stubs.
+  - The CI matrix runs.
+- **DoD:** fresh clone → `task setup build` → `./bin/tally daemon` serves the page. CI is green on all three OSes.
+
+#### Phase 1: Contracts (serial, 1 agent; the orchestrator reviews)
+- **C0, payload discovery spike. Run this first; the contracts depend on it.**
+  - Render a throwaway dev plugin whose catch-all hook (every event in §4.1, matcher `*`) appends raw stdin plus a timestamp to a file.
+  - Run real sessions: `claude --plugin-dir <dir>` interactively, and `claude -p "…"` in a temp git repo. Exercise tools, a subagent, `/clear`, `/compact`, a permission prompt, a cwd change and exit.
+  - Commit anonymized payloads to `testdata/fixtures/hooks/`.
+  - Resolve every `[verify]` in §4.2 and §11.1 (load-in-place vs cache) and record the answers in `docs/handoffs/C0.md`.
+  - If Claude Code is unavailable in the agent's environment, stop and ask the user to run the provided script.
+- **C1:** `internal/spool`: record type, constants, JSON example, validator.
+- **C2:** `internal/events`: envelope, registry, every v1 payload type from §5.3, the upcaster mechanism, and docs generated from the registry (`tally events types`).
+- **C3:** Migration `00001_init.sql` (§5.1; wrap the trigger bodies in `-- +goose StatementBegin/End`) + sqlc queries for append, read-by-stream and read-after-seq in `queries/core.sql`. Append-only triggers have tests.
+- **C4:** `internal/api`: register every operation in §9 with huma, using typed request and response structs and stub handlers that return 501. Add `tally openapi`, run `task gen`, and commit the spec + TS types.
+- **C5:** `testdata/vectors/intervals/*.json` (≥40 cases: union, subtract, snap, split, merge, DST days) + fixture format + 3 day scenarios (single repo; two parallel repos; meeting overlap), built from C0's real payloads where possible.
+- **C6: cross-package interfaces, signatures only, in their final packages.** Each function body is a `panic("not implemented")` or a tested in-memory fake, so parallel tracks compile against real names:
+  - `internal/model`: `DayModel`, `Proposal`, `Entry`, `Gap`, `Conflict`, `Evidence`, `Settings` (every Appendix B key, with defaults), `engine.Inputs`, `LocalDate`.
+  - `internal/store`: `Appender` (`Append(ctx, []events.Draft) ([]Envelope, error)`) and `Reader`; `storetest.NewMemory()` fake.
+  - `internal/projections`: `Projector` interface + `Registry`; `projtest` harness that replays envelopes into an in-memory SQLite with given migrations.
+  - `internal/runtime`: `Paths`, `EnsureDaemon(paths)`, `SpawnDetached(...)`.
+  - `internal/runtime/egress`: `New(rules []AllowRule) *http.Client`, `AllowRule`.
+  - `internal/claudeplugin`: `Manager{Render, Install, Uninstall, Repair, Status}`, `Status` struct (§11.4).
+  - `internal/app`: `Service{Name() string; Start(ctx) error; Stop(ctx) error}` + `Registry`; the composition root is wired in Phase 3.
+  - `internal/export`: `Exporter` (§18).
+- **DoD:** `task check` is green; every contract is documented in godoc; every C6 fake has a test.
+
+#### Phase 2: Parallel tracks (7 agents, worktrees)
+| WP | Owns | Builds | DoD (in addition to `task check`) |
+|---|---|---|---|
+| **A** Capture | `internal/hook`, spool writer, `internal/claudeplugin`, integration projector, `cmd/hook.go`, `cmd/claude*.go`, migrations/queries `*_a_*` | **A1** fast path (§4.3), driven by the C0 fixtures. **A2** plugin template + renderer + validate test. **A3** `tally claude install/status/uninstall/repair` + status JSON (§11.4) + policy checks + `integration.*` events and the integration projector. **A4** cold-start benchmark; decide whether to split out `tally-hook` | Hook p95 under budget on all three CI OSes; never writes stdout (test); every C0 fixture round-trips through the hook into a valid spool record |
+| **B** Store and ingest | `internal/store` (core), `internal/projections` (framework), spool reader, `internal/sources/claude` (ingest only), `cmd/rebuild.go`, `cmd/events*.go`, `cmd/purge.go`, `cmd/exportEvents.go`, migrations/queries `*_b_*` | Store open + migrations (goose embed) + append (idempotent) + reads; projection framework + rebuild; spool ingester (§7.1); projectors for sessions, turns, repos, **entries, days/gap_marks, settings, catalog, rules** (projectors only; command handlers come in Phase 4); blobs + purge; backups (daily + pre-migrate) | **Replay equals incremental** (property test); ingesting the C0 fixtures yields the expected turns; crash-between-commit-and-delete test |
+| **C** Intervals and engine | `internal/intervals`, `internal/engine` | Interval algebra passing the vectors; engine per §6.1 with evidence and confidence; golden tests for the C5 scenarios + 10 more (DST, midnight, missing `Stop`, unattended cap, tentative, declined, fragmented, partial cells around off-grid entries, each `parallel_attribution` and `meeting_precedence` value) | Deterministic: same inputs → byte-identical `DayModel` JSON; engine ≤ 20 ms for a heavy day |
+| **D** Runtime and server | `internal/runtime` (+ `egress`), `internal/web`, `internal/app` (skeleton), server parts of `internal/api` (not handlers), `cmd/daemon.go`, `install`, `uninstall`, `start`, `stop`, `restart`, `status`, `open`, `doctor` | Paths, lock, `daemon.json`, `auth.token`; HTTP server with §10.5 security; SPA embed; SSE hub; autostart for all three OSes (§10.3 templates); PATH setup; `EnsureDaemon` and `SpawnDetached` (§4.3 step 6); sleep detector as an `app.Service`; egress client with redirect checks; logging + redaction | Security tests (Host header, localhost redirect, Origin, token/cookie, 401 page); install/uninstall round trip on all three CI OSes using the `claudeplugin` fake; autostart verified per §14 CI note |
+| **E** UI foundation and timeline | `ui/` (except generated) | App shell, router, Query client, typed API client, SSE hook, theme tokens; **timeline component** (§8.2: lanes, grid, snap, drag/resize/create, cross-lane drop, multi-select shift, split/merge, keyboard, ARIA, live region); `intervals.ts` passing the shared vectors; day view against **MSW mocks** using C5 fixtures; dev playground route | Playwright drag tests (`dragTo` with `steps`, plus `mouse.move/down/up` precision), keyboard tests, DST test with `timezoneId` |
+| **F** Calendar | `internal/sources/calendar`, calendar projector, migrations/queries `*_f_*` | ICS URL fetch (conditional GET via `egress`), local file, CalDAV; recurrence engine; Windows time zone table (`go generate`); keyring + 0600-file fallback; normalization; window-scoped diff → `calendar.event_*` events; calendar projector (tested with `projtest`); poller as an `app.Service` | Recurrence test suite (RRULE BYDAY=2TU, COUNT+EXDATE, comma EXDATE, RECURRENCE-ID move and cancel, Windows TZID, floating, all-day, DST); provider fixtures for Google and Outlook ICS; aged-out events are not removed |
+| **G** Update and release | `internal/update`, `.goreleaser.yaml`, `cmd/update*.go`, release workflow | Source abstraction (github/http/file/off) with egress rules; minisign validator; `OldSavePath`; restart strategies (§12.3), takeover, attempts counter; rollback with event re-append; downgrade guard; GoReleaser config per §12.4 | Unit/integration tests using a **stub daemon binary** (a test main that writes `update-ok` or crashes on demand) served from `file://`: apply, takeover, rollback, refusal of an unsigned or mismatched update. The full real-daemon update test moves to Phase 3 step 5 |
+
+**Parallel-safety notes for Phase 2:**
+- **Migrations:** each track creates **timestamped** goose files named `<timestamp>_<wp>_<name>.sql` (`goose create <wp>_<name> sql`, without `-s`) and its own `queries/<wp>.sql`. The integrator converts them with `goose fix` at merge.
+- **Dependencies:** tracks add only approved deps (§3). The integrator runs `go mod tidy` at merge.
+- **Contracts only:** every cross-track call goes through a C6 interface or fake: F's projector uses `projtest`, A calls `runtime.EnsureDaemon`, D calls `claudeplugin.Manager`, F and G call `egress.New`. No track imports another track's unmerged implementation.
+
+#### Phase 3: Integration and daemon wiring (serial; orchestrator + 1 integrator agent)
+1. Merge in this order, running `task check` after each: **D → B → C → A → F → G → E**.
+2. `goose fix`, then `go mod tidy`, then `task gen`.
+3. **Wire the composition root** (`internal/app`, `cmd/daemon.go`). The daemon start sequence:
+   1. Take the lock.
+   2. Back up the DB if migrations are pending, then migrate.
+   3. Check `update-state.json`.
+   4. Register projectors.
+   5. Re-render the plugin (`claudeplugin.Manager.Render`), plus the cache update if C0 found plugins are cached.
+   6. Start the services: spool ingester, calendar poller, sleep detector, daily backup scheduler, update checker, plugin status checker. Backfill and the git scanner join in Phase 4 K.
+   7. Start the HTTP server.
+   8. Write `daemon.json`.
+   9. Mark `update-ok` after 30 s of health.
+   
+   Shutdown runs in reverse with a 10 s deadline.
+4. **H0:** wire the real API handlers for `GET /api/days/{date}`, `/live` and `/stream` to the projections and engine. Replace the D install round-trip's `claudeplugin` fake with the real manager.
+5. **Real update test** (moved from G): build vN and vN+1, serve them from `file://`, update a running daemon with a fixture DB, verify migration, then force a failed start and verify rollback with event re-append.
+6. **E2E smoke:** real hook payloads (C0 fixtures) dropped into the spool → DB → `DayModel` → UI renders the lanes. Switch the UI from MSW to the real daemon in `dev`.
+7. The verifier agent reviews Phases 0–3 against §16.
+
+#### Phase 4: Vertical feature slices (4 agents in parallel, then L)
+- Each slice owns its handlers in `internal/api/<slice>/`, its routes and components in `ui/src/routes/<slice>/`, and its tests.
+- **H also owns the day route and the timeline component** from Phase 4 onward, because editing changes them.
+- **L starts only after H is merged.** It adds gap and conflict UI into slots H leaves in the day view (a gap-popover slot, a conflicts-drawer slot, a review-mode filter prop), and it calls H's entry commands.
+
+| WP | Builds |
+|---|---|
+| **H** Day editing | All entry commands (create, patch, delete, split, merge, shift, snap, accept), gap mark/unmark commands, optimistic concurrency (409 path), approved-day lock (423 + reopen), undo/redo, SSE-driven refresh; the extension slots that L uses |
+| **I** Catalog, rules, week, approve, export | Clients/projects/tasks CRUD; rules CRUD + priority + "Remember this" + rule test; engine rule evaluation hook-up; week view; approve/reopen; `internal/export` (interface + CSV + JSON) |
+| **J** Integrations, system, settings | `#/integrations` (§11.4 actions), `#/system` (update UI, backups, event log, doctor), `#/settings` (all of Appendix B, validated) |
+| **K** Backfill, git, sources UI | Transcript backfill (§7.2, including retention action and `backfill_offsets`); git scanner (§7.4) + commits projector; both registered as `app.Service`s; `#/sources` (calendar add/test/sync, redirect-host approval, repo list/ignore, identity emails) |
+| **L** Gaps, conflicts, review (after H) | Gap popover, conflict drawer and resolutions, review mode, `review_time` badge, optional notification spike (L3) |
+
+- **Conflict hotspots:** the shared nav/router file and `internal/api/register.go`. The orchestrator pre-creates per-slice registration stubs before launching this phase, so slices only append to their own files.
+- **Merge order:** H → I → K → J. L then runs as a fifth agent on the merged base and merges last.
+
+#### Phase 5: Hardening (serial, with parallel independent checks)
+These run in parallel as separate verifier agents, each with a fresh context:
+1. **Security review:** §10.5, §10.6, secrets and logs.
+2. **Privacy and egress audit:** run the daemon under a proxy or packet capture and confirm only the allowlisted hosts.
+3. **Cross-OS install, update and uninstall** run-throughs (CI VMs + a manual checklist).
+4. **Time correctness:** DST, time zone change, midnight, leap-day fixtures.
+5. **Performance:** a synthetic year of events (≈600k), day load ≤ 150 ms, rebuild ≤ 60 s.
+6. **Fuzzing:** the spool parser, ICS parser and transcript parser (`go test -fuzz`).
+
+Then, serially: fix findings, write docs (README, user guide, `docs/OPERATIONS.md`), and cut `v0.1.0`.
+
+#### Phase 6: Later (separate plans)
+- Google Calendar API (user-supplied Desktop OAuth client, loopback + PKCE, "In production" status to avoid 7-day tokens).
+- Microsoft Graph (public client, loopback + PKCE; admin consent is often needed in work tenants).
+- macOS EventKit through a signed Swift helper.
+- Away detection from `Notification`.
+- Opt-in LLM descriptions, with a clear warning that summaries leave the machine.
+- WSL bridge (a WSL hook writing into the Windows spool over `/mnt/c`, picked up by the poll).
+- **Bizinta exporter** (§18).
+
+### 15.4 Contract change requests (CCR)
+- If a WP needs a change outside the paths it owns, or to a contract, it **stops**. It writes `docs/ccr/<WP>-<n>.md` (problem, proposed change, impact on other WPs) and returns its handoff report marked `BLOCKED: CCR`.
+- The orchestrator applies approved CCRs on `main` serially, then tells the affected WPs to rebase. A follow-up message to the same agent preserves its context.
+
+### 15.5 Prompt template for track agents
+```
+You are implementing work package {WP} — {title} — for the tally project (repo at {path}, branch wp/{WP}).
+
+Read first: docs/PLAN.md §1, §2, §13, §14, §15, §16 and §{sections}; contracts in internal/events,
+internal/spool/record.go, internal/model, the C6 interfaces (store, projections, runtime, egress,
+claudeplugin, app, export), internal/api (operation stubs), testdata/vectors, testdata/fixtures; your WP row in §15.3.
+
+You own and may create or edit ONLY: {paths}. Do not edit anything else. If you need a change
+elsewhere or to a contract, write docs/ccr/{WP}-<n>.md and stop with "BLOCKED: CCR".
+
+Use generators and CLIs for any new skeleton (goose create, sqlc generate, cobra-cli add,
+pnpm dlx shadcn add <component>, go generate, task gen). Do not hand-write boilerplate a tool can generate.
+Approved dependencies are in §3; anything else needs a CCR.
+
+Definition of done: {DoD}. Run `task check` (must pass) plus: {extra commands}.
+
+Finish with a handoff report saved to docs/handoffs/{WP}.md and returned to me:
+1) summary  2) files changed  3) commands run + results  4) deviations from plan + why
+5) [verify] items resolved/remaining  6) open questions  7) suggested follow-ups.
+```
+
+### 15.6 Merge protocol (orchestrator)
+For each branch, in the stated order:
+1. Rebase it onto `main`.
+2. Resolve `go.mod`/`go.sum` with `go mod tidy`, and migrations with `goose fix`.
+3. Run `task check`, and `task e2e` once Phase 3 is reached.
+4. Merge with `--no-ff`, using the WP handoff as the merge message body.
+5. Update `docs/PLAN.md` if anything deviated.
+
+After each phase, launch the verifier agent with: "Review main at <sha> against docs/PLAN.md Phase N DoD and §16; report defects with file and line; do not fix."
+
+---
+
+## 16. Testing and quality gates
+
+| Layer | Tests |
+|---|---|
+| Hook | Unit (redaction, git HEAD parsing incl. worktree `.git` files, atomic write); "no stdout" test; cold-start benchmark gate |
+| Store | Append-only triggers; idempotency; WAL concurrency (reader during writer); migration up from every released schema (fixture DBs kept under `testdata/db/`) |
+| Projections | Replay equals incremental (property test over random event sequences); rebuild after schema bump |
+| Engine | Shared interval vectors; golden `DayModel` per scenario (`-update` regenerates); determinism; property tests (no proposal overlaps an entry or gap mark; every proposal boundary is a grid line or an entry/gap-mark edge; totals ≤ work-day span) |
+| Calendar | Recurrence suite (§15.3 F); provider fixtures; time zone mapping |
+| API | huma contract tests; 409 path; security middleware |
+| UI | Vitest for the interval mirror (same vectors) and reducers; Vitest browser mode for pointer logic; Playwright E2E for drag/resize/create/drop, keyboard editing, DST via `timezoneId` and `page.clock`; accessibility checks (labels, focus order) |
+| System | Install/update/rollback/uninstall per OS in CI; egress allowlist test; `doctor` snapshot |
+
+**Global DoD for every WP:**
+- `task check` is green.
+- No TODOs without an issue reference.
+- Public Go identifiers have godoc.
+- No network in tests, except against local `httptest` servers.
+- The handoff report is written.
+
+---
+
+## 17. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Hook payload fields differ from the docs | C0 discovery fixtures come before the contracts; spool keeps unknown fields; the normalizer tolerates missing fields |
+| Hook cold start too slow because of package `init()` | A4 measures; fallback is a separate `tally-hook` binary in the same archive |
+| Rollback loses data or a migration corrupts the DB | Pre-migrate backups on every pending migration; rollback re-appends newer events; projectors skip unknown types |
+| Transcript format changes | Defensive parsing; counts of unknown lines surfaced in `doctor`; backfill is best-effort |
+| Windows Defender heuristics flag an unsigned Go binary | Document an allow step; Azure Artifact Signing (≈ $10/month) if it becomes a real problem |
+| Linux user services stop at logout | Lingering warning + lazy spawn on `SessionStart` |
+| Users run Claude in WSL or the cloud | Documented blind spot; WSL bridge in Phase 6 |
+| Managed policy blocks user hooks on corporate machines | Detected and explained; backfill-only mode still produces suggestions |
+| Calendar ICS links disabled by Workspace or M365 admins | CalDAV or file import; OAuth in Phase 6 |
+| Attention model miscounts (for example long autonomous runs) | Conservative caps, confidence levels, evidence shown, and the user edits before approving |
+
+---
+
+## 18. The Bizinta seam (out of scope; interface only)
+
+```go
+// internal/export/exporter.go
+type ApprovedEntry struct {
+    ID, Date, ClientCode, ProjectCode, TaskCode, Description string
+    Start, End time.Time; Billable bool
+    ExternalRefs map[string]string // e.g. "bizinta": "<id>" once mapped
+}
+type Exporter interface {
+    Name() string
+    Capabilities() Capabilities          // e.g. SupportsDrafts, SupportsUpdate
+    Export(ctx context.Context, entries []ApprovedEntry, opts Options) (Result, error)
+}
+```
+- CSV and JSON exporters implement this interface in v1.
+- Catalog items carry `external_refs` so Bizinta codes can be mapped later without a schema change.
+- `export.completed` events record what was sent where, for idempotent re-exports.
+- A future `bizinta` exporter goes through the egress allowlist like everything else.
+
+---
+
+## Appendix A: Verified facts and sources (research of 2026-11-02)
+
+### A.1 Claude Code
+- **Hook events (33):** PreToolUse, PostToolUse, PostToolUseFailure, PostToolBatch, UserPromptSubmit, UserPromptExpansion, MessageDisplay, Stop, StopFailure, SubagentStart/Stop, PreCompact/PostCompact, PreModelSwitch/PostModelSwitch, PermissionRequest/Denied, SessionStart/End, Notification, Setup, TeammateIdle, TaskCreated/Completed, Elicitation/Result, ConfigChange, InstructionsLoaded, WorktreeCreate/Remove, CwdChanged, FileChanged, DirectoryAdded.
+- **Command hook fields:** `command`, `args` (exec form, no shell), `async`, `asyncRewake`, `shell` (`bash|powershell`), `onFailure` (`continue|block`), `timeout`. Exec form on Windows needs a real `.exe`.
+- **Defaults and semantics:**
+  - The default timeout is 600 s. SessionEnd's budget is 1.5 s by default and can be raised to 60 s.
+  - Exit 2 blocks on blocking events. Any other non-zero exit is a non-blocking error.
+  - Async hooks have no enforced timeout, their output is not parsed, and they cannot block.
+  - HTTP hooks have no async option and default to `continue` on errors.
+- **Plain stdout is added to Claude's context** on UserPromptSubmit, UserPromptExpansion, SessionStart and PostModelSwitch.
+- **Plugins:**
+  - `plugin.json` requires only `name`. `version` pins cached copies. Local relative-path plugins load in place.
+  - `${CLAUDE_PLUGIN_ROOT}` changes with each version. `${CLAUDE_PLUGIN_DATA}` persists across updates.
+  - User scope applies to every project.
+  - `claude plugin list --json` gives `id`, `version`, `scope`, `enabled`, `installPath` and `errors`.
+  - `claude plugin validate <path> --strict` checks a plugin.
+- **Managed settings paths:**
+  - macOS: `/Library/Application Support/ClaudeCode/managed-settings.json`
+  - Linux: `/etc/claude-code/managed-settings.json`
+  - Windows: `C:\Program Files\ClaudeCode\managed-settings.json`
+  - Each also has a `managed-settings.d/` directory beside it, plus MDM/registry `com.anthropic.claudecode` / `HKLM\SOFTWARE\Policies\ClaudeCode`.
+- **Transcripts:** `~/.claude/projects/<cwd with non-alphanumerics → '-'>/<session>.jsonl`. The format is internal. Default retention is `cleanupPeriodDays` = 30.
+- **Hook environment:** `CLAUDE_PROJECT_DIR`, `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PLUGIN_DATA`, `CLAUDECODE=1`, `CLAUDE_CODE_CHILD_SESSION=1`, `CLAUDE_CODE_REMOTE` (cloud), `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST`. The git branch is not provided.
+- **Headless isolation for future summaries:** `claude --safe-mode -p … --no-session-persistence --tools "" --max-turns 1 --output-format json`, plus our own `TALLY_CHILD=1` guard.
+- Sources: [hooks](https://code.claude.com/docs/en/hooks) · [hooks guide](https://code.claude.com/docs/en/hooks-guide) · [plugin manifest](https://code.claude.com/docs/en/plugins/manifest-reference) · [marketplaces](https://code.claude.com/docs/en/plugins/marketplace-reference) · [plugin CLI](https://code.claude.com/docs/en/plugins/cli-reference) · [settings](https://code.claude.com/docs/en/settings) · [sessions](https://code.claude.com/docs/en/sessions) · [env vars](https://code.claude.com/docs/en/env-vars) · [headless](https://code.claude.com/docs/en/headless)
+
+### A.2 Go runtime and stack
+- **Go was chosen over Rust and Bun/Deno:**
+  - Pure-Go SQLite means one host cross-compiles every target.
+  - CLI cold start is 5–11 ms, versus 170–235 ms for a Bun-compiled CLI.
+  - Self-update and user-service libraries exist and are maintained.
+- **kardianos/service:** user services on macOS/Linux; the Windows Service Control Manager requires admin. Hence the HKCU Run key on Windows.
+- **go-selfupdate v1.7.0:**
+  - Renames the running exe on Windows, with rollback.
+  - Ships SHA-256/ECDSA/PGP validators plus a pluggable `Validator`.
+  - Sources: GitHub, GitLab, Gitea, HTTP, or a local file via `update.Apply`.
+- **Gatekeeper and SmartScreen** only check quarantine-flagged or Mark-of-the-Web files. Always replace binaries by rename on macOS.
+- **Localhost security:** Host allowlist (about 10 lines) + `http.NewCrossOriginProtection` (Go 1.25+).
+- Sources: [go-selfupdate](https://github.com/creativeprojects/go-selfupdate) · [kardianos/service](https://github.com/kardianos/service) · [modernc sqlite](https://gitlab.com/cznic/sqlite) · [goose](https://github.com/pressly/goose) · [sqlc](https://github.com/sqlc-dev/sqlc) · [GoReleaser notarize](https://goreleaser.com/customization/notarize) · [Apple forum: self-update killed 9](https://developer.apple.com/forums/thread/758098) · [Go CSRF protection](https://alexedwards.net/blog/preventing-csrf-in-go) · [Appwrite CLI Go vs Bun](https://appwrite.io/blog/post/rewriting-the-appwrite-cli-in-go.md)
+
+### A.3 UI
+- Timeline libraries were rejected for licence or feature reasons:
+  - **FullCalendar:** timeline and resource views are paid.
+  - **Schedule-X v4:** drag-and-drop and resize moved to paid packages.
+  - **planby:** proprietary licence.
+  - **Toast UI Calendar:** abandoned.
+  - **react-calendar-timeline:** only a beta on `latest`.
+  - **SVAR:** multi-segment rows are paid.
+  - **DayPilot Lite:** imperative and no keyboard editing.
+  - **vis-timeline:** the functional fallback, but it has no accessibility support.
+- **Custom timeline:** pointer events + react-aria.
+- **huma** (code-first OpenAPI 3.1, SSE) pairs well with `openapi-typescript` + `openapi-fetch`.
+- **Playwright** drag tests need `steps` for pointer-capture code.
+- Sources: [FullCalendar premium](https://fullcalendar.io/docs/premium) · [Schedule-X v4 migration](https://schedule-x.dev/docs/calendar/major-version-migrations) · [react-aria useMove](https://react-spectrum.adobe.com/react-aria/useMove.html) · [huma SSE](https://huma.rocks/features/server-sent-events-sse) · [WCAG 2.5.7](https://www.w3.org/WAI/WCAG22/Understanding/dragging-movements.html) · [Window Splitter pattern](https://www.w3.org/WAI/ARIA/apg/patterns/windowsplitter/)
+
+### A.4 Calendars
+- **Google secret iCal address:** still offered. It is hidden when Workspace external sharing is restricted.
+- **Outlook publish:** needs the Anonymous sharing policy. Outlook ICS uses Windows TZIDs.
+- **macOS EventKit for M365 is unreliable** during Microsoft's EWS shutdown (Oct 2026 to Apr 2027).
+- **M365 work tenants** now often need admin consent for `Calendars.Read`. Device-code sign-in is being auto-blocked, so prefer loopback + PKCE.
+- **Google device flow** does not support Calendar scopes. Testing-mode refresh tokens expire after 7 days.
+- **ICS library test results:**
+  - arran4/golang-ical passed Windows TZIDs, comma EXDATE and RECURRENCE-ID parsing, but does no expansion.
+  - teambition/rrule-go expanded correctly.
+  - apognu/gocal failed several cases: avoid it.
+- Sources: [Google: share calendar / secret address](https://support.google.com/calendar/answer/37648) · [Outlook publish missing](https://learn.microsoft.com/en-us/troubleshoot/exchange/outlook-on-the-web-issues/publish-calendar-option-missing-from-calendar-settings) · [Google Calendar scopes](https://developers.google.com/calendar/api/auth) · [MS desktop app registration](https://learn.microsoft.com/entra/identity-platform/scenario-desktop-app-registration) · [M365 admin consent change](https://blog.admindroid.com/microsoft-requires-admin-consent-for-apps-accessing-exchange-teams-apis/) · [EWS shutdown](https://mc.merill.net/message/MC1227454) · [TN3152 calendar access](https://developer.apple.com/documentation/technotes/tn3152-migrating-to-the-latest-calendar-access-levels.md)
+
+---
+
+## Appendix B: Settings and defaults
+
+| Key | Default | Range / options |
+|---|---|---|
+| `grid_minutes` | 15 | 5, 6, 10, 15, 30, 60 |
+| `min_cell_fill` | 0.34 | 0.1–1.0 |
+| `lead_in` | 2m | 0–10m |
+| `tail_after_stop` | 3m | 0–15m |
+| `idle_threshold` | 10m | 2–60m |
+| `max_unattended_turn` | 30m | 5m–4h |
+| `parallel_attribution` | `last_prompt` | `last_prompt`, `split_even`, `longest` |
+| `meeting_precedence` | `meeting_over_claude` | `meeting_over_claude`, `claude_over_meeting`, `conflict` |
+| `count_tentative` | true | bool |
+| `work_hours` | Mon–Fri 08:00–18:00 | per weekday ranges |
+| `timezone` | system | IANA name |
+| `review_time` | 17:30 | local time |
+| `ticket_regex` | `[A-Z][A-Z0-9]+-\d+` | regex |
+| `identity.emails` | `[]`, plus each repo's `git config user.email` | Emails used for git `--author` and calendar RSVP matching |
+| `description_template` | `{repo} · {branch_ticket\|branch} — {top_commit_subjects\|top_paths}` | template |
+| `prompt_retention_days` | 90 | 0 (don't store) – ∞ |
+| `calendar_poll` | 10m | 5m–1h |
+| `git_scan` | 15m | 5m–1h |
+| `update.source` | `DefaultSource` baked in at release: GitHub Releases of the publishing repo; `off` in dev and snapshot builds | `github://…`, `https://…`, `file://…`, `off` |
+| `update.channel` | `stable` | `stable`, `beta` |
+| `update.check_interval` | 24h | 1h–7d |
+| `server.preferred_port` | 47615 | 1024–65535 |
+| `backups.daily_keep` | 7 | 1–60 |
