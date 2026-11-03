@@ -1,0 +1,1113 @@
+// The custom day timeline (PLAN.md §8.2, Appendix A.3): lanes of evidence above the editable
+// timesheet lane, one pointer state machine with setPointerCapture, and a full keyboard model.
+import { announce } from '@react-aria/live-announcer'
+import { CheckIcon, TimerOffIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useKeyboard } from 'react-aria'
+import { Button as AriaButton, Dialog as AriaDialog, Menu, Popover } from 'react-aria-components'
+import { cn } from '@/lib/utils'
+import { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu'
+import type { DayModel, Entry, Gap, GridMinutes, Proposal } from '@/api/types'
+import { overlaps, parseInstant, type Instant, type Interval } from '@/lib/intervals'
+import { formatClock, formatDuration, formatRange, zoneAbbrev } from '@/lib/time'
+import type { BaseVersions, DayCommands } from './commands'
+import { entryInterval, snapRange, splitPoint, stepMove, stepResize, nextEntry, type SnapContext } from './entryOps'
+import { axisLines, packRows, pct, timeAt, viewWindow, type Zoom } from './geometry'
+import { buildLanes, entryIdOf, findBlock, proposalIdOf, type BlockFilter, type Catalog, type TLBlock, type TLLane } from './model'
+import { beginPress, endPress, updatePress, type Outcome, type Press, type Preview } from './pointer'
+import { selectedOf, type SelectionAction, type SelectionState } from './selection'
+
+/** Props of {@link Timeline}. */
+export interface TimelineProps {
+  day: DayModel
+  /** Entries with optimistic edits applied. */
+  entries: Entry[]
+  hiddenProposals: ReadonlySet<string>
+  catalog: Catalog
+  gridMinutes: GridMinutes
+  zoom: Zoom
+  /** The current instant (drives the now-line). */
+  now: Instant
+  commands: DayCommands
+  selection: SelectionState
+  onSelection: (a: SelectionAction) => void
+  /** Approved days are read-only (entry commands would return 423). */
+  readOnly?: boolean
+  /** Review mode (WP L): only blocks passing the filter are shown. */
+  filter?: BlockFilter
+  /** WP L slot: the quick-fill popover for a clicked gap. Without it a gap click selects the gap. */
+  renderGapPopover?: (gap: Gap, close: () => void) => ReactNode
+  /** Called after a click-drag (or N) creates an entry, to open the project picker. */
+  onEntryCreated?: (entryId: string) => void
+}
+
+const LANE_HEIGHT: Record<TLLane['kind'], number> = { calendar: 44, claude: 34, commits: 26, suggested: 44, timesheet: 60 }
+
+const KEYS = {
+  entry: 'Enter S M D G Delete Space Shift+F10',
+  proposal: 'Enter A Delete Space Shift+F10',
+  evidence: 'Enter Space Shift+F10',
+  gap: 'Enter N',
+}
+
+interface Grab {
+  blockId: string
+  entryId: string
+  orig: Interval
+  range: Interval
+  /** The entry's version when it was grabbed (sent as expected_version). */
+  version: number
+}
+
+interface MenuState {
+  blockId: string
+  x: number
+  y: number
+  at?: Instant
+}
+
+/** The day timeline. */
+export function Timeline(props: TimelineProps) {
+  const { day, entries, hiddenProposals, catalog, gridMinutes, zoom, now, commands, selection, onSelection, readOnly, filter } = props
+  const tz = day.timezone
+  const ctx: SnapContext = useMemo(
+    () => ({ tz, gridMinutes, bounds: { start: parseInstant(day.start), end: parseInstant(day.end) } }),
+    [tz, gridMinutes, day.start, day.end],
+  )
+
+  const allLanes = useMemo(() => buildLanes(day, entries, catalog, hiddenProposals), [day, entries, catalog, hiddenProposals])
+  const lanes = useMemo(
+    () => (filter ? allLanes.map((l) => ({ ...l, blocks: l.blocks.filter((b) => filter(b, day)) })) : allLanes),
+    [allLanes, filter, day],
+  )
+  const view = useMemo(
+    () => viewWindow(day, zoom, lanes.flatMap((l) => l.blocks.filter((b) => b.kind !== 'gap').map((b) => ({ start: b.start, end: b.end })))),
+    [day, zoom, lanes],
+  )
+  const axis = useMemo(() => axisLines(view, tz, gridMinutes), [view, tz, gridMinutes])
+
+  const [rawFocusId, setFocusId] = useState<string | null>(null)
+  const [laneMemory, setLaneMemory] = useState<Record<string, string>>({})
+  const [grab, setGrab] = useState<Grab | null>(null)
+  const [preview, setPreview] = useState<Preview | null>(null)
+  const [menu, setMenu] = useState<MenuState | null>(null)
+  const [gapPopover, setGapPopover] = useState<{ gap: Gap; blockId: string; anchor: { current: HTMLElement | null } } | null>(null)
+  const pressRef = useRef<Press | null>(null)
+  /** Entry versions when the current press started (sent as expected_version). */
+  const pressVersions = useRef<BaseVersions>({})
+  const [pressing, setPressing] = useState(false)
+  const cursorRef = useRef<Instant | null>(null)
+  const tracksRef = useRef<HTMLDivElement>(null)
+  const laneRefs = useRef(new Map<string, HTMLDivElement>())
+  const blockRefs = useRef(new Map<string, HTMLElement>())
+  const menuAnchorRef = useRef<HTMLDivElement>(null)
+  const pendingFocus = useRef<string | null>(null)
+
+  const selected = useMemo(() => new Set(selection.selected), [selection.selected])
+  const entryById = useMemo(() => new Map(entries.map((e) => [e.id, e])), [entries])
+
+  // A focused block can vanish (deleted, merged, temporary id replaced): treat it as unfocused.
+  const focusId = rawFocusId && findBlock(lanes, rawFocusId) ? rawFocusId : null
+
+  useEffect(() => {
+    const id = pendingFocus.current
+    if (!id) return
+    const el = blockRefs.current.get(id) ?? laneRefs.current.get(id)
+    if (el) {
+      el.focus()
+      pendingFocus.current = null
+    }
+  })
+
+  const focusBlock = useCallback((id: string, laneId: string) => {
+    pendingFocus.current = id
+    setFocusId(id)
+    setLaneMemory((m) => (m[laneId] === id ? m : { ...m, [laneId]: id }))
+    blockRefs.current.get(id)?.focus()
+  }, [])
+
+  const rect = () => tracksRef.current?.getBoundingClientRect() ?? { left: 0, width: 1, top: 0, height: 1 }
+  const tAt = (clientX: number) => timeAt(clientX, rect(), view)
+  const overTimesheet = (clientY: number) => {
+    const r = laneRefs.current.get('timesheet')?.getBoundingClientRect()
+    return !!r && clientY >= r.top && clientY <= r.bottom
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Commands from gestures and keys
+
+  const selectedEntryIds = selectedOf(selection, 'entry:')
+
+  const createFrom = useCallback(
+    async (b: TLBlock) => {
+      if (readOnly) return
+      if (b.kind === 'proposal') {
+        await commands.accept([(b.ref as Proposal).id])
+        return
+      }
+      const range = snapRange({ start: b.start, end: b.end }, ctx)
+      const id = await commands.create(range, {
+        project_id: b.key?.project_id,
+        task_id: b.key?.task_id,
+        billable: b.key?.billable,
+        description: b.kind === 'meeting' ? b.title : undefined,
+      })
+      if (id) onSelection({ type: 'set', ids: [`entry:${id}`] })
+    },
+    [commands, ctx, onSelection, readOnly],
+  )
+
+  const runOutcome = useCallback(
+    async (o: Outcome, base?: BaseVersions) => {
+      switch (o.type) {
+        case 'none':
+          return
+        case 'click': {
+          if (!o.blockId) {
+            if (!o.additive) onSelection({ type: 'clear' })
+            return
+          }
+          const b = findBlock(lanes, o.blockId)
+          if (!b) return
+          if (o.additive) onSelection({ type: 'toggle', id: b.id })
+          else onSelection({ type: 'set', ids: [b.id] })
+          focusBlock(b.id, b.laneId)
+          if (b.kind === 'gap' && props.renderGapPopover && !readOnly) setGapPopover({ gap: b.ref as Gap, blockId: b.id, anchor: { current: blockRefs.current.get(b.id) ?? null } })
+          return
+        }
+        case 'move': {
+          const ids = o.ids.map((id) => entryIdOf(id) ?? id)
+          const lead = o.ranges[o.ids[0]]
+          await commands.move(ids, o.delta, ids.length === 1 ? `Moved to ${formatRange(lead.start, lead.end, tz)}.` : `Moved ${ids.length} entries.`, base)
+          return
+        }
+        case 'resize':
+          await commands.setRange(entryIdOf(o.id) ?? o.id, o.range, `Resized to ${formatRange(o.range.start, o.range.end, tz)}.`, base)
+          return
+        case 'create': {
+          const id = await commands.create(o.range)
+          if (id) {
+            onSelection({ type: 'set', ids: [`entry:${id}`] })
+            props.onEntryCreated?.(id)
+          }
+          return
+        }
+        case 'marquee': {
+          const r = rect()
+          const hits: string[] = []
+          for (const lane of lanes) {
+            const el = laneRefs.current.get(lane.id)
+            if (!el) continue
+            const lr = el.getBoundingClientRect()
+            const top = lr.top - r.top
+            const bottom = lr.bottom - r.top
+            if (bottom < o.y0 || top > o.y1) continue
+            for (const b of lane.blocks) {
+              if ((b.kind === 'entry' || b.kind === 'proposal') && overlaps(o.range, { start: b.start, end: b.end })) hits.push(b.id)
+            }
+          }
+          onSelection(o.additive ? { type: 'add', ids: hits } : { type: 'set', ids: hits })
+          announce(hits.length === 1 ? '1 block selected.' : `${hits.length} blocks selected.`, 'polite')
+          return
+        }
+        case 'drop': {
+          const b = findBlock(lanes, o.blockId)
+          if (b) await createFrom(b)
+          return
+        }
+      }
+    },
+    [lanes, onSelection, focusBlock, commands, tz, createFrom, props, readOnly],
+  )
+
+  // ------------------------------------------------------------------------------------------
+  // Pointer
+
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || menu) return
+    const target = e.target as HTMLElement
+    if (target.closest('button, [data-no-drag]')) return
+    const blockEl = target.closest<HTMLElement>('[data-block-id]')
+    const laneEl = target.closest<HTMLElement>('[data-lane-id]')
+    const laneId = laneEl?.dataset.laneId
+    const t = tAt(e.clientX)
+    const additive = e.shiftKey || e.metaKey || e.ctrlKey
+    const r = rect()
+    const base = { pointerId: e.pointerId, x0: e.clientX - r.left, y0: e.clientY - r.top, t0: t, additive }
+    let press: Press
+    const b = blockEl ? findBlock(lanes, blockEl.dataset.blockId) : undefined
+    if (b && b.kind === 'entry' && !readOnly && !additive) {
+      const edge = target.closest<HTMLElement>('[data-edge]')?.dataset.edge as 'start' | 'end' | undefined
+      const others = edge ? [] : selection.selected.filter((id) => id !== b.id && id.startsWith('entry:') && selected.has(b.id))
+      const ids = [b.id, ...others]
+      const origins: Record<string, Interval> = {}
+      const versions: Record<string, number> = {}
+      for (const id of ids) {
+        const en = entryById.get(entryIdOf(id) ?? '')
+        if (en) {
+          origins[id] = entryInterval(en)
+          versions[en.id] = en.version
+        }
+      }
+      pressVersions.current = versions
+      press = beginPress({ ...base, mode: edge ? (edge === 'start' ? 'resize-start' : 'resize-end') : 'move', blockId: b.id, ids, origins })
+    } else if (b && (b.kind === 'meeting' || b.kind === 'turn' || b.kind === 'proposal') && !readOnly && !additive) {
+      press = beginPress({ ...base, mode: 'drop', blockId: b.id, ids: [], origins: { [b.id]: { start: b.start, end: b.end } } })
+    } else {
+      const create = laneId === 'timesheet' && !additive && !readOnly && (!b || b.kind === 'gap')
+      press = beginPress({ ...base, mode: create ? 'create' : 'marquee', blockId: b?.id, ids: [], origins: {} })
+    }
+    pressRef.current = press
+    setPressing(true)
+    try {
+      tracksRef.current?.setPointerCapture(e.pointerId)
+    } catch {
+      // Synthetic or already-released pointers cannot be captured; the press still works.
+    }
+    e.preventDefault()
+  }
+
+  const sample = (e: React.PointerEvent) => {
+    const r = rect()
+    return { x: e.clientX - r.left, y: e.clientY - r.top, t: tAt(e.clientX), alt: e.altKey, overTimesheet: overTimesheet(e.clientY) }
+  }
+
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    cursorRef.current = tAt(e.clientX)
+    const press = pressRef.current
+    if (!press || press.pointerId !== e.pointerId) return
+    const { press: next, preview: pv } = updatePress(press, sample(e), ctx)
+    pressRef.current = next
+    if (pv) setPreview(pv)
+  }
+
+  /** Ends the current press without committing it (Esc, pointercancel, lost capture). */
+  const cancelPress = useCallback((announceIt: boolean) => {
+    const press = pressRef.current
+    if (!press) return
+    pressRef.current = null
+    setPressing(false)
+    setPreview(null)
+    const el = tracksRef.current
+    try {
+      if (el?.hasPointerCapture(press.pointerId)) el.releasePointerCapture(press.pointerId)
+    } catch {
+      // The pointer is already gone.
+    }
+    if (announceIt) announce('Drag cancelled.', 'polite')
+  }, [])
+
+  // Esc cancels a drag wherever focus is: pointerdown keeps focus where it was, often outside
+  // the timeline.
+  useEffect(() => {
+    if (!pressing) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      cancelPress(true)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [pressing, cancelPress])
+
+  const finishPointer = (e: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
+    const press = pressRef.current
+    if (!press || press.pointerId !== e.pointerId) return
+    if (cancelled) {
+      cancelPress(false)
+      return
+    }
+    const base = pressVersions.current
+    cancelPress(false)
+    void runOutcome(endPress(press, sample(e), ctx), base)
+  }
+
+  const onContextMenu = (e: React.MouseEvent) => {
+    const blockEl = (e.target as HTMLElement).closest<HTMLElement>('[data-block-id]')
+    const b = blockEl ? findBlock(lanes, blockEl.dataset.blockId) : undefined
+    if (!b || b.kind === 'gap' || b.kind === 'gapmark' || b.kind === 'commit') return
+    e.preventDefault()
+    if (!selected.has(b.id)) onSelection({ type: 'set', ids: [b.id] })
+    focusBlock(b.id, b.laneId)
+    setMenu({ blockId: b.id, x: e.clientX, y: e.clientY, at: tAt(e.clientX) })
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Keyboard
+
+  const laneOrder = lanes
+  const neighbourLane = (laneId: string, dir: 1 | -1) => {
+    const i = laneOrder.findIndex((l) => l.id === laneId)
+    return laneOrder[i + dir]
+  }
+
+  const focusLane = (lane: TLLane, near?: Instant) => {
+    if (lane.blocks.length === 0) {
+      pendingFocus.current = lane.id
+      setFocusId(null)
+      laneRefs.current.get(lane.id)?.focus()
+      return
+    }
+    let target = lane.blocks[0]
+    if (near !== undefined) {
+      target = lane.blocks.reduce((best, b) => (Math.abs(b.start - near) < Math.abs(best.start - near) ? b : best), lane.blocks[0])
+    } else if (laneMemory[lane.id]) {
+      target = lane.blocks.find((b) => b.id === laneMemory[lane.id]) ?? target
+    }
+    onSelection({ type: 'set', ids: [target.id] })
+    focusBlock(target.id, lane.id)
+  }
+
+  const announceGrabRange = (r: Interval) => announce(`${formatRange(r.start, r.end, tz)}, ${formatDuration(r.end - r.start)}.`, 'polite')
+
+  const splitBlock = (b: TLBlock, cursor?: Instant) => {
+    const e = entryById.get(entryIdOf(b.id) ?? '')
+    if (!e || readOnly) return
+    const at = splitPoint(entryInterval(e), ctx, cursor)
+    if (at === undefined) {
+      announce('This entry is too short to split.', 'polite')
+      return
+    }
+    void commands.split(e.id, at)
+  }
+
+  const mergeBlock = (b: TLBlock) => {
+    const e = entryById.get(entryIdOf(b.id) ?? '')
+    if (!e || readOnly) return
+    const n = nextEntry(entries, e)
+    if (!n) {
+      announce('There is no later entry to merge with.', 'polite')
+      return
+    }
+    void commands.merge(e.id, n.id)
+  }
+
+  const deleteSelection = (b: TLBlock) => {
+    if (readOnly) return
+    if (b.kind === 'proposal') {
+      const ids = selectedOf(selection, 'proposal:')
+      void commands.dismiss(ids.length && selected.has(b.id) ? ids : [proposalIdOf(b.id)!])
+      return
+    }
+    if (b.kind !== 'entry') return
+    const ids = selectedEntryIds.length && selected.has(b.id) ? selectedEntryIds : [entryIdOf(b.id)!]
+    onSelection({ type: 'clear' })
+    void commands.remove(ids)
+  }
+
+  const newEntryAfter = async (b: TLBlock | undefined) => {
+    if (readOnly) return
+    const from = b ? b.end : parseInstant(day.work_hours[0]?.start ?? day.start)
+    const range = snapRange({ start: from, end: from + gridMinutes * 60_000 }, ctx)
+    const id = await commands.create(range)
+    if (id) {
+      onSelection({ type: 'set', ids: [`entry:${id}`] })
+      props.onEntryCreated?.(id)
+    }
+  }
+
+  const onBlockKey = (e: KeyboardEvent, b: TLBlock | undefined, laneId: string) => {
+    const lane = lanes.find((l) => l.id === laneId)
+    if (!lane) return false
+    const mod = e.metaKey || e.ctrlKey
+
+    if (grab) {
+      const step = (dir: 1 | -1) => {
+        const r = e.shiftKey ? stepResize(grab.range, 'end', dir, ctx) : e.altKey ? stepResize(grab.range, 'start', dir, ctx) : stepMove(grab.range, dir, ctx)
+        setGrab({ ...grab, range: r })
+        announceGrabRange(r)
+      }
+      switch (e.key) {
+        case 'ArrowLeft':
+          step(-1)
+          return true
+        case 'ArrowRight':
+          step(1)
+          return true
+        case 'Enter':
+        case ' ': {
+          const g = grab
+          setGrab(null)
+          if (g.range.start !== g.orig.start || g.range.end !== g.orig.end) {
+            void commands.setRange(g.entryId, g.range, `Saved ${formatRange(g.range.start, g.range.end, tz)}.`, { [g.entryId]: g.version })
+          } else announce('Dropped; no change.', 'polite')
+          return true
+        }
+        case 'Escape':
+          setGrab(null)
+          announce('Move cancelled.', 'polite')
+          return true
+        case 'Tab':
+          setGrab(null)
+          return false
+        default:
+          return true
+      }
+    }
+
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      const next = neighbourLane(laneId, e.key === 'ArrowUp' ? -1 : 1)
+      if (next) focusLane(next, b?.start)
+      return true
+    }
+    if (!b) {
+      if (laneId === 'timesheet' && (e.key === 'n' || e.key === 'N' || e.key === 'Enter')) {
+        void newEntryAfter(undefined)
+        return true
+      }
+      return false
+    }
+    const idx = lane.blocks.findIndex((x) => x.id === b.id)
+    const multi = selectedEntryIds.length > 1 && selected.has(b.id) && b.kind === 'entry'
+
+    switch (e.key) {
+      case 'ArrowLeft':
+      case 'ArrowRight': {
+        const dir = e.key === 'ArrowLeft' ? -1 : 1
+        if (multi && !mod && !readOnly) {
+          void commands.move(selectedEntryIds, dir * gridMinutes * 60_000, `Moved ${selectedEntryIds.length} entries ${dir < 0 ? 'earlier' : 'later'} by ${gridMinutes} minutes.`)
+          return true
+        }
+        const nb = lane.blocks[idx + dir]
+        if (nb) {
+          if (!mod) onSelection({ type: 'set', ids: [nb.id] })
+          focusBlock(nb.id, laneId)
+        }
+        return true
+      }
+      case 'Home':
+      case 'End': {
+        const nb = e.key === 'Home' ? lane.blocks[0] : lane.blocks[lane.blocks.length - 1]
+        onSelection({ type: 'set', ids: [nb.id] })
+        focusBlock(nb.id, laneId)
+        return true
+      }
+      case ' ':
+        onSelection({ type: 'toggle', id: b.id })
+        announce(selected.has(b.id) ? 'Deselected.' : `Selected. ${selection.selected.length + 1} selected.`, 'polite')
+        return true
+      case 'Escape':
+        if (selection.selected.length) {
+          onSelection({ type: 'clear' })
+          announce('Selection cleared.', 'polite')
+          return true
+        }
+        return false
+      case 'Enter': {
+        if (readOnly) return true
+        if (b.kind === 'entry') {
+          const en = entryById.get(entryIdOf(b.id)!)
+          if (!en) return true
+          const orig = entryInterval(en)
+          setGrab({ blockId: b.id, entryId: en.id, orig, range: orig, version: en.version })
+          announce(
+            `Grabbed ${b.title}, ${formatRange(orig.start, orig.end, tz)}. Arrow keys move it, Shift+arrows resize the end, Alt+arrows resize the start. Enter saves, Escape cancels.`,
+            'polite',
+          )
+        } else if (b.kind === 'meeting' || b.kind === 'turn' || b.kind === 'proposal') {
+          void createFrom(b)
+        } else if (b.kind === 'gap') {
+          if (props.renderGapPopover) setGapPopover({ gap: b.ref as Gap, blockId: b.id, anchor: { current: blockRefs.current.get(b.id) ?? null } })
+          else {
+            void commands.create(snapRange({ start: b.start, end: b.end }, ctx)).then((id) => {
+              if (id) {
+                onSelection({ type: 'set', ids: [`entry:${id}`] })
+                props.onEntryCreated?.(id)
+              }
+            })
+          }
+        }
+        return true
+      }
+      case 'F10':
+        if (!e.shiftKey) return false
+        openMenuFor(b)
+        return true
+      case 'ContextMenu':
+        openMenuFor(b)
+        return true
+      case 'Delete':
+      case 'Backspace':
+        deleteSelection(b)
+        return true
+    }
+    if (mod || e.altKey) return false
+    switch (e.key.toLowerCase()) {
+      case 's':
+        if (b.kind === 'entry') splitBlock(b, cursorInside(b))
+        return true
+      case 'm':
+        if (b.kind === 'entry') mergeBlock(b)
+        return true
+      case 'd':
+        if (b.kind === 'entry' && !readOnly) void commands.duplicate(entryIdOf(b.id)!)
+        return true
+      case 'a':
+        if (b.kind === 'proposal' && !readOnly) {
+          const ids = selectedOf(selection, 'proposal:')
+          void commands.accept(ids.length && selected.has(b.id) ? ids : [proposalIdOf(b.id)!])
+        }
+        return true
+      case 'g': {
+        const ids = selectedEntryIds.length ? selectedEntryIds : b.kind === 'entry' ? [entryIdOf(b.id)!] : []
+        if (ids.length && !readOnly) void commands.snap(ids, gridMinutes, ctx)
+        return true
+      }
+      case 'n':
+        if (laneId === 'timesheet') void newEntryAfter(b)
+        return true
+    }
+    return false
+  }
+
+  const cursorInside = (b: TLBlock) => {
+    const c = cursorRef.current
+    return c !== null && c > b.start && c < b.end ? c : undefined
+  }
+
+  const openMenuFor = (b: TLBlock) => {
+    if (b.kind === 'gap' || b.kind === 'gapmark' || b.kind === 'commit') return
+    const el = blockRefs.current.get(b.id)
+    const r = el?.getBoundingClientRect()
+    setMenu({ blockId: b.id, x: r ? r.left + 8 : 0, y: r ? r.bottom : 0 })
+  }
+
+  const { keyboardProps } = useKeyboard({
+    onKeyDown: (e) => {
+      if (pressRef.current && e.key === 'Escape') {
+        cancelPress(true)
+        return
+      }
+      const target = e.target as HTMLElement
+      const laneId = target.dataset.laneId
+      if (!laneId) {
+        e.continuePropagation()
+        return
+      }
+      const b = findBlock(lanes, target.dataset.blockId)
+      if (!onBlockKey(e as unknown as KeyboardEvent, b, laneId)) e.continuePropagation()
+      else e.preventDefault()
+    },
+  })
+
+  const onMenuAction = (key: React.Key) => {
+    const m = menu
+    setMenu(null)
+    if (!m) return
+    const b = findBlock(lanes, m.blockId)
+    if (!b) return
+    switch (key) {
+      case 'split':
+        splitBlock(b, m.at)
+        break
+      case 'merge':
+        mergeBlock(b)
+        break
+      case 'duplicate':
+        if (!readOnly) void commands.duplicate(entryIdOf(b.id)!)
+        break
+      case 'delete':
+      case 'dismiss':
+        deleteSelection(b)
+        break
+      case 'accept':
+        if (!readOnly) void commands.accept([proposalIdOf(b.id)!])
+        break
+      case 'create':
+        void createFrom(b)
+        break
+      case 'snap':
+        if (!readOnly) void commands.snap(selectedEntryIds.length ? selectedEntryIds : [entryIdOf(b.id)!], gridMinutes, ctx)
+        break
+    }
+    pendingFocus.current = b.id
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Rendering
+
+  const rangeOf = (b: TLBlock): Interval => {
+    if (grab && grab.blockId === b.id) return grab.range
+    if (preview?.mode === 'move' && preview.ranges[b.id]) return preview.ranges[b.id]
+    if ((preview?.mode === 'resize-start' || preview?.mode === 'resize-end') && preview.id === b.id) return preview.range
+    return { start: b.start, end: b.end }
+  }
+
+  const tabStop = (lane: TLLane): string | undefined => {
+    if (lane.blocks.length === 0) return undefined
+    if (focusId && lane.blocks.some((b) => b.id === focusId)) return focusId
+    const mem = laneMemory[lane.id]
+    if (mem && lane.blocks.some((b) => b.id === mem)) return mem
+    return lane.blocks[0].id
+  }
+
+  const hourLabels = axis.hours.map((h) => formatClock(h, tz))
+  const dupes = new Set(hourLabels.filter((l, i) => hourLabels.indexOf(l) !== i))
+  const nowPct = pct(now, view)
+  const menuBlock = menu ? findBlock(lanes, menu.blockId) : undefined
+
+  return (
+    <div className="flex min-w-[44rem] flex-col gap-1 select-none" data-testid="timeline">
+      <p id="tl-instructions" className="sr-only">
+        Arrow keys move between blocks and lanes. Enter grabs an entry to move or resize it. S splits, M merges with the next
+        entry, D duplicates, Delete removes, A accepts a suggestion, G snaps to the grid, N adds an entry. Control or Command Z
+        undoes. Press question mark for all shortcuts.
+      </p>
+      <div className="grid grid-cols-[9rem_minmax(0,1fr)]">
+        <div aria-hidden className="h-6" />
+        <div aria-hidden className="relative h-6 border-b text-[11px] text-muted-foreground tabular-nums">
+          {axis.hours.map((h, i) => {
+            const left = pct(h, view)
+            if (left < 0 || left > 100) return null
+            return (
+              <span key={h} className="absolute -translate-x-1/2 whitespace-nowrap" style={{ left: `${left}%` }} data-hour={hourLabels[i]}>
+                {hourLabels[i]}
+                {dupes.has(hourLabels[i]) ? ` ${zoneAbbrev(h, tz)}` : ''}
+              </span>
+            )
+          })}
+        </div>
+      </div>
+      <div className="grid grid-cols-[9rem_minmax(0,1fr)]">
+        <div className="flex flex-col">
+          {lanes.map((lane) => (
+            <div
+              key={lane.id}
+              className="flex flex-col justify-center truncate border-b pr-2 text-xs font-medium text-muted-foreground"
+              style={{ height: LANE_HEIGHT[lane.kind] }}
+            >
+              <span id={`lane-label-${lane.id}`} className="truncate">
+                {lane.label}
+              </span>
+              {lane.chips.length > 0 && <span className="truncate font-normal">All day: {lane.chips.join(', ')}</span>}
+            </div>
+          ))}
+        </div>
+        <div
+          ref={tracksRef}
+          className="relative touch-none overflow-x-clip"
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={(e) => finishPointer(e, false)}
+          onPointerCancel={(e) => finishPointer(e, true)}
+          onLostPointerCapture={(e) => {
+            if (pressRef.current?.pointerId === e.pointerId) finishPointer(e, true)
+          }}
+          onContextMenu={onContextMenu}
+          {...keyboardProps}
+          data-testid="timeline-tracks"
+          data-view-start={view.start}
+          data-view-end={view.end}
+        >
+          {/* Grid lines */}
+          <div aria-hidden className="pointer-events-none absolute inset-0">
+            {axis.grid.map((g) => (
+              <div key={`g${g}`} className="absolute inset-y-0 border-l border-gridline/60" style={{ left: `${pct(g, view)}%` }} />
+            ))}
+            {axis.hours.map((h) => (
+              <div key={`h${h}`} className="absolute inset-y-0 border-l border-gridline" style={{ left: `${pct(h, view)}%` }} />
+            ))}
+          </div>
+          {lanes.map((lane) => (
+            <LaneTrack
+              key={lane.id}
+              lane={lane}
+              view={view}
+              height={LANE_HEIGHT[lane.kind]}
+              tabStop={tabStop(lane)}
+              selected={selected}
+              grabbedId={grab?.blockId}
+              rangeOf={rangeOf}
+              setLaneEl={(el) => {
+                if (el) laneRefs.current.set(lane.id, el)
+                else laneRefs.current.delete(lane.id)
+              }}
+              setBlockEl={(id, el) => {
+                if (el) blockRefs.current.set(id, el)
+                else blockRefs.current.delete(id)
+              }}
+              onFocusBlock={(b) => {
+                setFocusId(b.id)
+                setLaneMemory((m) => (m[lane.id] === b.id ? m : { ...m, [lane.id]: b.id }))
+              }}
+              onBlurBlock={(b) => {
+                if (grab?.blockId === b.id) {
+                  setGrab(null)
+                  announce('Move cancelled.', 'polite')
+                }
+              }}
+              onAccept={(p) => !readOnly && void commands.accept([p.id])}
+              onDismiss={(p) => !readOnly && void commands.dismiss([p.id])}
+              readOnly={!!readOnly}
+              createPreview={lane.id === 'timesheet' && preview?.mode === 'create' ? preview.range : undefined}
+              dropPreview={lane.id === 'timesheet' && preview?.mode === 'drop' && preview.over ? preview.range : undefined}
+              tz={tz}
+            />
+          ))}
+          {preview?.mode === 'marquee' && (
+            <div
+              aria-hidden
+              data-testid="marquee"
+              className="pointer-events-none absolute border border-primary bg-primary/10"
+              style={{
+                left: Math.min(preview.x0, preview.x1),
+                top: Math.min(preview.y0, preview.y1),
+                width: Math.abs(preview.x1 - preview.x0),
+                height: Math.abs(preview.y1 - preview.y0),
+              }}
+            />
+          )}
+          {nowPct >= 0 && nowPct <= 100 && (
+            <div
+              data-testid="now-line"
+              aria-hidden
+              title={`Now ${formatClock(now, tz)}`}
+              className="pointer-events-none absolute inset-y-0 z-20 w-0 border-l-2 border-now"
+              style={{ left: `${nowPct}%` }}
+            >
+              <span className="absolute -top-1 -left-1 size-2 rounded-full bg-now" />
+            </div>
+          )}
+        </div>
+      </div>
+      <div ref={menuAnchorRef} aria-hidden className="fixed size-0" style={{ left: menu?.x ?? 0, top: menu?.y ?? 0 }} />
+      <Popover
+        triggerRef={menuAnchorRef}
+        isOpen={!!menu && !!menuBlock}
+        onOpenChange={(open) => {
+          if (!open) {
+            setMenu(null)
+            if (menuBlock) pendingFocus.current = menuBlock.id
+          }
+        }}
+        placement="bottom start"
+        className="z-50 min-w-44 rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none"
+      >
+        <Menu aria-label={menuBlock ? `Actions for ${menuBlock.title}` : 'Actions'} onAction={onMenuAction} autoFocus="first" className="outline-none">
+          {menuBlock?.kind === 'entry' && (
+            <>
+              <ContextMenuItem id="split" isDisabled={readOnly}>
+                {menu?.at !== undefined ? `Split at ${formatClock(splitPoint({ start: menuBlock.start, end: menuBlock.end }, ctx, menu.at) ?? menu.at, tz)}` : 'Split'}
+              </ContextMenuItem>
+              <ContextMenuItem id="merge" isDisabled={readOnly}>
+                Merge with next
+              </ContextMenuItem>
+              <ContextMenuItem id="duplicate" isDisabled={readOnly}>
+                Duplicate
+              </ContextMenuItem>
+              <ContextMenuItem id="snap" isDisabled={readOnly}>
+                Snap to grid
+              </ContextMenuItem>
+              <ContextMenuSeparator />
+              <ContextMenuItem id="delete" variant="destructive" isDisabled={readOnly}>
+                Delete
+              </ContextMenuItem>
+            </>
+          )}
+          {menuBlock?.kind === 'proposal' && (
+            <>
+              <ContextMenuItem id="accept" isDisabled={readOnly}>
+                Accept suggestion
+              </ContextMenuItem>
+              <ContextMenuItem id="dismiss" isDisabled={readOnly}>
+                Dismiss suggestion
+              </ContextMenuItem>
+            </>
+          )}
+          {(menuBlock?.kind === 'meeting' || menuBlock?.kind === 'turn') && (
+            <ContextMenuItem id="create" isDisabled={readOnly}>
+              Create entry from this
+            </ContextMenuItem>
+          )}
+        </Menu>
+      </Popover>
+      {gapPopover && props.renderGapPopover && (
+        <Popover
+          triggerRef={gapPopover.anchor}
+          isOpen
+          onOpenChange={(open) => {
+            if (!open) {
+              pendingFocus.current = gapPopover.blockId
+              setGapPopover(null)
+            }
+          }}
+          placement="bottom"
+          className="z-50 w-72 rounded-lg bg-popover p-2.5 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none"
+        >
+          <AriaDialog aria-label="Fill gap" className="outline-none">
+            {props.renderGapPopover(gapPopover.gap, () => {
+              pendingFocus.current = gapPopover.blockId
+              setGapPopover(null)
+            })}
+          </AriaDialog>
+        </Popover>
+      )}
+    </div>
+  )
+}
+
+interface LaneTrackProps {
+  lane: TLLane
+  view: Interval
+  height: number
+  tabStop?: string
+  selected: ReadonlySet<string>
+  grabbedId?: string
+  rangeOf: (b: TLBlock) => Interval
+  setLaneEl: (el: HTMLDivElement | null) => void
+  setBlockEl: (id: string, el: HTMLElement | null) => void
+  onFocusBlock: (b: TLBlock) => void
+  onBlurBlock: (b: TLBlock) => void
+  onAccept: (p: Proposal) => void
+  onDismiss: (p: Proposal) => void
+  readOnly: boolean
+  createPreview?: Interval
+  dropPreview?: Interval
+  tz: string
+}
+
+function LaneTrack(p: LaneTrackProps) {
+  const { lane, view, height } = p
+  const rows = useMemo(() => packRows(lane.blocks.filter((b) => b.kind !== 'gap' && b.kind !== 'commit')), [lane.blocks])
+  const empty = lane.blocks.length === 0
+  return (
+    <div
+      ref={p.setLaneEl}
+      role="group"
+      aria-labelledby={`lane-label-${lane.id}`}
+      aria-describedby="tl-instructions"
+      aria-roledescription="lane"
+      data-lane-id={lane.id}
+      tabIndex={empty ? 0 : undefined}
+      className={cn(
+        'relative border-b outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        lane.kind === 'timesheet' ? 'bg-lane' : '',
+        lane.colour !== undefined ? `tl-repo-${lane.colour}` : '',
+      )}
+      style={{ height }}
+    >
+      {lane.underlays.map((u, i) => (
+        <div
+          key={`u${i}`}
+          aria-hidden
+          className="pointer-events-none absolute bottom-1 h-1.5 rounded-full bg-[var(--repo)] opacity-40"
+          style={{ left: `${pct(u.start, view)}%`, width: `${pct(u.end, view) - pct(u.start, view)}%` }}
+        />
+      ))}
+      {lane.blocks.map((b) => (
+        <BlockView
+          key={b.id}
+          block={b}
+          range={p.rangeOf(b)}
+          view={view}
+          row={rows.get(b.id)}
+          tabbable={p.tabStop === b.id}
+          selected={p.selected.has(b.id)}
+          grabbed={p.grabbedId === b.id}
+          setEl={(el) => p.setBlockEl(b.id, el)}
+          onFocus={() => p.onFocusBlock(b)}
+          onBlur={() => p.onBlurBlock(b)}
+          onAccept={p.onAccept}
+          onDismiss={p.onDismiss}
+          readOnly={p.readOnly}
+          tz={p.tz}
+        />
+      ))}
+      {p.createPreview && <Ghost range={p.createPreview} view={view} testId="create-preview" tz={p.tz} />}
+      {p.dropPreview && <Ghost range={p.dropPreview} view={view} testId="drop-preview" tz={p.tz} />}
+    </div>
+  )
+}
+
+function Ghost({ range, view, testId, tz }: { range: Interval; view: Interval; testId: string; tz: string }) {
+  return (
+    <div
+      aria-hidden
+      data-testid={testId}
+      className="pointer-events-none absolute inset-y-1 z-10 flex items-center overflow-hidden rounded-md border-2 border-dashed border-primary bg-primary/10 px-1 text-[11px] whitespace-nowrap"
+      style={{ left: `${pct(range.start, view)}%`, width: `${pct(range.end, view) - pct(range.start, view)}%` }}
+    >
+      {formatRange(range.start, range.end, tz)}
+    </div>
+  )
+}
+
+interface BlockViewProps {
+  block: TLBlock
+  range: Interval
+  view: Interval
+  row?: { row: number; rows: number }
+  tabbable: boolean
+  selected: boolean
+  grabbed: boolean
+  setEl: (el: HTMLElement | null) => void
+  onFocus: () => void
+  onBlur: () => void
+  onAccept: (p: Proposal) => void
+  onDismiss: (p: Proposal) => void
+  readOnly: boolean
+  tz: string
+}
+
+function BlockView(p: BlockViewProps) {
+  const { block: b, range, view } = p
+  const left = pct(range.start, view)
+  const width = Math.max(pct(range.end, view) - left, 0)
+  const rows = p.row?.rows || 1
+  const row = p.row?.row ?? 0
+  const conflict = b.conflictIds.length > 0
+  const common = {
+    ref: p.setEl,
+    role: 'button',
+    tabIndex: p.tabbable ? 0 : -1,
+    'aria-roledescription': b.roleDescription,
+    'aria-label': p.grabbed ? `${b.label}, grabbed` : b.label,
+    'aria-pressed': p.selected,
+    'aria-keyshortcuts':
+      b.kind === 'entry' ? KEYS.entry : b.kind === 'proposal' ? KEYS.proposal : b.kind === 'gap' ? KEYS.gap : KEYS.evidence,
+    'aria-describedby': 'tl-instructions',
+    'data-block-id': b.id,
+    'data-lane-id': b.laneId,
+    'data-kind': b.kind,
+    'data-selected': p.selected || undefined,
+    'data-conflict': conflict || undefined,
+    'data-variant': b.variant,
+    onFocus: p.onFocus,
+    onBlur: p.onBlur,
+  } as const
+  const ring = 'outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 data-[selected]:ring-2 data-[selected]:ring-primary'
+
+  if (b.kind === 'commit') {
+    return (
+      <div
+        {...common}
+        className={cn('absolute inset-y-1 z-10 flex w-3 -translate-x-1/2 cursor-default justify-center', ring)}
+        style={{ left: `${left}%` }}
+        title={b.label}
+      >
+        <span aria-hidden className="h-full w-0.5 bg-foreground/70" />
+        <span aria-hidden className="absolute top-1/2 size-2 -translate-y-1/2 rounded-full bg-foreground" />
+      </div>
+    )
+  }
+
+  const pos = {
+    left: `${left}%`,
+    width: `${width}%`,
+    top: `calc(${(row / rows) * 100}% + 3px)`,
+    height: `calc(${100 / rows}% - 6px)`,
+  }
+
+  if (b.kind === 'gap') {
+    return (
+      <div {...common} className={cn('tl-hatch absolute inset-y-1 rounded-sm text-[10px] text-muted-foreground', ring)} style={{ left: pos.left, width: pos.width }}>
+        <span className="sr-only">{b.title}</span>
+      </div>
+    )
+  }
+
+  const timeText = formatRange(range.start, range.end, p.tz)
+  const body = (
+    <>
+      {conflict && <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0 text-conflict" data-testid="conflict-icon" />}
+      {b.kind === 'turn' && b.variant === 'capped' && <TimerOffIcon aria-hidden className="size-3 shrink-0" />}
+      <span className="truncate font-medium">{b.title}</span>
+      <span className="truncate opacity-80 tabular-nums">{timeText}</span>
+    </>
+  )
+
+  const conflictCls = conflict ? 'outline-2 outline-conflict outline-offset-0 [outline-style:solid]' : ''
+
+  if (b.kind === 'entry') {
+    return (
+      <div
+        {...common}
+        className={cn(
+          'group absolute z-10 flex cursor-grab items-center gap-1 overflow-hidden rounded-md bg-entry px-1.5 text-[11px] text-entry-foreground shadow-sm active:cursor-grabbing',
+          b.variant === 'needs-project' && 'bg-muted-foreground',
+          p.grabbed && 'ring-2 ring-offset-2 ring-primary',
+          p.readOnly && 'cursor-default',
+          conflictCls,
+          ring,
+        )}
+        style={pos}
+      >
+        {conflict && <span aria-hidden className="tl-conflict-hatch pointer-events-none absolute inset-0" />}
+        {!p.readOnly && <span data-edge="start" aria-hidden className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize hover:bg-white/30" />}
+        <span className="relative flex min-w-0 items-center gap-1">{body}</span>
+        {!p.readOnly && <span data-edge="end" aria-hidden className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize hover:bg-white/30" />}
+      </div>
+    )
+  }
+
+  if (b.kind === 'proposal') {
+    const prop = b.ref as Proposal
+    const border = b.variant === 'high' ? 'border-solid' : b.variant === 'medium' ? 'border-dashed' : 'border-dotted'
+    return (
+      <div
+        {...common}
+        className={cn(
+          'absolute z-10 flex cursor-grab items-center gap-1 overflow-hidden rounded-md border-2 border-entry/70 bg-entry/10 px-1 text-[11px]',
+          border,
+          conflictCls,
+          ring,
+        )}
+        style={pos}
+        title={`${b.label}`}
+      >
+        {conflict && <span aria-hidden className="tl-conflict-hatch pointer-events-none absolute inset-0" />}
+        <span className="relative flex min-w-0 flex-1 items-center gap-1">{body}</span>
+        {!p.readOnly && (
+          <span className="relative flex shrink-0 gap-0.5" data-no-drag>
+            <AriaButton
+              excludeFromTabOrder
+              aria-label={`Accept suggestion: ${b.title}, ${timeText}`}
+              className="rounded p-0.5 hover:bg-entry/20"
+              onPress={() => p.onAccept(prop)}
+            >
+              <CheckIcon aria-hidden className="size-3.5" />
+            </AriaButton>
+            <AriaButton
+              excludeFromTabOrder
+              aria-label={`Dismiss suggestion: ${b.title}, ${timeText}`}
+              className="rounded p-0.5 hover:bg-entry/20"
+              onPress={() => p.onDismiss(prop)}
+            >
+              <XIcon aria-hidden className="size-3.5" />
+            </AriaButton>
+          </span>
+        )}
+      </div>
+    )
+  }
+
+  if (b.kind === 'gapmark') {
+    return (
+      <div
+        {...common}
+        className={cn('absolute z-0 flex items-center gap-1 overflow-hidden rounded-md border border-dashed bg-muted px-1.5 text-[11px] text-muted-foreground', ring)}
+        style={pos}
+      >
+        {body}
+      </div>
+    )
+  }
+
+  // meeting / turn
+  const meetingCls =
+    b.kind === 'meeting'
+      ? cn('border bg-secondary text-secondary-foreground', b.muted && 'border-dashed opacity-50 line-through', b.variant === 'tentative' && 'border-dashed')
+      : 'border-l-4 border-[var(--repo)] bg-[color-mix(in_oklch,var(--repo)_28%,var(--background))] text-foreground'
+  return (
+    <div
+      {...common}
+      className={cn('absolute z-10 flex cursor-grab items-center gap-1 overflow-hidden rounded-md px-1.5 text-[11px]', meetingCls, conflictCls, ring)}
+      style={pos}
+      title={b.label}
+    >
+      {conflict && <span aria-hidden className="tl-conflict-hatch pointer-events-none absolute inset-0" />}
+      <span className="relative flex min-w-0 items-center gap-1">{body}</span>
+    </div>
+  )
+}

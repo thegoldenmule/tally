@@ -1,0 +1,140 @@
+// Keyboard model (PLAN.md §8.2): one tab stop per lane, arrows between blocks and lanes, Enter to
+// grab/move/resize/commit, Esc to cancel, S/M/D/Del/A/G/N, Cmd/Ctrl+Z, `?` help, announcements.
+import { expect, test, type Page } from '@playwright/test'
+import { announcements, clickBlock, entryBlocks, expectServerEntry, fixtureEntry, openDay, serverEntries } from './helpers'
+
+test.beforeEach(async ({ page }) => {
+  await openDay(page)
+})
+
+const focused = (page: Page) =>
+  page.evaluate(() => {
+    const el = document.activeElement as HTMLElement | null
+    return { lane: el?.dataset.laneId, block: el?.dataset.blockId, label: el?.getAttribute('aria-label') }
+  })
+
+async function focusEntry(page: Page) {
+  await fixtureEntry(page).click()
+  await expect(fixtureEntry(page)).toBeFocused()
+}
+
+test('each lane is one tab stop, in top-to-bottom order', async ({ page }) => {
+  await page.locator('[data-kind="meeting"]').first().click()
+  const lanes = [(await focused(page)).lane]
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.press('Tab')
+    lanes.push((await focused(page)).lane)
+  }
+  expect(lanes).toEqual(['calendar', 'claude:d3bcb7a418f29e5d', 'commits', 'suggested', 'timesheet'])
+  await page.keyboard.press('Shift+Tab')
+  expect((await focused(page)).lane).toBe('suggested')
+})
+
+test('arrows move between blocks and lanes', async ({ page }) => {
+  await clickBlock(page, 'proposal:p-1')
+  await page.keyboard.press('ArrowRight')
+  expect((await focused(page)).block).toBe('proposal:p-2')
+  await page.keyboard.press('ArrowUp')
+  expect((await focused(page)).lane).toBe('commits')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowDown')
+  expect((await focused(page)).lane).toBe('timesheet')
+  await page.keyboard.press('End')
+  expect((await focused(page)).block).toMatch(/^gap:/)
+})
+
+test('Enter grabs; arrows move and resize; Enter commits', async ({ page }) => {
+  await focusEntry(page)
+  await page.keyboard.press('Enter')
+  await expect.poll(() => announcements(page)).toContain('Grabbed')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Shift+ArrowRight')
+  await page.keyboard.press('Alt+ArrowLeft')
+  await expect.poll(() => announcements(page)).toContain('13:15–14:45')
+  await page.keyboard.press('Enter')
+  await expectServerEntry(page, '2026-11-02T19:15:00Z', '2026-11-02T20:45:00Z')
+  await expect.poll(() => announcements(page)).toContain('Saved 13:15–14:45')
+  await expect(fixtureEntry(page)).toBeFocused()
+})
+
+test('Esc cancels a grab', async ({ page }) => {
+  await focusEntry(page)
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('Escape')
+  await expect.poll(() => announcements(page)).toContain('Move cancelled')
+  await expect(fixtureEntry(page)).toHaveAttribute('aria-label', /13:00–14:00/)
+  expect((await serverEntries(page))[0].version).toBe(1)
+})
+
+test('S splits, M merges, D duplicates, Del deletes, Cmd/Ctrl+Z undoes', async ({ page }) => {
+  await focusEntry(page)
+  await page.keyboard.press('s')
+  await expectServerEntry(page, '2026-11-02T19:00:00Z', '2026-11-02T19:30:00Z')
+  await expectServerEntry(page, '2026-11-02T19:30:00Z', '2026-11-02T20:00:00Z')
+  await entryBlocks(page).first().focus()
+  await page.keyboard.press('m')
+  await expect.poll(async () => (await serverEntries(page)).length).toBe(1)
+  await expectServerEntry(page, '2026-11-02T19:00:00Z', '2026-11-02T20:00:00Z')
+  await fixtureEntry(page).focus()
+  await page.keyboard.press('d')
+  await expectServerEntry(page, '2026-11-02T20:00:00Z', '2026-11-02T21:00:00Z')
+  await fixtureEntry(page).focus()
+  await page.keyboard.press('Delete')
+  await expect.poll(async () => (await serverEntries(page)).length).toBe(1)
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect.poll(async () => (await serverEntries(page)).length).toBe(2)
+})
+
+test('A accepts a suggestion, Del dismisses one, G snaps an entry', async ({ page }) => {
+  await clickBlock(page, 'proposal:p-1')
+  await page.keyboard.press('a')
+  await expectServerEntry(page, '2026-11-02T15:00:00Z', '2026-11-02T15:30:00Z')
+  await clickBlock(page, 'proposal:p-3')
+  await page.keyboard.press('Delete')
+  await expect(page.locator('[data-block-id="proposal:p-3"]')).toHaveCount(0)
+  await expect.poll(() => page.evaluate(() => window.__tallyMock!.db.getDay('2026-11-02').proposals.map((p) => p.id))).not.toContain('p-3')
+
+  // Make an off-grid entry with the WCAG 2.5.7 time inputs, then snap it with G.
+  await focusEntry(page)
+  const start = page.getByLabel('Start', { exact: true })
+  await start.fill('13:07')
+  await start.press('Enter')
+  await expectServerEntry(page, '2026-11-02T19:07:00Z', '2026-11-02T20:00:00Z')
+  await fixtureEntry(page).focus()
+  await page.keyboard.press('g')
+  await expectServerEntry(page, '2026-11-02T19:00:00Z', '2026-11-02T20:00:00Z')
+})
+
+test('N on the timesheet adds an entry and Space toggles selection', async ({ page }) => {
+  await focusEntry(page)
+  await page.keyboard.press('n')
+  await expectServerEntry(page, '2026-11-02T20:00:00Z', '2026-11-02T20:15:00Z')
+  await expect(page.getByTestId('project-picker')).toBeFocused()
+  await fixtureEntry(page).focus()
+  await page.keyboard.press('Space')
+  await expect(fixtureEntry(page)).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('[data-kind="entry"][data-selected]')).toHaveCount(2)
+  await page.keyboard.press('Space')
+  await expect(fixtureEntry(page)).toHaveAttribute('aria-pressed', 'false')
+})
+
+test('? opens the shortcuts dialog', async ({ page }) => {
+  await focusEntry(page)
+  await page.keyboard.press('?')
+  const dialog = page.getByRole('dialog', { name: 'Keyboard shortcuts' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('Merge with the next entry')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+})
+
+test('Shift+F10 opens the context menu from the keyboard', async ({ page }) => {
+  await focusEntry(page)
+  await page.keyboard.press('Shift+F10')
+  await expect(page.getByRole('menu')).toBeVisible()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter') // "Merge with next": there is none
+  await expect.poll(() => announcements(page)).toContain('no later entry')
+})
