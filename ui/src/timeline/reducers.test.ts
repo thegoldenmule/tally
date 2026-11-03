@@ -9,7 +9,7 @@ import { packRows, viewWindow } from './geometry'
 import { applyOps, hiddenProposals, type PendingOp } from './overlay'
 import { DRAG_THRESHOLD, beginPress, endPress, updatePress } from './pointer'
 import { emptySelection, selectedOf, selectionReducer } from './selection'
-import { emptyUndo, forget, recordCommand, redone, undone } from './undoStack'
+import { emptyUndo, recordStep, settleStep, takeRedo, takeUndo } from './undoStack'
 
 const CHI = { tz: 'America/Chicago', gridMinutes: 15 }
 const iv = (a: string, b: string) => ({ start: t(a), end: t(b) })
@@ -135,16 +135,44 @@ describe('pointer state machine', () => {
 })
 
 describe('undo stack', () => {
-  it('records, undoes, redoes and forgets correlation ids', () => {
-    let s = recordCommand(recordCommand(emptyUndo, 'c1'), 'c2')
-    s = undone(s, 'c2')
-    expect(s).toEqual({ undo: ['c1'], redo: ['c2'] })
-    s = redone(s, 'c2')
-    expect(s).toEqual({ undo: ['c1', 'c2'], redo: [] })
-    s = undone(s, 'c2')
-    s = recordCommand(s, 'c3')
-    expect(s).toEqual({ undo: ['c1', 'c3'], redo: [] })
-    expect(forget(s, 'c1')).toEqual({ undo: ['c3'], redo: [] })
+  it('records steps and moves them between stacks when taken', () => {
+    let s = recordStep(recordStep(emptyUndo, ['c1']), ['c2a', 'c2b'])
+    expect(recordStep(s, [])).toBe(s)
+    const u = takeUndo(s)
+    expect(u.step).toEqual(['c2a', 'c2b'])
+    expect(u.next).toEqual({ undo: [['c1']], redo: [['c2a', 'c2b']] })
+    s = u.next
+    const r = takeRedo(s)
+    expect(r.next).toEqual({ undo: [['c1'], ['c2a', 'c2b']], redo: [] })
+    expect(takeUndo(emptyUndo).step).toBeUndefined()
+    s = recordStep(s, ['c3'])
+    expect(s).toEqual({ undo: [['c1'], ['c3']], redo: [] })
+  })
+
+  it('settles a partly applied step: the rest goes back unless the server forgot it', () => {
+    const start = recordStep(emptyUndo, ['a', 'b', 'c'])
+    const { step, next } = takeUndo(start)
+    // Undo runs c, b, a; c was undone, b failed.
+    expect(settleStep(next, 'undo', step!, ['c'], false)).toEqual({ undo: [['a', 'b']], redo: [['c']] })
+    expect(settleStep(next, 'undo', step!, ['c'], true)).toEqual({ undo: [], redo: [['c']] })
+    expect(settleStep(next, 'undo', step!, [], false)).toEqual({ undo: [['a', 'b', 'c']], redo: [] })
+    expect(settleStep(next, 'undo', step!, ['a', 'b', 'c'], false)).toBe(next)
+  })
+})
+
+describe('gesture clamping', () => {
+  const day = { tz: 'America/Chicago', gridMinutes: 15, bounds: iv('2026-11-02T06:00:00Z', '2026-11-03T06:00:00Z') }
+  const late = iv('2026-11-03T05:00:00Z', '2026-11-03T05:45:00Z')
+
+  it('keeps moves, resizes, creates and keyboard steps inside the day', () => {
+    expect(fmt(ops.moveInterval(late, 60 * 60_000, day))).toEqual(['2026-11-03T05:15:00Z', '2026-11-03T06:00:00Z'])
+    expect(fmt(ops.moveInterval(iv('2026-11-02T06:30:00Z', '2026-11-02T07:00:00Z'), -3 * 3600_000, day))).toEqual(['2026-11-02T06:00:00Z', '2026-11-02T06:30:00Z'])
+    expect(fmt(ops.resizeInterval(late, 'end', t('2026-11-03T09:00:00Z'), day))).toEqual(['2026-11-03T05:00:00Z', '2026-11-03T06:00:00Z'])
+    expect(fmt(ops.createInterval(t('2026-11-03T05:40:00Z'), t('2026-11-03T08:00:00Z'), day))).toEqual(['2026-11-03T05:30:00Z', '2026-11-03T06:00:00Z'])
+    const atEnd = iv('2026-11-03T05:30:00Z', '2026-11-03T06:00:00Z')
+    expect(fmt(ops.stepMove(atEnd, 1, day))).toEqual(fmt(atEnd))
+    expect(fmt(ops.stepResize(atEnd, 'end', 1, day))).toEqual(fmt(atEnd))
+    expect(fmt(ops.clampMove(iv('2026-11-02T00:00:00Z', '2026-11-04T00:00:00Z'), day.bounds))).toEqual(fmt(day.bounds))
   })
 })
 

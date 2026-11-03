@@ -12,8 +12,8 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { overlaps, parseInstant, type Interval } from '@/lib/intervals'
-import { formatDuration, formatInputTime, formatRange, fromWallClock } from '@/lib/time'
+import { overlaps, parseInstant, type Instant, type Interval } from '@/lib/intervals'
+import { formatDuration, formatInputTime, formatRange, wallClockCandidates, zoneAbbrev } from '@/lib/time'
 import { toast } from '@/lib/toast'
 import type { DayCommands } from './commands'
 import { entryInterval } from './entryOps'
@@ -58,50 +58,106 @@ function Heading({ children }: { children: ReactNode }) {
   return <h2 className="font-heading text-sm font-semibold">{children}</h2>
 }
 
+/**
+ * A typed time field (the WCAG 2.5.7 alternative to dragging). Accepts `HH:MM`; the end field also
+ * accepts `24:00` (end of day). On a fall-back day a wall time that occurs twice gets a zone
+ * choice (`CDT` / `CST`), so either occurrence can be targeted. The parent keys the field by its
+ * value, so a server change resets the draft.
+ */
 function TimeField({
   label,
-  value,
+  t,
+  date,
+  tz,
+  endOfDay,
   invalid,
   onCommit,
   disabled,
 }: {
   label: string
-  value: string
+  t: Instant
+  date: string
+  tz: string
+  /** The day's end instant; when set, `24:00` is accepted and shown for it. */
+  endOfDay?: Instant
   invalid?: string
-  onCommit: (v: string) => void
+  onCommit: (t: Instant) => void
   disabled?: boolean
 }) {
   const id = useId()
-  // The parent keys this field by `value`, so a server change resets the draft.
-  const [v, setV] = useState(value)
+  const shown = endOfDay !== undefined && t === endOfDay ? '24:00' : formatInputTime(t, tz)
+  const [text, setText] = useState(shown)
+  const [error, setError] = useState<string>()
+  const candidates = CLOCK.test(text.trim()) ? wallClockCandidates(date, text.trim(), tz) : []
+  const initialPick = Math.max(0, wallClockCandidates(date, shown, tz).indexOf(t))
+  const [pick, setPick] = useState(initialPick)
+  const commit = (choice = pick) => {
+    const v = text.trim()
+    if (v === shown && choice === initialPick) return
+    if (!CLOCK.test(v)) return setError('Use HH:MM, for example 09:30.')
+    if (v === '24:00' && endOfDay === undefined) return setError('24:00 is only allowed for the end.')
+    const cs = wallClockCandidates(date, v, tz)
+    if (cs.length === 0) return setError('That time does not exist on this day (the clocks jump forward).')
+    setError(undefined)
+    onCommit(cs[Math.min(choice, cs.length - 1)])
+  }
+  const message = error ?? invalid
   return (
     <div className="flex flex-col gap-1">
       <label htmlFor={id} className="text-xs font-medium">
         {label}
       </label>
-      <input
-        id={id}
-        type="time"
-        step={60}
-        value={v}
-        disabled={disabled}
-        aria-invalid={!!invalid || undefined}
-        aria-describedby={invalid ? `${id}-err` : undefined}
-        onChange={(e) => setV(e.target.value)}
-        onBlur={() => v !== value && v && onCommit(v)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && v !== value && v) onCommit(v)
-        }}
-        className="h-8 rounded-lg border border-input bg-transparent px-2 tabular-nums outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive dark:bg-input/30"
-      />
-      {invalid && (
+      <div className="flex gap-1">
+        <input
+          id={id}
+          type="text"
+          inputMode="numeric"
+          autoComplete="off"
+          placeholder="HH:MM"
+          value={text}
+          disabled={disabled}
+          aria-invalid={!!message || undefined}
+          aria-describedby={message ? `${id}-err` : undefined}
+          onChange={(e) => {
+            setText(e.target.value)
+            setError(undefined)
+          }}
+          onBlur={() => commit()}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') commit()
+          }}
+          className="h-8 w-full min-w-0 rounded-lg border border-input bg-transparent px-2 tabular-nums outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive dark:bg-input/30"
+        />
+        {candidates.length > 1 && (
+          <select
+            aria-label={`${label} occurrence`}
+            value={pick}
+            disabled={disabled}
+            onChange={(e) => {
+              const n = Number(e.target.value)
+              setPick(n)
+              commit(n)
+            }}
+            className="h-8 rounded-lg border border-input bg-transparent px-1 text-xs dark:bg-input/30"
+          >
+            {candidates.map((c, n) => (
+              <option key={c} value={n}>
+                {zoneAbbrev(c, tz)}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+      {message && (
         <span id={`${id}-err`} className="text-xs text-destructive">
-          {invalid}
+          {message}
         </span>
       )}
     </div>
   )
 }
+
+const CLOCK = /^\d{1,2}:\d{2}$/
 
 function DescriptionField({ value, disabled, onCommit }: { value: string; disabled: boolean; onCommit: (v: string) => void }) {
   // Keyed by the server value, so a change from elsewhere resets the draft.
@@ -282,8 +338,7 @@ function EntryPanel(p: SelectionPanelProps & { block: TLBlock }) {
   const range = entryInterval(entry)
   const evidence = evidenceFor(range, p.lanes)
   const disabled = p.readOnly || entry.id.startsWith('tmp-')
-  const commitTime = (edge: 'start' | 'end', hhmm: string) => {
-    const t = fromWallClock(p.day.date, hhmm, tz)
+  const commitTime = (edge: 'start' | 'end', t: Instant) => {
     const next = edge === 'start' ? { start: t, end: range.end } : { start: range.start, end: t }
     if (next.end <= next.start) {
       setRangeError('The end must be after the start.')
@@ -328,8 +383,18 @@ function EntryPanel(p: SelectionPanelProps & { block: TLBlock }) {
       </Switch>
       <fieldset className="grid grid-cols-2 gap-2">
         <legend className="mb-1 text-xs text-muted-foreground">Times ({tz})</legend>
-        <TimeField key={`s${range.start}`} label="Start" value={formatInputTime(range.start, tz)} disabled={disabled} onCommit={(v) => commitTime('start', v)} />
-        <TimeField key={`e${range.end}`} label="End" value={formatInputTime(range.end, tz)} disabled={disabled} invalid={rangeError} onCommit={(v) => commitTime('end', v)} />
+        <TimeField key={`s${range.start}`} label="Start" t={range.start} date={p.day.date} tz={tz} disabled={disabled} onCommit={(v) => commitTime('start', v)} />
+        <TimeField
+          key={`e${range.end}`}
+          label="End"
+          t={range.end}
+          date={p.day.date}
+          tz={tz}
+          endOfDay={parseInstant(p.day.end)}
+          disabled={disabled}
+          invalid={rangeError}
+          onCommit={(v) => commitTime('end', v)}
+        />
       </fieldset>
       <section aria-labelledby="evidence-h" className="flex flex-col gap-2">
         <h3 id="evidence-h" className="text-xs font-semibold">

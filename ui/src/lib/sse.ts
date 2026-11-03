@@ -44,39 +44,62 @@ export type StreamMessage = { name: StreamEventName; data: unknown } | { name: '
 type Listener = (m: StreamMessage) => void
 
 interface Shared {
-  source: EventSource
+  source: EventSource | null
   users: number
   listeners: Set<Listener>
+  retry: ReturnType<typeof setTimeout> | null
+  backoff: number
+  hadError: boolean
 }
 
 let shared: Shared | null = null
 
+/** First and maximum delay before reopening a stream the browser gave up on. */
+export const RECONNECT_MIN_MS = 1000
+export const RECONNECT_MAX_MS = 30_000
+
+function connect(s: Shared): void {
+  const source = new EventSource('/api/stream')
+  s.source = source
+  for (const name of STREAM_EVENTS) {
+    source.addEventListener(name, (ev) => {
+      let data: unknown = undefined
+      try {
+        data = JSON.parse((ev as MessageEvent<string>).data)
+      } catch {
+        return
+      }
+      for (const l of s.listeners) l({ name, data })
+    })
+  }
+  source.addEventListener('error', () => {
+    s.hadError = true
+    // The browser retries a dropped connection by itself, but a non-200 reply or a wrong content
+    // type closes the stream for good: reopen it with exponential backoff.
+    if (source.readyState === 2 /* CLOSED */ && s.source === source && !s.retry && s.users > 0) {
+      source.close()
+      s.source = null
+      const delay = s.backoff
+      s.backoff = Math.min(s.backoff * 2, RECONNECT_MAX_MS)
+      s.retry = setTimeout(() => {
+        s.retry = null
+        if (s.users > 0) connect(s)
+      }, delay)
+    }
+  })
+  source.addEventListener('open', () => {
+    s.backoff = RECONNECT_MIN_MS
+    // After a reconnect we may have missed events the server could not replay: resync.
+    if (s.hadError) for (const l of s.listeners) l({ name: 'reconnect' })
+    s.hadError = false
+  })
+}
+
 /** Subscribes to the tab's single EventSource, opening it on first use. Returns an unsubscribe. */
 export function subscribeStream(fn: Listener): () => void {
   if (!shared) {
-    const source = new EventSource('/api/stream')
-    const s: Shared = { source, users: 0, listeners: new Set() }
-    let hadError = false
-    for (const name of STREAM_EVENTS) {
-      source.addEventListener(name, (ev) => {
-        let data: unknown = undefined
-        try {
-          data = JSON.parse((ev as MessageEvent<string>).data)
-        } catch {
-          return
-        }
-        for (const l of s.listeners) l({ name, data })
-      })
-    }
-    source.addEventListener('error', () => {
-      hadError = true
-    })
-    source.addEventListener('open', () => {
-      // After a reconnect we may have missed events the server could not replay: resync.
-      if (hadError) for (const l of s.listeners) l({ name: 'reconnect' })
-      hadError = false
-    })
-    shared = s
+    shared = { source: null, users: 0, listeners: new Set(), retry: null, backoff: RECONNECT_MIN_MS, hadError: false }
+    connect(shared)
   }
   const s = shared
   s.users++
@@ -85,7 +108,10 @@ export function subscribeStream(fn: Listener): () => void {
     s.listeners.delete(fn)
     s.users--
     if (s.users === 0) {
-      s.source.close()
+      s.source?.close()
+      s.source = null
+      if (s.retry) clearTimeout(s.retry)
+      s.retry = null
       if (shared === s) shared = null
     }
   }

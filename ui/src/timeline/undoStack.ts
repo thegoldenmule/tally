@@ -1,40 +1,58 @@
-// The per-tab undo/redo stack of command correlation ids (PLAN.md §8.2). Undo sends
-// POST /api/undo {correlation_id}; redo sends POST /api/redo with the same id. The stack lives in
-// module state, so it is per tab and survives route changes, but not reloads.
+// The per-tab undo/redo stack (PLAN.md §8.2). One step is the list of correlation ids one user
+// action produced, in the order they were applied (usually one; a multi-delete makes several,
+// because the API has no batched delete). Undo sends POST /api/undo {correlation_id} for each id in
+// reverse order; redo sends POST /api/redo in forward order. The stack lives in module state, so it
+// is per tab and survives route changes, but not reloads.
 import { useSyncExternalStore } from 'react'
 
-/** Correlation ids that can be undone (last = most recent) and redone. */
+/** The correlation ids of one user action, in the order they were applied. */
+export type UndoStep = readonly string[]
+
+/** Undoable steps (last = most recent) and redoable ones. */
 export interface UndoState {
-  undo: string[]
-  redo: string[]
+  undo: UndoStep[]
+  redo: UndoStep[]
 }
 
 /** The empty stack. */
 export const emptyUndo: UndoState = { undo: [], redo: [] }
 
-/** A new command was recorded: it becomes undoable and the redo branch is dropped. */
-export function recordCommand(s: UndoState, cid: string): UndoState {
-  return { undo: [...s.undo, cid], redo: [] }
+/** A new action was recorded: it becomes undoable and the redo branch is dropped. */
+export function recordStep(s: UndoState, step: UndoStep): UndoState {
+  return step.length ? { undo: [...s.undo, step], redo: [] } : s
 }
 
-/** An undo of `cid` succeeded: it moves to the redo stack. */
-export function undone(s: UndoState, cid: string): UndoState {
-  return { undo: without(s.undo, cid), redo: [...s.redo, cid] }
+/** Takes the most recent undoable step and moves it to the redo stack before it is sent. */
+export function takeUndo(s: UndoState): { step?: UndoStep; next: UndoState } {
+  const step = s.undo.at(-1)
+  if (!step) return { next: s }
+  return { step, next: { undo: s.undo.slice(0, -1), redo: [...s.redo, step] } }
 }
 
-/** A redo of `cid` succeeded: it moves back to the undo stack. */
-export function redone(s: UndoState, cid: string): UndoState {
-  return { undo: [...s.undo, cid], redo: without(s.redo, cid) }
+/** Takes the most recent redoable step and moves it back to the undo stack before it is sent. */
+export function takeRedo(s: UndoState): { step?: UndoStep; next: UndoState } {
+  const step = s.redo.at(-1)
+  if (!step) return { next: s }
+  return { step, next: { undo: [...s.undo, step], redo: s.redo.slice(0, -1) } }
 }
 
-/** `cid` can no longer be undone or redone (the server refused): forget it. */
-export function forget(s: UndoState, cid: string): UndoState {
-  return { undo: without(s.undo, cid), redo: without(s.redo, cid) }
-}
-
-function without(a: string[], cid: string): string[] {
-  const i = a.lastIndexOf(cid)
-  return i < 0 ? a : [...a.slice(0, i), ...a.slice(i + 1)]
+/**
+ * Settles a taken step after its requests ran. `done` are the ids the server applied. The rest go
+ * back where they came from, or are dropped when the server said it does not know them (`forget`).
+ * `dir` is the direction the step was taken in.
+ */
+export function settleStep(s: UndoState, dir: 'undo' | 'redo', step: UndoStep, done: readonly string[], forget: boolean): UndoState {
+  if (done.length === step.length) return s
+  const rest = step.filter((c) => !done.includes(c))
+  const doneStep = step.filter((c) => done.includes(c))
+  const target = dir === 'undo' ? 'redo' : 'undo'
+  const source = dir === 'undo' ? 'undo' : 'redo'
+  // The taken step sits on top of `target`; replace it with what actually happened.
+  const top = s[target].lastIndexOf(step)
+  const targetList = [...s[target]]
+  if (top >= 0) targetList.splice(top, 1, ...(doneStep.length ? [doneStep] : []))
+  const sourceList = forget || rest.length === 0 ? s[source] : [...s[source], rest]
+  return { [target]: targetList, [source]: sourceList } as unknown as UndoState
 }
 
 let state: UndoState = emptyUndo

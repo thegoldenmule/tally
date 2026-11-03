@@ -17,9 +17,28 @@ export function formatInputTime(t: Instant, tz: string): string {
   return formatClock(t, tz).padStart(5, '0')
 }
 
-/** `9:00–10:15` in `tz`. */
+/** Whether the wall-clock minute at `t` occurs twice on its local date (a fall-back hour). */
+export function isRepeatedWallTime(t: Instant, tz: string): boolean {
+  const key = `${tz}|${Math.floor(t / 60000)}`
+  let v = repeatedCache.get(key)
+  if (v === undefined) {
+    v = wallClockCandidates(localDateOf(t, tz), formatInputTime(t, tz), tz).length > 1
+    if (repeatedCache.size > 5000) repeatedCache.clear()
+    repeatedCache.set(key, v)
+  }
+  return v
+}
+
+const repeatedCache = new Map<string, boolean>()
+
+/** `H:mm`, plus the zone abbreviation when that wall time occurs twice that day (`1:30 CST`). */
+export function formatClockAt(t: Instant, tz: string): string {
+  return isRepeatedWallTime(t, tz) ? `${formatClock(t, tz)} ${zoneAbbrev(t, tz)}` : formatClock(t, tz)
+}
+
+/** `9:00–10:15` in `tz`; times in a repeated hour carry their zone abbreviation. */
 export function formatRange(start: Instant, end: Instant, tz: string): string {
-  return `${formatClock(start, tz)}–${formatClock(end, tz)}`
+  return `${formatClockAt(start, tz)}–${formatClockAt(end, tz)}`
 }
 
 /** The short zone name at `t`, e.g. `CDT`. */
@@ -50,6 +69,24 @@ export function formatLongDate(d: LocalDate): string {
 }
 
 /**
+ * Every instant on `date` at which the wall clock in `tz` reads `hhmm` (`HH:MM`), in order:
+ * none inside a spring-forward gap, two inside a fall-back overlap. `24:00` is the start of the
+ * next day.
+ */
+export function wallClockCandidates(date: LocalDate, hhmm: string, tz: string): Instant[] {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm)
+  if (!m) return []
+  const h = Number(m[1])
+  const min = Number(m[2])
+  if (h === 24 && min === 0) return [dayStart(addDays(date, 1), tz)]
+  if (h > 23 || min > 59) return []
+  const { year, month, day } = parseDate(date)
+  const w = Date.UTC(year, month - 1, day, h, min)
+  const offsets = new Set([tzOffset(w - 36 * 3600e3, tz), tzOffset(w, tz), tzOffset(w + 36 * 3600e3, tz), tzOffset(w - tzOffset(w, tz), tz)])
+  return [...new Set([...offsets].map((o) => w - o))].filter((c) => wallTime(c, tz) === w && localDateOf(c, tz) === date).sort((a, b) => a - b)
+}
+
+/**
  * The instant at which the wall clock in `tz` reads `hhmm` (`HH:MM`, `24:00` allowed) on `date`.
  * A wall time inside a spring-forward gap maps to the instant after the gap; one inside a
  * fall-back overlap maps to its first occurrence.
@@ -60,6 +97,8 @@ export function fromWallClock(date: LocalDate, hhmm: string, tz: string): Instan
   const h = Number(m[1])
   const min = Number(m[2])
   if (h === 24 && min === 0) return dayStart(addDays(date, 1), tz)
+  const exactly = wallClockCandidates(date, hhmm, tz)
+  if (exactly.length) return exactly[0]
   const { year, month, day } = parseDate(date)
   const w = Date.UTC(year, month - 1, day, h, min)
   // Candidates from the offsets just before and after; prefer the earliest that reads exactly w.
