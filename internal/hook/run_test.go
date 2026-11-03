@@ -202,6 +202,15 @@ func TestNoDataDir(t *testing.T) {
 	if entries, _ := os.ReadDir("."); len(entries) != 0 {
 		t.Errorf("wrote relative to the working directory: %v", entries)
 	}
+	// A relative data dir must not put spool files (prompts) into the cwd.
+	for _, rel := range []string{"data", "./tally", filepath.Join("a", "b")} {
+		if _, err := Run(Options{DataDir: rel, Stdin: bytes.NewReader(payload), LookupEnv: envFrom(nil), FindGit: noGit}); err == nil {
+			t.Errorf("relative data dir %q accepted", rel)
+		}
+	}
+	if entries, _ := os.ReadDir("."); len(entries) != 0 {
+		t.Errorf("relative data dir wrote into the working directory: %v", entries)
+	}
 }
 
 func TestParseArgs(t *testing.T) {

@@ -64,3 +64,16 @@ func TestMarshalNoHTMLEscape(t *testing.T) {
 		t.Errorf("marshal %s", b)
 	}
 }
+
+// TestValidateBatchFreeText covers the tool_calls[] free-text check added to
+// Validate for WP A (a failed call's error output, or any other free-text
+// key, must not survive inside PostToolBatch.tool_calls).
+func TestValidateBatchFreeText(t *testing.T) {
+	for _, k := range append([]string{"error"}, FreeTextPayloadKeys...) {
+		r := validRecord()
+		r.Payload = setKey(r.Payload, "tool_calls", []any{map[string]any{"tool_name": "Bash", k: "cat: secret.txt: No such file"}})
+		if err := r.Validate(); err == nil || !strings.Contains(err.Error(), "tool_calls[0]."+k) {
+			t.Errorf("tool_calls[].%s accepted: %v", k, err)
+		}
+	}
+}

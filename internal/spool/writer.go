@@ -10,6 +10,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"time"
 )
 
 // File and directory modes of the spool. Records hold prompts and commands,
@@ -57,12 +59,12 @@ func Write(spoolDir string, r *Record) (string, error) {
 		return "", err
 	}
 
-	if err := os.Rename(tmp, dst); errors.Is(err, fs.ErrNotExist) {
+	if err := renameRetry(tmp, dst); errors.Is(err, fs.ErrNotExist) {
 		if err := os.MkdirAll(filepath.Dir(dst), DirMode); err != nil {
 			_ = os.Remove(tmp)
 			return "", fmt.Errorf("spool: %w", err)
 		}
-		err = os.Rename(tmp, dst)
+		err = renameRetry(tmp, dst)
 		if err != nil {
 			_ = os.Remove(tmp)
 			return "", fmt.Errorf("spool: %w", err)
@@ -72,6 +74,23 @@ func Write(spoolDir string, r *Record) (string, error) {
 		return "", fmt.Errorf("spool: %w", err)
 	}
 	return dst, nil
+}
+
+// renameRetry renames src to dst. On Windows an antivirus scanner or the
+// search indexer can hold a just-written file open for a moment and make
+// the rename fail with a sharing violation, so it retries briefly there
+// (at most about 75 ms, well inside the hook budget). A missing directory
+// is returned at once so the caller can create it.
+func renameRetry(src, dst string) error {
+	err := os.Rename(src, dst)
+	if runtime.GOOS != "windows" {
+		return err
+	}
+	for i := 1; err != nil && !errors.Is(err, fs.ErrNotExist) && i <= 5; i++ {
+		time.Sleep(time.Duration(i) * 5 * time.Millisecond)
+		err = os.Rename(src, dst)
+	}
+	return err
 }
 
 func writeExclusive(path string, data []byte) error {

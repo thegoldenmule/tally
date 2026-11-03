@@ -40,7 +40,7 @@ var claudeInstallCmd = &cobra.Command{
 			return err
 		}
 		if err := m.Install(cmd.Context()); err != nil {
-			return explainNoCLI(cmd, m, err)
+			return explainNoCLI(cmd, claudeplugin.ManualInstallCommands(m.MarketplaceDir()), err)
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "Installed %s (scope %s) from %s.\nNew Claude Code sessions record activity; running sessions pick it up when they restart.\n",
 			claudeplugin.PluginID, claudeplugin.Scope, m.MarketplaceDir())

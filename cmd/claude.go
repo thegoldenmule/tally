@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/spf13/cobra"
 
@@ -67,8 +68,18 @@ func claudeManager() (*claudeplugin.CLIManager, error) {
 	return claudeplugin.New(claudeplugin.Config{DataDir: dir, Version: version, Actor: events.ActorCLI})
 }
 
-// resolveDataDir returns flag, else $TALLY_DATA_DIR, else the runtime default.
-func resolveDataDir(flag string) (dir string, err error) {
+// resolveDataDir returns flag, else $TALLY_DATA_DIR, else the runtime
+// default, made absolute: the rendered hooks get it as --data-dir, and a
+// relative path would make them write relative to Claude's cwd.
+func resolveDataDir(flag string) (string, error) {
+	dir, err := rawDataDir(flag)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(dir)
+}
+
+func rawDataDir(flag string) (dir string, err error) {
 	if flag != "" {
 		return flag, nil
 	}
@@ -83,13 +94,14 @@ func resolveDataDir(flag string) (dir string, err error) {
 	return runtime.ResolveDataDir("")
 }
 
-// explainNoCLI prints the manual commands when claude is not on PATH.
-func explainNoCLI(cmd *cobra.Command, m *claudeplugin.CLIManager, err error) error {
+// explainNoCLI prints the manual commands for this action when claude is
+// not on PATH.
+func explainNoCLI(cmd *cobra.Command, commands []string, err error) error {
 	if !errors.Is(err, claudeplugin.ErrCLINotFound) {
 		return err
 	}
 	fmt.Fprintln(cmd.OutOrStdout(), "The claude CLI was not found on PATH. Run these commands yourself:")
-	for _, c := range claudeplugin.ManualInstallCommands(m.MarketplaceDir()) {
+	for _, c := range commands {
 		fmt.Fprintln(cmd.OutOrStdout(), "  "+c)
 	}
 	return err

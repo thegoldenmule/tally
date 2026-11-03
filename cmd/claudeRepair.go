@@ -25,6 +25,8 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+
+	"tally/internal/claudeplugin"
 )
 
 // claudeRepairCmd re-renders the plugin, re-adds the marketplace,
@@ -38,7 +40,7 @@ var claudeRepairCmd = &cobra.Command{
 			return err
 		}
 		if err := m.Repair(cmd.Context()); err != nil {
-			return explainNoCLI(cmd, m, err)
+			return explainNoCLI(cmd, claudeplugin.ManualRepairCommands(m.MarketplaceDir()), err)
 		}
 		s, err := m.Status(cmd.Context())
 		if err != nil {

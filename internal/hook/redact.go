@@ -201,7 +201,7 @@ type Redacted struct {
 //   - session_crons and background_tasks become {"_count": n};
 //   - permission_suggestions is removed;
 //   - tool_calls[] items get the same tool_input filter, except that command
-//     is dropped, and lose tool_response;
+//     is dropped, and lose tool_response, error and every other free-text key;
 //   - prompt, last_assistant_message, compact_summary, custom_instructions,
 //     error_details and (except on StopFailure, where it is an enum) error
 //     move to text, truncated to their limits; null values vanish;
@@ -322,9 +322,12 @@ func filterToolCalls(raw json.RawMessage) (json.RawMessage, bool) {
 		}
 		out := make(object, 0, len(call))
 		for _, m := range call {
-			switch m.key {
-			case spool.ToolResponseKey:
-			case spool.ToolInputKey:
+			switch {
+			case m.key == spool.ToolResponseKey, m.key == "error", slices.Contains(spool.FreeTextPayloadKeys, m.key):
+				// Free text (a failed call's error output, ...) has no place
+				// in a batch summary: the call's own PostToolUse(Failure)
+				// carries it into text.
+			case m.key == spool.ToolInputKey:
 				if ti, _, ok := filterToolInput(m.val, true); ok {
 					out = append(out, member{m.key, ti})
 				}

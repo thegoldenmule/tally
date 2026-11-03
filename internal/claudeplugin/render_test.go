@@ -244,6 +244,27 @@ func TestHookCommand(t *testing.T) {
 	}
 }
 
+// TestHookCommandKeepsSymlinks: a Homebrew-style symlink must stay as is,
+// because the Cellar path it points to is deleted by `brew upgrade`.
+func TestHookCommandKeepsSymlinks(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	root := t.TempDir()
+	target := filepath.Join(root, "Cellar", "tally", "0.3.0", "bin", "tally")
+	touch(t, target)
+	link := filepath.Join(root, "bin", "tally")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if got := HookCommand(filepath.Join(root, "data"), link); got != link {
+		t.Errorf("HookCommand = %s, want the symlink %s", got, link)
+	}
+}
+
 func exeSuffixForTest() string {
 	if goruntime.GOOS == "windows" {
 		return ".exe"
