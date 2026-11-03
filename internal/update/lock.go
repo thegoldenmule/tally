@@ -10,6 +10,7 @@ import (
 	"github.com/gofrs/flock"
 
 	"tally/internal/runtime"
+	"tally/internal/runtime/lock"
 )
 
 // ErrDaemonRunning means a daemon holds daemon.lock, so the binary and the
@@ -30,14 +31,14 @@ func Supervised() bool { return os.Getenv(EnvSupervisor) != "" }
 // [ErrDaemonRunning] if a daemon holds the lock. Call the returned function
 // to release it.
 func LockOffline(p runtime.Paths) (func(), error) {
-	unlock, ok, err := tryFlock(p.DaemonLock)
+	l, err := lock.TryAcquire(p.DaemonLock)
+	if errors.Is(err, lock.ErrHeld) {
+		return nil, ErrDaemonRunning
+	}
 	if err != nil {
 		return nil, err
 	}
-	if !ok {
-		return nil, ErrDaemonRunning
-	}
-	return unlock, nil
+	return func() { _ = l.Release() }, nil
 }
 
 // updateLockPath is <data>/update.lock, held around every apply and

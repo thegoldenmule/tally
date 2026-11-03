@@ -232,9 +232,10 @@ type TakeoverOptions struct {
 	// before touching the database.
 	ReacquireLock func() (bool, error)
 	// Spawn starts the new binary and returns its pid; default
-	// runtime.SpawnDetached. Takeover must be the child's parent (it waits
-	// for it); a spawner that reaps the child itself turns a failure into
-	// a deferred rollback, because the pid cannot be trusted any more.
+	// runtime.SpawnDetached. Takeover waits on the child as its parent; if
+	// the spawner reaps it instead, Takeover only kills the pid while
+	// runtime.ProcessIdentity proves it is still the same process, and
+	// otherwise defers the rollback.
 	Spawn func(runtime.SpawnOptions) (int, error)
 	// Env is the new process's environment; default
 	// runtime.ChildEnv(os.Environ()).
@@ -321,24 +322,15 @@ func Takeover(ctx context.Context, o TakeoverOptions) error {
 	}
 	pid, err := o.spawn()
 	if err != nil {
-		return o.fail(ctx, nil, nil, true, fmt.Errorf("spawn %s: %w", o.Paths.Bin, err))
+		return o.fail(ctx, nil, fmt.Errorf("spawn %s: %w", o.Paths.Bin, err))
 	}
 	proc, err := os.FindProcess(pid)
 	if err != nil {
 		// Only Windows fails here, and only when the process is gone.
-		return o.fail(ctx, nil, nil, true, fmt.Errorf("new process %d is gone: %w", pid, err))
+		return o.fail(ctx, nil, fmt.Errorf("new process %d is gone: %w", pid, err))
 	}
-	// Wait only works for our own child. If it fails (the spawner reaped
-	// it), the pid can no longer be trusted: no kill, deferred rollback.
-	waited := make(chan struct{})
-	var waitOK bool
-	go func() {
-		_, err := proc.Wait()
-		waitOK = err == nil
-		close(waited)
-	}()
-	exited := (<-chan struct{})(waited)
-	trusted := true
+	c := watchChild(pid, proc)
+	exited := (<-chan struct{})(c.waited)
 
 	deadline := time.NewTimer(o.Timeout)
 	defer deadline.Stop()
@@ -356,25 +348,93 @@ func Takeover(ctx context.Context, o TakeoverOptions) error {
 			}
 			return ctx.Err()
 		case <-exited:
-			if !waitOK {
-				exited, trusted = nil, false
+			if !c.waitOK {
+				exited = nil // Wait is not ours to use; poll until the deadline
 				continue
 			}
 			if ok() {
 				return nil
 			}
-			return o.fail(ctx, nil, nil, true, fmt.Errorf("new process %d exited before update-ok", pid))
+			return o.fail(ctx, nil, fmt.Errorf("new process %d exited before update-ok", pid))
 		case <-deadline.C:
 			if ok() {
 				return nil
 			}
-			return o.fail(ctx, proc, waited, trusted, fmt.Errorf("no update-ok from process %d within %s", pid, o.Timeout))
+			return o.fail(ctx, c, fmt.Errorf("no update-ok from process %d within %s", pid, o.Timeout))
 		case <-tick.C:
 			if ok() {
 				return nil
 			}
 		}
 	}
+}
+
+// child is the process Takeover spawned. Killing it by pid is only safe
+// while the pid provably still names it: while it is our unreaped child
+// (the Wait goroutine has not returned), or, when Wait is not available
+// (the spawner reaped it), while runtime.ProcessIdentity still returns the
+// identity recorded right after the spawn (WP D's start-time proof).
+type child struct {
+	pid    int
+	proc   *os.Process
+	ident  string // "" when the OS cannot tell
+	waited chan struct{}
+	waitOK bool // valid once waited is closed
+}
+
+func watchChild(pid int, proc *os.Process) *child {
+	c := &child{pid: pid, proc: proc, waited: make(chan struct{})}
+	if id, err := runtime.ProcessIdentity(pid); err == nil {
+		c.ident = id
+	}
+	go func() {
+		_, err := proc.Wait()
+		c.waitOK = err == nil
+		close(c.waited)
+	}()
+	return c
+}
+
+// stop kills the child if it still runs and waits up to d until it is gone.
+func (c *child) stop(d time.Duration) error {
+	select {
+	case <-c.waited:
+	default:
+		_ = c.proc.Kill() // still our unreaped child: the pid is its own
+		if !waitGone(c.waited, d) {
+			return errors.New("the killed process did not exit")
+		}
+	}
+	if c.waitOK {
+		return nil
+	}
+	return c.stopByIdentity(d)
+}
+
+// stopByIdentity is stop for a child we cannot wait on.
+func (c *child) stopByIdentity(d time.Duration) error {
+	if c.ident == "" {
+		return errors.New("the new process cannot be identified safely, so it was not killed")
+	}
+	same := func() bool {
+		if !runtime.ProcessAlive(c.pid) {
+			return false
+		}
+		id, err := runtime.ProcessIdentity(c.pid)
+		return err == nil && id == c.ident
+	}
+	if !same() {
+		return nil // gone, or the pid now names another process
+	}
+	_ = c.proc.Kill()
+	deadline := time.Now().Add(d)
+	for same() {
+		if time.Now().After(deadline) {
+			return errors.New("the killed process did not exit")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	return nil
 }
 
 func (o *TakeoverOptions) spawn() (int, error) {
@@ -386,22 +446,18 @@ func (o *TakeoverOptions) spawn() (int, error) {
 	})
 }
 
-// fail ends a failed takeover: kill proc (if it is still running and its
-// pid is trusted), make sure it is gone, take the lock back and roll back,
-// or defer the rollback when any of that is not possible.
-func (o *TakeoverOptions) fail(ctx context.Context, proc *os.Process, waited <-chan struct{}, trusted bool, cause error) error {
+// fail ends a failed takeover: stop the child (if it may still run), take
+// the lock back and roll back, or defer the rollback when the child cannot
+// be proven gone or the lock is held by someone else.
+func (o *TakeoverOptions) fail(ctx context.Context, c *child, cause error) error {
 	ctx = context.WithoutCancel(ctx)
 	deferRollback := func(why error) error {
 		err := RequestRollback(o.Paths.UpdateState)
 		return &TakeoverError{Cause: errors.Join(cause, why, err), Deferred: err == nil}
 	}
-	if proc != nil {
-		if !trusted {
-			return deferRollback(errors.New("the new process cannot be identified safely, so it was not killed"))
-		}
-		_ = proc.Kill()
-		if !waitGone(waited, o.KillWait) {
-			return deferRollback(errors.New("the killed process did not exit"))
+	if c != nil {
+		if err := c.stop(o.KillWait); err != nil {
+			return deferRollback(err)
 		}
 	}
 	ok, err := retryLock(o.ReacquireLock, o.LockTimeout, 100*time.Millisecond)
