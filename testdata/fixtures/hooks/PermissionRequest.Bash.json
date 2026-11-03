@@ -1,0 +1,31 @@
+{
+  "session_id": "c51c8068-3e58-45ac-a595-8d0a4d20657b",
+  "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/c51c8068-3e58-45ac-a595-8d0a4d20657b.jsonl",
+  "cwd": "/Users/me/src/acme-api",
+  "scratchpad_dir": "/private/tmp/claude-501/-Users-me-src-acme-api/c51c8068-3e58-45ac-a595-8d0a4d20657b/scratchpad",
+  "prompt_id": "681f0974-5ff7-4f4d-85d9-86f3b131c1da",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PermissionRequest",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "touch perm-test-2.txt",
+    "description": "Create empty file perm-test-2.txt"
+  },
+  "permission_suggestions": [
+    {
+      "type": "addDirectories",
+      "directories": [
+        "/Users/me/src/acme-api"
+      ],
+      "destination": "session"
+    },
+    {
+      "type": "setMode",
+      "mode": "acceptEdits",
+      "destination": "session"
+    }
+  ]
+}

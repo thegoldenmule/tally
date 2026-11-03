@@ -1,0 +1,8 @@
+{
+  "session_id": "b7c4a5df-e81a-4132-8b5a-38db4eeafefd",
+  "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/b7c4a5df-e81a-4132-8b5a-38db4eeafefd.jsonl",
+  "cwd": "/Users/me/src/acme-api",
+  "scratchpad_dir": "/private/tmp/claude-501/-Users-me-src-acme-api/b7c4a5df-e81a-4132-8b5a-38db4eeafefd/scratchpad",
+  "hook_event_name": "SessionStart",
+  "source": "clear"
+}

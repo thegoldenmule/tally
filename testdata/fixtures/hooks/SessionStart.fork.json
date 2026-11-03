@@ -1,0 +1,11 @@
+{
+  "session_id": "f25cb986-fc63-4dd4-835f-c10659820bfd",
+  "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/f25cb986-fc63-4dd4-835f-c10659820bfd.jsonl",
+  "cwd": "/Users/me/src/acme-api",
+  "hook_event_name": "SessionStart",
+  "source": "fork",
+  "seconds_since_last_response": 72,
+  "context_tokens": 7090,
+  "prompt_cache_likely_expired": true,
+  "estimated_cache_write_usd": 0.0014
+}

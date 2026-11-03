@@ -1,0 +1,9 @@
+{
+  "session_id": "223719ef-af1a-4a9e-8e5f-1c0b10b7fb5b",
+  "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/223719ef-af1a-4a9e-8e5f-1c0b10b7fb5b.jsonl",
+  "cwd": "/Users/me/src/acme-web",
+  "prompt_id": "043efabc-7ff6-4fe7-9089-c9324d0663e2",
+  "hook_event_name": "CwdChanged",
+  "old_cwd": "/Users/me/src/acme-api/sub",
+  "new_cwd": "/Users/me/src/acme-web"
+}

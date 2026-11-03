@@ -1,0 +1,30 @@
+{
+  "session_id": "b1657304-1d9d-44df-b94e-9137cf78969f",
+  "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/b1657304-1d9d-44df-b94e-9137cf78969f.jsonl",
+  "cwd": "/Users/me/src/acme-api",
+  "prompt_id": "6438dcfc-a913-4c03-a588-a35ec0ded43f",
+  "permission_mode": "default",
+  "agent_id": "af96708f6baeed332",
+  "agent_type": "Explore",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Glob",
+  "tool_input": {
+    "pattern": "**/*.go",
+    "path": "/Users/me/src/acme-api"
+  },
+  "tool_response": {
+    "filenames": [
+      "main.go"
+    ],
+    "durationMs": 8,
+    "numFiles": 1,
+    "truncated": false,
+    "totalMatches": 1,
+    "countIsComplete": true
+  },
+  "tool_use_id": "toolu_01Myv4QVEwqnpEo9VNtJRGQN",
+  "duration_ms": 8
+}

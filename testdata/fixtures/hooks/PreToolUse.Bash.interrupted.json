@@ -1,0 +1,18 @@
+{
+  "session_id": "70e2fa4e-063d-4095-9259-4f33db60c8b9",
+  "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/70e2fa4e-063d-4095-9259-4f33db60c8b9.jsonl",
+  "cwd": "/Users/me/src/acme-api",
+  "scratchpad_dir": "/private/tmp/claude-501/-Users-me-src-acme-api/70e2fa4e-063d-4095-9259-4f33db60c8b9/scratchpad",
+  "prompt_id": "e2ad5118-5e8c-4937-86d8-aa8f56a74747",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "ping -c 40 127.0.0.1",
+    "description": "Ping localhost 40 times"
+  },
+  "tool_use_id": "toolu_01YHC4QsPzJ2bu1gDgPbLvSK"
+}

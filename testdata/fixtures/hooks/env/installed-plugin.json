@@ -1,0 +1,51 @@
+{
+  "hook_event_name": "SessionStart",
+  "argv": [
+    "/Users/me/Library/Application Support/tally-capture/bin/capture-hook",
+    "--log",
+    "/Users/me/tally-capture/logs/mkt.jsonl",
+    "--tag",
+    "sync",
+    "--event",
+    "SessionStart",
+    "--plugin-version",
+    "0.0.2"
+  ],
+  "proc_cwd": "/Users/me/src/acme-web",
+  "env": {
+    "AI_AGENT": "claude-code_2-1-317_harness",
+    "CLAUDECODE": "1",
+    "CLAUDE_CODE_CHILD_SESSION": "1",
+    "CLAUDE_CODE_ENTRYPOINT": "sdk-cli",
+    "CLAUDE_CODE_MESSAGING_SOCKET": "/tmp/cc-socks/36201.sock",
+    "CLAUDE_CODE_MESSAGING_TOKEN": "00000000000000000000000000000000",
+    "CLAUDE_CODE_SESSION_ATTENDED": "0",
+    "CLAUDE_CODE_SESSION_ID": "be2860ef-2f00-403c-bcd1-e95fa78611a1",
+    "CLAUDE_CONFIG_DIR": "/Users/me/.claude-alt",
+    "CLAUDE_ENV_FILE": "/Users/me/.claude-alt/session-env/be2860ef-2f00-403c-bcd1-e95fa78611a1/sessionstart-hook-0.sh",
+    "CLAUDE_PID": "36201",
+    "CLAUDE_PLUGIN_DATA": "/Users/me/.claude-alt/plugins/data/tally-capture-tally-capture-local",
+    "CLAUDE_PLUGIN_ROOT": "/Users/me/Library/Application Support/tally-capture/claude-marketplace/plugins/tally-capture",
+    "CLAUDE_PROJECT_DIR": "/Users/me/src/acme-web",
+    "PWD": "/Users/me/src/acme-web",
+    "SHELL": "/bin/zsh",
+    "TERM": "xterm-ghostty",
+    "TERM_PROGRAM": "ghostty"
+  },
+  "claude_env_keys": [
+    "AI_AGENT",
+    "CLAUDECODE",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CONFIG_DIR",
+    "CLAUDE_ENV_FILE",
+    "CLAUDE_PID",
+    "CLAUDE_PLUGIN_DATA",
+    "CLAUDE_PLUGIN_ROOT",
+    "CLAUDE_PROJECT_DIR"
+  ]
+}

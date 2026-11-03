@@ -1,0 +1,10 @@
+{
+  "session_id": "9b1b9fc8-810f-4851-8f55-b266e2a94850",
+  "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/9b1b9fc8-810f-4851-8f55-b266e2a94850.jsonl",
+  "cwd": "/Users/me/src/acme-api",
+  "scratchpad_dir": "/private/tmp/claude-501/-Users-me-src-acme-api/9b1b9fc8-810f-4851-8f55-b266e2a94850/scratchpad",
+  "prompt_id": "f18dca26-cbc0-4906-a167-25b706c2ab17",
+  "hook_event_name": "PreCompact",
+  "trigger": "manual",
+  "custom_instructions": null
+}

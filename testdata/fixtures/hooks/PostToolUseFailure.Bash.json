@@ -1,0 +1,20 @@
+{
+  "session_id": "5dc60f6a-856f-42df-81d1-90f1232deca9",
+  "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/5dc60f6a-856f-42df-81d1-90f1232deca9.jsonl",
+  "cwd": "/Users/me/src/acme-api",
+  "prompt_id": "62afc05c-cc84-4bfd-b2c0-d3d3f2ce1441",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUseFailure",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "cat does-not-exist.txt",
+    "description": "Attempt to read a missing file (expected to fail)"
+  },
+  "tool_use_id": "toolu_01B8hEy8QwmWKDqgkUWV2Dy7",
+  "error": "Exit code 1\ncat: does-not-exist.txt: No such file or directory",
+  "is_interrupt": false,
+  "duration_ms": 15
+}
