@@ -36,8 +36,12 @@
     "hook_event_name": "SubagentStop",
     "stop_hook_active": false,
     "agent_transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/b1657304-1d9d-44df-b94e-9137cf78969f/subagents/agent-af96708f6baeed332.jsonl",
-    "background_tasks": [],
-    "session_crons": []
+    "background_tasks": {
+      "_count": 0
+    },
+    "session_crons": {
+      "_count": 0
+    }
   },
   "text": {
     "last_assistant_message": "The repo has one .go file: `main.go`, at `/Users/me/src/acme-api/main.go`."

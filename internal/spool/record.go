@@ -55,6 +55,7 @@ const (
 	MaxCommandBytes            = 2 << 10  // text.command (tool_input.command)
 	MaxAssistantMessageBytes   = 2 << 10  // text.last_assistant_message
 	MaxErrorBytes              = 2 << 10  // text.error (PostToolUseFailure)
+	MaxErrorDetailsBytes       = 2 << 10  // text.error_details (StopFailure)
 	MaxCustomInstructionsBytes = 2 << 10  // text.custom_instructions
 	MaxDescriptionBytes        = 512      // payload.tool_input.description (kept in payload)
 )
@@ -75,7 +76,21 @@ const (
 	ToolResponseKey = "tool_response"
 	// ToolInputKey is filtered to [KeptToolInputKeys].
 	ToolInputKey = "tool_input"
+	// ToolCallsKey is PostToolBatch's tool_calls[]: each call's tool_input is
+	// filtered like a top-level tool_input except that command is dropped
+	// (listed in _dropped; the PostToolUse of the same call carries it), and
+	// each call's tool_response is removed entirely.
+	ToolCallsKey = "tool_calls"
 )
+
+// CountedPayloadKeys are top-level arrays the hook reduces to a [CountMarker]
+// because their items can hold free text (Stop and SubagentStop list the
+// session's cron prompts and background task commands).
+var CountedPayloadKeys = []string{"session_crons", "background_tasks"}
+
+// DroppedPayloadKeys are top-level keys the hook removes without a trace.
+// permission_suggestions (PermissionRequest) repeat the command being approved.
+var DroppedPayloadKeys = []string{"permission_suggestions"}
 
 // FreeTextPayloadKeys are top-level payload keys whose values are free text.
 // They never appear in [Record.Payload]; their (truncated) values move to
@@ -85,9 +100,15 @@ const (
 // "error" is handled separately: on [ErrorEnumEvent] it is a short enum
 // (authentication_failed, model_not_found, …) and stays in the payload; on
 // every other event (PostToolUseFailure: stderr or exit text) it moves to
-// text.error.
+// text.error. error_details (StopFailure) is free text and moves to
+// text.error_details.
 var FreeTextPayloadKeys = []string{
-	"prompt", "last_assistant_message", "compact_summary", "custom_instructions",
+	"prompt", "last_assistant_message", "compact_summary", "custom_instructions", "error_details",
+}
+
+// CountMarker replaces a [CountedPayloadKeys] array: {"_count": n}.
+type CountMarker struct {
+	Count int `json:"_count"`
 }
 
 // ErrorEnumEvent is the only hook event whose top-level "error" is an enum
@@ -139,7 +160,9 @@ type Record struct {
 	Git *Git `json:"git,omitempty"`
 	// Payload is Claude Code's stdin JSON object, redacted per PLAN.md §4.3:
 	// unknown fields are kept verbatim, tool_input is filtered, tool_response
-	// is a [ToolResponseMarker], and no [FreeTextPayloadKeys] remain.
+	// is a [ToolResponseMarker], [CountedPayloadKeys] are [CountMarker]s,
+	// [DroppedPayloadKeys] are gone, tool_calls are filtered ([ToolCallsKey]),
+	// and no [FreeTextPayloadKeys] remain.
 	Payload json.RawMessage `json:"payload"`
 	// Text holds the free-text fields removed from Payload.
 	Text Text `json:"text"`
@@ -168,6 +191,8 @@ type Text struct {
 	LastAssistantMessage string `json:"last_assistant_message,omitempty"`
 	// Error is PostToolUseFailure.error (stderr / exit text).
 	Error string `json:"error,omitempty"`
+	// ErrorDetails is StopFailure.error_details.
+	ErrorDetails string `json:"error_details,omitempty"`
 	// CompactSummary is PostCompact.compact_summary.
 	CompactSummary string `json:"compact_summary,omitempty"`
 	// CustomInstructions is PreCompact.custom_instructions.
@@ -184,12 +209,13 @@ const (
 	TextCommand              TextField = "command"
 	TextLastAssistantMessage TextField = "last_assistant_message"
 	TextError                TextField = "error"
+	TextErrorDetails         TextField = "error_details"
 	TextCompactSummary       TextField = "compact_summary"
 	TextCustomInstructions   TextField = "custom_instructions"
 )
 
 // TextFields lists every [TextField] in a fixed order.
-var TextFields = []TextField{TextPrompt, TextCommand, TextLastAssistantMessage, TextError, TextCompactSummary, TextCustomInstructions}
+var TextFields = []TextField{TextPrompt, TextCommand, TextLastAssistantMessage, TextError, TextErrorDetails, TextCompactSummary, TextCustomInstructions}
 
 // Limit returns the byte limit of f.
 func (f TextField) Limit() int {
@@ -204,6 +230,8 @@ func (f TextField) Limit() int {
 		return MaxAssistantMessageBytes
 	case TextError:
 		return MaxErrorBytes
+	case TextErrorDetails:
+		return MaxErrorDetailsBytes
 	case TextCustomInstructions:
 		return MaxCustomInstructionsBytes
 	}
@@ -221,6 +249,8 @@ func (t Text) Get(f TextField) string {
 		return t.LastAssistantMessage
 	case TextError:
 		return t.Error
+	case TextErrorDetails:
+		return t.ErrorDetails
 	case TextCompactSummary:
 		return t.CompactSummary
 	case TextCustomInstructions:
@@ -353,41 +383,75 @@ func validatePayload(raw json.RawMessage) []error {
 	if v, ok := p[ToolResponseKey]; ok && !isMarker(v) {
 		bad("payload.tool_response must be {\"_present\": true, \"_bytes\": n}")
 	}
-	if v, ok := p[ToolInputKey]; ok && string(v) != "null" {
-		var ti map[string]json.RawMessage
-		if json.Unmarshal(v, &ti) != nil {
-			bad("payload.tool_input must be an object")
-		}
-		for k, kv := range ti {
-			switch {
-			case k == "command":
-				bad("payload.tool_input.command belongs in text.command")
-			case k == DroppedKey:
-				var names []string
-				if json.Unmarshal(kv, &names) != nil {
-					bad("payload.tool_input._dropped must be an array of strings")
-				}
-			case !slices.Contains(KeptToolInputKeys, k):
-				bad("payload.tool_input.%s is not an allowed key", k)
-			case k == "description":
-				var s string
-				if json.Unmarshal(kv, &s) == nil && len(s) > MaxDescriptionBytes {
-					bad("payload.tool_input.description is %d bytes (limit %d)", len(s), MaxDescriptionBytes)
-				}
-			}
+	if v, ok := p[ToolInputKey]; ok {
+		errs = append(errs, validateToolInput("payload.tool_input", v)...)
+	}
+	for _, k := range CountedPayloadKeys {
+		if v, ok := p[k]; ok && !isCountMarker(v) {
+			bad("payload.%s must be reduced to {\"_count\": n}", k)
 		}
 	}
-	if v, ok := p["tool_calls"]; ok {
+	for _, k := range DroppedPayloadKeys {
+		if _, ok := p[k]; ok {
+			bad("payload.%s must be dropped", k)
+		}
+	}
+	if v, ok := p[ToolCallsKey]; ok {
 		var calls []map[string]json.RawMessage
-		if json.Unmarshal(v, &calls) == nil {
-			for i, c := range calls {
-				if tr, ok := c[ToolResponseKey]; ok && !isMarker(tr) {
-					bad("payload.tool_calls[%d].tool_response must be a marker", i)
-				}
+		if json.Unmarshal(v, &calls) != nil {
+			bad("payload.tool_calls must be an array of objects")
+		}
+		for i, c := range calls {
+			if _, ok := c[ToolResponseKey]; ok {
+				bad("payload.tool_calls[%d].tool_response must be dropped", i)
+			}
+			if ti, ok := c[ToolInputKey]; ok {
+				errs = append(errs, validateToolInput(fmt.Sprintf("payload.tool_calls[%d].tool_input", i), ti)...)
 			}
 		}
 	}
 	return errs
+}
+
+// validateToolInput checks a filtered tool_input object (top level or inside
+// tool_calls): only [KeptToolInputKeys] other than command, plus _dropped.
+func validateToolInput(where string, v json.RawMessage) []error {
+	var errs []error
+	bad := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+	if string(v) == "null" {
+		return nil
+	}
+	var ti map[string]json.RawMessage
+	if json.Unmarshal(v, &ti) != nil {
+		return []error{fmt.Errorf("%s must be an object", where)}
+	}
+	for k, kv := range ti {
+		switch {
+		case k == "command":
+			bad("%s.command belongs in text.command (or _dropped inside tool_calls)", where)
+		case k == DroppedKey:
+			var names []string
+			if json.Unmarshal(kv, &names) != nil {
+				bad("%s._dropped must be an array of strings", where)
+			}
+		case !slices.Contains(KeptToolInputKeys, k):
+			bad("%s.%s is not an allowed key", where, k)
+		case k == "description":
+			var s string
+			if json.Unmarshal(kv, &s) == nil && len(s) > MaxDescriptionBytes {
+				bad("%s.description is %d bytes (limit %d)", where, len(s), MaxDescriptionBytes)
+			}
+		}
+	}
+	return errs
+}
+
+// isCountMarker reports whether v is a valid [CountMarker].
+func isCountMarker(v json.RawMessage) bool {
+	var m CountMarker
+	dec := json.NewDecoder(bytes.NewReader(v))
+	dec.DisallowUnknownFields()
+	return dec.Decode(&m) == nil && m.Count >= 0
 }
 
 // isMarker reports whether v is a valid [ToolResponseMarker].

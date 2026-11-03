@@ -38,11 +38,7 @@
         "tool_input": {
           "file_path": "/Users/me/src/acme-api/README.md"
         },
-        "tool_use_id": "toolu_01AoWggThwSxEwXQU4jLowfZ",
-        "tool_response": {
-          "_present": true,
-          "_bytes": 36
-        }
+        "tool_use_id": "toolu_01AoWggThwSxEwXQU4jLowfZ"
       }
     ]
   },

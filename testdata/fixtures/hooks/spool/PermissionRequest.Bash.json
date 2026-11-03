@@ -36,21 +36,7 @@
     "tool_name": "Bash",
     "tool_input": {
       "description": "Create empty file perm-test-2.txt"
-    },
-    "permission_suggestions": [
-      {
-        "type": "addDirectories",
-        "directories": [
-          "/Users/me/src/acme-api"
-        ],
-        "destination": "session"
-      },
-      {
-        "type": "setMode",
-        "mode": "acceptEdits",
-        "destination": "session"
-      }
-    ]
+    }
   },
   "text": {
     "command": "touch perm-test-2.txt"

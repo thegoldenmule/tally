@@ -36,20 +36,7 @@
     "tool_name": "Bash",
     "tool_input": {
       "description": "Ping localhost 40 times"
-    },
-    "permission_suggestions": [
-      {
-        "type": "addRules",
-        "rules": [
-          {
-            "toolName": "Bash",
-            "ruleContent": "ping -c 40 127.0.0.1"
-          }
-        ],
-        "behavior": "allow",
-        "destination": "localSettings"
-      }
-    ]
+    }
   },
   "text": {
     "command": "ping -c 40 127.0.0.1"
