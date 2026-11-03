@@ -1,0 +1,103 @@
+// Vitest browser mode: the settings form in real Chromium, without the app around it.
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { page } from 'vitest/browser'
+import '@/index.css'
+import type { Settings } from '@/api/types'
+import { scenarios } from '@/mocks/fixtures'
+import { SettingsForm, type SaveFailure } from './SettingsForm'
+import { FIELDS } from './settingsSchema'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const settings: Settings = scenarios['sample:meeting-overlap'].day.settings
+let root: Root
+let host: HTMLDivElement
+let onSave: ReturnType<typeof vi.fn<(s: Settings) => Promise<SaveFailure | undefined>>>
+
+function mount(s: Settings = settings) {
+  act(() => root.render(<SettingsForm settings={s} onSave={onSave} />))
+}
+
+beforeEach(() => {
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  onSave = vi.fn(async () => undefined)
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+})
+
+const save = () => page.getByRole('button', { name: 'Save settings' })
+
+describe('SettingsForm', () => {
+  it('shows every Appendix B key with its range and work hours for each weekday', async () => {
+    mount()
+    for (const f of FIELDS) {
+      const row = host.querySelector(`[data-setting="${f.key}"]`)
+      expect(row, f.key).not.toBeNull()
+      expect(row!.textContent).toContain(`Range: ${f.range}`)
+    }
+    expect(host.querySelector('[data-setting="work_hours"]')).not.toBeNull()
+    expect(host.querySelectorAll('[data-day]').length).toBe(7)
+    await expect.element(save()).toBeDisabled()
+  })
+
+  it('validates as you type and saves the typed values', async () => {
+    mount()
+    const grid = page.getByLabelText('Grid')
+    await grid.selectOptions('30')
+    await expect.element(save()).toBeEnabled()
+
+    const lead = page.getByLabelText('Lead-in')
+    await lead.fill('11m')
+    await expect.element(page.getByText('Must be 0 to 10m.')).toBeVisible()
+    await expect.element(save()).toBeDisabled()
+    await lead.fill('90s')
+    await expect.element(save()).toBeEnabled()
+
+    await save().click()
+    await vi.waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+    const sent = onSave.mock.calls[0][0]
+    expect(sent.grid_minutes).toBe(30)
+    expect(sent.lead_in).toBe('1m30s')
+    expect(sent.idle_threshold).toBe(settings.idle_threshold)
+  })
+
+  it('edits work hours and rejects a reversed range', async () => {
+    mount()
+    await page.getByRole('button', { name: 'Add a Saturday range' }).click()
+    await expect.element(save()).toBeEnabled()
+    const end = page.getByLabelText('Saturday range 1 end')
+    await end.fill('08:00')
+    await expect.element(page.getByText('09:00–08:00 is empty or reversed.')).toBeVisible()
+    await expect.element(save()).toBeDisabled()
+    await end.fill('12:00')
+    await save().click()
+    await vi.waitFor(() => expect(onSave).toHaveBeenCalled())
+    expect(onSave.mock.calls[0][0].work_hours.sat).toEqual([{ start: '09:00', end: '12:00' }])
+  })
+
+  it("shows the server's per-field errors and keeps the edits", async () => {
+    onSave.mockResolvedValueOnce({ fields: { ticket_regex: 'error parsing regexp' } })
+    mount()
+    await page.getByLabelText('Ticket pattern').fill('[A-Z]+-\\d+')
+    await save().click()
+    await expect.element(page.getByText('error parsing regexp')).toBeVisible()
+    await expect.element(page.getByLabelText('Ticket pattern')).toHaveValue('[A-Z]+-\\d+')
+  })
+
+  it('resets a field to its default and discards edits', async () => {
+    mount()
+    const keep = page.getByLabelText('Daily backups to keep')
+    await keep.fill('21')
+    await page.getByRole('button', { name: 'Reset Daily backups to keep to its default' }).click()
+    await expect.element(keep).toHaveValue('7')
+    await keep.fill('30')
+    await page.getByRole('button', { name: 'Discard changes' }).click()
+    await expect.element(keep).toHaveValue(String(settings.backups.daily_keep))
+  })
+})
