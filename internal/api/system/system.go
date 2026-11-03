@@ -5,6 +5,7 @@ package system
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -17,7 +18,25 @@ import (
 )
 
 // Deps are the handler dependencies; WP J adds fields here.
-type Deps struct{}
+type Deps struct {
+	// Updates backs POST /api/system/update/* (Phase 3: the update
+	// service, internal/update.Service). Nil leaves them 501 stubs.
+	Updates Updater
+}
+
+// ErrUpdateConflict marks Updater errors that are a 409: busy, nothing to
+// apply, no previous binary. (This package cannot import internal/update,
+// which imports internal/app; the composition root's adapter wraps them.)
+var ErrUpdateConflict = errors.New("update conflict")
+
+// Updater is the self-update service (internal/update.Service behind the
+// composition root's adapter). A disabled update source is not an error.
+type Updater interface {
+	Status() apitypes.UpdateStatus
+	Check(ctx context.Context) (apitypes.UpdateStatus, error)
+	Apply(ctx context.Context) (apitypes.UpdateStatus, error)
+	Rollback(ctx context.Context) (apitypes.UpdateStatus, error)
+}
 
 // Register registers the slice's operations on api.
 func Register(api huma.API, d Deps) {
@@ -218,16 +237,42 @@ func (h *handlers) getSystem(context.Context, *struct{}) (*SystemOutput, error) 
 	return nil, apitypes.NotImplemented("getSystem")
 }
 
-func (h *handlers) checkUpdate(context.Context, *struct{}) (*UpdateOutput, error) {
-	return nil, apitypes.NotImplemented("checkUpdate")
+// The update handlers are wired in Phase 3 (WP G's service, G.md §9).
+func (h *handlers) checkUpdate(ctx context.Context, _ *struct{}) (*UpdateOutput, error) {
+	if h.d.Updates == nil {
+		return nil, apitypes.NotImplemented("checkUpdate")
+	}
+	return updateResult(h.d.Updates.Check(ctx))
 }
 
-func (h *handlers) applyUpdate(context.Context, *struct{}) (*UpdateOutput, error) {
-	return nil, apitypes.NotImplemented("applyUpdate")
+func (h *handlers) applyUpdate(ctx context.Context, _ *struct{}) (*UpdateOutput, error) {
+	if h.d.Updates == nil {
+		return nil, apitypes.NotImplemented("applyUpdate")
+	}
+	return updateResult(h.d.Updates.Apply(ctx))
 }
 
-func (h *handlers) rollbackUpdate(context.Context, *struct{}) (*UpdateOutput, error) {
-	return nil, apitypes.NotImplemented("rollbackUpdate")
+func (h *handlers) rollbackUpdate(ctx context.Context, _ *struct{}) (*UpdateOutput, error) {
+	if h.d.Updates == nil {
+		return nil, apitypes.NotImplemented("rollbackUpdate")
+	}
+	return updateResult(h.d.Updates.Rollback(ctx))
+}
+
+// updateResult maps the update service's outcome: [ErrUpdateConflict] is a
+// 409; any other error (a failed check, a refused signature) is in the
+// returned status's error field with a 200, so the System page shows it.
+func updateResult(st apitypes.UpdateStatus, err error) (*UpdateOutput, error) {
+	switch {
+	case err == nil:
+		return &UpdateOutput{Body: st}, nil
+	case errors.Is(err, ErrUpdateConflict):
+		return nil, huma.Error409Conflict(err.Error())
+	}
+	if st.Error == "" {
+		st.Error = err.Error()
+	}
+	return &UpdateOutput{Body: st}, nil
 }
 
 func (h *handlers) rebuildProjections(context.Context, *RebuildInput) (*RebuildOutput, error) {
