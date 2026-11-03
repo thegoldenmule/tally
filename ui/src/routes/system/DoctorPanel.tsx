@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 
 /** The doctor's report. */
-export type DoctorReport = components['schemas']['Report']
+export type DoctorReport = components['schemas']['DoctorReport']
 
 const VARIANT = { ok: 'secondary', warn: 'outline', fail: 'destructive', skip: 'ghost' } as const
 

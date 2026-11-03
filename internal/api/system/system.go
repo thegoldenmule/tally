@@ -19,7 +19,6 @@ import (
 	"tally/internal/model"
 	"tally/internal/projections"
 	"tally/internal/runtime"
-	"tally/internal/runtime/doctor"
 	"tally/internal/store"
 )
 
@@ -42,7 +41,7 @@ type Deps struct {
 	// StartedAt is when the daemon started.
 	StartedAt time.Time
 	// Doctor runs `tally doctor`'s checks in the daemon.
-	Doctor func(ctx context.Context) (doctor.Report, error)
+	Doctor func(ctx context.Context) (DoctorReport, error)
 	// Now is the clock (default time.Now).
 	Now func() time.Time
 }

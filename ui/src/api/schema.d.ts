@@ -1146,6 +1146,20 @@ export interface components {
             /** @enum {string} */
             status: "open" | "approved";
         };
+        DoctorReport: {
+            /** Format: date-time */
+            generated_at: string;
+            ok: boolean;
+            results: components["schemas"]["DoctorResult"][];
+            version: string;
+        };
+        DoctorResult: {
+            detail: string;
+            fix?: string;
+            name: string;
+            /** @enum {string} */
+            status: "ok" | "warn" | "fail" | "skip";
+        };
         Entry: {
             billable: boolean;
             date: string;
@@ -1522,19 +1536,6 @@ export interface components {
         };
         RepoPatchBody: {
             ignored?: boolean;
-        };
-        Report: {
-            /** Format: date-time */
-            generated_at: string;
-            ok: boolean;
-            results: components["schemas"]["Result"][];
-            version: string;
-        };
-        Result: {
-            detail: string;
-            fix?: string;
-            name: string;
-            status: string;
         };
         RetentionBody: {
             /** Format: int64 */
@@ -5122,7 +5123,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Report"];
+                    "application/json": components["schemas"]["DoctorReport"];
                 };
             };
             /** @description Error */

@@ -238,7 +238,7 @@ type TakeoverOptions struct {
 	// otherwise defers the rollback.
 	Spawn func(runtime.SpawnOptions) (int, error)
 	// Env is the new process's environment; default
-	// runtime.DaemonEnv(os.Environ()).
+	// runtime.ChildEnv(os.Environ()).
 	Env []string
 	// Timeout defaults to [TakeoverTimeout]; Poll (state file polling) to
 	// 250 ms; LockTimeout to 10 s; KillWait (how long a killed child may
@@ -256,7 +256,7 @@ func (o *TakeoverOptions) defaults() error {
 		o.Spawn = runtime.SpawnDetached
 	}
 	if o.Env == nil {
-		o.Env = runtime.DaemonEnv(os.Environ())
+		o.Env = runtime.ChildEnv(os.Environ())
 	}
 	if o.Timeout <= 0 {
 		o.Timeout = TakeoverTimeout

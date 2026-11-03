@@ -17,7 +17,6 @@ import (
 	"tally/internal/engine"
 	"tally/internal/events"
 	"tally/internal/projections"
-	"tally/internal/runtime/doctor"
 	"tally/internal/store"
 )
 
@@ -28,9 +27,27 @@ func (h *handlers) now() time.Time {
 	return time.Now()
 }
 
+// DoctorResult is one doctor check (internal/runtime/doctor.Result; this
+// package cannot import it, because doctor imports the CLI client, whose
+// tests import the server).
+type DoctorResult struct {
+	Name   string `json:"name"`
+	Status string `json:"status" enum:"ok,warn,fail,skip"`
+	Detail string `json:"detail"`
+	Fix    string `json:"fix,omitempty"`
+}
+
+// DoctorReport is `tally doctor --json`.
+type DoctorReport struct {
+	GeneratedAt time.Time      `json:"generated_at"`
+	Version     string         `json:"version"`
+	OK          bool           `json:"ok"`
+	Results     []DoctorResult `json:"results"`
+}
+
 // DoctorOutput is the runDoctor response.
 type DoctorOutput struct {
-	Body doctor.Report
+	Body DoctorReport
 }
 
 func (h *handlers) getSystem(ctx context.Context, _ *struct{}) (*SystemOutput, error) {
