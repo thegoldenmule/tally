@@ -1,0 +1,56 @@
+name: Snapshot
+
+# GoReleaser snapshot (6 cross-compiled targets, 2-7 min). It used to run in
+# every CI run; now it runs on every push to main and on PRs that touch the
+# packaging inputs. Other PRs get `task vet:cross` in CI instead. Keep these
+# paths in sync with the "packaging snapshot" entry in .github/ghx.json.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - .goreleaser.yaml
+      - release/**
+      - Taskfile.yml
+      - .github/workflows/snapshot.yml
+      - .github/actions/setup/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: snapshot-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  snapshot:
+    name: packaging snapshot
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      # GoReleaser release section reads these; empty until the repo exists (plan 12.5).
+      REPO_OWNER: ''
+      REPO_NAME: tally
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Starts from the lint job's module cache but never saves: six
+      # cross-compiled targets would add ~1 GiB to the 10 GiB cache quota.
+      - uses: ./.github/actions/setup
+        id: setup
+        with:
+          go-cache: lint
+          go-cache-save: 'false'
+          tools: 'true'
+          node: 'true'
+
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: ${{ steps.setup.outputs.goreleaser-version }}
+          args: release --snapshot --clean
