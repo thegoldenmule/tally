@@ -14,7 +14,7 @@ CREATE TABLE calendar_sources (
 CREATE TABLE calendar_events (
   source_id       TEXT    NOT NULL,
   occurrence_key  TEXT    NOT NULL,
-  start           TEXT    NOT NULL,            -- RFC3339Nano UTC
+  start           TEXT    NOT NULL,            -- store.TimeLayout, UTC
   "end"           TEXT    NOT NULL,
   all_day         INTEGER NOT NULL,
   title           TEXT    NOT NULL,

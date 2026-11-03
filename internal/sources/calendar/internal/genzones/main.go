@@ -2,6 +2,10 @@
 // windowszones_gen.go for package calendar (PLAN.md §7.3, §14). It is run by
 // `go generate` and is the only code in the calendar package that touches the
 // network; tests and normal builds never do.
+//
+// It is a dev-time generator, not part of the daemon: it deliberately uses a
+// plain http.Client and is outside the runtime/egress allowlist (PLAN.md
+// §10.6), which governs outbound requests of the running application.
 package main
 
 import (

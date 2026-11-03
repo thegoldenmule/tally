@@ -61,7 +61,7 @@ func TestProjectorLifecycleAndRebuild(t *testing.T) {
 	if err := h.DB.QueryRow(`SELECT display_name, approved_hosts_json, added_at FROM calendar_sources WHERE id='s1'`).Scan(&name, &approved, &added); err != nil {
 		t.Fatal(err)
 	}
-	if name != "Work renamed" || approved != "[]" || added != "2026-11-03T12:00:00Z" {
+	if name != "Work renamed" || approved != "[]" || added != "2026-11-03T12:00:00.000000000Z" {
 		t.Fatalf("source %q %q %q (updated replaces the configuration, added_at stays)", name, approved, added)
 	}
 
@@ -94,6 +94,44 @@ func TestProjectorSkipsUnknownVersionsAndBadStreams(t *testing.T) {
 	h.Append(bad)
 	if got := h.Skipped[projections.SkipKey{Projector: "calendar", Type: events.TypeCalendarEventRemoved}]; got != 2 {
 		t.Fatalf("skips %d", got)
+	}
+}
+
+// Stored instants use store.TimeLayout (fixed 9-digit fraction), so string
+// order is time order even at whole-second boundaries.
+func TestProjectorTimesSortLikeInstants(t *testing.T) {
+	h := projtest.New(t, projector.New())
+	stream := events.CalendarStream("s1")
+	base := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
+	mk := func(key string, start time.Time) events.Draft {
+		o := occ(key, key, 9)
+		o.Start, o.End = start, start.Add(time.Minute)
+		return draft(t, stream, events.CalendarEventUpsertedV1{CalendarOccurrence: o})
+	}
+	h.Append(
+		mk("half", base.Add(500*time.Millisecond)),
+		mk("whole", base),
+		mk("next", base.Add(time.Second)),
+		mk("zoned", base.Add(-time.Second).In(time.FixedZone("x", 3600))),
+	)
+	rows, err := h.DB.Query(`SELECT occurrence_key, start FROM calendar_events ORDER BY start`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var keys, starts []string
+	for rows.Next() {
+		var k, s string
+		if err := rows.Scan(&k, &s); err != nil {
+			t.Fatal(err)
+		}
+		keys, starts = append(keys, k), append(starts, s)
+	}
+	if !reflect.DeepEqual(keys, []string{"zoned", "whole", "half", "next"}) {
+		t.Fatalf("order %v (%v)", keys, starts)
+	}
+	if starts[1] != "2026-11-02T12:00:00.000000000Z" {
+		t.Fatalf("stored layout %q", starts[1])
 	}
 }
 

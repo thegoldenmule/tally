@@ -152,8 +152,13 @@ type icsTime struct {
 	date bool
 }
 
-// maxExpand bounds instances per event, a guard against pathological rules.
-const maxExpand = 5000
+// Guards against pathological rules (FREQ=SECONDLY from years ago): at most
+// maxExpand instances inside the window per rule, and maxIterations steps of
+// the rule in total.
+const (
+	maxExpand     = 5000
+	maxIterations = 500000
+)
 
 func (e *expander) expandMaster(res *Result, uid string, ev *ics.VEvent, overridden map[string]bool) {
 	cb := &ev.ComponentBase
@@ -186,19 +191,28 @@ func (e *expander) expandMaster(res *Result, uid string, ev *ics.VEvent, overrid
 	from, to := e.opt.Window.From, e.opt.Window.To
 	for _, p := range rules {
 		opt, err := rrule.StrToROptionInLocation(p.Value, start.t.Location())
-		if err != nil || opt.Freq >= rrule.HOURLY {
-			continue
-		}
-		opt.Dtstart = start.t
-		r, err := rrule.NewRRule(*opt)
 		if err != nil {
 			continue
 		}
-		for _, t := range r.Between(from.Add(-time.Second), to, true) {
-			add(icsTime{t, start.date})
-			if len(instances) > maxExpand {
+		opt.Dtstart = start.t
+		rr, err := rrule.NewRRule(*opt)
+		if err != nil {
+			continue
+		}
+		// Iterate (not Between) so that sub-daily rules are capped: at most
+		// maxIterations steps in total and maxExpand instances in the window.
+		next := rr.Iterator()
+		inWindow := 0
+		for i := 0; i < maxIterations && inWindow < maxExpand; i++ {
+			t, ok := next()
+			if !ok || !t.Before(to) {
 				break
 			}
+			if t.Before(from) {
+				continue
+			}
+			inWindow++
+			add(icsTime{t, start.date})
 		}
 	}
 	for _, p := range rdates {

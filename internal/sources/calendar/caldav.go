@@ -55,12 +55,13 @@ const calDAVCacheTTL = 6 * time.Hour
 // calendar's change tag (CS getctag) and skips the query while it is unchanged.
 // go-webdav has no sync-collection support, so there is none here either.
 type CalDAVFetcher struct {
-	http  webdav.HTTPClient
-	probe *http.Client // same transport, never follows redirects
-	user  string
-	pass  string
-	base  *url.URL
-	now   func() time.Time
+	http     webdav.HTTPClient
+	probe    *http.Client // same transport, never follows redirects
+	user     string
+	pass     string
+	base     *url.URL
+	endpoint *url.URL // where discovery succeeded (after redirects)
+	now      func() time.Time
 
 	mu    sync.Mutex
 	cc    *caldav.Client
@@ -107,7 +108,7 @@ func (f *CalDAVFetcher) Fetch(ctx context.Context, w Window) (Feed, error) {
 	for _, cal := range f.cals {
 		docs, cached, err := f.fetchCalendar(ctx, cal, w)
 		if err != nil {
-			f.cc, f.cals = nil, nil // rediscover next time
+			f.cc, f.cals, f.endpoint = nil, nil, nil // rediscover next time
 			return Feed{}, scrub(err)
 		}
 		allCached = allCached && cached
@@ -132,6 +133,7 @@ func (f *CalDAVFetcher) discover(ctx context.Context) error {
 		cc, cals, err := f.discoverAt(ctx, ep)
 		if err == nil {
 			f.cc, f.cals = cc, cals
+			f.endpoint, _ = url.Parse(ep)
 			return nil
 		}
 		errs = append(errs, scrub(err))
@@ -203,6 +205,9 @@ const ctagBody = `<?xml version="1.0" encoding="utf-8"?>
 // ctag returns the calendar's change tag, or "" if the server has none.
 func (f *CalDAVFetcher) ctag(ctx context.Context, path string) string {
 	u := *f.base
+	if f.endpoint != nil {
+		u = *f.endpoint // the discovered endpoint, which may be on another host
+	}
 	ref, err := url.Parse(path)
 	if err != nil {
 		return ""

@@ -1,5 +1,6 @@
 -- WP F: calendar projection and sync-state queries (PLAN.md section 5.4).
--- Times are RFC3339Nano UTC text, so string comparison orders them.
+-- Times are stored with store.TimeLayout (fixed 9-digit fraction, UTC), so
+-- string comparison orders them.
 
 -- name: UpsertCalendarSource :exec
 INSERT INTO calendar_sources (id, kind, display_name, secret_ref, host, approved_hosts_json, added_at)

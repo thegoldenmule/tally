@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,8 +29,13 @@ type SecretReader interface {
 type Config struct {
 	// Appender receives calendar.event_* events.
 	Appender store.Appender
-	// Repo reads sources and known occurrences.
+	// Repo reads sources and known occurrences (read pool).
 	Repo Repo
+	// SyncState records sync outcomes (writer connection).
+	SyncState SyncStateStore
+	// SyncTimeout bounds one source sync, fetch and body read included
+	// (default 60s), so a stalled host cannot block the other sources.
+	SyncTimeout time.Duration
 	// Secrets resolves source secrets.
 	Secrets SecretReader
 	// Emails returns identity.emails for RSVP and organizer matching.
@@ -83,8 +90,16 @@ func NewPoller(cfg Config) *Poller {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	if cfg.SyncTimeout <= 0 {
+		cfg.SyncTimeout = 60 * time.Second
+	}
 	if cfg.NewClient == nil {
-		cfg.NewClient = egress.New
+		timeout := cfg.SyncTimeout
+		cfg.NewClient = func(rules []egress.AllowRule) *http.Client {
+			c := egress.New(rules)
+			c.Timeout = timeout // whole exchange, body read included
+			return c
+		}
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
@@ -143,12 +158,13 @@ func (p *Poller) run(ctx context.Context, w *fsnotify.Watcher, done chan struct{
 	defer close(done)
 	defer w.Close()
 	watched := map[string]string{} // source id -> watched file path
+	dirs := map[string]bool{}      // directories added to the watcher
 	fileCh := make(chan string, 16)
 	var timers sync.Map // source id -> *time.Timer (debounce)
 
 	syncAll := func() {
 		p.SyncAll(ctx)
-		p.reconcileWatches(ctx, w, watched)
+		p.reconcileWatches(ctx, w, watched, dirs)
 	}
 	syncAll()
 	timer := time.NewTimer(p.cfg.Interval())
@@ -167,7 +183,7 @@ func (p *Poller) run(ctx context.Context, w *fsnotify.Watcher, done chan struct{
 				return
 			}
 			for id, path := range watched {
-				if filepath.Clean(ev.Name) != filepath.Clean(path) {
+				if !samePath(ev.Name, path) {
 					continue
 				}
 				id := id
@@ -188,15 +204,27 @@ func (p *Poller) run(ctx context.Context, w *fsnotify.Watcher, done chan struct{
 			p.cfg.Logger.Warn("calendar file watcher error", "err", err)
 		case id := <-fileCh:
 			if err := p.SyncSource(ctx, id); err != nil && ctx.Err() == nil {
-				p.cfg.Logger.Warn("calendar file sync failed", "source", id, "err", err)
+				p.cfg.Logger.Warn("calendar file sync failed", "source", id, "err", scrub(err))
 			}
 		}
 	}
 }
 
+// samePath compares watcher event paths with configured ones; Windows and
+// macOS file systems are case-insensitive by default.
+func samePath(a, b string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
 // reconcileWatches makes the fsnotify watches match the ics_file sources. The
-// parent directory is watched so atomic replace (editors, sync clients) is seen.
-func (p *Poller) reconcileWatches(ctx context.Context, w *fsnotify.Watcher, watched map[string]string) {
+// parent directory is watched so atomic replace (editors, sync clients) is
+// seen. Directories are shared between sources in the same folder: a directory
+// is added once and removed only when no source needs it any more.
+func (p *Poller) reconcileWatches(ctx context.Context, w *fsnotify.Watcher, watched map[string]string, dirs map[string]bool) {
 	srcs, err := p.cfg.Repo.Sources(ctx)
 	if err != nil {
 		return
@@ -212,21 +240,31 @@ func (p *Poller) reconcileWatches(ctx context.Context, w *fsnotify.Watcher, watc
 		}
 		want[s.ID] = path
 	}
-	for id, path := range watched {
-		if want[id] != path {
-			_ = w.Remove(filepath.Dir(path))
-			delete(watched, id)
+	wantDirs := map[string]bool{}
+	for _, path := range want {
+		wantDirs[filepath.Dir(path)] = true
+	}
+	for d := range dirs {
+		if !wantDirs[d] {
+			_ = w.Remove(d)
+			delete(dirs, d)
 		}
 	}
+	for d := range wantDirs {
+		if dirs[d] {
+			continue
+		}
+		if err := w.Add(d); err != nil {
+			p.cfg.Logger.Warn("cannot watch calendar file directory", "err", scrub(err))
+			continue
+		}
+		dirs[d] = true
+	}
+	clear(watched)
 	for id, path := range want {
-		if watched[id] == path {
-			continue
+		if dirs[filepath.Dir(path)] {
+			watched[id] = path
 		}
-		if err := w.Add(filepath.Dir(path)); err != nil {
-			p.cfg.Logger.Warn("cannot watch calendar file", "source", id, "err", err)
-			continue
-		}
-		watched[id] = path
 	}
 }
 
@@ -239,12 +277,28 @@ func (p *Poller) SyncAll(ctx context.Context) {
 		}
 		return
 	}
+	p.dropRemoved(srcs)
 	for _, s := range srcs {
 		if ctx.Err() != nil {
 			return
 		}
 		if err := p.syncSource(ctx, s); err != nil && ctx.Err() == nil {
 			p.cfg.Logger.Warn("calendar sync failed", "source", s.ID, "kind", s.Kind, "err", err)
+		}
+	}
+}
+
+// dropRemoved forgets the fetchers (and their caches) of sources that no longer exist.
+func (p *Poller) dropRemoved(srcs []Source) {
+	p.syncMu.Lock()
+	defer p.syncMu.Unlock()
+	live := make(map[string]bool, len(srcs))
+	for _, s := range srcs {
+		live[s.ID] = true
+	}
+	for id := range p.fetchers {
+		if !live[id] {
+			delete(p.fetchers, id)
 		}
 	}
 }
@@ -267,12 +321,14 @@ func (p *Poller) syncSource(ctx context.Context, src Source) error {
 	p.syncMu.Lock()
 	defer p.syncMu.Unlock()
 	now := p.cfg.Now()
-	err := p.sync(ctx, src, now)
+	syncCtx, cancel := context.WithTimeout(ctx, p.cfg.SyncTimeout)
+	defer cancel()
+	err := p.sync(syncCtx, src, now)
 	msg := ""
 	if err != nil {
 		msg = err.Error()
 	}
-	if serr := p.cfg.Repo.SaveSyncState(ctx, src.ID, now, msg); serr != nil && err == nil {
+	if serr := p.cfg.SyncState.SaveSyncState(ctx, src.ID, now, msg); serr != nil && err == nil {
 		err = serr
 	}
 	return err
