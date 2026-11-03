@@ -1,0 +1,71 @@
+{
+  "format": 1,
+  "description": "grid: local grid lines inside a window",
+  "cases": [
+    {
+      "name": "four quarter-hour lines",
+      "op": "grid",
+      "args": {
+        "tz": "America/Chicago",
+        "grid_minutes": 15,
+        "window": [
+          "2026-11-02T15:00:00Z",
+          "2026-11-02T16:00:00Z"
+        ]
+      },
+      "want": [
+        "2026-11-02T15:00:00Z",
+        "2026-11-02T15:15:00Z",
+        "2026-11-02T15:30:00Z",
+        "2026-11-02T15:45:00Z"
+      ]
+    },
+    {
+      "name": "window start off-grid",
+      "op": "grid",
+      "args": {
+        "tz": "America/Chicago",
+        "grid_minutes": 30,
+        "window": [
+          "2026-11-02T15:10:00Z",
+          "2026-11-02T16:31:00Z"
+        ]
+      },
+      "want": [
+        "2026-11-02T15:30:00Z",
+        "2026-11-02T16:00:00Z",
+        "2026-11-02T16:30:00Z"
+      ]
+    },
+    {
+      "name": "empty window",
+      "op": "grid",
+      "args": {
+        "tz": "America/Chicago",
+        "grid_minutes": 15,
+        "window": [
+          "2026-11-02T15:01:00Z",
+          "2026-11-02T15:14:00Z"
+        ]
+      },
+      "want": []
+    },
+    {
+      "name": "half-hour offset zone grid 60",
+      "op": "grid",
+      "args": {
+        "tz": "Asia/Kolkata",
+        "grid_minutes": 60,
+        "window": [
+          "2026-11-02T03:00:00Z",
+          "2026-11-02T06:00:00Z"
+        ]
+      },
+      "want": [
+        "2026-11-02T03:30:00Z",
+        "2026-11-02T04:30:00Z",
+        "2026-11-02T05:30:00Z"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,127 @@
+{
+  "meetings": [],
+  "commits": [
+    {
+      "repo_id": "d3bcb7a418f29e5d",
+      "sha": "d37692f127992f7289e88cc92988f6a8f59c9887",
+      "author_time": "2026-11-02T15:49:12Z",
+      "committer_time": "2026-11-02T15:49:12Z",
+      "subject": "Paginate /orders",
+      "files_changed": [
+        "orders.go",
+        "openapi.yaml"
+      ],
+      "author_email": "me@example.com"
+    },
+    {
+      "repo_id": "8bdd20c5d03f682d",
+      "sha": "08b738c9d4584d6195f2b5fb3898ec28db467c84",
+      "author_time": "2026-11-02T16:51:03Z",
+      "committer_time": "2026-11-02T16:51:03Z",
+      "subject": "Orders table paging and page-size selector",
+      "files_changed": [
+        "src/OrdersTable.tsx",
+        "src/PageSize.tsx"
+      ],
+      "author_email": "me@example.com"
+    }
+  ],
+  "entries": [],
+  "gap_marks": [],
+  "rules": [
+    {
+      "id": "01M6E5GR40WZYA4JHWCX0VXJ33",
+      "priority": 100,
+      "enabled": true,
+      "match": {
+        "kind": "repo",
+        "value": "d3bcb7a418f29e5d"
+      },
+      "then": {
+        "project_id": "prj-acme-api"
+      }
+    },
+    {
+      "id": "01M6E5GR406AXX04W01RRSKARJ",
+      "priority": 90,
+      "enabled": true,
+      "match": {
+        "kind": "repo",
+        "value": "8bdd20c5d03f682d"
+      },
+      "then": {
+        "project_id": "prj-acme-web"
+      }
+    }
+  ],
+  "catalog": {
+    "clients": [
+      {
+        "id": "cli-acme",
+        "code": "ACME",
+        "name": "Acme Corp",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "cli-internal",
+        "code": "INT",
+        "name": "Internal",
+        "billable_default": false,
+        "external_refs": {},
+        "archived": false
+      }
+    ],
+    "projects": [
+      {
+        "id": "prj-acme-api",
+        "client_id": "cli-acme",
+        "code": "ACME-API",
+        "name": "Acme API",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "prj-acme-web",
+        "client_id": "cli-acme",
+        "code": "ACME-WEB",
+        "name": "Acme Web",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "prj-internal",
+        "client_id": "cli-internal",
+        "code": "INT-MTG",
+        "name": "Internal meetings",
+        "billable_default": false,
+        "external_refs": {},
+        "archived": false
+      }
+    ],
+    "tasks": [
+      {
+        "id": "tsk-acme-api-dev",
+        "project_id": "prj-acme-api",
+        "code": "DEV",
+        "name": "Development",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "tsk-internal-standup",
+        "project_id": "prj-internal",
+        "code": "STANDUP",
+        "name": "Stand-ups",
+        "billable_default": false,
+        "external_refs": {},
+        "archived": false
+      }
+    ]
+  },
+  "suspended": []
+}
