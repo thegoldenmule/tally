@@ -1,0 +1,559 @@
+// The right-hand selection panel (PLAN.md §8.2): project/task picker, description, billable,
+// start/end inputs (the WCAG 2.5.7 non-drag alternative), the evidence list and "Remember this".
+import { useQueryClient } from '@tanstack/react-query'
+import { announce } from '@react-aria/live-announcer'
+import { BookmarkPlusIcon, TriangleAlertIcon } from 'lucide-react'
+import { useId, useMemo, useState, type ReactNode, type RefObject } from 'react'
+import { api } from '@/api/client'
+import { isPathQuery } from '@/api/queryKeys'
+import type { DayModel, Entry, Evidence, Proposal, RuleBody } from '@/api/types'
+import { Button } from '@/components/ui/button'
+import { Label } from '@/components/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
+import { Textarea } from '@/components/ui/textarea'
+import { overlaps, parseInstant, type Instant, type Interval } from '@/lib/intervals'
+import { formatDuration, formatInputTime, formatRange, wallClockCandidates, zoneAbbrev } from '@/lib/time'
+import { toast } from '@/lib/toast'
+import type { DayCommands } from './commands'
+import { entryInterval } from './entryOps'
+import { entryIdOf, findBlock, keyLabel, type Catalog, type TLBlock, type TLLane } from './model'
+import { selectedOf, type SelectionState } from './selection'
+
+/** Props of {@link SelectionPanel}. */
+export interface SelectionPanelProps {
+  day: DayModel
+  entries: Entry[]
+  lanes: TLLane[]
+  catalog: Catalog
+  selection: SelectionState
+  commands: DayCommands
+  readOnly: boolean
+  /** Focused after a create so the user can pick a project straight away. */
+  pickerRef: RefObject<HTMLButtonElement | null>
+  /** Rendered when nothing is selected (WP L puts the conflicts drawer here). */
+  emptySlot?: ReactNode
+}
+
+/** The selection panel. */
+export function SelectionPanel(p: SelectionPanelProps) {
+  const sel = p.selection.selected
+  const block = sel.length === 1 ? findBlock(p.lanes, sel[0]) : undefined
+  return (
+    <aside aria-label="Selection" className="flex w-full shrink-0 flex-col gap-4 overflow-y-auto border-t p-4 text-sm lg:w-80 lg:border-t-0 lg:border-l">
+      {sel.length > 1 ? (
+        <MultiPanel {...p} />
+      ) : block?.kind === 'entry' ? (
+        <EntryPanel key={block.id} {...p} block={block} />
+      ) : block ? (
+        <EvidencePanel key={block.id} {...p} block={block} />
+      ) : (
+        <DaySummary {...p} />
+      )}
+    </aside>
+  )
+}
+
+function Heading({ children }: { children: ReactNode }) {
+  return <h2 className="font-heading text-sm font-semibold">{children}</h2>
+}
+
+/**
+ * A typed time field (the WCAG 2.5.7 alternative to dragging). Accepts `HH:MM`; the end field also
+ * accepts `24:00` (end of day). On a fall-back day a wall time that occurs twice gets a zone
+ * choice (`CDT` / `CST`), so either occurrence can be targeted. The parent keys the field by its
+ * value, so a server change resets the draft.
+ */
+function TimeField({
+  label,
+  t,
+  date,
+  tz,
+  endOfDay,
+  invalid,
+  onCommit,
+  disabled,
+}: {
+  label: string
+  t: Instant
+  date: string
+  tz: string
+  /** The day's end instant; when set, `24:00` is accepted and shown for it. */
+  endOfDay?: Instant
+  invalid?: string
+  onCommit: (t: Instant) => void
+  disabled?: boolean
+}) {
+  const id = useId()
+  const shown = endOfDay !== undefined && t === endOfDay ? '24:00' : formatInputTime(t, tz)
+  const [text, setText] = useState(shown)
+  const [error, setError] = useState<string>()
+  const candidates = CLOCK.test(text.trim()) ? wallClockCandidates(date, text.trim(), tz) : []
+  const initialPick = Math.max(0, wallClockCandidates(date, shown, tz).indexOf(t))
+  const [pick, setPick] = useState(initialPick)
+  const commit = (choice = pick) => {
+    const v = text.trim()
+    if (v === shown && choice === initialPick) return
+    if (!CLOCK.test(v)) return setError('Use HH:MM, for example 09:30.')
+    if (v === '24:00' && endOfDay === undefined) return setError('24:00 is only allowed for the end.')
+    const cs = wallClockCandidates(date, v, tz)
+    if (cs.length === 0) return setError('That time does not exist on this day (the clocks jump forward).')
+    setError(undefined)
+    onCommit(cs[Math.min(choice, cs.length - 1)])
+  }
+  const message = error ?? invalid
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} className="text-xs font-medium">
+        {label}
+      </label>
+      <div className="flex gap-1">
+        <input
+          id={id}
+          type="text"
+          inputMode="numeric"
+          autoComplete="off"
+          placeholder="HH:MM"
+          value={text}
+          disabled={disabled}
+          aria-invalid={!!message || undefined}
+          aria-describedby={message ? `${id}-err` : undefined}
+          onChange={(e) => {
+            setText(e.target.value)
+            setError(undefined)
+          }}
+          onBlur={() => commit()}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') commit()
+          }}
+          className="h-8 w-full min-w-0 rounded-lg border border-input bg-transparent px-2 tabular-nums outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive dark:bg-input/30"
+        />
+        {candidates.length > 1 && (
+          <select
+            aria-label={`${label} occurrence`}
+            value={pick}
+            disabled={disabled}
+            onChange={(e) => {
+              const n = Number(e.target.value)
+              setPick(n)
+              commit(n)
+            }}
+            className="h-8 rounded-lg border border-input bg-transparent px-1 text-xs dark:bg-input/30"
+          >
+            {candidates.map((c, n) => (
+              <option key={c} value={n}>
+                {zoneAbbrev(c, tz)}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+      {message && (
+        <span id={`${id}-err`} className="text-xs text-destructive">
+          {message}
+        </span>
+      )}
+    </div>
+  )
+}
+
+const CLOCK = /^\d{1,2}:\d{2}$/
+
+function DescriptionField({ value, disabled, onCommit }: { value: string; disabled: boolean; onCommit: (v: string) => void }) {
+  // Keyed by the server value, so a change from elsewhere resets the draft.
+  const [desc, setDesc] = useState(value)
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor="entry-description" className="text-xs font-medium">
+        Description
+      </label>
+      <Textarea
+        id="entry-description"
+        value={desc}
+        disabled={disabled}
+        onChange={(e) => setDesc(e.target.value)}
+        onBlur={() => desc !== value && onCommit(desc)}
+      />
+    </div>
+  )
+}
+
+/** Evidence overlapping a range, from the lanes (for entries, which carry no evidence of their own). */
+function evidenceFor(range: Interval, lanes: TLLane[]): TLBlock[] {
+  return lanes
+    .filter((l) => l.kind === 'calendar' || l.kind === 'claude' || l.kind === 'commits')
+    .flatMap((l) =>
+      l.blocks.filter((b) =>
+        b.kind === 'commit' ? b.start >= range.start && b.start < range.end : !b.muted && overlaps(range, { start: b.start, end: b.end }),
+      ),
+    )
+}
+
+function EvidenceList({ items }: { items: { key: string; text: string; detail?: string }[] }) {
+  if (items.length === 0) return <p className="text-muted-foreground">No evidence overlaps this block.</p>
+  return (
+    <ul aria-label="Evidence" className="flex flex-col gap-1.5">
+      {items.map((i) => (
+        <li key={i.key} className="rounded-md border px-2 py-1">
+          <span className="block">{i.text}</span>
+          {i.detail && <span className="block text-xs text-muted-foreground">{i.detail}</span>}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function evidenceItems(blocks: TLBlock[]) {
+  return blocks.map((b) => ({ key: b.id, text: b.label }))
+}
+
+function proposalEvidence(p: Proposal) {
+  return p.evidence.map((e: Evidence, i) => ({
+    key: `${e.ref}-${i}`,
+    text: `${evidenceKind(e.kind)}: ${e.label ?? e.ref}`,
+    detail: e.seconds ? formatDuration(e.seconds * 1000) : undefined,
+  }))
+}
+
+function evidenceKind(k: Evidence['kind']) {
+  return k === 'turn' ? 'Claude turn' : k === 'meeting' ? 'Meeting' : 'Commit'
+}
+
+/** Builds a rule matching the strongest evidence of a block, or undefined when none fits. */
+export function ruleFrom(evidence: TLBlock[], projectId: string, taskId?: string): RuleBody | undefined {
+  const turnLanes = evidence.filter((b) => b.kind === 'turn')
+  const longest = (bs: TLBlock[]) => bs.reduce((a, b) => (b.end - b.start > a.end - a.start ? b : a))
+  if (turnLanes.length) {
+    const repoId = longest(turnLanes).laneId.replace(/^claude:/, '')
+    return { enabled: true, priority: 100, match: { kind: 'repo', value: repoId }, then: { project_id: projectId, task_id: taskId } }
+  }
+  const meetings = evidence.filter((b) => b.kind === 'meeting')
+  if (meetings.length) {
+    const title = longest(meetings).title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    return { enabled: true, priority: 110, match: { kind: 'calendar_title_regex', value: `^${title}$` }, then: { project_id: projectId, task_id: taskId } }
+  }
+  return undefined
+}
+
+function RememberThis({ evidence, projectId, taskId, readOnly }: { evidence: TLBlock[]; projectId?: string; taskId?: string; readOnly: boolean }) {
+  const qc = useQueryClient()
+  const rule = projectId ? ruleFrom(evidence, projectId, taskId) : undefined
+  const [busy, setBusy] = useState(false)
+  const reason = !projectId ? 'Choose a project first.' : !rule ? 'No repo or meeting evidence to base a rule on.' : undefined
+  return (
+    <div className="flex flex-col gap-1">
+      <Button
+        variant="outline"
+        size="sm"
+        isDisabled={!!reason || busy || readOnly}
+        onPress={async () => {
+          if (!rule) return
+          setBusy(true)
+          const { response } = await api.POST('/api/rules', { body: rule })
+          setBusy(false)
+          if (response.ok) {
+            void qc.invalidateQueries({ predicate: isPathQuery('/api/rules') })
+            const what = rule.match.kind === 'repo' ? 'this repo' : 'this meeting title'
+            toast(`Rule created: ${what} maps to this project.`, 'success')
+            announce('Rule created.', 'polite')
+          } else toast(`Could not create the rule (${response.status}).`, 'error')
+        }}
+      >
+        <BookmarkPlusIcon aria-hidden />
+        Remember this
+      </Button>
+      {reason && <span className="text-xs text-muted-foreground">{reason}</span>}
+    </div>
+  )
+}
+
+function ProjectPicker({
+  catalog,
+  projectId,
+  taskId,
+  onChange,
+  disabled,
+  pickerRef,
+}: {
+  catalog: Catalog
+  projectId?: string
+  taskId?: string
+  onChange: (projectId: string, taskId?: string) => void
+  disabled: boolean
+  pickerRef?: RefObject<HTMLButtonElement | null>
+}) {
+  const projects = catalog.projects.filter((x) => !x.archived || x.id === projectId)
+  const tasks = catalog.tasks.filter((t) => t.project_id === projectId && (!t.archived || t.id === taskId))
+  return (
+    <div className="flex flex-col gap-3">
+      <Select
+        className="w-full"
+        placeholder="Choose a project"
+        value={projectId ?? null}
+        isDisabled={disabled}
+        onChange={(k) => k && onChange(String(k), undefined)}
+      >
+        <Label>Project</Label>
+        <SelectTrigger ref={pickerRef} className="mt-1" data-testid="project-picker">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {projects.map((x) => (
+            <SelectItem key={x.id} id={x.id} textValue={x.name}>
+              {x.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {projectId && tasks.length > 0 && (
+        <Select
+          className="w-full"
+          placeholder="No task"
+          value={taskId ?? null}
+          isDisabled={disabled}
+          onChange={(k) => k && onChange(projectId, String(k))}
+        >
+          <Label>Task</Label>
+          <SelectTrigger className="mt-1">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {tasks.map((t) => (
+              <SelectItem key={t.id} id={t.id} textValue={t.name}>
+                {t.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+    </div>
+  )
+}
+
+function EntryPanel(p: SelectionPanelProps & { block: TLBlock }) {
+  const tz = p.day.timezone
+  const entry = p.entries.find((e) => e.id === entryIdOf(p.block.id))
+  const [rangeError, setRangeError] = useState<string>()
+  if (!entry) return null
+  const range = entryInterval(entry)
+  const evidence = evidenceFor(range, p.lanes)
+  const disabled = p.readOnly || entry.id.startsWith('tmp-')
+  const commitTime = (edge: 'start' | 'end', t: Instant) => {
+    const next = edge === 'start' ? { start: t, end: range.end } : { start: range.start, end: t }
+    if (next.end <= next.start) {
+      setRangeError('The end must be after the start.')
+      return
+    }
+    setRangeError(undefined)
+    void p.commands.setRange(entry.id, next, `Times set to ${formatRange(next.start, next.end, tz)}.`)
+  }
+  return (
+    <>
+      <div>
+        <Heading>Time entry</Heading>
+        <p className="text-muted-foreground tabular-nums">
+          {formatRange(range.start, range.end, tz)} · {formatDuration(range.end - range.start)}
+        </p>
+      </div>
+      <ProjectPicker
+        catalog={p.catalog}
+        projectId={entry.project_id}
+        taskId={entry.task_id}
+        disabled={disabled}
+        pickerRef={p.pickerRef}
+        onChange={(projectId, taskId) => {
+          const label = keyLabel({ project_id: projectId, task_id: taskId, billable: entry.billable }, p.catalog)
+          const clearTask = projectId !== entry.project_id && taskId === undefined && entry.task_id
+          void p.commands.patch(entry.id, { project_id: projectId, task_id: taskId ?? (clearTask ? '' : undefined) }, `Project set to ${label}.`)
+        }}
+      />
+      <DescriptionField
+        key={entry.description}
+        value={entry.description}
+        disabled={disabled}
+        onCommit={(desc) => void p.commands.patch(entry.id, { description: desc }, 'Description saved.')}
+      />
+      <Switch
+        isSelected={entry.billable}
+        isDisabled={disabled}
+        onChange={(v) => void p.commands.patch(entry.id, { billable: v }, v ? 'Marked billable.' : 'Marked non-billable.')}
+        className="gap-2"
+      >
+        <span className="text-sm">Billable</span>
+      </Switch>
+      <fieldset className="grid grid-cols-2 gap-2">
+        <legend className="mb-1 text-xs text-muted-foreground">Times ({tz})</legend>
+        <TimeField key={`s${range.start}`} label="Start" t={range.start} date={p.day.date} tz={tz} disabled={disabled} onCommit={(v) => commitTime('start', v)} />
+        <TimeField
+          key={`e${range.end}`}
+          label="End"
+          t={range.end}
+          date={p.day.date}
+          tz={tz}
+          endOfDay={parseInstant(p.day.end)}
+          disabled={disabled}
+          invalid={rangeError}
+          onCommit={(v) => commitTime('end', v)}
+        />
+      </fieldset>
+      <section aria-labelledby="evidence-h" className="flex flex-col gap-2">
+        <h3 id="evidence-h" className="text-xs font-semibold">
+          Evidence
+        </h3>
+        <EvidenceList items={evidenceItems(evidence)} />
+      </section>
+      <RememberThis evidence={evidence} projectId={entry.project_id} taskId={entry.task_id} readOnly={p.readOnly} />
+    </>
+  )
+}
+
+function EvidencePanel(p: SelectionPanelProps & { block: TLBlock }) {
+  const b = p.block
+  const tz = p.day.timezone
+  const [projectId, setProjectId] = useState(b.key?.project_id)
+  const [taskId, setTaskId] = useState(b.key?.task_id)
+  const evidence = b.kind === 'proposal' ? evidenceFor({ start: b.start, end: b.end }, p.lanes) : [b]
+  return (
+    <>
+      <div>
+        <Heading>{b.roleDescription[0].toUpperCase() + b.roleDescription.slice(1)}</Heading>
+        <p className="mt-1">{b.title}</p>
+        <p className="text-muted-foreground tabular-nums">
+          {b.kind === 'commit' ? formatRange(b.start, b.start, tz).split('–')[0] : `${formatRange(b.start, b.end, tz)} · ${formatDuration(b.end - b.start)}`}
+        </p>
+        {b.conflictIds.length > 0 && (
+          <p className="mt-1 flex items-center gap-1 text-conflict">
+            <TriangleAlertIcon aria-hidden className="size-4" /> In conflict
+          </p>
+        )}
+      </div>
+      {b.kind === 'proposal' && (
+        <>
+          <p>
+            Maps to <strong>{keyLabel(b.key, p.catalog)}</strong> with {(b.ref as Proposal).confidence} confidence.
+          </p>
+          <div className="flex gap-2">
+            <Button size="sm" isDisabled={p.readOnly} onPress={() => void p.commands.accept([(b.ref as Proposal).id])}>
+              Accept
+            </Button>
+            <Button size="sm" variant="outline" isDisabled={p.readOnly} onPress={() => void p.commands.dismiss([(b.ref as Proposal).id])}>
+              Dismiss
+            </Button>
+          </div>
+          <section aria-labelledby="evidence-h" className="flex flex-col gap-2">
+            <h3 id="evidence-h" className="text-xs font-semibold">
+              Why this suggestion
+            </h3>
+            <EvidenceList items={proposalEvidence(b.ref as Proposal)} />
+          </section>
+        </>
+      )}
+      {b.kind === 'gap' && (
+        <Button
+          size="sm"
+          isDisabled={p.readOnly}
+          onPress={() => void p.commands.create({ start: b.start, end: b.end })}
+        >
+          Fill with a new entry
+        </Button>
+      )}
+      {(b.kind === 'meeting' || b.kind === 'turn' || b.kind === 'proposal') && (
+        <>
+          <ProjectPicker
+            catalog={p.catalog}
+            projectId={projectId}
+            taskId={taskId}
+            disabled={p.readOnly}
+            onChange={(pid, tid) => {
+              setProjectId(pid)
+              setTaskId(tid)
+            }}
+          />
+          <RememberThis evidence={evidence} projectId={projectId} taskId={taskId} readOnly={p.readOnly} />
+        </>
+      )}
+    </>
+  )
+}
+
+function MultiPanel(p: SelectionPanelProps) {
+  const ids = selectedOf(p.selection, 'entry:')
+  const es = p.entries.filter((e) => ids.includes(e.id))
+  const total = es.reduce((n, e) => n + (parseInstant(e.end) - parseInstant(e.start)), 0)
+  const ctx = { tz: p.day.timezone, gridMinutes: p.day.settings.grid_minutes }
+  return (
+    <>
+      <div>
+        <Heading>{p.selection.selected.length} selected</Heading>
+        <p className="text-muted-foreground">
+          {es.length} {es.length === 1 ? 'entry' : 'entries'}, {formatDuration(total)}
+        </p>
+        <p className="mt-2 text-xs text-muted-foreground">Arrow keys shift all selected entries by one grid step.</p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" isDisabled={p.readOnly || es.length === 0} onPress={() => void p.commands.snap(ids, ctx.gridMinutes, ctx)}>
+          Snap to grid
+        </Button>
+        <Button size="sm" variant="destructive" isDisabled={p.readOnly || es.length === 0} onPress={() => void p.commands.remove(ids)}>
+          Delete {es.length}
+        </Button>
+      </div>
+    </>
+  )
+}
+
+function DaySummary(p: SelectionPanelProps) {
+  const totals = p.day.totals
+  const rows = useMemo(
+    () => totals.by_project.filter((r) => r.entry_seconds || r.proposed_seconds).sort((a, b) => b.entry_seconds - a.entry_seconds),
+    [totals.by_project],
+  )
+  return (
+    <>
+      <div>
+        <Heading>Day summary</Heading>
+        <p className="text-muted-foreground">Select a block to see its details and evidence.</p>
+      </div>
+      <table className="w-full text-left text-xs tabular-nums">
+        <caption className="sr-only">Time by project</caption>
+        <thead>
+          <tr className="text-muted-foreground">
+            <th scope="col" className="font-medium">
+              Project
+            </th>
+            <th scope="col" className="text-right font-medium">
+              Entries
+            </th>
+            <th scope="col" className="text-right font-medium">
+              Suggested
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.project_id ?? 'none'}>
+              <td className="py-0.5">{keyLabel({ project_id: r.project_id, billable: false }, p.catalog)}</td>
+              <td className="text-right">{formatDuration(r.entry_seconds * 1000)}</td>
+              <td className="text-right">{formatDuration(r.proposed_seconds * 1000)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {p.day.conflicts.length > 0 && (
+        <section aria-labelledby="conflicts-h" className="flex flex-col gap-2">
+          <h3 id="conflicts-h" className="flex items-center gap-1 text-xs font-semibold">
+            <TriangleAlertIcon aria-hidden className="size-4 text-conflict" /> {p.day.conflicts.length} conflicts
+          </h3>
+          <ul className="flex flex-col gap-1">
+            {p.day.conflicts.map((c) => (
+              <li key={c.id} className="rounded-md border border-conflict px-2 py-1">
+                {c.detail ?? c.kind} · {formatRange(parseInstant(c.start), parseInstant(c.end), p.day.timezone)}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {p.emptySlot}
+    </>
+  )
+}

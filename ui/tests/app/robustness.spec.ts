@@ -1,0 +1,113 @@
+// Robustness of the editing layer: Esc mid-drag, clamping and clipping, undo/redo ordering,
+// multi-delete as one undo step, and typed times at the edges of a DST day.
+import { expect, test } from '@playwright/test'
+import { clickBlock, entryBlocks, expectServerEntry, fixtureEntry, openDay, serverEntries, tracks, xAt } from './helpers'
+
+test.describe('fixture day', () => {
+  test.beforeEach(async ({ page }) => {
+    await openDay(page)
+  })
+
+  test('Esc cancels a drag even when focus is outside the timeline, and releases the pointer', async ({ page }) => {
+    await page.getByRole('button', { name: 'Keyboard shortcuts' }).focus()
+    const entry = fixtureEntry(page)
+    const box = (await entry.boundingBox())!
+    const y = box.y + box.height / 2
+    await page.mouse.move(box.x + box.width / 2, y)
+    await page.mouse.down()
+    await page.mouse.move(await xAt(page, '2026-11-02T21:30:00Z'), y, { steps: 10 })
+    await expect(entry).toContainText('15:00–16:00')
+    await page.keyboard.press('Escape')
+    await expect(entry).toContainText('13:00–14:00')
+    await page.mouse.move(await xAt(page, '2026-11-02T22:30:00Z'), y, { steps: 5 })
+    await page.mouse.up()
+    await expect(entry).toContainText('13:00–14:00')
+    expect((await serverEntries(page))[0]).toMatchObject({ start: '2026-11-02T19:00:00Z', version: 1 })
+    expect(await tracks(page).evaluate((el) => el.hasPointerCapture(1))).toBe(false)
+  })
+
+  test('drags are clamped to the day and lanes clip at the window edge', async ({ page }) => {
+    await page.getByRole('radio', { name: '24 h' }).click()
+    const entry = fixtureEntry(page)
+    const box = (await entry.boundingBox())!
+    const tbox = (await tracks(page).boundingBox())!
+    const y = box.y + box.height / 2
+    await page.mouse.move(box.x + box.width / 2, y)
+    await page.mouse.down()
+    await page.mouse.move(tbox.x + tbox.width + 300, y, { steps: 15 })
+    await page.mouse.up()
+    await expectServerEntry(page, '2026-11-03T05:00:00Z', '2026-11-03T06:00:00Z')
+    const after = (await entry.boundingBox())!
+    expect(after.x + after.width).toBeLessThanOrEqual(tbox.x + tbox.width + 1)
+    expect(await tracks(page).evaluate((el) => getComputedStyle(el).overflowX)).toBe('clip')
+  })
+
+  test('two quick Cmd/Ctrl+Z undo two edits in order, and redo replays them', async ({ page }) => {
+    // Slow replies so each grab starts, and each undo is pressed, while earlier writes are in flight.
+    await page.evaluate(() => (window.__tallyMock!.db.latencyMs = 300))
+    await fixtureEntry(page).click()
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('Enter')
+    // Grab again while the first write is in flight, and drop only after it has returned: the
+    // version seen at grab time predates our own write, which must not count as a conflict.
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(600)
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('Enter')
+    await expectServerEntry(page, '2026-11-02T19:30:00Z', '2026-11-02T20:30:00Z')
+    await page.keyboard.press('ControlOrMeta+z')
+    await page.keyboard.press('ControlOrMeta+z')
+    await expectServerEntry(page, '2026-11-02T19:00:00Z', '2026-11-02T20:00:00Z')
+    await expect(page.getByRole('button', { name: 'Undo' })).toBeDisabled()
+    await page.keyboard.press('ControlOrMeta+Shift+z')
+    await expectServerEntry(page, '2026-11-02T19:15:00Z', '2026-11-02T20:15:00Z')
+    await page.keyboard.press('ControlOrMeta+Shift+z')
+    await expectServerEntry(page, '2026-11-02T19:30:00Z', '2026-11-02T20:30:00Z')
+  })
+
+  test('a multi-delete is one undo step', async ({ page }) => {
+    await clickBlock(page, 'proposal:p-1')
+    await page.keyboard.press('a')
+    await expect(entryBlocks(page)).toHaveCount(2)
+    await fixtureEntry(page).click()
+    await entryBlocks(page).first().click({ modifiers: ['Shift'] })
+    await page.keyboard.press('Delete')
+    await expect.poll(async () => (await serverEntries(page)).length).toBe(0)
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect.poll(async () => (await serverEntries(page)).length).toBe(2)
+  })
+})
+
+test.describe('typed times on DST days', () => {
+  test('end of day (24:00) and the second 1:30 of a fall-back day are reachable without dragging', async ({ page }) => {
+    await openDay(page, '2026-11-01')
+    await page.locator('[role=group][data-lane-id="timesheet"]').focus()
+    await page.keyboard.press('n')
+    await expectServerEntry(page, '2026-11-01T05:00:00Z', '2026-11-01T05:15:00Z', '2026-11-01')
+    const panel = page.getByRole('complementary', { name: 'Selection' })
+    const end = panel.getByLabel('End', { exact: true })
+    await end.fill('24:00')
+    await end.press('Enter')
+    await expectServerEntry(page, '2026-11-01T05:00:00Z', '2026-11-02T06:00:00Z', '2026-11-01')
+    await expect(panel.getByLabel('End', { exact: true })).toHaveValue('24:00')
+
+    const start = panel.getByLabel('Start', { exact: true })
+    await start.fill('1:30')
+    await start.press('Enter')
+    await expectServerEntry(page, '2026-11-01T06:30:00Z', '2026-11-02T06:00:00Z', '2026-11-01')
+    await panel.getByLabel('Start occurrence').selectOption({ label: 'CST' })
+    await expectServerEntry(page, '2026-11-01T07:30:00Z', '2026-11-02T06:00:00Z', '2026-11-01')
+    await expect(page.locator('[data-kind="entry"]')).toHaveAttribute('aria-label', /^No project, 1:30 CST–0:00/)
+  })
+
+  test('a wall time skipped by spring forward is rejected', async ({ page }) => {
+    await openDay(page, '2026-03-08')
+    await page.locator('[role=group][data-lane-id="timesheet"]').focus()
+    await page.keyboard.press('n')
+    const start = page.getByRole('complementary', { name: 'Selection' }).getByLabel('Start', { exact: true })
+    await start.fill('2:30')
+    await start.press('Enter')
+    await expect(page.getByText('That time does not exist on this day')).toBeVisible()
+  })
+})

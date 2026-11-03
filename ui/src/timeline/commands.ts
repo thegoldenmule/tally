@@ -1,0 +1,582 @@
+// Day commands (PLAN.md §8.2, §9). Each edit is applied locally at once (overlay.ts) and queued;
+// a day's commands run one at a time.
+//
+// - expected_version is captured when the gesture starts (or when the command is queued): an
+//   entry the server changed since the user saw it fails with 409 instead of being overwritten. If
+//   a queued predecessor touches the same entry, the command chains on the version that
+//   predecessor returns instead.
+// - Before a result is merged into the cache, in-flight refetches of the day are cancelled, so a
+//   late response can never put stale versions back; the day is refetched once its queue drains.
+// - On 409 the queue is dropped, the day refetched and a toast explains why; 423 likewise.
+// - Every successful action records one undo step (its correlation ids). Undo and redo are queued
+//   too, so they act on the stack as it is after every earlier command has recorded its step.
+import { useMemo } from 'react'
+import { useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { announce } from '@react-aria/live-announcer'
+import { api } from '@/api/client'
+import { dayQueryKey, isPathQuery } from '@/api/queryKeys'
+import type { CommandResult, CreateEntryBody, DayModel, Entry, ErrorModel, GridMinutes, PatchEntryBody } from '@/api/types'
+import { formatInstant, parseInstant, type Instant, type Interval } from '@/lib/intervals'
+import { toast } from '@/lib/toast'
+import { duplicateRange, entryInterval, mergeEntries, shiftEntries, snapEntries, splitEntry, withRange, type SnapContext } from './entryOps'
+import { bindTempId, newTempId, overlayStore, resolveId, type PendingOp } from './overlay'
+import { recordStep, settleStep, takeRedo, takeUndo, undoStore, useUndoState, type UndoStep } from './undoStack'
+
+/** What an openapi-fetch call resolves to. */
+interface Reply {
+  data?: CommandResult
+  error?: ErrorModel | unknown
+  response: Response
+}
+
+/** What a request builder can read. */
+interface SendContext {
+  /** The confirmed entry (latest cache) for a client or server id. */
+  entry(id: string): Entry | undefined
+  /** The expected_version to send for an entry (captured, or chained on a predecessor). */
+  expected(id: string): number
+  day(): DayModel | undefined
+}
+
+/** One HTTP request of a command; undefined skips it (its entry is gone). */
+type Request = (ctx: SendContext) => Promise<Reply> | undefined
+
+/** Entry versions the user saw when a gesture started, by entry id. */
+export type BaseVersions = Readonly<Record<string, number>>
+
+interface Command {
+  op: Omit<PendingOp, 'seq'>
+  /** Entry ids (client or server) the command reads versions of. */
+  touches: string[]
+  base?: BaseVersions
+  /** Run in order; the first failure stops the rest. */
+  requests: Request[]
+  /** Announced (politely) when the command succeeds. */
+  done: string
+  onSuccess?: (results: CommandResult[]) => void
+}
+
+// ---------------------------------------------------------------------------------------------
+// Per-tab queue state
+
+interface DayQueue {
+  tail: Promise<unknown>
+  /** Commands queued or running. */
+  active: number
+  /** Dates to refetch when the queue drains. */
+  dirty: Set<string>
+  generation: number
+  /** Pending commands per touched entry id (client ids as given). */
+  touching: Map<string, number>
+}
+
+const queues = new Map<string, DayQueue>()
+/** The latest version the server returned for each entry id. */
+const knownVersions = new Map<string, number>()
+let seq = 0
+
+function queueOf(date: string): DayQueue {
+  let q = queues.get(date)
+  if (!q) {
+    q = { tail: Promise.resolve(), active: 0, dirty: new Set(), generation: 0, touching: new Map() }
+    queues.set(date, q)
+  }
+  return q
+}
+
+/** Resets all queue state (tests only). */
+export function resetCommandState(): void {
+  queues.clear()
+  knownVersions.clear()
+}
+
+function errorDetail(e: unknown): string | undefined {
+  if (e && typeof e === 'object' && 'detail' in e && typeof (e as ErrorModel).detail === 'string') return (e as ErrorModel).detail
+  return undefined
+}
+
+/** Merges a command result into the cached day model. Exported for tests. */
+export function mergeResult(day: DayModel, r: CommandResult): DayModel {
+  const deleted = new Set(r.deleted_entry_ids)
+  const changed = new Map(r.entries.map((e) => [e.id, e]))
+  const kept = day.entries.filter((e) => !deleted.has(e.id) && !changed.has(e.id))
+  const mine = r.entries.filter((e) => e.date === day.date)
+  return {
+    ...day,
+    entries: [...kept, ...mine].sort((a, b) => parseInstant(a.start) - parseInstant(b.start)),
+  }
+}
+
+function dayPredicate(date: string) {
+  return { predicate: isPathQuery('/api/days/{date}', { date }) }
+}
+
+async function invalidateDays(qc: QueryClient, dates: Iterable<string>) {
+  await Promise.all([...new Set(dates)].map((date) => qc.invalidateQueries(dayPredicate(date))))
+}
+
+/** Runs `fn` after every earlier task of the day; refetches dirty days when the queue drains. */
+function schedule<T>(qc: QueryClient, date: string, fn: (q: DayQueue) => Promise<T>): Promise<T> {
+  const q = queueOf(date)
+  q.active++
+  const run = async () => {
+    try {
+      return await fn(q)
+    } finally {
+      q.active--
+      if (q.active === 0 && q.dirty.size) {
+        const dates = [...q.dirty]
+        q.dirty.clear()
+        void invalidateDays(qc, dates)
+      }
+    }
+  }
+  const next = q.tail.then(run, run)
+  q.tail = next.catch(() => undefined)
+  return next
+}
+
+/** Merges results into the cache (after cancelling in-flight refetches) and records versions. */
+async function applyResults(qc: QueryClient, date: string, q: DayQueue, results: CommandResult[]) {
+  await qc.cancelQueries(dayPredicate(date))
+  for (const r of results) {
+    qc.setQueryData<DayModel>(dayQueryKey(date), (d) => (d ? mergeResult(d, r) : d))
+    for (const e of r.entries) knownVersions.set(e.id, Math.max(knownVersions.get(e.id) ?? 0, e.version))
+    for (const d of [date, ...r.dates]) q.dirty.add(d)
+  }
+}
+
+/** Handles a failed reply. Returns true when the whole queue was reset. */
+async function handleFailure(qc: QueryClient, date: string, q: DayQueue, reply: Reply | 'network'): Promise<void> {
+  if (reply === 'network') {
+    toast('Could not reach the tally daemon.', 'error')
+    return
+  }
+  const { response, error } = reply
+  if (response.status === 409 || response.status === 423) {
+    q.generation++
+    overlayStore.clear(date)
+    await qc.cancelQueries(dayPredicate(date))
+    await invalidateDays(qc, [date])
+    if (response.status === 409) {
+      toast('This day changed in another window or by the daemon. Showing the latest version; please redo your edit.', 'warning')
+      announce('Edit not saved: the day changed elsewhere. The latest version is shown.', 'polite')
+    } else {
+      toast('This day is approved. Reopen it to make changes.', 'warning')
+      announce('Edit not saved: the day is approved.', 'polite')
+    }
+    return
+  }
+  toast(errorDetail(error) ?? `The request failed (${response.status}).`, 'error')
+}
+
+function cacheVersion(qc: QueryClient, date: string, id: string): number | undefined {
+  return qc.getQueryData<DayModel>(dayQueryKey(date))?.entries.find((e) => e.id === resolveId(id))?.version
+}
+
+function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<CommandResult[] | undefined> {
+  const q = queueOf(date)
+  const mySeq = ++seq
+  const gen = q.generation
+  // Capture versions now unless a queued predecessor touches the entry (then chain on it).
+  const captured = new Map<string, number>()
+  for (const id of cmd.touches) {
+    const chained = (q.touching.get(id) ?? 0) > 0 || (resolveId(id) === id && id.startsWith('tmp-'))
+    if (!chained) {
+      // A gesture can start before our own previous write to the entry returns; that write is not
+      // a foreign change, so never expect less than the version our own commands got back.
+      // Foreign changes only arrive through refetches, which never touch knownVersions.
+      const v = cmd.base?.[id] ?? cacheVersion(qc, date, id)
+      if (v !== undefined) captured.set(id, Math.max(v, knownVersions.get(resolveId(id)) ?? 0))
+    }
+    q.touching.set(id, (q.touching.get(id) ?? 0) + 1)
+  }
+  overlayStore.add(date, { ...cmd.op, seq: mySeq })
+  const release = () => {
+    for (const id of cmd.touches) {
+      const n = (q.touching.get(id) ?? 1) - 1
+      if (n > 0) q.touching.set(id, n)
+      else q.touching.delete(id)
+    }
+  }
+  return schedule(qc, date, async () => {
+    try {
+      if (q.generation !== gen) return undefined
+      const ctx: SendContext = {
+        day: () => qc.getQueryData<DayModel>(dayQueryKey(date)),
+        entry: (id) => qc.getQueryData<DayModel>(dayQueryKey(date))?.entries.find((e) => e.id === resolveId(id)),
+        expected: (id) => {
+          const c = captured.get(id)
+          if (c !== undefined) return c
+          const real = resolveId(id)
+          return Math.max(knownVersions.get(real) ?? 0, cacheVersion(qc, date, real) ?? 0)
+        },
+      }
+      const results: CommandResult[] = []
+      let failure: Reply | 'network' | undefined
+      for (const req of cmd.requests) {
+        let reply: Reply | undefined
+        try {
+          reply = await req(ctx)
+        } catch {
+          failure = 'network'
+          break
+        }
+        if (!reply) continue
+        if (reply.response.ok && reply.data) {
+          results.push(reply.data)
+          await applyResults(qc, date, q, [reply.data])
+        } else {
+          failure = reply
+          break
+        }
+      }
+      if (results.length) {
+        cmd.onSuccess?.(results)
+        undoStore.set(recordStep(undoStore.get(), results.map((r) => r.correlation_id)))
+      }
+      if (failure) {
+        await handleFailure(qc, date, q, failure)
+        return undefined
+      }
+      if (results.length) announce(cmd.done, 'polite')
+      return results
+    } finally {
+      overlayStore.remove(date, mySeq)
+      release()
+    }
+  })
+}
+
+/** Undo or redo the most recent step, after every queued command has recorded its own. */
+function runUndoRedo(qc: QueryClient, date: string, dir: 'undo' | 'redo'): Promise<boolean> {
+  return schedule(qc, date, async (q) => {
+    const { step, next } = dir === 'undo' ? takeUndo(undoStore.get()) : takeRedo(undoStore.get())
+    if (!step) {
+      announce(dir === 'undo' ? 'Nothing to undo.' : 'Nothing to redo.', 'polite')
+      return false
+    }
+    undoStore.set(next) // moved optimistically; settled below if the server refuses
+    const order: UndoStep = dir === 'undo' ? [...step].reverse() : step
+    const done: string[] = []
+    let failure: Reply | 'network' | undefined
+    for (const cid of order) {
+      let reply: Reply
+      try {
+        reply = dir === 'undo' ? await api.POST('/api/undo', { body: { correlation_id: cid } }) : await api.POST('/api/redo', { body: { correlation_id: cid } })
+      } catch {
+        failure = 'network'
+        break
+      }
+      if (reply.response.ok && reply.data) {
+        done.push(cid)
+        await applyResults(qc, date, q, [reply.data])
+      } else {
+        failure = reply
+        break
+      }
+    }
+    // Only a definitive "unknown correlation id" (404) drops the rest of the step.
+    const forget = failure !== undefined && failure !== 'network' && failure.response.status === 404
+    undoStore.set(settleStep(undoStore.get(), dir, step, done, forget))
+    if (failure) {
+      if (failure !== 'network' && (failure.response.status === 409 || failure.response.status === 423)) {
+        await handleFailure(qc, date, q, failure)
+      } else if (forget) {
+        toast(`That change can no longer be ${dir === 'undo' ? 'undone' : 'redone'}.`, 'warning')
+      } else await handleFailure(qc, date, q, failure)
+      return false
+    }
+    announce(dir === 'undo' ? 'Undone.' : 'Redone.', 'polite')
+    return true
+  })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Commands
+
+/** Fields of a new entry besides its range. */
+export type NewEntryFields = Omit<CreateEntryBody, 'start' | 'end'>
+
+/** The command API of one day. `base` carries the versions seen when the gesture started. */
+export interface DayCommands {
+  create(range: Interval, fields?: NewEntryFields): Promise<string | undefined>
+  patch(id: string, patch: Omit<PatchEntryBody, 'expected_version'>, done?: string, base?: BaseVersions): Promise<void>
+  setRange(id: string, range: Interval, done: string, base?: BaseVersions): Promise<void>
+  move(ids: string[], delta: number, done: string, base?: BaseVersions): Promise<void>
+  remove(ids: string[], base?: BaseVersions): Promise<void>
+  split(id: string, at: Instant, base?: BaseVersions): Promise<void>
+  merge(a: string, b: string, base?: BaseVersions): Promise<void>
+  duplicate(id: string): Promise<void>
+  snap(ids: string[], grid: GridMinutes, ctx: SnapContext, base?: BaseVersions): Promise<void>
+  accept(ids: string[] | 'all'): Promise<void>
+  dismiss(ids: string[]): Promise<void>
+  undo(): Promise<void>
+  redo(): Promise<void>
+  canUndo: boolean
+  canRedo: boolean
+}
+
+/** Builds the commands of `date` over a query client (plain factory; tests use it directly). */
+export function createDayCommands(qc: QueryClient, date: string): Omit<DayCommands, 'canUndo' | 'canRedo'> {
+  const run = (cmd: Command) => runCommand(qc, date, cmd)
+
+  const create: DayCommands['create'] = async (range, fields = {}) => {
+    const tmp = newTempId()
+    const body: CreateEntryBody = { ...fields, start: formatInstant(range.start), end: formatInstant(range.end) }
+    const local: Entry = {
+      id: tmp,
+      version: 0,
+      date,
+      start: body.start,
+      end: body.end,
+      project_id: fields.project_id,
+      task_id: fields.task_id,
+      description: fields.description ?? '',
+      billable: fields.billable ?? false,
+      origin: fields.origin ?? 'user',
+    }
+    let real: string | undefined
+    await run({
+      op: { apply: (es) => [...es, local] },
+      touches: [],
+      requests: [() => api.POST('/api/entries', { body })],
+      done: 'Entry created.',
+      onSuccess: ([r]) => {
+        real = r.entries[0]?.id
+        if (real) bindTempId(tmp, real)
+      },
+    })
+    return real
+  }
+
+  const patch: DayCommands['patch'] = async (id, p, done = 'Entry updated.', base) => {
+    await run({
+      op: { apply: (es, r) => es.map((e) => (e.id === r(id) ? { ...e, ...p, start: p.start ?? e.start, end: p.end ?? e.end } : e)) },
+      touches: [id],
+      base,
+      requests: [
+        (ctx) => {
+          const e = ctx.entry(id)
+          if (!e) return undefined
+          return api.PATCH('/api/entries/{id}', { params: { path: { id: e.id } }, body: { ...p, expected_version: ctx.expected(id) } })
+        },
+      ],
+      done,
+    })
+  }
+
+  const setRange: DayCommands['setRange'] = (id, range, done, base) =>
+    patch(id, { start: formatInstant(range.start), end: formatInstant(range.end) }, done, base)
+
+  const move: DayCommands['move'] = async (ids, delta, done, base) => {
+    if (ids.length === 1) {
+      const id = ids[0]
+      await run({
+        op: {
+          apply: (es, r) =>
+            es.map((e) => {
+              if (e.id !== r(id)) return e
+              const i = entryInterval(e)
+              return withRange(e, { start: i.start + delta, end: i.end + delta })
+            }),
+        },
+        touches: [id],
+        base,
+        requests: [
+          (ctx) => {
+            const e = ctx.entry(id)
+            if (!e) return undefined
+            const i = entryInterval(e)
+            return api.PATCH('/api/entries/{id}', {
+              params: { path: { id: e.id } },
+              body: { start: formatInstant(i.start + delta), end: formatInstant(i.end + delta), expected_version: ctx.expected(id) },
+            })
+          },
+        ],
+        done,
+      })
+      return
+    }
+    await run({
+      op: { apply: (es, r) => shiftEntries(es, new Set(ids.map(r)), delta) },
+      touches: ids,
+      base,
+      requests: [
+        (ctx) => {
+          const live = ids.filter((id) => ctx.entry(id))
+          if (live.length === 0) return undefined
+          return api.POST('/api/entries/shift', {
+            body: {
+              entry_ids: live.map(resolveId),
+              delta_seconds: Math.round(delta / 1000),
+              expected_versions: Object.fromEntries(live.map((id) => [resolveId(id), ctx.expected(id)])),
+            },
+          })
+        },
+      ],
+      done,
+    })
+  }
+
+  // The API deletes one entry per request, so a multi-delete is a chain of requests that stops at
+  // the first failure and records one undo step holding every correlation id it produced.
+  const remove: DayCommands['remove'] = async (ids, base) => {
+    const gone = new Set(ids)
+    await run({
+      op: { apply: (es, r) => es.filter((e) => !gone.has(e.id) && ![...gone].some((g) => r(g) === e.id)) },
+      touches: ids,
+      base,
+      requests: ids.map((id) => (ctx: SendContext) => {
+        const e = ctx.entry(id)
+        if (!e) return undefined
+        return api.DELETE('/api/entries/{id}', { params: { path: { id: e.id }, query: { expected_version: ctx.expected(id) } } })
+      }),
+      done: ids.length === 1 ? 'Entry deleted.' : `${ids.length} entries deleted.`,
+    })
+  }
+
+  const split: DayCommands['split'] = async (id, at, base) => {
+    const tmp = newTempId()
+    await run({
+      op: { apply: (es, r) => es.flatMap((e) => (e.id !== r(id) ? [e] : (splitEntry(e, at, tmp) ?? [e]))) },
+      touches: [id],
+      base,
+      requests: [
+        (ctx) => {
+          const e = ctx.entry(id)
+          if (!e) return undefined
+          return api.POST('/api/entries/{id}/split', { params: { path: { id: e.id } }, body: { at: formatInstant(at), expected_version: ctx.expected(id) } })
+        },
+      ],
+      done: 'Entry split.',
+    })
+  }
+
+  const merge: DayCommands['merge'] = async (a, b, base) => {
+    await run({
+      op: {
+        apply: (es, r) => {
+          const x = es.find((e) => e.id === r(a))
+          const y = es.find((e) => e.id === r(b))
+          if (!x || !y) return es
+          const m = mergeEntries(x, y)
+          const drop = m.id === x.id ? y.id : x.id
+          return es.filter((e) => e.id !== drop).map((e) => (e.id === m.id ? m : e))
+        },
+      },
+      touches: [a, b],
+      base,
+      requests: [
+        (ctx) => {
+          const x = ctx.entry(a)
+          const y = ctx.entry(b)
+          if (!x || !y) return undefined
+          return api.POST('/api/entries/merge', {
+            body: { entry_ids: [x.id, y.id], expected_versions: { [x.id]: ctx.expected(a), [y.id]: ctx.expected(b) } },
+          })
+        },
+      ],
+      done: 'Entries merged.',
+    })
+  }
+
+  const duplicate: DayCommands['duplicate'] = async (id) => {
+    const e = qc.getQueryData<DayModel>(dayQueryKey(date))?.entries.find((x) => x.id === resolveId(id))
+    if (!e) return
+    await create(duplicateRange(e), { project_id: e.project_id, task_id: e.task_id, billable: e.billable, description: e.description })
+  }
+
+  const snap: DayCommands['snap'] = async (ids, grid, sctx, base) => {
+    await run({
+      op: { apply: (es, r) => snapEntries(es, new Set(ids.map(r)), { ...sctx, gridMinutes: grid }) },
+      touches: ids,
+      base,
+      requests: [
+        (ctx) => {
+          const live = ids.filter((id) => ctx.entry(id))
+          if (live.length === 0) return undefined
+          return api.POST('/api/entries/snap', {
+            body: {
+              entry_ids: live.map(resolveId),
+              grid_minutes: grid,
+              expected_versions: Object.fromEntries(live.map((id) => [resolveId(id), ctx.expected(id)])),
+            },
+          })
+        },
+      ],
+      done: ids.length === 1 ? 'Entry snapped to the grid.' : `${ids.length} entries snapped to the grid.`,
+    })
+  }
+
+  const accept: DayCommands['accept'] = async (ids) => {
+    const day = qc.getQueryData<DayModel>(dayQueryKey(date))
+    if (!day) return
+    const proposals = ids === 'all' ? day.proposals : day.proposals.filter((p) => ids.includes(p.id))
+    if (proposals.length === 0) return
+    const locals: Entry[] = proposals.map((p) => ({
+      id: newTempId(),
+      version: 0,
+      date,
+      start: p.start,
+      end: p.end,
+      project_id: p.key.project_id,
+      task_id: p.key.task_id,
+      billable: p.key.billable,
+      description: p.description,
+      origin: 'proposal',
+    }))
+    await run({
+      op: { apply: (es) => [...es, ...locals], hideProposals: proposals.map((p) => p.id) },
+      touches: [],
+      requests: [
+        (ctx) => {
+          const d = ctx.day()
+          if (!d) return undefined
+          return api.POST('/api/days/{date}/accept', {
+            params: { path: { date } },
+            body: ids === 'all' ? { all: true, inputs_hash: d.inputs_hash } : { proposal_ids: ids, inputs_hash: d.inputs_hash },
+          })
+        },
+      ],
+      done: proposals.length === 1 ? 'Suggestion accepted.' : `${proposals.length} suggestions accepted.`,
+    })
+  }
+
+  const dismiss: DayCommands['dismiss'] = async (ids) => {
+    await run({
+      op: { apply: (es) => es, hideProposals: ids },
+      touches: [],
+      requests: [() => api.POST('/api/days/{date}/dismiss', { params: { path: { date } }, body: { proposal_ids: ids } })],
+      done: ids.length === 1 ? 'Suggestion dismissed.' : `${ids.length} suggestions dismissed.`,
+    })
+  }
+
+  return {
+    create,
+    patch,
+    setRange,
+    move,
+    remove,
+    split,
+    merge,
+    duplicate,
+    snap,
+    accept,
+    dismiss,
+    undo: async () => {
+      await runUndoRedo(qc, date, 'undo')
+    },
+    redo: async () => {
+      await runUndoRedo(qc, date, 'redo')
+    },
+  }
+}
+
+/** Commands for `date`. Optimistic state is read with `useOverlay(date)`. */
+export function useDayCommands(date: string): DayCommands {
+  const qc = useQueryClient()
+  const stack = useUndoState()
+  const base = useMemo(() => createDayCommands(qc, date), [qc, date])
+  return useMemo(() => ({ ...base, canUndo: stack.undo.length > 0, canRedo: stack.redo.length > 0 }), [base, stack])
+}
