@@ -6,8 +6,9 @@ import { defineConfig, devices } from '@playwright/test'
 
 // Three servers, all on free ports so parallel worktrees and a developer's real daemon (47615)
 // never collide:
-//  - `daemon`: the fixture daemon (`go run .. daemon`) with a temp --data-dir, serving the UI built
-//    by `task build:ui` (smoke + CSP checks of the production bundle);
+//  - `daemon`: the real daemon (`go run .. daemon`) on a temp --data-dir staged from the
+//    single-repo scenario, serving the UI built by `task build:ui` (smoke + CSP checks of the
+//    production bundle, and the end-to-end lanes check);
 //  - `app`: the Vite dev server with VITE_MSW=1, serving the C5 fixtures (timeline tests);
 //  - `csp`: a production build with VITE_MSW=1 under `vite preview`, so the whole timeline runs
 //    with the bundle's CSP meta (default-src 'self') in force.
@@ -67,9 +68,15 @@ export default defineConfig({
   ],
   webServer: [
     {
-      // `go run ..` builds the module root, embedding the UI built by `task build:ui`.
-      command: `go run .. daemon --port ${daemonPort} --data-dir "${process.env.E2E_DATA_DIR}"`,
+      // The data dir is first staged from the single-repo C5 scenario (its events, and its spool
+      // records for the daemon to ingest; PLAN.md §15.3 Phase 3 step 6). `go run ..` then builds
+      // the module root, embedding the UI built by `task build:ui`. Claude Code's config is a
+      // scratch dir, so the daemon's plugin status check never reads the developer's real one.
+      command:
+        `go run ../internal/app/scenario/stagecmd -scenario single-repo -data-dir "${process.env.E2E_DATA_DIR}"` +
+        ` && go run .. daemon --port ${daemonPort} --data-dir "${process.env.E2E_DATA_DIR}"`,
       url: `${daemonURL}/`,
+      env: { CLAUDE_CONFIG_DIR: path.join(process.env.E2E_DATA_DIR, 'claude-config') },
       reuseExistingServer: false,
       timeout: 180_000,
     },

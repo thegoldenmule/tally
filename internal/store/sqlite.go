@@ -321,6 +321,18 @@ func (d *DB) ProjectionSync() projections.SyncReport { return d.sync }
 // with sqlc (db.New(d.ReadDB())) outside a command.
 func (d *DB) ReadDB() *sql.DB { return d.r }
 
+// WriteDB is the single writer connection, for bookkeeping tables that are
+// not derived from events and survive rebuilds (calendar_sync_state,
+// later backfill_offsets). Never write projection tables or events through
+// it, and never use it inside a Command function: the writer connection is
+// held there, so it would deadlock. It is nil for [OpenReadOnly] stores.
+func (d *DB) WriteDB() *sql.DB {
+	if d.readOnly {
+		return nil
+	}
+	return d.w
+}
+
 // Skipped returns a copy of the skip counters since open: per projector and
 // event type, events a projector skipped (unknown version, undecodable
 // data), plus events of types unknown to this binary under

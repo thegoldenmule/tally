@@ -31,6 +31,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"tally/internal/app/doctorchecks"
 	"tally/internal/runtime/doctor"
 )
 
@@ -49,8 +50,8 @@ var doctorCmd = &cobra.Command{
 	Use:   "doctor",
 	Short: "Diagnose the installation",
 	Long: "Diagnose the installation: data directory, auth token, daemon, lock, autostart,\n" +
-		"installed binary and PATH, spool backlog, logs, clock and time zone (more checks\n" +
-		"arrive with the store, Claude plugin, calendar and update work).\n" +
+		"installed binary and PATH, spool backlog, logs, clock and time zone, database schema\n" +
+		"and integrity, settings, ingest counters, calendar secrets and the Claude plugin.\n" +
 		"--bundle writes a local zip with the report and logs; nothing is uploaded.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -61,6 +62,7 @@ var doctorCmd = &cobra.Command{
 		_, all := autostartManagers()
 		env := doctor.Env{Paths: p, Version: rootCmd.Version, Exe: currentExe(), GOOS: goruntime.GOOS,
 			LookPath: exec.LookPath, Autostart: all, Now: time.Now}
+		doctorchecks.Register() // store, settings, ingest, calendar and Claude plugin checks
 		r := doctor.Run(contextOf(cmd), env, doctor.Checks())
 		w := cmd.OutOrStdout()
 		if doctorJSON {

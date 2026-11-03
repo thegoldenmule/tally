@@ -10,24 +10,37 @@ package days
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"tally/internal/api/apitypes"
+	"tally/internal/engine"
 	"tally/internal/model"
 )
 
 // Deps are the handler dependencies; WP H adds fields here.
-type Deps struct{}
+type Deps struct {
+	// Model computes DayModels (internal/app/daymodel.Builder). Nil leaves
+	// getDay a 501 stub (spec generation).
+	Model DayModeler
+}
+
+// DayModeler computes the DayModel of a local day. It returns
+// engine.ErrSystemZoneUnknown (wrapped or not) when the timezone setting
+// is "system" and the system zone has no IANA name.
+type DayModeler interface {
+	Day(ctx context.Context, date model.LocalDate) (model.DayModel, error)
+}
 
 // Register registers the slice's operations on api.
 func Register(api huma.API, d Deps) {
 	h := &handlers{d: d}
 	tag := []string{apitypes.TagDays}
 	huma.Register(api, huma.Operation{OperationID: "getDay", Method: http.MethodGet, Path: "/api/days/{date}", Tags: tag,
-		Summary: "Get the DayModel for a local day", Errors: apitypes.ErrsRead}, h.getDay)
+		Summary: "Get the DayModel for a local day", Errors: []int{400, 404, 409}}, h.getDay)
 	huma.Register(api, huma.Operation{OperationID: "createEntry", Method: http.MethodPost, Path: "/api/entries", Tags: tag, DefaultStatus: http.StatusCreated,
 		Summary: "Create an entry", Errors: apitypes.ErrsCommand}, h.createEntry)
 	huma.Register(api, huma.Operation{OperationID: "patchEntry", Method: http.MethodPatch, Path: "/api/entries/{id}", Tags: tag,
@@ -229,8 +242,24 @@ type CorrelationInput struct {
 	Body CorrelationBody
 }
 
-func (h *handlers) getDay(context.Context, *DateInput) (*DayOutput, error) {
-	return nil, apitypes.NotImplemented("getDay")
+// getDay is the H0 handler (Phase 3): the DayModel from the projections and
+// the engine, cached by inputs hash.
+func (h *handlers) getDay(ctx context.Context, in *DateInput) (*DayOutput, error) {
+	if h.d.Model == nil {
+		return nil, apitypes.NotImplemented("getDay")
+	}
+	if in.Date.IsZero() {
+		return nil, huma.Error400BadRequest("date is required")
+	}
+	dm, err := h.d.Model.Day(ctx, in.Date)
+	if errors.Is(err, engine.ErrSystemZoneUnknown) {
+		return nil, huma.NewError(http.StatusConflict,
+			"The system time zone has no IANA name. Set the timezone setting (for example America/Chicago) to compute days.")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &DayOutput{Body: dm}, nil
 }
 
 func (h *handlers) createEntry(context.Context, *CreateEntryInput) (*apitypes.CommandOutput, error) {

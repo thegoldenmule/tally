@@ -372,7 +372,7 @@ Package `internal/projections` (framework, owned by B). Each projector declares 
 `tally rebuild [--projection x]` does the same manually, with the daemon stopped or through `POST /api/system/rebuild`.
 
 **Where tables live.** Projection tables are created and changed **only by goose migrations**, because sqlc reads the schema from the migrations. Rebuild deletes rows; it never drops tables. File-level ownership keeps parallel tracks apart:
-- Each WP adds its own migration files, named `<timestamp>_<wp>_<name>.sql`, in `internal/store/migrations/`.
+- Each WP adds its own migration files, named `<timestamp>_<wp>_<name>.sql` (`goose create`, no `-s`), in `internal/store/migrations/`. The integrator renumbers them with `goose fix` into sequential `<NNNNN>_<wp>_<name>.sql` at merge; Phase 3 made the Phase 2 files `00002_f_calendar`, `00003_b_projections` and `00004_a_integration`. A migration is never renumbered after a release ships it.
 - Each WP keeps its own query file, `internal/store/queries/<wp>.sql`.
 - Each projector's Go code lives in its own package.
 - Trigger bodies need `-- +goose StatementBegin` / `-- +goose StatementEnd`.
@@ -652,7 +652,11 @@ The API is code-first. `tally openapi > api/openapi.yaml` generates the spec, an
 | `POST /api/export` | `{from, to, format: csv|json}` → file in `exports/` (approved days only). Durations are exported as stored, with no extra rounding; the grid already governs them |
 | `GET /api/stream` (SSE) | Events: `day.changed {date}`, `live.changed`, `integration.changed`, `update.status`, `toast`; carries `Last-Event-ID` = seq |
 
-**Layout (C4).** `internal/api/register.go` calls one `Register(api, deps)` per slice: `days/` (H: day model, entry commands, gaps, dismiss/ignore, undo/redo), `catalog/` (I: approve/reopen, weeks, catalog, rules, export), `system/` (J: integrations, system, settings, events), `sources/` (K: calendars, repos), `live/` (H0 + D: live and SSE). Shared types are in `apitypes/`. Each slice adds fields only to its own `Deps`. Spec `info.version` is the API contract version (`1`), the docs UI is off (CDN), arrays are never null.
+**Layout (C4).** `internal/api/register.go` calls one `Register(api, deps)` per slice: `days/` (H: day model, entry commands, gaps, dismiss/ignore, undo/redo), `catalog/` (I: approve/reopen, weeks, catalog, rules, export), `system/` (J: integrations, system, settings, events), `sources/` (K: calendars, repos), `live/` (H0 + D: live and SSE). Shared types are in `apitypes/`. Each slice adds fields only to its own `Deps`. Spec `info.version` is the API contract version (`1`), the docs UI is off (CDN), arrays are never null (`huma.DefaultArrayNullable = false`; handlers return empty slices).
+
+**Phase 3 wiring.** The composition root is `internal/app/compose`; the read side shared by the handlers is `internal/app/daymodel` (`Builder.Day`, `Builder.Snapshot`, `Builder.Live`; engine inputs from the projections, DayModels cached by `engine.InputsHash`). `GET /api/days/{date}` returns **409** with a problem detail when `timezone` is `system` and the system zone has no IANA name (`engine.ErrSystemZoneUnknown`). The SSE bridge (`compose.Bridge`, fed by the store's `OnAppend`) sends `day.changed` for every local date an event affects (the day padded by `idle_threshold`; settings, rules, catalog and repo changes refresh the recently served days), `live.changed` for hook events, `integration.changed` for `integration.*`, and `update.status` from the update service. `POST /api/system/update/check|apply|rollback` are wired to `update.Service` (409 when busy, nothing to apply, or no previous binary).
+
+**Endpoints outside the OpenAPI spec** (WP D; plain mux handlers, CLI-facing): `GET /auth?code=` (one-time code → session cookie), `POST /auth/code` and `POST /auth/sign-out-all` (bearer only; the latter rotates `session.key`), `GET /control/health`, `POST /control/stop` and `GET /control/diagnostics` (bearer only; the last serves the daemon's ingester totals and projector skip counters to `tally doctor`).
 
 **Rules for the API:**
 - Writes are REST. On an SSE event, the UI calls `invalidateQueries`.
@@ -696,6 +700,8 @@ The API is code-first. `tally openapi > api/openapi.yaml` generates the spec, an
 | Linux | kardianos/service `UserService: true` → `systemctl --user` | Supply our own unit through the `SystemdScript` option `[verify]`, with `Restart=on-failure`, `RestartSec=2`, `SuccessExitStatus=0`. Don't rely on kardianos defaults. Warn that the service stops at logout unless `loginctl enable-linger` is set. Without systemd, fall back to `~/.config/autostart/tally.desktop` |
 | Windows | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` value (no admin) | No crash restart, so the hook's lazy spawn on `SessionStart` covers it. kardianos uses the Service Control Manager on Windows, which needs admin: **do not use it there** |
 
+The launchd and systemd registrations set `TALLY_SUPERVISOR=launchd|systemd`; the daemon reads it (`update.Supervised()`) to choose between exiting 75 after an update (the manager restarts it) and the unsupervised takeover (§12.3).
+
 What `tally install` does:
 1. Copies itself to `<data>/bin/`.
 2. **Puts the installed copy on PATH** so the user never keeps running the downloaded copy, which never self-updates:
@@ -719,7 +725,7 @@ What `tally install` does:
 - Requests to `localhost:<port>` are redirected to `127.0.0.1:<port>`. Cookies are per host, so this gives one canonical origin.
 - **Authentication:**
   - The 256-bit token lives in `auth.token`. It is created at install and stays the same across restarts and updates. CLI requests use `Authorization: Bearer <token>`.
-  - Browser: `tally open` gets a one-time code from the daemon (valid 60 seconds) and opens `GET /auth?code=…`. The daemon sets an `HttpOnly; SameSite=Strict` cookie, an HMAC of the token, valid 30 days, and redirects to `/`.
+  - Browser: `tally open` gets a one-time code from the daemon (valid 60 seconds) and opens `GET /auth?code=…`. The daemon sets an `HttpOnly; SameSite=Strict` cookie, an HMAC keyed by a separate, rotatable `session.key` (0600; `tally open --sign-out-all` rotates it), valid 30 days, and redirects to `/`.
   - Because the cookie survives restarts, updates and bookmarks (on the preferred port), users rarely need `tally open` again.
   - Any unauthenticated UI request gets a small static page that says "Run `tally open`" and explains why.
 - No CORS headers. Strict CSP. `X-Frame-Options: DENY`.
@@ -733,6 +739,7 @@ What `tally install` does:
   - iCloud CalDAV needs `caldav.icloud.com` plus `*.icloud.com` for the per-account `pNN-caldav` hosts returned by discovery.
   - ICS URLs allow their own host plus any redirect target the user approves the first time in the Sources UI.
 - The update check sends a plain GET with `User-Agent: tally/<version>` and no machine identifiers.
+- The dialer resolves names itself and refuses link-local, unspecified and multicast addresses, and loopback for a non-loopback name. Private (RFC 1918, ULA) addresses are allowed only for IP-literal or `.local`/`.lan` rule hosts, or when the rule sets `AllowRule.AllowPrivate` (a self-hosted CalDAV server on a normal DNS name). Environment proxies are ignored.
 - A unit test asserts that the transport rejects any other host.
 
 ### 10.7 Logging
@@ -881,13 +888,18 @@ tally/
   cmd/                          (cobra-cli add …)    one file per command; owner = WP that implements it
   internal/
     model/                      C6   shared types: DayModel, Proposal, Entry, Settings, Inputs, LocalDate (no logic)
-    app/                        C6 interface, D skeleton, Phase 3 wiring   Service{Start,Stop} registry + daemon composition root
+    app/                        C6 interface, D skeleton, Phase 3 wiring   Service{Start,Stop} registry + RunDaemon lifecycle
+    app/compose/                P3   composition root (store, projectors, plugin, services, update, API deps, SSE bridge)
+    app/projectors/             P3   the one projector list for the daemon and the offline CLI
+    app/daymodel/               P3   engine inputs from projections, DayModel cache, live view
+    app/doctorchecks/           P3   doctor checks that need the store, plugin or calendar
+    app/scenario/               P3   C5 scenarios → events + spool (E2E test support; stagecmd for Playwright)
     hook/                       A    fast path (no heavy imports)
     spool/                      C1→A,B  record type (contract), writer (A), reader (B)
     claudeplugin/               C6 interface → A  template + renderer + CLI wrapper + status (Manager interface used by D's install)
     events/                     C2→B catalog, envelope, registry, upcasters
     store/                      C6 interface (Appender, Reader) → B  open, pragmas, append, read
-      migrations/               per-file ownership: <timestamp>_<wp>_<name>.sql
+      migrations/               per-file ownership: <timestamp>_<wp>_<name>.sql, renumbered to <NNNNN>_<wp>_<name>.sql by goose fix at merge
       queries/                  per-file ownership: <wp>.sql
     projections/                C6 interface + fake → B  framework; projectors in their owners' packages (§5.4)
     sources/claude/             B (ingest), K (backfill)
@@ -913,7 +925,8 @@ tally/
   .goreleaser.yaml              (goreleaser init) G
   sqlc.yaml                     (sqlc init) B
   Taskfile.yml                  (task --init) P0; later edits via orchestrator only
-  .github/workflows/ci.yml      P0, then G
+  .github/workflows/ci.yml      P0, then orchestrator (lint, ui, check per OS); snapshot.yml; release.yml (G)
+  .github/actions/setup/        orchestrator   composite setup action (Go, task, pinned tools, pnpm, Node, caches)
 ```
 
 ---
@@ -995,9 +1008,9 @@ minisign -G -W -p release/minisign.pub -s ~/.config/tally-release/minisign.key
 | `dev` | Daemon with `--dev --data-dir ./.devdata` + `pnpm -C ui dev` |
 | `test` | `go test ./...` |
 | `test:ui` | `pnpm -C ui exec vitest run --passWithNoTests` |
-| `e2e` | `pnpm -C ui exec playwright test` (starts a fixture daemon) |
+| `e2e` | `build:ui`, Playwright Chromium, `pnpm -C ui exec playwright test`: the `daemon` project runs the real daemon on a temp data dir staged from the single-repo scenario; `app` and `csp` use the MSW mocks |
 | `lint` | `go vet ./...`, `staticcheck ./...`, `pnpm -C ui exec tsc -b` (the Vite root tsconfig only holds references, so `--noEmit` would check nothing), Oxlint/ESLint from the template |
-| `bench:hook` | Hook cold-start benchmark |
+| `bench:hook` | Hook cold-start gate (exec p95 under budget), the same for SessionStart with EnsureDaemon on and a daemon running, plus inittrace and a Go benchmark |
 | `check` | `gen:check` + `lint` + `test` + `test:ui`. Every agent runs this before handing off |
 
 **Generated in later phases**, not hand-written:
@@ -1005,10 +1018,13 @@ minisign -G -W -p release/minisign.pub -s ~/.config/tally-release/minisign.key
 - Golden files: `go test ./internal/engine -update`.
 - The OpenAPI spec and TS client: `task gen`.
 
-**CI** (`.github/workflows/ci.yml`, written by hand because no generator fits):
-- Matrix: ubuntu and windows. Each runs `task setup check bench:hook`.
+**CI** (written by hand because no generator fits):
+- `.github/workflows/ci.yml` has four jobs, all using the composite action `.github/actions/setup` (Go from `go.mod`, task and the pinned tools with a binary cache, pnpm 10 and Node 22, per-job Go caches; third-party actions pinned by commit SHA):
+  - `lint` (ubuntu): `task gen:check`, `task lint`, and `task vet:cross` (go vet for linux, windows and darwin, a cheap stand-in for the snapshot build);
+  - `ui` (ubuntu): Playwright Chromium, `task test:ui`, `task e2e`;
+  - `check (ubuntu-latest)` and `check (windows-latest)`: `task test -- -count=1` and `task bench:hook`. The names stay `check (<os>)` because they are the required checks.
+- `.github/workflows/snapshot.yml` runs `goreleaser release --snapshot --clean` on pushes to main and on PRs that touch the packaging inputs; `release.yml` (WP G) publishes signed releases on `v*` tags.
 - **No hosted macOS runners** are available for this repo (decided 2026-11-03). macOS is verified on the developer's Mac instead: every WP runs `task check` (plus `task bench:hook` and any macOS-specific checks such as `plutil -lint`) locally on macOS before handing off and reports the results in its handoff. Wherever this plan says "all three CI OSes", read "ubuntu + windows in CI, macOS locally".
-- On ubuntu only: `task e2e`, plus `goreleaser release --snapshot --clean` to test packaging.
 - Hosted runners may not run a usable `systemctl --user` session `[verify]`. Test autostart there by generating the unit or plist and checking it (`systemd-analyze --user verify`, `plutil -lint`). Test the Windows Run key with a read-back. Real start/stop/restart belongs to the Phase 5 VM checklist.
 
 ---
@@ -1129,6 +1145,8 @@ flowchart TD
 5. **Real update test** (moved from G): build vN and vN+1, serve them from `file://`, update a running daemon with a fixture DB, verify migration, then force a failed start and verify rollback with event re-append.
 6. **E2E smoke:** real hook payloads (C0 fixtures) dropped into the spool → DB → `DayModel` → UI renders the lanes. Switch the UI from MSW to the real daemon in `dev`.
 7. The verifier agent reviews Phases 0–3 against §16.
+
+Status (WP P3, docs/handoffs/P3.md): steps 2–6 are done. The start sequence is lock → `update.Startup` (exit 75 while a rollback is unfinished) → `update.CheckSchema` (exit 0 on a too-new schema) → `store.Open` (pre-migrate backup, migrate, projector sync) → `RecordPreMigrateBackup`, `system.updated`, `system.daemon_started` → plugin render → services (spool ingester, calendar poller, sleep detector, daily backup, blob retention, plugin status, update checker) → HTTP server → `daemon.json`; the update service writes update-ok after 30 s. An apply or rollback request shuts down with the lock held, then exits 75 when supervised or runs `update.Takeover` (`tally daemon --takeover <pid>`); a failed takeover that took the lock back composes and serves again in the same process. The real-update test is `internal/app/compose/update_e2e_test.go` (two `tally_e2e` builds, an ephemeral key). The E2E smoke is `internal/app/compose` `TestDaemonServesScenarioDays` (all 18 scenarios) and the Playwright `daemon` project's `lanes.spec.ts`.
 
 #### Phase 4: Vertical feature slices (4 agents in parallel, then L)
 - Each slice owns its handlers in `internal/api/<slice>/`, its routes and components in `ui/src/routes/<slice>/`, and its tests.

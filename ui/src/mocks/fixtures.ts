@@ -1,14 +1,14 @@
 // The C5 day fixtures (testdata/fixtures/days), imported directly so the mocks never drift from them.
-// daymodel.sample.json is illustrative (not a golden); switch to expected.json once WP C writes it.
+// Every scenario serves WP C's golden expected.json (the engine's real output for inputs.json),
+// selected with `?scenario=<name>`. The three Phase 1 scenarios also keep their illustrative
+// daymodel.sample.json as `sample:<name>`: the timeline tests were written against its readable
+// ids (p-1, c-1, …) and shapes, so they pin it explicitly.
 import type { Client, DayModel, Project, Rule, Task } from '@/api/types'
-import meetingOverlapDay from '../../../testdata/fixtures/days/meeting-overlap/daymodel.sample.json'
-import meetingOverlapExtra from '../../../testdata/fixtures/days/meeting-overlap/extra.json'
-import singleRepoDay from '../../../testdata/fixtures/days/single-repo/daymodel.sample.json'
-import singleRepoExtra from '../../../testdata/fixtures/days/single-repo/extra.json'
-import twoReposDay from '../../../testdata/fixtures/days/two-parallel-repos/daymodel.sample.json'
-import twoReposExtra from '../../../testdata/fixtures/days/two-parallel-repos/extra.json'
+import meetingOverlapSample from '../../../testdata/fixtures/days/meeting-overlap/daymodel.sample.json'
+import singleRepoSample from '../../../testdata/fixtures/days/single-repo/daymodel.sample.json'
+import twoReposSample from '../../../testdata/fixtures/days/two-parallel-repos/daymodel.sample.json'
 
-/** One scenario: its sample day model plus the catalog and rules from extra.json. */
+/** One scenario: its day model plus the catalog and rules from extra.json. */
 export interface Scenario {
   name: string
   day: DayModel
@@ -21,17 +21,40 @@ interface Extra {
   rules: Rule[]
 }
 
+const goldens = import.meta.glob('../../../testdata/fixtures/days/*/expected.json', { eager: true, import: 'default' })
+const extras = import.meta.glob('../../../testdata/fixtures/days/*/extra.json', { eager: true, import: 'default' })
+
+function dirName(p: string): string {
+  const parts = p.split('/')
+  return parts[parts.length - 2]
+}
+
 function scenario(name: string, day: unknown, extra: unknown): Scenario {
   const x = extra as Extra
   return { name, day: day as DayModel, catalog: x.catalog, rules: x.rules }
 }
 
-/** All scenarios by name. */
-export const scenarios: Record<string, Scenario> = {
-  'meeting-overlap': scenario('meeting-overlap', meetingOverlapDay, meetingOverlapExtra),
-  'single-repo': scenario('single-repo', singleRepoDay, singleRepoExtra),
-  'two-parallel-repos': scenario('two-parallel-repos', twoReposDay, twoReposExtra),
+function extraOf(name: string): unknown {
+  const e = Object.entries(extras).find(([p]) => dirName(p) === name)
+  if (!e) throw new Error(`no extra.json for scenario ${name}`)
+  return e[1]
 }
 
-/** The scenario used when none is chosen: the richest one (calendar, entry, gap mark, conflicts). */
+/** All scenarios by name: the goldens, plus `sample:<name>` for the three illustrative samples. */
+export const scenarios: Record<string, Scenario> = {
+  ...Object.fromEntries(
+    Object.entries(goldens).map(([p, day]) => {
+      const name = dirName(p)
+      return [name, scenario(name, day, extraOf(name))]
+    }),
+  ),
+  'sample:meeting-overlap': scenario('sample:meeting-overlap', meetingOverlapSample, extraOf('meeting-overlap')),
+  'sample:single-repo': scenario('sample:single-repo', singleRepoSample, extraOf('single-repo')),
+  'sample:two-parallel-repos': scenario('sample:two-parallel-repos', twoReposSample, extraOf('two-parallel-repos')),
+}
+
+/** The scenario used when none is chosen: the richest golden (calendar, entry, gap mark, conflicts). */
 export const DEFAULT_SCENARIO = 'meeting-overlap'
+
+/** The illustrative sample the timeline tests are written against. */
+export const SAMPLE_SCENARIO = 'sample:meeting-overlap'
