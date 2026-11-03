@@ -10,6 +10,7 @@ import (
 // the store, API, calendar or UI packages (or their heavy dependencies),
 // whose package init would run on every hook.
 func TestImportsStayLight(t *testing.T) {
+	t.Parallel()
 	out, err := exec.Command("go", "list", "-deps", "-f", "{{if not .Standard}}{{.ImportPath}}{{end}}", ".").Output()
 	if err != nil {
 		t.Fatalf("go list: %v", err)

@@ -137,7 +137,7 @@ tasks:
     env:
       TALLY_HOOK_BENCH: '1'
     cmds:
-      - go test ./internal/hook -run '^TestColdStartBudget$' -bench '^BenchmarkHookColdStart$' -benchtime 100x -count 1 -v
+      - go test ./internal/hook -run '^(TestColdStartBudget|TestBinaryNeverPrints)$' -bench '^BenchmarkHookColdStart$' -benchtime 100x -count 1 -v
 
   release:snapshot:
     desc: Test packaging with a GoReleaser snapshot build
