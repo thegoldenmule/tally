@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Name** | `tally`: binary `tally` (`tally.exe` on Windows), data directory `tally`, Claude plugin `tally@tally-local` |
-| **Updated** | 2026-11-03 |
+| **Updated** | 2026-11-03 (CI: no hosted macOS runners) |
 | **Status** | Ready for Phase 0 |
 | **Scope** | Everything except the Bizinta integration, which gets a seam (§18) and nothing more |
 | **Audience** | Implementing agents and their orchestrator |
@@ -958,7 +958,8 @@ minisign -G -W -p release/minisign.pub -s ~/.config/tally-release/minisign.key
 - The OpenAPI spec and TS client: `task gen`.
 
 **CI** (`.github/workflows/ci.yml`, written by hand because no generator fits):
-- Matrix: ubuntu, macos and windows. Each runs `task setup check bench:hook`.
+- Matrix: ubuntu and windows. Each runs `task setup check bench:hook`.
+- **No hosted macOS runners** are available for this repo (decided 2026-11-03). macOS is verified on the developer's Mac instead: every WP runs `task check` (plus `task bench:hook` and any macOS-specific checks such as `plutil -lint`) locally on macOS before handing off and reports the results in its handoff. Wherever this plan says "all three CI OSes", read "ubuntu + windows in CI, macOS locally".
 - On ubuntu only: `task e2e`, plus `goreleaser release --snapshot --clean` to test packaging.
 - Hosted runners may not run a usable `systemctl --user` session `[verify]`. Test autostart there by generating the unit or plist and checking it (`systemd-analyze --user verify`, `plutil -lint`). Test the Windows Run key with a read-back. Real start/stop/restart belongs to the Phase 5 VM checklist.
 
@@ -1020,7 +1021,7 @@ flowchart TD
   - `tally daemon` serves the embedded placeholder UI on 127.0.0.1.
   - The Taskfile tasks exist, even as stubs.
   - The CI matrix runs.
-- **DoD:** fresh clone → `task setup build` → `./bin/tally daemon` serves the page. CI is green on all three OSes.
+- **DoD:** fresh clone → `task setup build` → `./bin/tally daemon` serves the page. CI is green on ubuntu and windows; macOS verified locally (§14 CI).
 
 #### Phase 1: Contracts (serial, 1 agent; the orchestrator reviews)
 - **C0, payload discovery spike. Run this first; the contracts depend on it.**
@@ -1048,10 +1049,10 @@ flowchart TD
 #### Phase 2: Parallel tracks (7 agents, worktrees)
 | WP | Owns | Builds | DoD (in addition to `task check`) |
 |---|---|---|---|
-| **A** Capture | `internal/hook`, spool writer, `internal/claudeplugin`, integration projector, `cmd/hook.go`, `cmd/claude*.go`, migrations/queries `*_a_*` | **A1** fast path (§4.3), driven by the C0 fixtures. **A2** plugin template + renderer + validate test. **A3** `tally claude install/status/uninstall/repair` + status JSON (§11.4) + policy checks + `integration.*` events and the integration projector. **A4** cold-start benchmark; decide whether to split out `tally-hook` | Hook p95 under budget on all three CI OSes; never writes stdout (test); every C0 fixture round-trips through the hook into a valid spool record |
+| **A** Capture | `internal/hook`, spool writer, `internal/claudeplugin`, integration projector, `cmd/hook.go`, `cmd/claude*.go`, migrations/queries `*_a_*` | **A1** fast path (§4.3), driven by the C0 fixtures. **A2** plugin template + renderer + validate test. **A3** `tally claude install/status/uninstall/repair` + status JSON (§11.4) + policy checks + `integration.*` events and the integration projector. **A4** cold-start benchmark; decide whether to split out `tally-hook` | Hook p95 under budget on ubuntu and windows CI and locally on macOS (§14 CI); never writes stdout (test); every C0 fixture round-trips through the hook into a valid spool record |
 | **B** Store and ingest | `internal/store` (core), `internal/projections` (framework), spool reader, `internal/sources/claude` (ingest only), `cmd/rebuild.go`, `cmd/events*.go`, `cmd/purge.go`, `cmd/exportEvents.go`, migrations/queries `*_b_*` | Store open + migrations (goose embed) + append (idempotent) + reads; projection framework + rebuild; spool ingester (§7.1); projectors for sessions, turns, repos, **entries, days/gap_marks, settings, catalog, rules** (projectors only; command handlers come in Phase 4); blobs + purge; backups (daily + pre-migrate) | **Replay equals incremental** (property test); ingesting the C0 fixtures yields the expected turns; crash-between-commit-and-delete test |
 | **C** Intervals and engine | `internal/intervals`, `internal/engine` | Interval algebra passing the vectors; engine per §6.1 with evidence and confidence; golden tests for the C5 scenarios + 10 more (DST, midnight, missing `Stop`, unattended cap, tentative, declined, fragmented, partial cells around off-grid entries, each `parallel_attribution` and `meeting_precedence` value) | Deterministic: same inputs → byte-identical `DayModel` JSON; engine ≤ 20 ms for a heavy day |
-| **D** Runtime and server | `internal/runtime` (+ `egress`), `internal/web`, `internal/app` (skeleton), server parts of `internal/api` (not handlers), `cmd/daemon.go`, `install`, `uninstall`, `start`, `stop`, `restart`, `status`, `open`, `doctor` | Paths, lock, `daemon.json`, `auth.token`; HTTP server with §10.5 security; SPA embed; SSE hub; autostart for all three OSes (§10.3 templates); PATH setup; `EnsureDaemon` and `SpawnDetached` (§4.3 step 6); sleep detector as an `app.Service`; egress client with redirect checks; logging + redaction | Security tests (Host header, localhost redirect, Origin, token/cookie, 401 page); install/uninstall round trip on all three CI OSes using the `claudeplugin` fake; autostart verified per §14 CI note |
+| **D** Runtime and server | `internal/runtime` (+ `egress`), `internal/web`, `internal/app` (skeleton), server parts of `internal/api` (not handlers), `cmd/daemon.go`, `install`, `uninstall`, `start`, `stop`, `restart`, `status`, `open`, `doctor` | Paths, lock, `daemon.json`, `auth.token`; HTTP server with §10.5 security; SPA embed; SSE hub; autostart for all three OSes (§10.3 templates); PATH setup; `EnsureDaemon` and `SpawnDetached` (§4.3 step 6); sleep detector as an `app.Service`; egress client with redirect checks; logging + redaction | Security tests (Host header, localhost redirect, Origin, token/cookie, 401 page); install/uninstall round trip on ubuntu and windows CI and locally on macOS (§14 CI) using the `claudeplugin` fake; autostart verified per §14 CI note |
 | **E** UI foundation and timeline | `ui/` (except generated) | App shell, router, Query client, typed API client, SSE hook, theme tokens; **timeline component** (§8.2: lanes, grid, snap, drag/resize/create, cross-lane drop, multi-select shift, split/merge, keyboard, ARIA, live region); `intervals.ts` passing the shared vectors; day view against **MSW mocks** using C5 fixtures; dev playground route | Playwright drag tests (`dragTo` with `steps`, plus `mouse.move/down/up` precision), keyboard tests, DST test with `timezoneId` |
 | **F** Calendar | `internal/sources/calendar`, calendar projector, migrations/queries `*_f_*` | ICS URL fetch (conditional GET via `egress`), local file, CalDAV; recurrence engine; Windows time zone table (`go generate`); keyring + 0600-file fallback; normalization; window-scoped diff → `calendar.event_*` events; calendar projector (tested with `projtest`); poller as an `app.Service` | Recurrence test suite (RRULE BYDAY=2TU, COUNT+EXDATE, comma EXDATE, RECURRENCE-ID move and cancel, Windows TZID, floating, all-day, DST); provider fixtures for Google and Outlook ICS; aged-out events are not removed |
 | **G** Update and release | `internal/update`, `.goreleaser.yaml`, `cmd/update*.go`, release workflow | Source abstraction (github/http/file/off) with egress rules; minisign validator; `OldSavePath`; restart strategies (§12.3), takeover, attempts counter; rollback with event re-append; downgrade guard; GoReleaser config per §12.4 | Unit/integration tests using a **stub daemon binary** (a test main that writes `update-ok` or crashes on demand) served from `file://`: apply, takeover, rollback, refusal of an unsigned or mismatched update. The full real-daemon update test moves to Phase 3 step 5 |

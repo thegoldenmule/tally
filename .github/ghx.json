@@ -188,10 +188,6 @@
         "workflow": "CI"
       },
       {
-        "name": "check (macos-latest)",
-        "workflow": "CI"
-      },
-      {
         "name": "check (windows-latest)",
         "workflow": "CI"
       }
