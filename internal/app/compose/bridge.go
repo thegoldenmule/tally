@@ -42,11 +42,10 @@ type Bridge struct {
 	ch   chan []events.Envelope
 	done chan struct{}
 
-	mu     sync.Mutex
-	loc    *time.Location
-	pad    time.Duration
-	reach  time.Duration
-	health string
+	mu    sync.Mutex
+	loc   *time.Location
+	pad   time.Duration
+	reach time.Duration
 }
 
 const bridgeBuffer = 256
