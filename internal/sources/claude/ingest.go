@@ -25,6 +25,14 @@ const ServiceName = "spool-ingester"
 const (
 	DefaultPollInterval = 30 * time.Second
 	DefaultBatchSize    = 64
+	// DefaultSettle is how old (by received_at) a record must be before it
+	// is ingested. Hooks run async and finish out of order; waiting a moment
+	// lets a pass see a turn's events together and ingest them in
+	// received_at order. (The turns projection is order-independent anyway.)
+	DefaultSettle = 2 * time.Second
+	// MaxAttempts is how many passes in a row a record may fail to commit
+	// before it is quarantined with the error.
+	MaxAttempts = 5
 	// debounce coalesces bursts of fsnotify events into one pass.
 	debounce = 100 * time.Millisecond
 )
@@ -46,6 +54,12 @@ type Options struct {
 	PollInterval time.Duration
 	// BatchSize is the number of records per transaction (default 64).
 	BatchSize int
+	// Settle defers records younger than this (default [DefaultSettle]; a
+	// negative value disables it). Records stamped more than Settle in the
+	// future (a skewed clock) are not deferred.
+	Settle time.Duration
+	// Now is the clock for Settle (default time.Now).
+	Now func() time.Time
 	// Logger (default slog.Default()).
 	Logger *slog.Logger
 	// remove deletes an ingested file; tests replace it to simulate a crash
@@ -62,8 +76,13 @@ type Stats struct {
 	Duplicates int `json:"duplicates"`
 	// Quarantined records were malformed and moved to spool/quarantine.
 	Quarantined int `json:"quarantined"`
-	// Failed records could not be committed; their files stay for the next pass.
+	// Failed records could not be read or committed; their files stay for
+	// the next pass (after [MaxAttempts] commit failures in a row a record
+	// is quarantined instead).
 	Failed int `json:"failed"`
+	// Deferred records were younger than the settle window and wait for
+	// the next pass.
+	Deferred int `json:"deferred"`
 	// Repos counts repo.discovered events emitted.
 	Repos int `json:"repos"`
 }
@@ -73,6 +92,7 @@ func (s *Stats) add(o Stats) {
 	s.Duplicates += o.Duplicates
 	s.Quarantined += o.Quarantined
 	s.Failed += o.Failed
+	s.Deferred += o.Deferred
 	s.Repos += o.Repos
 }
 
@@ -87,8 +107,9 @@ type Ingester struct {
 	opts   Options
 	reader spool.Reader
 
-	passMu sync.Mutex // one pass at a time
-	known  map[string]bool
+	passMu   sync.Mutex      // one pass at a time
+	known    map[string]bool // repo ids with a repo.discovered
+	failures map[string]int  // consecutive commit failures per file (passMu)
 
 	mu     sync.Mutex
 	totals Stats
@@ -110,7 +131,13 @@ func New(opts Options) *Ingester {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	i := &Ingester{opts: opts, reader: spool.NewReader(opts.Spool), known: map[string]bool{}}
+	if opts.Settle == 0 {
+		opts.Settle = DefaultSettle
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	i := &Ingester{opts: opts, reader: spool.NewReader(opts.Spool), known: map[string]bool{}, failures: map[string]int{}}
 	if i.opts.remove == nil {
 		i.opts.remove = i.reader.Remove
 	}
@@ -182,9 +209,13 @@ func (i *Ingester) run(ctx context.Context, w *fsnotify.Watcher, done chan struc
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			i.pass(ctx)
+			if i.pass(ctx) {
+				timer.Reset(i.opts.Settle)
+			}
 		case <-timer.C:
-			i.pass(ctx)
+			if i.pass(ctx) {
+				timer.Reset(i.opts.Settle)
+			}
 		case ev, ok := <-evs:
 			if !ok {
 				evs = nil
@@ -203,10 +234,14 @@ func (i *Ingester) run(ctx context.Context, w *fsnotify.Watcher, done chan struc
 	}
 }
 
-func (i *Ingester) pass(ctx context.Context) {
-	if _, err := i.IngestOnce(ctx); err != nil && ctx.Err() == nil {
+// pass runs IngestOnce and reports whether records were deferred (the
+// caller then schedules another pass after the settle window).
+func (i *Ingester) pass(ctx context.Context) bool {
+	st, err := i.IngestOnce(ctx)
+	if err != nil && ctx.Err() == nil {
 		i.opts.Logger.Error("claude: ingest", "err", err)
 	}
+	return st.Deferred > 0 && i.opts.Settle > 0
 }
 
 // Totals returns the counts of every pass since New (for `doctor`).
@@ -219,9 +254,12 @@ func (i *Ingester) Totals() Stats {
 // QuarantineCount returns how many records sit in spool/quarantine.
 func (i *Ingester) QuarantineCount() (int, error) { return i.reader.QuarantineCount() }
 
-// IngestOnce runs one pass over spool/incoming and returns its counts. A
-// batch that fails to commit is retried record by record; a record that
-// still fails keeps its file for the next pass and is counted as Failed.
+// IngestOnce runs one pass over spool/incoming and returns its counts.
+// Records younger than the settle window are deferred. Files that cannot
+// be read stay in place. A batch that fails to commit is retried record by
+// record; a record that still fails keeps its file for the next pass and
+// is counted as Failed, and after [MaxAttempts] such passes in a row it is
+// quarantined with the error.
 func (i *Ingester) IngestOnce(ctx context.Context) (Stats, error) {
 	i.passMu.Lock()
 	defer i.passMu.Unlock()
@@ -238,7 +276,24 @@ func (i *Ingester) IngestOnce(ctx context.Context) (Stats, error) {
 	if len(names) == 0 {
 		return st, nil
 	}
-	items, bad := i.reader.Read(names)
+	items, bad, unreadable := i.reader.Read(names)
+	for _, u := range unreadable {
+		i.opts.Logger.Warn("claude: spool record unreadable; retrying next pass", "file", u.Name, "err", u.Err)
+		st.Failed++
+	}
+	if i.opts.Settle > 0 {
+		now := i.opts.Now()
+		ready := items[:0:0]
+		for _, it := range items {
+			age := now.Sub(it.Record.ReceivedAt)
+			if age < i.opts.Settle && age > -i.opts.Settle {
+				st.Deferred++
+				continue
+			}
+			ready = append(ready, it)
+		}
+		items = ready
+	}
 	for _, b := range bad {
 		dst, err := i.reader.QuarantineFile(b.Name, b.Err)
 		if err != nil {
@@ -257,32 +312,56 @@ func (i *Ingester) IngestOnce(ctx context.Context) (Stats, error) {
 		got, err := i.commit(ctx, chunk)
 		if err == nil {
 			st.add(got)
-			i.removeAll(chunk)
+			i.finish(chunk)
 			continue
 		}
 		if ctx.Err() != nil {
 			return st, ctx.Err()
 		}
-		if len(chunk) == 1 {
-			i.opts.Logger.Error("claude: ingest record", "file", chunk[0].Name, "err", err)
-			st.Failed++
-			continue
-		}
 		for _, it := range chunk {
-			got, err := i.commit(ctx, []spool.Item{it})
-			if err != nil {
+			if len(chunk) > 1 {
+				got, err = i.commit(ctx, []spool.Item{it})
+				if err == nil {
+					st.add(got)
+					i.finish([]spool.Item{it})
+					continue
+				}
 				if ctx.Err() != nil {
 					return st, ctx.Err()
 				}
-				i.opts.Logger.Error("claude: ingest record", "file", it.Name, "err", err)
-				st.Failed++
-				continue
 			}
-			st.add(got)
-			i.removeAll([]spool.Item{it})
+			st.add(i.failed(it, err))
 		}
 	}
 	return st, nil
+}
+
+// finish deletes committed files and clears their failure counts.
+func (i *Ingester) finish(items []spool.Item) {
+	for _, it := range items {
+		delete(i.failures, it.Name)
+	}
+	i.removeAll(items)
+}
+
+// failed counts a commit failure of it; the MaxAttempts-th in a row
+// quarantines the file with the error.
+func (i *Ingester) failed(it spool.Item, err error) Stats {
+	i.failures[it.Name]++
+	n := i.failures[it.Name]
+	i.opts.Logger.Error("claude: ingest record", "file", it.Name, "attempt", n, "err", err)
+	if n < MaxAttempts {
+		return Stats{Failed: 1}
+	}
+	reason := fmt.Errorf("failed to commit %d times in a row: %w", n, err)
+	dst, qerr := i.reader.QuarantineFile(it.Name, reason)
+	if qerr != nil {
+		i.opts.Logger.Error("claude: quarantine", "file", it.Name, "err", qerr)
+		return Stats{Failed: 1}
+	}
+	delete(i.failures, it.Name)
+	i.opts.Logger.Warn("claude: quarantined spool record that keeps failing", "file", dst, "err", err)
+	return Stats{Quarantined: 1}
 }
 
 func (i *Ingester) removeAll(items []spool.Item) {

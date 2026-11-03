@@ -76,18 +76,21 @@ func (e *ParseError) Error() string { return fmt.Sprintf("spool: %s: %v", e.Name
 func (e *ParseError) Unwrap() error { return e.Err }
 
 // Read parses the named incoming files. Files that vanished meanwhile are
-// left out silently; malformed ones are returned as [*ParseError]s for the
-// caller to [Reader.QuarantineFile]. Items are sorted by (received_at, id),
-// which is ULID order refined below the millisecond, the order the day
-// fixtures' derivation rules use.
-func (r Reader) Read(names []string) (items []Item, bad []*ParseError) {
+// left out silently. Files that fail to decode or validate are returned in
+// bad for the caller to [Reader.QuarantineFile]; files that could not be
+// read (permission denied, a Windows sharing violation while another
+// process holds them) are returned in unreadable and must be left in place
+// for the next pass. Items are sorted by (received_at, id), which is ULID
+// order refined below the millisecond, the order the day fixtures'
+// derivation rules use.
+func (r Reader) Read(names []string) (items []Item, bad, unreadable []*ParseError) {
 	for _, n := range names {
 		data, err := os.ReadFile(filepath.Join(r.Incoming, n))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			bad = append(bad, &ParseError{Name: n, Err: err})
+			unreadable = append(unreadable, &ParseError{Name: n, Err: err})
 			continue
 		}
 		rec, err := Parse(data)
@@ -103,7 +106,7 @@ func (r Reader) Read(names []string) (items []Item, bad []*ParseError) {
 		}
 		return cmp.Compare(a.Record.ID, b.Record.ID)
 	})
-	return items, bad
+	return items, bad, unreadable
 }
 
 // Remove deletes an ingested file. A file that is already gone is not an error.
