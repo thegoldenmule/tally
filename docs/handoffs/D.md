@@ -201,7 +201,7 @@ The branch was rebased onto `origin/main` at `0ff8daf` (PR #5). `go.mod` and `go
 
 **Event-driven waits.** `live.Hub.WaitSubscribers(ctx, n)` blocks on subscriber-set changes, and the hub and server tests use it. The spawn test waits for the detached child to exit, and the real-ticker test waits for a tick. The only sleeps left in my tests are in the foreign-process helper children.
 
-**BLOCKED on CCR D-1** (`docs/ccr/D-1.md`). E's `ui/tests/daemon/smoke.spec.ts` (merged in #10) expects the app at `/` with no sign-in, so it fails against #9's authentication. The CCR has a ~6-line sign-in patch, verified locally (35 e2e tests pass with it applied). Until it lands, the `ui` job stays red on that one test.
+**CCR D-1 is applied** (`docs/ccr/D-1.md`; approved by the orchestrator). E's `ui/tests/daemon/smoke.spec.ts` (merged in #10) expected the app at `/` with no sign-in. It now signs in as `tally open` does: a bearer `POST /auth/code` using `$E2E_DATA_DIR/auth.token`, then `GET /auth?code=…`. It then asserts what it did before.
 
 **Commands (revision 2):**
 - `task check` on macOS: green.

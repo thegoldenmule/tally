@@ -1,5 +1,7 @@
 // The production bundle, served by the fixture daemon (no mocks): it loads, routes, and never
 // violates CSP default-src 'self' (PLAN.md §8.4).
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { expect, test } from '@playwright/test'
 
 test('daemon serves the embedded UI without CSP violations', async ({ page }) => {
@@ -13,6 +15,12 @@ test('daemon serves the embedded UI without CSP violations', async ({ page }) =>
   page.on('console', (m) => {
     if (m.type() === 'error' && /Content Security Policy/i.test(m.text())) violations.push(m.text())
   })
+  // Sign in as `tally open` does (PLAN.md §10.5): a bearer-only one-time code, then /auth.
+  const token = readFileSync(path.join(process.env.E2E_DATA_DIR!, 'auth.token'), 'utf8').trim()
+  const res = await page.request.post('/auth/code', { headers: { Authorization: `Bearer ${token}` } })
+  expect(res.ok()).toBeTruthy()
+  const { path: signIn } = (await res.json()) as { path: string }
+  await page.goto(signIn) // sets the HttpOnly session cookie, 303 → /
   await page.goto('/')
   await expect(page).toHaveTitle('tally')
   await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible()
