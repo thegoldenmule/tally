@@ -39,6 +39,8 @@ var (
 	openPrint   bool
 	openDev     bool
 	openVite    int
+
+	openSignOutAll bool
 )
 
 // openBrowser is replaced in tests.
@@ -49,7 +51,10 @@ var openCmd = &cobra.Command{
 	Use:   "open",
 	Short: "Open the web UI in a browser",
 	Long: "Open the web UI. The daemon is started if needed; the browser gets a one-time\n" +
-		"sign-in link (valid 60 seconds) that sets a 30-day session cookie.",
+		"sign-in link (valid 60 seconds) that sets a 30-day session cookie.\n" +
+		"The link is passed to the browser on its command line, where other processes of\n" +
+		"this user can see it for those 60 seconds; it works once.\n" +
+		"--sign-out-all rotates the session key so every browser has to sign in again.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		p, err := resolvePaths(openDataDir)
@@ -57,12 +62,29 @@ var openCmd = &cobra.Command{
 			return err
 		}
 		warnNotInstalled(cmd.ErrOrStderr(), p)
+		if openSignOutAll {
+			return signOutAll(contextOf(cmd), cmd.OutOrStdout(), p)
+		}
 		vite, err := flagOrEnvInt(cmd, "vite-port", openVite, "VITE_PORT")
 		if err != nil {
 			return err
 		}
 		return openUI(contextOf(cmd), cmd.OutOrStdout(), p, openPrint, openDev, vite)
 	},
+}
+
+// signOutAll rotates session.key: through the daemon when it runs (so it
+// switches keys at once), else directly on disk.
+func signOutAll(ctx context.Context, w io.Writer, p runtime.Paths) error {
+	if c, err := client.Connect(p); err == nil {
+		if err := c.SignOutAll(ctx); err != nil {
+			return err
+		}
+	} else if _, err := runtime.RotateSessionKey(p); err != nil {
+		return err
+	}
+	fmt.Fprintln(w, "Signed out every browser. Run `tally open` to sign in again.")
+	return nil
 }
 
 // openUI starts the daemon if needed, gets a one-time code and opens (or
@@ -101,5 +123,6 @@ func init() {
 	addDataDirFlag(openCmd, &openDataDir)
 	openCmd.Flags().BoolVar(&openPrint, "print", false, "print the one-time sign-in link instead of opening a browser")
 	openCmd.Flags().BoolVar(&openDev, "dev", false, "open through the Vite dev server (http://localhost:<vite-port>)")
+	openCmd.Flags().BoolVar(&openSignOutAll, "sign-out-all", false, "sign every browser out (rotate the session key) instead of opening the UI")
 	openCmd.Flags().IntVar(&openVite, "vite-port", server.DefaultVitePort, "Vite dev server port for --dev (env VITE_PORT)")
 }

@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -70,6 +72,71 @@ func TestExpandWindowsEnvAndConfirm(t *testing.T) {
 	}
 }
 
+func TestMain(m *testing.M) {
+	if os.Getenv("TALLY_TEST_SLEEP") != "" {
+		time.Sleep(2 * time.Minute)
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+// TestStartWithStaleDaemonJSON: daemon.json survived a crash or logoff and
+// its pid now belongs to an unrelated live process. `tally start` must spawn
+// a daemon (not report "already running"), and `tally stop` before that
+// must leave the foreign process alone.
+func TestStartWithStaleDaemonJSON(t *testing.T) {
+	dir := t.TempDir()
+	p := runtime.NewPaths(dir, exeSuffix())
+	_ = runtime.EnsureDirs(p)
+	child := exec.Command(os.Args[0], "-test.run=^$")
+	child.Env = append(os.Environ(), "TALLY_TEST_SLEEP=1")
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = child.Process.Kill(); _ = child.Wait() }()
+	ln, _ := net.Listen("tcp4", "127.0.0.1:0")
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	stale := runtime.DaemonInfo{PID: child.Process.Pid, Port: port, ProcStart: "linux:old-boot:1"}
+
+	_ = runtime.WriteDaemonInfo(p, stale)
+	if out, err := run(t, "stop", "--data-dir", dir); err != nil || !strings.Contains(out, "not running") {
+		t.Fatalf("stop: %v %q", err, out)
+	}
+	if !runtime.ProcessAlive(child.Process.Pid) {
+		t.Fatal("tally stop killed an unrelated process")
+	}
+
+	_ = runtime.WriteDaemonInfo(p, stale)
+	done := make(chan error, 1)
+	spawned := 0
+	defer func(orig func(runtime.Paths, string) error) { spawnDaemon = orig }(spawnDaemon)
+	spawnDaemon = func(p runtime.Paths, _ string) error {
+		spawned++
+		go func() {
+			done <- app.RunDaemon(context.Background(), app.DaemonOptions{Paths: p, Version: "v-test",
+				Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		}()
+		return nil
+	}
+	out, err := run(t, "start", "--data-dir", dir)
+	if err != nil || spawned != 1 || !strings.Contains(out, "tally is running at") {
+		t.Fatalf("start: spawned=%d %v %q", spawned, err, out)
+	}
+	if info, err := runtime.ReadDaemonInfo(p); err != nil || info.PID != os.Getpid() {
+		t.Fatalf("daemon.json after start: %+v %v", info, err)
+	}
+	if out, err := run(t, "stop", "--data-dir", dir); err != nil || !strings.Contains(out, "tally stopped") {
+		t.Fatalf("stop: %v %q", err, out)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !runtime.ProcessAlive(child.Process.Pid) {
+		t.Fatal("unrelated process died")
+	}
+}
+
 // TestLifecycleCommands drives start/status/open/doctor/stop against a daemon
 // running in this process (temp data dir, random port).
 func TestLifecycleCommands(t *testing.T) {
@@ -109,6 +176,12 @@ func TestLifecycleCommands(t *testing.T) {
 	out, err = run(t, "open", "--data-dir", dir, "--print")
 	if err != nil || !strings.HasPrefix(strings.TrimSpace(out), st.URL+"/auth?code=") {
 		t.Fatalf("open --print: %v %q", err, out)
+	}
+	keyBefore, _ := os.ReadFile(p.SessionKey)
+	out, err = run(t, "open", "--data-dir", dir, "--print=false", "--sign-out-all")
+	keyAfter, _ := os.ReadFile(p.SessionKey)
+	if err != nil || !strings.Contains(out, "Signed out every browser") || len(keyBefore) == 0 || string(keyBefore) == string(keyAfter) {
+		t.Fatalf("sign-out-all: %v %q (key changed: %v)", err, out, string(keyBefore) != string(keyAfter))
 	}
 	out, _ = run(t, "doctor", "--data-dir", dir, "--json")
 	var rep struct {

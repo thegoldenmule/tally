@@ -22,9 +22,10 @@ import (
 // Endpoint paths (mirrors internal/api/server; kept here so the CLI does not
 // import the server).
 const (
-	pathAuthCode = "/auth/code"
-	pathHealth   = "/control/health"
-	pathStop     = "/control/stop"
+	pathAuthCode   = "/auth/code"
+	pathSignOutAll = "/auth/sign-out-all"
+	pathHealth     = "/control/health"
+	pathStop       = "/control/stop"
 )
 
 // Client talks to one running daemon.
@@ -102,6 +103,11 @@ func (c *Client) Health(ctx context.Context) (Health, error) {
 		return h, fmt.Errorf("daemon: port %d answers with pid %d, daemon.json says %d", c.Info.Port, h.PID, c.Info.PID)
 	}
 	return h, nil
+}
+
+// SignOutAll rotates the daemon's session key, signing every browser out.
+func (c *Client) SignOutAll(ctx context.Context) error {
+	return c.Do(ctx, http.MethodPost, pathSignOutAll, nil)
 }
 
 // Stop asks the daemon to shut down (it exits 0).
