@@ -50,6 +50,10 @@ type Paths struct {
 	HookErrorsLog     string // logs/hook-errors.log
 	DaemonLock        string // daemon.lock (held by the daemon)
 	DaemonJSON        string // daemon.json (pid, port, version, started_at)
+	// SessionKey (session.key, 0600) keys the browser session cookie's HMAC.
+	// It is separate from auth.token so it can be rotated (signing every
+	// browser out) without touching CLI access.
+	SessionKey string
 }
 
 // NewPaths returns the layout rooted at dataDir. exeSuffix is ".exe" on
@@ -75,6 +79,7 @@ func NewPaths(dataDir, exeSuffix string) Paths {
 		HookErrorsLog:     j("logs", "hook-errors.log"),
 		DaemonLock:        j("daemon.lock"),
 		DaemonJSON:        j("daemon.json"),
+		SessionKey:        j("session.key"),
 	}
 }
 
@@ -111,15 +116,24 @@ type DaemonInfo struct {
 	Port      int       `json:"port"`
 	Version   string    `json:"version"`
 	StartedAt time.Time `json:"started_at"`
+	// ProcStart is [ProcessIdentity] of PID when the daemon wrote the file.
+	// A live pid whose identity differs is a reused pid, not the daemon.
+	ProcStart string `json:"proc_start,omitempty"`
 }
 
-// ErrNoDaemon means daemon.json is missing or its pid is not alive.
+// ErrNoDaemon means daemon.json is missing, or its pid is not alive, or the
+// pid now belongs to another process.
 var ErrNoDaemon = errors.New("runtime: daemon is not running")
 
-// ReadDaemonInfo reads daemon.json and checks that its pid is alive; it
-// returns [ErrNoDaemon] otherwise. A daemon.json that exists but cannot be
-// parsed is reported as a wrapped [ErrNoDaemon]. When the file is valid but
-// the pid is dead, the stale info is returned together with ErrNoDaemon.
+// ReadDaemonInfo reads daemon.json and checks that its pid is alive and is
+// still the process that wrote it (same [ProcessIdentity]); it returns
+// [ErrNoDaemon] otherwise. A daemon.json that exists but cannot be parsed is
+// a wrapped ErrNoDaemon with zero info. When the file is valid but proven
+// stale (dead pid, or a reused pid), the stale info is returned together
+// with ErrNoDaemon, so callers can remove the file with [RemoveDaemonInfo].
+//
+// A nil error is not proof that the daemon answers: CLI callers also check
+// its health endpoint (internal/runtime/client).
 func ReadDaemonInfo(p Paths) (DaemonInfo, error) {
 	b, err := os.ReadFile(p.DaemonJSON)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -135,7 +149,31 @@ func ReadDaemonInfo(p Paths) (DaemonInfo, error) {
 	if !ProcessAlive(info.PID) {
 		return info, ErrNoDaemon
 	}
+	if !IdentityMatches(info) {
+		return info, fmt.Errorf("%w (pid %d was reused by another process)", ErrNoDaemon, info.PID)
+	}
 	return info, nil
+}
+
+// IdentityMatches reports whether info's pid is still the process that wrote
+// it. It is true when no identity was recorded or it cannot be read now
+// (nothing disproves it), and false only on a proven mismatch.
+func IdentityMatches(info DaemonInfo) bool {
+	if info.ProcStart == "" {
+		return true
+	}
+	id, err := ProcessIdentity(info.PID)
+	return err != nil || id == info.ProcStart
+}
+
+// IdentityProven reports whether info's pid is provably the process that
+// wrote it: an identity was recorded and the live process has the same one.
+func IdentityProven(info DaemonInfo) bool {
+	if info.ProcStart == "" {
+		return false
+	}
+	id, err := ProcessIdentity(info.PID)
+	return err == nil && id == info.ProcStart
 }
 
 // EnsureDaemon starts the daemon if it is not running and returns without

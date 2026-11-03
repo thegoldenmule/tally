@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,6 +50,20 @@ type ensurer struct {
 	spawn   func(SpawnOptions) (int, error)
 	environ func() []string
 	read    func(Paths) (DaemonInfo, error)
+	// probe reports whether something accepts connections on the port.
+	probe func(port int) bool
+}
+
+// probeTimeout bounds the hook's connect check of a running daemon.
+const probeTimeout = 300 * time.Millisecond
+
+func tcpProbe(port int) bool {
+	c, err := net.DialTimeout("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), probeTimeout)
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
 }
 
 func defaultEnsurer() ensurer {
@@ -73,15 +88,21 @@ func defaultEnsurer() ensurer {
 		spawn:   SpawnDetached,
 		environ: os.Environ,
 		read:    ReadDaemonInfo,
+		probe:   tcpProbe,
 	}
 }
 
+// ensure starts the daemon unless daemon.json names a live process with the
+// recorded identity that also accepts connections on its port. A pid that is
+// alive but refuses connections (a reused pid without a recorded identity,
+// or a daemon that is shutting down) counts as no daemon: an extra spawn is
+// harmless, because a second daemon finds the lock held and exits 0.
 func (e ensurer) ensure(p Paths) error {
-	_, err := e.read(p)
-	if err == nil {
+	info, err := e.read(p)
+	if err == nil && e.probe(info.Port) {
 		return nil
 	}
-	if !errors.Is(err, ErrNoDaemon) {
+	if err != nil && !errors.Is(err, ErrNoDaemon) {
 		return err
 	}
 	if e.askServiceManager() {

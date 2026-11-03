@@ -59,8 +59,12 @@ func WriteFileAtomic(path string, data []byte, perm fs.FileMode) error {
 	return nil
 }
 
-// WriteDaemonInfo writes daemon.json (temp then rename, mode 0600).
+// WriteDaemonInfo writes daemon.json (temp then rename, mode 0600). When
+// info.ProcStart is empty and info.PID is this process, it is filled in.
 func WriteDaemonInfo(p Paths, info DaemonInfo) error {
+	if info.ProcStart == "" && info.PID == os.Getpid() {
+		info.ProcStart, _ = ProcessIdentity(info.PID)
+	}
 	b, err := json.MarshalIndent(info, "", "  ")
 	if err != nil {
 		return err
@@ -102,18 +106,55 @@ var ErrNoToken = errors.New("runtime: auth.token does not exist")
 // [ErrNoToken] if the file is missing and an error if it is malformed. The
 // token is never logged.
 func ReadToken(p Paths) (string, error) {
-	b, err := os.ReadFile(p.AuthToken)
+	return readSecret(p.AuthToken, ErrNoToken)
+}
+
+func readSecret(path string, missing error) (string, error) {
+	name := filepath.Base(path)
+	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", ErrNoToken
+		return "", missing
 	}
 	if err != nil {
-		return "", fmt.Errorf("runtime: read auth.token: %w", err)
+		return "", fmt.Errorf("runtime: read %s: %w", name, err)
 	}
 	tok := strings.TrimSpace(string(b))
 	if raw, err := hex.DecodeString(tok); err != nil || len(raw) != TokenBytes {
-		return "", errors.New("runtime: auth.token is malformed (expected 64 hex characters); delete it and run `tally restart`")
+		return "", fmt.Errorf("runtime: %s is malformed (expected 64 hex characters); delete it and run `tally restart`", name)
 	}
 	return tok, nil
+}
+
+// errNoSessionKey means session.key does not exist yet.
+var errNoSessionKey = errors.New("runtime: session.key does not exist")
+
+// LoadOrCreateSessionKey returns the browser-session key (session.key,
+// 0600, 256-bit hex), creating it if needed. Like auth.token it is stable
+// across restarts, so browser sessions survive them; unlike auth.token it is
+// rotated by [RotateSessionKey] (`tally open --sign-out-all`).
+func LoadOrCreateSessionKey(p Paths) (string, error) {
+	return loadOrCreateSecret(p.SessionKey, errNoSessionKey)
+}
+
+// RotateSessionKey replaces session.key with a fresh secret and returns it.
+// Every existing browser session cookie stops working.
+func RotateSessionKey(p Paths) (string, error) {
+	key, err := newSecret()
+	if err != nil {
+		return "", err
+	}
+	if err := WriteFileAtomic(p.SessionKey, []byte(key+"\n"), 0o600); err != nil {
+		return "", fmt.Errorf("runtime: rotate session.key: %w", err)
+	}
+	return key, nil
+}
+
+func newSecret() (string, error) {
+	raw := make([]byte, TokenBytes)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(raw), nil
 }
 
 // LoadOrCreateToken returns the auth token, creating auth.token (mode 0600)
@@ -124,27 +165,30 @@ func ReadToken(p Paths) (string, error) {
 // wins and everyone reads its value. On Unix the mode of an existing file is
 // tightened to 0600.
 func LoadOrCreateToken(p Paths) (string, error) {
-	tok, err := ReadToken(p)
+	return loadOrCreateSecret(p.AuthToken, ErrNoToken)
+}
+
+func loadOrCreateSecret(path string, missing error) (string, error) {
+	tok, err := readSecret(path, missing)
 	if err == nil {
 		if goruntime.GOOS != "windows" {
-			if fi, statErr := os.Stat(p.AuthToken); statErr == nil && fi.Mode().Perm()&0o077 != 0 {
-				_ = os.Chmod(p.AuthToken, 0o600)
+			if fi, statErr := os.Stat(path); statErr == nil && fi.Mode().Perm()&0o077 != 0 {
+				_ = os.Chmod(path, 0o600)
 			}
 		}
 		return tok, nil
 	}
-	if !errors.Is(err, ErrNoToken) {
+	if !errors.Is(err, missing) {
 		return "", err
 	}
-	raw := make([]byte, TokenBytes)
-	if _, err := rand.Read(raw); err != nil {
+	tok, err = newSecret()
+	if err != nil {
 		return "", err
 	}
-	tok = hex.EncodeToString(raw)
-	if err := os.MkdirAll(filepath.Dir(p.AuthToken), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", err
 	}
-	f, err := os.CreateTemp(filepath.Dir(p.AuthToken), ".auth.token.tmp-*")
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return "", err
 	}
@@ -160,11 +204,11 @@ func LoadOrCreateToken(p Paths) (string, error) {
 	if werr != nil {
 		return "", werr
 	}
-	// Link fails if auth.token appeared meanwhile; then the other writer won.
-	if err := os.Link(tmp, p.AuthToken); err != nil && !errors.Is(err, fs.ErrExist) {
-		return "", fmt.Errorf("runtime: create auth.token: %w", err)
+	// Link fails if the file appeared meanwhile; then the other writer won.
+	if err := os.Link(tmp, path); err != nil && !errors.Is(err, fs.ErrExist) {
+		return "", fmt.Errorf("runtime: create %s: %w", filepath.Base(path), err)
 	}
-	return ReadToken(p)
+	return readSecret(path, missing)
 }
 
 // TokenEqual compares two tokens in constant time.

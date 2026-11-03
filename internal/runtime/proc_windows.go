@@ -5,6 +5,7 @@ package runtime
 import (
 	"errors"
 	"os"
+	"strconv"
 	"syscall"
 
 	"golang.org/x/sys/windows"
@@ -29,6 +30,22 @@ func ProcessAlive(pid int) bool {
 		return true
 	}
 	return code == stillActive
+}
+
+// ProcessIdentity returns an opaque token that is the same for the life of
+// process pid and different for a later process that reuses the pid: its
+// creation time from GetProcessTimes.
+func ProcessIdentity(pid int) (string, error) {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return "", err
+	}
+	defer windows.CloseHandle(h)
+	var created, exited, kernel, user windows.Filetime
+	if err := windows.GetProcessTimes(h, &created, &exited, &kernel, &user); err != nil {
+		return "", err
+	}
+	return "windows:" + strconv.FormatInt(created.Nanoseconds(), 10), nil
 }
 
 func detachedAttr() *syscall.SysProcAttr {
