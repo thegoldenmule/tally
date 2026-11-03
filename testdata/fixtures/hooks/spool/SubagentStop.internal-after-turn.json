@@ -1,0 +1,46 @@
+{
+  "spool_v": 1,
+  "id": "01M6GZ25KBBZPBSYXGA2PAP6KB",
+  "received_at": "2026-11-03T15:04:54.123456Z",
+  "hook_version": "0.3.0",
+  "plugin_version": "0.3.0",
+  "os": "darwin",
+  "pid": 40001,
+  "ppid": 37747,
+  "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "CLAUDE_CODE_SESSION_ATTENDED": "1",
+    "CLAUDE_CODE_SESSION_ID": "9b1b9fc8-810f-4851-8f55-b266e2a94850",
+    "CLAUDE_PID": "37747",
+    "CLAUDE_PROJECT_DIR": "/Users/me/src/acme-api",
+    "CLAUDE_PLUGIN_ROOT": "/Users/me/tally-capture/plugin",
+    "AI_AGENT": "claude-code_2-1-317_harness",
+    "CLAUDE_EFFORT": "medium"
+  },
+  "git": {
+    "repo_root": "/Users/me/src/acme-api",
+    "branch": "feature/ABC-123",
+    "detached": false
+  },
+  "payload": {
+    "session_id": "9b1b9fc8-810f-4851-8f55-b266e2a94850",
+    "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/9b1b9fc8-810f-4851-8f55-b266e2a94850.jsonl",
+    "cwd": "/Users/me/src/acme-api",
+    "scratchpad_dir": "/private/tmp/claude-501/-Users-me-src-acme-api/9b1b9fc8-810f-4851-8f55-b266e2a94850/scratchpad",
+    "prompt_id": "5d5f4cb8-5e1a-4e17-a36d-bd3a399329cf",
+    "permission_mode": "auto",
+    "agent_id": "ae097581e70708478",
+    "agent_type": "",
+    "effort": {
+      "level": "medium"
+    },
+    "hook_event_name": "SubagentStop",
+    "stop_hook_active": false,
+    "agent_transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/9b1b9fc8-810f-4851-8f55-b266e2a94850/subagents/agent-ae097581e70708478.jsonl",
+    "background_tasks": [],
+    "session_crons": []
+  },
+  "text": {
+    "last_assistant_message": "delete perm-test.txt"
+  }
+}
