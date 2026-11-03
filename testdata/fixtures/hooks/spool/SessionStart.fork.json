@@ -1,0 +1,36 @@
+{
+  "spool_v": 1,
+  "id": "01M6GYZTD3G7WPR3SMB7VSP5XE",
+  "received_at": "2026-11-03T15:03:37.123456Z",
+  "hook_version": "0.3.0",
+  "plugin_version": "0.3.0",
+  "os": "darwin",
+  "pid": 40001,
+  "ppid": 37747,
+  "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "sdk-cli",
+    "CLAUDE_CODE_SESSION_ATTENDED": "0",
+    "CLAUDE_CODE_SESSION_ID": "f25cb986-fc63-4dd4-835f-c10659820bfd",
+    "CLAUDE_PID": "37747",
+    "CLAUDE_PROJECT_DIR": "/Users/me/src/acme-api",
+    "CLAUDE_PLUGIN_ROOT": "/Users/me/tally-capture/plugin",
+    "AI_AGENT": "claude-code_2-1-317_harness"
+  },
+  "git": {
+    "repo_root": "/Users/me/src/acme-api",
+    "branch": "feature/ABC-123",
+    "detached": false
+  },
+  "payload": {
+    "session_id": "f25cb986-fc63-4dd4-835f-c10659820bfd",
+    "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/f25cb986-fc63-4dd4-835f-c10659820bfd.jsonl",
+    "cwd": "/Users/me/src/acme-api",
+    "hook_event_name": "SessionStart",
+    "source": "fork",
+    "seconds_since_last_response": 72,
+    "context_tokens": 7090,
+    "prompt_cache_likely_expired": true,
+    "estimated_cache_write_usd": 0.0014
+  },
+  "text": {}
+}

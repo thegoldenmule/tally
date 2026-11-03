@@ -1,0 +1,374 @@
+{
+  "turns": [
+    {
+      "session_id": "e88b7591-31db-4e32-98dc-b35f94c662cd",
+      "prompt_id": "0c6bdf0d-7796-468d-9bd2-1b6aec89b7a6",
+      "prompt_at": "2026-11-02T15:02:10.087Z",
+      "ended_at": "2026-11-02T15:06:20.903Z",
+      "end_kind": "stop",
+      "last_heartbeat_at": "2026-11-02T15:05:02.118Z",
+      "attended": true,
+      "segments": [
+        {
+          "at": "2026-11-02T15:02:10.087Z",
+          "cwd": "/Users/me/src/acme-api",
+          "repo_id": "d3bcb7a418f29e5d",
+          "repo_root": "/Users/me/src/acme-api",
+          "branch": "feature/ABC-123"
+        }
+      ],
+      "file_paths": [
+        "/Users/me/src/acme-api/main.go"
+      ],
+      "tool_count": 3,
+      "subagent_count": 0,
+      "source": "hook"
+    },
+    {
+      "session_id": "e88b7591-31db-4e32-98dc-b35f94c662cd",
+      "prompt_id": "907d3433-4316-4723-826a-e9bb5c0f9006",
+      "prompt_at": "2026-11-02T15:12:00.25Z",
+      "ended_at": "2026-11-02T15:31:30.002Z",
+      "end_kind": "stop",
+      "last_heartbeat_at": "2026-11-02T15:25:51.61Z",
+      "attended": true,
+      "segments": [
+        {
+          "at": "2026-11-02T15:12:00.25Z",
+          "cwd": "/Users/me/src/acme-api",
+          "repo_id": "d3bcb7a418f29e5d",
+          "repo_root": "/Users/me/src/acme-api",
+          "branch": "feature/ABC-123"
+        },
+        {
+          "at": "2026-11-02T15:14:05.777Z",
+          "cwd": "/Users/me/src/acme-api/internal",
+          "repo_id": "d3bcb7a418f29e5d",
+          "repo_root": "/Users/me/src/acme-api",
+          "branch": "feature/ABC-123"
+        }
+      ],
+      "file_paths": [
+        "/Users/me/src/acme-api/internal/server.go",
+        "/Users/me/src/acme-api/version.go"
+      ],
+      "tool_count": 5,
+      "subagent_count": 0,
+      "source": "hook"
+    },
+    {
+      "session_id": "e88b7591-31db-4e32-98dc-b35f94c662cd",
+      "prompt_id": "db51dbea-653e-4f8a-a20f-493f039ef96b",
+      "prompt_at": "2026-11-02T16:15:00.333Z",
+      "last_heartbeat_at": "2026-11-02T16:44:19.501Z",
+      "attended": true,
+      "segments": [
+        {
+          "at": "2026-11-02T16:15:00.333Z",
+          "cwd": "/Users/me/src/acme-api/internal",
+          "repo_id": "d3bcb7a418f29e5d",
+          "repo_root": "/Users/me/src/acme-api",
+          "branch": "feature/ABC-123"
+        }
+      ],
+      "file_paths": [
+        "/Users/me/src/acme-api",
+        "/Users/me/src/acme-api/config.go"
+      ],
+      "tool_count": 4,
+      "subagent_count": 0,
+      "source": "hook"
+    },
+    {
+      "session_id": "e88b7591-31db-4e32-98dc-b35f94c662cd",
+      "prompt_id": "c5f16e37-089f-4ae1-b369-b6f03457b104",
+      "prompt_at": "2026-11-02T16:58:00.12Z",
+      "ended_at": "2026-11-02T17:09:00.007Z",
+      "end_kind": "stop",
+      "last_heartbeat_at": "2026-11-02T17:05:10.45Z",
+      "attended": true,
+      "segments": [
+        {
+          "at": "2026-11-02T16:58:00.12Z",
+          "cwd": "/Users/me/src/acme-api/internal",
+          "repo_id": "d3bcb7a418f29e5d",
+          "repo_root": "/Users/me/src/acme-api",
+          "branch": "feature/ABC-123"
+        }
+      ],
+      "file_paths": [
+        "/Users/me/src/acme-api/config_test.go"
+      ],
+      "tool_count": 2,
+      "subagent_count": 0,
+      "source": "hook"
+    },
+    {
+      "session_id": "377eaf84-5b64-4c02-bd0e-e60701a30b5f",
+      "prompt_id": "bbc8f16f-3b7a-4e26-bb3b-e9a61899eaaf",
+      "prompt_at": "2026-11-02T19:31:05.712Z",
+      "ended_at": "2026-11-02T19:38:47.066Z",
+      "end_kind": "stop",
+      "last_heartbeat_at": "2026-11-02T19:36:02.405Z",
+      "attended": true,
+      "segments": [
+        {
+          "at": "2026-11-02T19:31:05.712Z",
+          "cwd": "/Users/me/src/acme-api",
+          "repo_id": "d3bcb7a418f29e5d",
+          "repo_root": "/Users/me/src/acme-api",
+          "branch": "feature/ABC-123"
+        }
+      ],
+      "file_paths": [
+        "/Users/me/src/acme-api/CHANGELOG.md"
+      ],
+      "tool_count": 2,
+      "subagent_count": 0,
+      "source": "hook"
+    },
+    {
+      "session_id": "377eaf84-5b64-4c02-bd0e-e60701a30b5f",
+      "prompt_id": "9c83925f-72c7-4272-8a7a-48d0fd01e01b",
+      "prompt_at": "2026-11-02T19:44:00.9Z",
+      "ended_at": "2026-11-02T19:52:15.031Z",
+      "end_kind": "stop",
+      "last_heartbeat_at": "2026-11-02T19:46:10.303Z",
+      "attended": true,
+      "segments": [
+        {
+          "at": "2026-11-02T19:44:00.9Z",
+          "cwd": "/Users/me/src/acme-api",
+          "repo_id": "d3bcb7a418f29e5d",
+          "repo_root": "/Users/me/src/acme-api",
+          "branch": "feature/ABC-123"
+        }
+      ],
+      "file_paths": [],
+      "tool_count": 1,
+      "subagent_count": 0,
+      "source": "hook"
+    }
+  ],
+  "interactions": [
+    {
+      "session_id": "e88b7591-31db-4e32-98dc-b35f94c662cd",
+      "at": "2026-11-02T15:00:00.412Z",
+      "kind": "session_start",
+      "detail": "startup",
+      "cwd": "/Users/me/src/acme-api",
+      "repo_id": "d3bcb7a418f29e5d"
+    },
+    {
+      "session_id": "e88b7591-31db-4e32-98dc-b35f94c662cd",
+      "at": "2026-11-02T15:02:10.087Z",
+      "prompt_id": "0c6bdf0d-7796-468d-9bd2-1b6aec89b7a6",
+      "kind": "prompt",
+      "cwd": "/Users/me/src/acme-api",
+      "repo_id": "d3bcb7a418f29e5d"
+    },
+    {
+      "session_id": "e88b7591-31db-4e32-98dc-b35f94c662cd",
+      "at": "2026-11-02T15:12:00.25Z",
+      "prompt_id": "907d3433-4316-4723-826a-e9bb5c0f9006",
+      "kind": "prompt",
+      "cwd": "/Users/me/src/acme-api",
+      "repo_id": "d3bcb7a418f29e5d"
+    },
+    {
+      "session_id": "e88b7591-31db-4e32-98dc-b35f94c662cd",
+      "at": "2026-11-02T15:32:30.004Z",
+      "prompt_id": "907d3433-4316-4723-826a-e9bb5c0f9006",
+      "kind": "idle_prompt",
+      "cwd": "/Users/me/src/acme-api/internal",
+      "repo_id": "d3bcb7a418f29e5d"
+    },
+    {
+      "session_id": "e88b7591-31db-4e32-98dc-b35f94c662cd",
+      "at": "2026-11-02T16:15:00.333Z",
+      "prompt_id": "db51dbea-653e-4f8a-a20f-493f039ef96b",
+      "kind": "prompt",
+      "cwd": "/Users/me/src/acme-api/internal",
+      "repo_id": "d3bcb7a418f29e5d"
+    },
+    {
+      "session_id": "e88b7591-31db-4e32-98dc-b35f94c662cd",
+      "at": "2026-11-02T16:58:00.12Z",
+      "prompt_id": "c5f16e37-089f-4ae1-b369-b6f03457b104",
+      "kind": "prompt",
+      "cwd": "/Users/me/src/acme-api/internal",
+      "repo_id": "d3bcb7a418f29e5d"
+    },
+    {
+      "session_id": "e88b7591-31db-4e32-98dc-b35f94c662cd",
+      "at": "2026-11-02T17:15:30.6Z",
+      "prompt_id": "c5f16e37-089f-4ae1-b369-b6f03457b104",
+      "kind": "session_end",
+      "detail": "prompt_input_exit",
+      "cwd": "/Users/me/src/acme-api/internal",
+      "repo_id": "d3bcb7a418f29e5d"
+    },
+    {
+      "session_id": "377eaf84-5b64-4c02-bd0e-e60701a30b5f",
+      "at": "2026-11-02T19:30:00.05Z",
+      "kind": "session_start",
+      "detail": "startup",
+      "cwd": "/Users/me/src/acme-api",
+      "repo_id": "d3bcb7a418f29e5d"
+    },
+    {
+      "session_id": "377eaf84-5b64-4c02-bd0e-e60701a30b5f",
+      "at": "2026-11-02T19:31:05.712Z",
+      "prompt_id": "bbc8f16f-3b7a-4e26-bb3b-e9a61899eaaf",
+      "kind": "prompt",
+      "cwd": "/Users/me/src/acme-api",
+      "repo_id": "d3bcb7a418f29e5d"
+    },
+    {
+      "session_id": "377eaf84-5b64-4c02-bd0e-e60701a30b5f",
+      "at": "2026-11-02T19:44:00.9Z",
+      "prompt_id": "9c83925f-72c7-4272-8a7a-48d0fd01e01b",
+      "kind": "prompt",
+      "cwd": "/Users/me/src/acme-api",
+      "repo_id": "d3bcb7a418f29e5d"
+    },
+    {
+      "session_id": "377eaf84-5b64-4c02-bd0e-e60701a30b5f",
+      "at": "2026-11-02T20:05:00Z",
+      "prompt_id": "9c83925f-72c7-4272-8a7a-48d0fd01e01b",
+      "kind": "session_end",
+      "detail": "prompt_input_exit",
+      "cwd": "/Users/me/src/acme-api",
+      "repo_id": "d3bcb7a418f29e5d"
+    }
+  ],
+  "meetings": [],
+  "commits": [
+    {
+      "repo_id": "d3bcb7a418f29e5d",
+      "sha": "e53f691284747622774f0bb738e55d3842a82d27",
+      "author_time": "2026-11-02T15:30:58Z",
+      "committer_time": "2026-11-02T15:30:58Z",
+      "subject": "ABC-123: add /healthz endpoint",
+      "files_changed": [
+        "main.go",
+        "main_test.go"
+      ],
+      "author_email": "me@example.com"
+    },
+    {
+      "repo_id": "d3bcb7a418f29e5d",
+      "sha": "11f31572b58c886e3230e2c868eb0a853b0ef24d",
+      "author_time": "2026-11-02T17:08:31Z",
+      "committer_time": "2026-11-02T17:08:31Z",
+      "subject": "ABC-123: read config from env",
+      "files_changed": [
+        "config.go",
+        "config_test.go"
+      ],
+      "author_email": "me@example.com"
+    }
+  ],
+  "suspended": [],
+  "entries": [],
+  "gap_marks": [],
+  "rules": [
+    {
+      "id": "01M6E5GR40CDQX7WJ3E2WJC4WP",
+      "priority": 100,
+      "enabled": true,
+      "match": {
+        "kind": "repo",
+        "value": "d3bcb7a418f29e5d"
+      },
+      "then": {
+        "project_id": "prj-acme-api",
+        "task_id": "tsk-acme-api-dev"
+      }
+    }
+  ],
+  "catalog": {
+    "clients": [
+      {
+        "id": "cli-acme",
+        "code": "ACME",
+        "name": "Acme Corp",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "cli-internal",
+        "code": "INT",
+        "name": "Internal",
+        "billable_default": false,
+        "external_refs": {},
+        "archived": false
+      }
+    ],
+    "projects": [
+      {
+        "id": "prj-acme-api",
+        "client_id": "cli-acme",
+        "code": "ACME-API",
+        "name": "Acme API",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "prj-acme-web",
+        "client_id": "cli-acme",
+        "code": "ACME-WEB",
+        "name": "Acme Web",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "prj-internal",
+        "client_id": "cli-internal",
+        "code": "INT-MTG",
+        "name": "Internal meetings",
+        "billable_default": false,
+        "external_refs": {},
+        "archived": false
+      }
+    ],
+    "tasks": [
+      {
+        "id": "tsk-acme-api-dev",
+        "project_id": "prj-acme-api",
+        "code": "DEV",
+        "name": "Development",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "tsk-internal-standup",
+        "project_id": "prj-internal",
+        "code": "STANDUP",
+        "name": "Stand-ups",
+        "billable_default": false,
+        "external_refs": {},
+        "archived": false
+      }
+    ]
+  },
+  "repos": [
+    {
+      "id": "d3bcb7a418f29e5d",
+      "root": "/Users/me/src/acme-api",
+      "remote_url": "https://example.com/acme/acme-api.git",
+      "name": "acme-api",
+      "user_email": "me@example.com",
+      "first_seen": "2026-11-02T15:00:00.412Z",
+      "last_seen": "2026-11-02T20:05:00Z",
+      "ignored": false
+    }
+  ],
+  "dismissed_proposal_ids": [],
+  "ignored_conflict_ids": [],
+  "status": "open"
+}

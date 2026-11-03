@@ -86,6 +86,10 @@ All sessions ran with the throwaway plugin via `--plugin-dir`, except where note
 
 ## Other files
 
+- `spool/*.json` (added in Phase 1, C1): one **reference spool record** per top-level payload above, with
+  the same file name, redacted per PLAN.md §4.3 step 3 and valid under `spool.Parse`. `id`,
+  `received_at`, `pid`, `ppid` and `tool_response._bytes` (compact-JSON length here; the hook measures
+  stdin bytes) are synthetic: normalize them when using these as hook goldens.
 - `env/*.json`: argv, process cwd and the `CLAUDE*`/`AI_AGENT` environment the hook process saw, for
   print mode, interactive mode, an installed (marketplace) plugin, and a tool event inside a subagent.
 - `cli/*.json`, `cli/commands.jsonl`: output shapes of `claude plugin list --json`,

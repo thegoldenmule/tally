@@ -1,0 +1,63 @@
+// Package live is the live-tracking and server-sent-events API slice
+// (contract C4; the SSE hub is WP D's, the handlers are wired in Phase 3
+// H0, PLAN.md §9). getLive returns 501 until then.
+//
+// GET /api/stream is the single EventSource per tab. Each event's id is the
+// event-store seq, so a reconnect with Last-Event-ID resumes; on any event
+// the UI invalidates the matching TanStack queries.
+package live
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/sse"
+
+	"tally/internal/api/apitypes"
+	"tally/internal/model"
+)
+
+// Deps are the handler dependencies; Phase 3 (H0) adds fields here.
+type Deps struct{}
+
+// StreamEvents maps each SSE event name to its data type (PLAN.md §9).
+var StreamEvents = map[string]any{
+	"day.changed":         apitypes.DayChangedEvent{},
+	"live.changed":        apitypes.LiveChangedEvent{},
+	"integration.changed": apitypes.IntegrationChangedEvent{},
+	"update.status":       apitypes.UpdateStatus{},
+	"toast":               apitypes.ToastEvent{},
+}
+
+// Register registers the slice's operations on api.
+func Register(api huma.API, d Deps) {
+	h := &handlers{d: d}
+	tag := []string{apitypes.TagLive}
+	huma.Register(api, huma.Operation{OperationID: "getLive", Method: http.MethodGet, Path: "/api/live", Tags: tag,
+		Summary: "Open sessions and current turns"}, h.getLive)
+	sse.Register(api, huma.Operation{OperationID: "stream", Method: http.MethodGet, Path: "/api/stream", Tags: tag,
+		Summary: "Server-sent events: day.changed, live.changed, integration.changed, update.status, toast"}, StreamEvents, h.stream)
+}
+
+type handlers struct{ d Deps }
+
+// LiveOutput is the getLive response.
+type LiveOutput struct {
+	Body model.LiveModel
+}
+
+// StreamInput resumes a stream.
+type StreamInput struct {
+	LastEventID string `header:"Last-Event-ID" required:"false" doc:"Last seq the client saw"`
+}
+
+func (h *handlers) getLive(context.Context, *struct{}) (*LiveOutput, error) {
+	return nil, apitypes.NotImplemented("getLive")
+}
+
+// stream is the stub SSE handler: it sends one toast and ends the stream.
+// An SSE response cannot carry a 501 status once it has started.
+func (h *handlers) stream(_ context.Context, _ *StreamInput, send sse.Sender) {
+	_ = send.Data(apitypes.ToastEvent{Level: "warning", Message: "stream is not implemented yet"})
+}

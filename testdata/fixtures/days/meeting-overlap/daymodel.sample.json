@@ -1,0 +1,573 @@
+{
+  "date": "2026-11-02",
+  "timezone": "America/Chicago",
+  "start": "2026-11-02T06:00:00Z",
+  "end": "2026-11-03T06:00:00Z",
+  "engine_version": 1,
+  "inputs_hash": "sample-not-a-real-hash",
+  "status": "open",
+  "ready_for_review": false,
+  "work_hours": [
+    {
+      "start": "2026-11-02T14:00:00Z",
+      "end": "2026-11-03T00:00:00Z"
+    }
+  ],
+  "lanes": {
+    "calendar": [
+      {
+        "occurrence_key": "standup-7f3a@example.com/2026-11-02T15:30:00Z",
+        "source_id": "01KAZ7M3R5QW8V2N4T6Y9B1C3D",
+        "title": "Team standup",
+        "start": "2026-11-02T15:30:00Z",
+        "end": "2026-11-02T16:00:00Z",
+        "all_day": false,
+        "status": "confirmed",
+        "my_rsvp": "accepted",
+        "transparency": "opaque",
+        "counted": true,
+        "key": {
+          "project_id": "prj-internal",
+          "task_id": "tsk-internal-standup",
+          "billable": false
+        },
+        "rule_id": "01M6E5JJQ0MVBNBZG1TTJC64FD",
+        "meeting_url": "https://meet.example.com/standup-7f3a"
+      },
+      {
+        "occurrence_key": "arch-sync-91c2@example.com/2026-11-02T17:00:00Z",
+        "source_id": "01KAZ7M3R5QW8V2N4T6Y9B1C3D",
+        "title": "Architecture sync",
+        "start": "2026-11-02T17:00:00Z",
+        "end": "2026-11-02T18:00:00Z",
+        "all_day": false,
+        "status": "confirmed",
+        "my_rsvp": "declined",
+        "transparency": "opaque",
+        "counted": false,
+        "key": {
+          "billable": false
+        },
+        "meeting_url": "https://meet.example.com/arch-sync-91c2"
+      },
+      {
+        "occurrence_key": "one-on-one-4d8e@example.com/2026-11-02T21:00:00Z",
+        "source_id": "01KAZ7M3R5QW8V2N4T6Y9B1C3D",
+        "title": "1:1 with lead",
+        "start": "2026-11-02T21:00:00Z",
+        "end": "2026-11-02T21:30:00Z",
+        "all_day": false,
+        "status": "confirmed",
+        "my_rsvp": "tentative",
+        "transparency": "opaque",
+        "counted": true,
+        "key": {
+          "billable": false
+        },
+        "meeting_url": "https://meet.example.com/one-on-one-4d8e"
+      },
+      {
+        "occurrence_key": "offsite-plan-2b6f@example.com/2026-11-02T06:00:00Z",
+        "source_id": "01KAZ7M3R5QW8V2N4T6Y9B1C3D",
+        "title": "Offsite planning day",
+        "start": "2026-11-02T06:00:00Z",
+        "end": "2026-11-03T06:00:00Z",
+        "all_day": true,
+        "status": "confirmed",
+        "my_rsvp": "accepted",
+        "transparency": "transparent",
+        "counted": false,
+        "key": {
+          "billable": false
+        }
+      }
+    ],
+    "claude": [
+      {
+        "key": "d3bcb7a418f29e5d",
+        "label": "acme-api",
+        "repo_root": "/Users/me/src/acme-api",
+        "blocks": [
+          {
+            "kind": "turn",
+            "session_id": "bd8ec9a1-f803-45ed-bd7c-9ec7081ab44d",
+            "prompt_id": "f25dc993-90f2-4b82-be91-532917857e08",
+            "start": "2026-11-02T15:03:00.222Z",
+            "end": "2026-11-02T15:23:00Z",
+            "branch": "feature/ABC-123",
+            "capped": false,
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR408M8XFDJ32NBHJNQB"
+          },
+          {
+            "kind": "attention",
+            "session_id": "bd8ec9a1-f803-45ed-bd7c-9ec7081ab44d",
+            "start": "2026-11-02T15:03:00Z",
+            "end": "2026-11-02T15:23:00Z",
+            "capped": false,
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR408M8XFDJ32NBHJNQB"
+          },
+          {
+            "kind": "turn",
+            "session_id": "bd8ec9a1-f803-45ed-bd7c-9ec7081ab44d",
+            "prompt_id": "3fa41206-b3aa-4227-9b96-b06dcbaed239",
+            "start": "2026-11-02T15:38:00.018Z",
+            "end": "2026-11-02T15:55:00Z",
+            "branch": "feature/ABC-123",
+            "capped": false,
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR408M8XFDJ32NBHJNQB"
+          },
+          {
+            "kind": "turn",
+            "session_id": "bd8ec9a1-f803-45ed-bd7c-9ec7081ab44d",
+            "prompt_id": "17f6ae56-7c1f-4504-ac94-734dce0b7db6",
+            "start": "2026-11-02T16:18:00.6Z",
+            "end": "2026-11-02T16:51:00Z",
+            "branch": "feature/ABC-123",
+            "capped": false,
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR408M8XFDJ32NBHJNQB"
+          },
+          {
+            "kind": "attention",
+            "session_id": "bd8ec9a1-f803-45ed-bd7c-9ec7081ab44d",
+            "start": "2026-11-02T16:18:00Z",
+            "end": "2026-11-02T16:51:00Z",
+            "capped": false,
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR408M8XFDJ32NBHJNQB"
+          },
+          {
+            "kind": "turn",
+            "session_id": "0a2d5b2e-6074-4316-acdb-576e2ec55385",
+            "prompt_id": "93e17355-276c-4681-8011-69f6f5765210",
+            "start": "2026-11-02T19:13:00.041Z",
+            "end": "2026-11-02T19:43:00Z",
+            "branch": "feature/ABC-123",
+            "capped": false,
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR408M8XFDJ32NBHJNQB"
+          },
+          {
+            "kind": "attention",
+            "session_id": "0a2d5b2e-6074-4316-acdb-576e2ec55385",
+            "start": "2026-11-02T19:13:00Z",
+            "end": "2026-11-02T19:43:00Z",
+            "capped": false,
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR408M8XFDJ32NBHJNQB"
+          },
+          {
+            "kind": "turn",
+            "session_id": "0a2d5b2e-6074-4316-acdb-576e2ec55385",
+            "prompt_id": "ca2585f4-8762-4bfa-8683-06746b98d7e4",
+            "start": "2026-11-02T20:03:00.077Z",
+            "end": "2026-11-02T20:33:00Z",
+            "branch": "feature/ABC-123",
+            "capped": false,
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR408M8XFDJ32NBHJNQB"
+          },
+          {
+            "kind": "attention",
+            "session_id": "0a2d5b2e-6074-4316-acdb-576e2ec55385",
+            "start": "2026-11-02T20:03:00Z",
+            "end": "2026-11-02T20:33:00Z",
+            "capped": false,
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR408M8XFDJ32NBHJNQB"
+          }
+        ]
+      }
+    ],
+    "commits": [
+      {
+        "repo_id": "d3bcb7a418f29e5d",
+        "sha": "25c21fd8cc9560bb654e9e5712ab3b5868fb9434",
+        "at": "2026-11-02T15:51:10Z",
+        "subject": "ABC-123: use a fake clock in TestCheckout"
+      }
+    ]
+  },
+  "proposals": [
+    {
+      "id": "p-1",
+      "start": "2026-11-02T15:00:00Z",
+      "end": "2026-11-02T15:30:00Z",
+      "key": {
+        "project_id": "prj-acme-api",
+        "task_id": "tsk-acme-api-dev",
+        "billable": true
+      },
+      "description": "acme-api · ABC-123 — checkout_test.go",
+      "confidence": "medium",
+      "evidence": [
+        {
+          "kind": "turn",
+          "ref": "bd8ec9a1-f803-45ed-bd7c-9ec7081ab44d/f25dc993-90f2-4b82-be91-532917857e08",
+          "seconds": 1200,
+          "label": "acme-api · feature/ABC-123"
+        }
+      ],
+      "conflict_ids": [],
+      "rule_id": "01M6E5GR408M8XFDJ32NBHJNQB"
+    },
+    {
+      "id": "p-2",
+      "start": "2026-11-02T15:30:00Z",
+      "end": "2026-11-02T16:00:00Z",
+      "key": {
+        "project_id": "prj-internal",
+        "task_id": "tsk-internal-standup",
+        "billable": false
+      },
+      "description": "Team standup",
+      "confidence": "low",
+      "evidence": [
+        {
+          "kind": "meeting",
+          "ref": "standup-7f3a@example.com/2026-11-02T15:30:00Z",
+          "seconds": 1800,
+          "label": "Team standup"
+        },
+        {
+          "kind": "commit",
+          "ref": "25c21fd8cc9560bb654e9e5712ab3b5868fb9434",
+          "seconds": 0,
+          "label": "ABC-123: use a fake clock in TestCheckout"
+        }
+      ],
+      "conflict_ids": [
+        "c-1"
+      ],
+      "rule_id": "01M6E5JJQ0MVBNBZG1TTJC64FD"
+    },
+    {
+      "id": "p-3",
+      "start": "2026-11-02T16:15:00Z",
+      "end": "2026-11-02T17:00:00Z",
+      "key": {
+        "project_id": "prj-acme-api",
+        "task_id": "tsk-acme-api-dev",
+        "billable": true
+      },
+      "description": "acme-api · ABC-123 — acme-api, cart_test.go",
+      "confidence": "medium",
+      "evidence": [
+        {
+          "kind": "turn",
+          "ref": "bd8ec9a1-f803-45ed-bd7c-9ec7081ab44d/17f6ae56-7c1f-4504-ac94-734dce0b7db6",
+          "seconds": 1980,
+          "label": "acme-api · feature/ABC-123"
+        }
+      ],
+      "conflict_ids": [],
+      "rule_id": "01M6E5GR408M8XFDJ32NBHJNQB"
+    },
+    {
+      "id": "p-4",
+      "start": "2026-11-02T20:00:00Z",
+      "end": "2026-11-02T20:30:00Z",
+      "key": {
+        "project_id": "prj-acme-api",
+        "task_id": "tsk-acme-api-dev",
+        "billable": true
+      },
+      "description": "acme-api · ABC-123 — CHANGELOG.md",
+      "confidence": "high",
+      "evidence": [
+        {
+          "kind": "turn",
+          "ref": "0a2d5b2e-6074-4316-acdb-576e2ec55385/ca2585f4-8762-4bfa-8683-06746b98d7e4",
+          "seconds": 1620,
+          "label": "acme-api · feature/ABC-123"
+        }
+      ],
+      "conflict_ids": [],
+      "rule_id": "01M6E5GR408M8XFDJ32NBHJNQB"
+    },
+    {
+      "id": "p-5",
+      "start": "2026-11-02T21:00:00Z",
+      "end": "2026-11-02T21:30:00Z",
+      "key": {
+        "billable": false
+      },
+      "description": "1:1 with lead",
+      "confidence": "low",
+      "evidence": [
+        {
+          "kind": "meeting",
+          "ref": "one-on-one-4d8e@example.com/2026-11-02T21:00:00Z",
+          "seconds": 1800,
+          "label": "1:1 with lead"
+        }
+      ],
+      "conflict_ids": [
+        "c-2"
+      ]
+    }
+  ],
+  "entries": [
+    {
+      "id": "01M6F4DGR04RE2FNA6Z78Y6YCF",
+      "version": 1,
+      "date": "2026-11-02",
+      "start": "2026-11-02T19:00:00Z",
+      "end": "2026-11-02T20:00:00Z",
+      "project_id": "prj-acme-api",
+      "task_id": "tsk-acme-api-dev",
+      "description": "Code review with the team",
+      "billable": true,
+      "origin": "user"
+    }
+  ],
+  "gap_marks": [
+    {
+      "gap_id": "01M6F4FBB0T3CYPPXZ375AN1PP",
+      "date": "2026-11-02",
+      "start": "2026-11-02T18:00:00Z",
+      "end": "2026-11-02T18:45:00Z",
+      "kind": "break"
+    }
+  ],
+  "gaps": [
+    {
+      "start": "2026-11-02T14:00:00Z",
+      "end": "2026-11-02T15:00:00Z",
+      "seconds": 3600
+    },
+    {
+      "start": "2026-11-02T16:00:00Z",
+      "end": "2026-11-02T16:15:00Z",
+      "seconds": 900
+    },
+    {
+      "start": "2026-11-02T17:00:00Z",
+      "end": "2026-11-02T18:00:00Z",
+      "seconds": 3600
+    },
+    {
+      "start": "2026-11-02T18:45:00Z",
+      "end": "2026-11-02T19:00:00Z",
+      "seconds": 900
+    },
+    {
+      "start": "2026-11-02T20:30:00Z",
+      "end": "2026-11-02T21:00:00Z",
+      "seconds": 1800
+    },
+    {
+      "start": "2026-11-02T21:30:00Z",
+      "end": "2026-11-03T00:00:00Z",
+      "seconds": 9000
+    }
+  ],
+  "conflicts": [
+    {
+      "id": "c-1",
+      "kind": "multitasking",
+      "start": "2026-11-02T15:30:00Z",
+      "end": "2026-11-02T16:00:00Z",
+      "entry_ids": [],
+      "proposal_ids": [
+        "p-2"
+      ],
+      "session_ids": [
+        "bd8ec9a1-f803-45ed-bd7c-9ec7081ab44d"
+      ],
+      "occurrence_keys": [
+        "standup-7f3a@example.com/2026-11-02T15:30:00Z"
+      ],
+      "candidates": [
+        {
+          "key": {
+            "project_id": "prj-internal",
+            "task_id": "tsk-internal-standup",
+            "billable": false
+          },
+          "rule_id": "01M6E5JJQ0MVBNBZG1TTJC64FD",
+          "source": "meeting",
+          "refs": [
+            "standup-7f3a@example.com/2026-11-02T15:30:00Z"
+          ],
+          "seconds": 1800,
+          "label": "Team standup"
+        },
+        {
+          "key": {
+            "project_id": "prj-acme-api",
+            "task_id": "tsk-acme-api-dev",
+            "billable": true
+          },
+          "rule_id": "01M6E5GR408M8XFDJ32NBHJNQB",
+          "source": "turn",
+          "refs": [
+            "bd8ec9a1-f803-45ed-bd7c-9ec7081ab44d/3fa41206-b3aa-4227-9b96-b06dcbaed239"
+          ],
+          "seconds": 1800,
+          "label": "acme-api"
+        }
+      ],
+      "detail": "Prompted Claude during a meeting"
+    },
+    {
+      "id": "c-2",
+      "kind": "meeting_unmapped",
+      "start": "2026-11-02T21:00:00Z",
+      "end": "2026-11-02T21:30:00Z",
+      "entry_ids": [],
+      "proposal_ids": [
+        "p-5"
+      ],
+      "session_ids": [],
+      "occurrence_keys": [
+        "one-on-one-4d8e@example.com/2026-11-02T21:00:00Z"
+      ],
+      "candidates": [],
+      "detail": "No rule maps this meeting to a project"
+    }
+  ],
+  "dismissed_proposal_ids": [],
+  "ignored_conflict_ids": [],
+  "totals": {
+    "entry_seconds": 3600,
+    "proposed_seconds": 9900,
+    "gap_seconds": 19800,
+    "marked_seconds": 2700,
+    "by_project": [
+      {
+        "entry_seconds": 0,
+        "proposed_seconds": 1800,
+        "billable_seconds": 0
+      },
+      {
+        "project_id": "prj-acme-api",
+        "entry_seconds": 3600,
+        "proposed_seconds": 6300,
+        "billable_seconds": 3600
+      },
+      {
+        "project_id": "prj-internal",
+        "entry_seconds": 0,
+        "proposed_seconds": 1800,
+        "billable_seconds": 0
+      }
+    ]
+  },
+  "settings": {
+    "grid_minutes": 15,
+    "min_cell_fill": 0.34,
+    "lead_in": "2m",
+    "tail_after_stop": "3m",
+    "idle_threshold": "10m",
+    "max_unattended_turn": "30m",
+    "parallel_attribution": "last_prompt",
+    "meeting_precedence": "meeting_over_claude",
+    "count_tentative": true,
+    "work_hours": {
+      "mon": [
+        {
+          "start": "08:00",
+          "end": "18:00"
+        }
+      ],
+      "tue": [
+        {
+          "start": "08:00",
+          "end": "18:00"
+        }
+      ],
+      "wed": [
+        {
+          "start": "08:00",
+          "end": "18:00"
+        }
+      ],
+      "thu": [
+        {
+          "start": "08:00",
+          "end": "18:00"
+        }
+      ],
+      "fri": [
+        {
+          "start": "08:00",
+          "end": "18:00"
+        }
+      ],
+      "sat": [],
+      "sun": []
+    },
+    "timezone": "America/Chicago",
+    "review_time": "17:30",
+    "ticket_regex": "[A-Z][A-Z0-9]+-\\d+",
+    "identity": {
+      "emails": [
+        "me@example.com"
+      ]
+    },
+    "description_template": "{repo} · {branch_ticket|branch} — {top_commit_subjects|top_paths}",
+    "prompt_retention_days": 90,
+    "calendar_poll": "10m",
+    "git_scan": "15m",
+    "update": {
+      "source": "off",
+      "channel": "stable",
+      "check_interval": "24h"
+    },
+    "server": {
+      "preferred_port": 47615
+    },
+    "backups": {
+      "daily_keep": 7
+    }
+  }
+}

@@ -3,3 +3,36 @@
 //   sqlc v1.31.1
 
 package db
+
+import (
+	"database/sql"
+)
+
+type Blob struct {
+	ID        string
+	Kind      string
+	Bytes     []byte
+	CreatedAt string
+}
+
+type Event struct {
+	Seq           int64
+	ID            string
+	Stream        string
+	StreamVersion int64
+	Type          string
+	TypeVersion   int64
+	OccurredAt    string
+	RecordedAt    string
+	Source        string
+	Actor         sql.NullString
+	CausationID   sql.NullString
+	CorrelationID sql.NullString
+	Data          string
+}
+
+type ProjectionCheckpoint struct {
+	Name          string
+	LastSeq       int64
+	SchemaVersion int64
+}
