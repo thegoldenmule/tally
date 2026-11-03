@@ -1,0 +1,383 @@
+package install
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	goruntime "runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"tally/internal/claudeplugin"
+	"tally/internal/claudeplugin/plugintest"
+	"tally/internal/runtime"
+	"tally/internal/runtime/autostart"
+	"tally/internal/runtime/pathenv"
+	"tally/internal/runtime/winreg"
+)
+
+// world is a fake machine: every side effect is logged in order.
+type world struct {
+	log     []string
+	running bool
+	opened  bool
+}
+
+func (w *world) add(s string) { w.log = append(w.log, s) }
+
+func (w *world) index(s string) int { return slices.Index(w.log, s) }
+
+type loggedAutostart struct {
+	autostart.Manager
+	w *world
+}
+
+func (m loggedAutostart) Install(s autostart.Spec) ([]string, error) {
+	m.w.add("autostart.install")
+	return m.Manager.Install(s)
+}
+func (m loggedAutostart) Uninstall() error {
+	m.w.add("autostart.uninstall")
+	return m.Manager.Uninstall()
+}
+func (m loggedAutostart) Start() error {
+	m.w.add("autostart.start")
+	m.w.running = true
+	return nil
+}
+
+// supervisedFake is an in-memory supervised manager (launchd/systemd stand-in).
+type supervisedFake struct {
+	installed *autostart.Spec
+}
+
+func (f *supervisedFake) Kind() autostart.Kind { return autostart.KindLaunchd }
+func (f *supervisedFake) Location() string     { return "fake.plist" }
+func (f *supervisedFake) Supervised() bool     { return true }
+func (f *supervisedFake) Install(s autostart.Spec) ([]string, error) {
+	f.installed = &s
+	return []string{"a note"}, nil
+}
+func (f *supervisedFake) Uninstall() error         { f.installed = nil; return nil }
+func (f *supervisedFake) Installed() (bool, error) { return f.installed != nil, nil }
+func (f *supervisedFake) Start() error             { return nil }
+
+type loggedPath struct {
+	pathenv.Editor
+	w *world
+}
+
+func (e loggedPath) Add(b, x string) (pathenv.Result, error) {
+	e.w.add("path.add")
+	return e.Editor.Add(b, x)
+}
+func (e loggedPath) Remove(b, x string) error { e.w.add("path.remove"); return e.Editor.Remove(b, x) }
+
+type loggedPlugin struct {
+	*plugintest.Fake
+	w         *world
+	uninstErr error
+}
+
+func (p loggedPlugin) Render(ctx context.Context) (claudeplugin.RenderResult, error) {
+	p.w.add("plugin.render")
+	return p.Fake.Render(ctx)
+}
+func (p loggedPlugin) Install(ctx context.Context) error {
+	p.w.add("plugin.install")
+	return p.Fake.Install(ctx)
+}
+func (p loggedPlugin) Uninstall(ctx context.Context) error {
+	p.w.add("plugin.uninstall")
+	if p.uninstErr != nil {
+		return p.uninstErr
+	}
+	return p.Fake.Uninstall(ctx)
+}
+
+type setup struct {
+	in     *Installer
+	w      *world
+	plugin *plugintest.Fake
+	reg    *winreg.Memory
+	home   string
+	out    *bytes.Buffer
+}
+
+func newSetup(t *testing.T, mech string) *setup {
+	t.Helper()
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	_ = os.MkdirAll(home, 0o700)
+	p := runtime.NewPaths(filepath.Join(root, "data dir", "tally"), exeSuffix())
+	src := filepath.Join(root, "Downloads", "tally"+exeSuffix())
+	_ = os.MkdirAll(filepath.Dir(src), 0o700)
+	if err := os.WriteFile(src, []byte("#!/bin/sh\necho downloaded tally\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w := &world{}
+	reg := winreg.NewMemory()
+	env := autostart.Env{GOOS: mech, Home: home, ConfigHome: filepath.Join(home, ".config"),
+		SystemdUser: func() bool { return false }, Registry: reg.Open}
+	var m autostart.Manager
+	switch mech {
+	case "supervised":
+		m = &supervisedFake{}
+	default:
+		var err error
+		if m, err = autostart.For(env); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var ed pathenv.Editor
+	if goruntime.GOOS == "windows" {
+		ed = pathenv.Registry{Open: reg.Open}
+	} else {
+		ed = pathenv.Symlink{Home: home, PATH: "/usr/bin" + string(os.PathListSeparator) + filepath.Join(home, ".local", "bin")}
+	}
+	plugin := plugintest.NewFake()
+	plugin.Path = p.ClaudeMarketplace
+	out := &bytes.Buffer{}
+	s := &setup{w: w, plugin: plugin, reg: reg, home: home, out: out}
+	logged := loggedAutostart{Manager: m, w: w}
+	s.in = &Installer{
+		Paths: p, Source: src,
+		Autostart: logged, AutostartAll: []autostart.Manager{logged},
+		PathEditor: loggedPath{Editor: ed, w: w},
+		Plugin:     loggedPlugin{Fake: plugin, w: w},
+		Out:        out,
+		Running:    func() bool { return w.running },
+		StopDaemon: func(context.Context) error { w.add("daemon.stop"); w.running = false; return nil },
+		SpawnDaemon: func(context.Context) error {
+			w.add("daemon.spawn")
+			w.running = true
+			return nil
+		},
+		WaitReady: func(context.Context) (string, error) {
+			if !w.running {
+				return "", errors.New("not running")
+			}
+			return "http://127.0.0.1:47615", nil
+		},
+		Open:    func(context.Context) error { w.opened = true; w.add("open"); return nil },
+		Claude:  ClaudeAsk,
+		Confirm: func(string) (bool, error) { w.add("confirm"); return true, nil },
+	}
+	return s
+}
+
+func exeSuffix() string {
+	if goruntime.GOOS == "windows" {
+		return ".exe"
+	}
+	return ""
+}
+
+func before(t *testing.T, w *world, a, b string) {
+	t.Helper()
+	ia, ib := w.index(a), w.index(b)
+	if ia < 0 || ib < 0 || ia > ib {
+		t.Fatalf("%s must come before %s: %v", a, b, w.log)
+	}
+}
+
+// TestInstallUninstallRoundTrip is the PLAN.md §15.3 row D round trip, run on
+// every CI OS and locally on macOS. Mechanisms: an in-memory supervised
+// manager (launchd/systemd stand-in), the real Run-key manager on an
+// in-memory registry and the real XDG manager in a temp config home.
+func TestInstallUninstallRoundTrip(t *testing.T) {
+	for _, mech := range []string{"supervised", "windows", "linux"} {
+		t.Run(mech, func(t *testing.T) {
+			s := newSetup(t, mech)
+			ctx := context.Background()
+			p := s.in.Paths
+			if err := s.in.Install(ctx); err != nil {
+				t.Fatalf("install: %v\n%s", err, s.out)
+			}
+			// 1. binary copied, executable
+			b, err := os.ReadFile(p.Bin)
+			if err != nil || !strings.Contains(string(b), "downloaded tally") {
+				t.Fatalf("binary: %v", err)
+			}
+			if goruntime.GOOS != "windows" {
+				if fi, _ := os.Stat(p.Bin); fi.Mode().Perm()&0o111 == 0 {
+					t.Fatalf("binary not executable: %v", fi.Mode())
+				}
+			}
+			if _, err := runtime.ReadToken(p); err != nil {
+				t.Fatal("no auth.token:", err)
+			}
+			// 2. PATH
+			if goruntime.GOOS == "windows" {
+				k, _ := s.reg.Open(winreg.EnvironmentPath)
+				if v, _, _ := k.GetString("Path"); !strings.Contains(v, filepath.Dir(p.Bin)) {
+					t.Fatalf("user Path %q", v)
+				}
+			} else if dest, _ := os.Readlink(filepath.Join(s.home, ".local", "bin", "tally")); dest != p.Bin {
+				t.Fatalf("symlink -> %q", dest)
+			}
+			// 3. autostart + start; 4-5 plugin; 6 open
+			if ok, _ := s.in.Autostart.Installed(); !ok {
+				t.Fatal("autostart not registered")
+			}
+			if mech == "supervised" {
+				before(t, s.w, "autostart.install", "autostart.start")
+			} else {
+				before(t, s.w, "autostart.install", "daemon.spawn")
+			}
+			before(t, s.w, "plugin.render", "plugin.install")
+			before(t, s.w, "confirm", "plugin.install")
+			if st, _ := s.plugin.Status(ctx); !st.Plugin.Installed {
+				t.Fatal("plugin not installed")
+			}
+			if !s.w.opened || !strings.Contains(s.out.String(), "http://127.0.0.1:47615") {
+				t.Fatalf("UI not opened/printed:\n%s", s.out)
+			}
+
+			// Reinstall: the running daemon is stopped before the binary is replaced.
+			s.w.log = nil
+			if err := s.in.Install(ctx); err != nil {
+				t.Fatal(err)
+			}
+			before(t, s.w, "daemon.stop", "autostart.install")
+
+			// Uninstall keeps data; plugin first.
+			s.w.log = nil
+			if err := s.in.Uninstall(ctx, false); err != nil {
+				t.Fatalf("uninstall: %v\n%s", err, s.out)
+			}
+			if s.w.log[0] != "plugin.uninstall" {
+				t.Fatalf("plugin must be uninstalled first: %v", s.w.log)
+			}
+			before(t, s.w, "plugin.uninstall", "autostart.uninstall")
+			before(t, s.w, "autostart.uninstall", "path.remove")
+			if st, _ := s.plugin.Status(ctx); st.Plugin.Installed {
+				t.Fatal("plugin still installed")
+			}
+			if ok, _ := s.in.Autostart.Installed(); ok {
+				t.Fatal("autostart still registered")
+			}
+			if s.w.running {
+				t.Fatal("daemon still running")
+			}
+			if _, err := os.Stat(p.Bin); !os.IsNotExist(err) {
+				t.Fatal("binary left behind")
+			}
+			if _, err := os.Stat(p.AuthToken); err != nil {
+				t.Fatal("data removed without --purge-data")
+			}
+			if goruntime.GOOS == "windows" {
+				k, _ := s.reg.Open(winreg.EnvironmentPath)
+				if v, _, _ := k.GetString("Path"); strings.Contains(v, filepath.Dir(p.Bin)) {
+					t.Fatalf("user Path still has bin: %q", v)
+				}
+			} else if _, err := os.Lstat(filepath.Join(s.home, ".local", "bin", "tally")); !os.IsNotExist(err) {
+				t.Fatal("symlink left behind")
+			}
+			if len(s.reg.Values(winreg.RunKeyPath)) != 0 {
+				t.Fatal("Run key value left behind")
+			}
+
+			// Install again, then purge everything.
+			if err := s.in.Install(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.in.Uninstall(ctx, true); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(p.DataDir); !os.IsNotExist(err) {
+				t.Fatal("data dir not purged")
+			}
+		})
+	}
+}
+
+func TestInstallWithoutClaudeCLI(t *testing.T) {
+	s := newSetup(t, "supervised")
+	s.plugin.CLIFound = false
+	ctx := context.Background()
+	if err := s.in.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(s.out.String(), "claude plugin marketplace add") {
+		t.Fatalf("manual commands not printed:\n%s", s.out)
+	}
+	// Uninstall with a missing CLI prints the commands and still finishes.
+	s.in.Plugin = loggedPlugin{Fake: s.plugin, w: s.w, uninstErr: claudeplugin.ErrCLINotFound}
+	if err := s.in.Uninstall(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(s.out.String(), "claude plugin uninstall") {
+		t.Fatalf("manual uninstall not printed:\n%s", s.out)
+	}
+}
+
+func TestInstallNoClaude(t *testing.T) {
+	s := newSetup(t, "supervised")
+	s.in.Claude = ClaudeNo
+	if err := s.in.Install(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if s.w.index("plugin.install") >= 0 || s.w.index("confirm") >= 0 || s.w.index("plugin.render") < 0 {
+		t.Fatalf("--no-claude: %v", s.w.log)
+	}
+}
+
+func TestUninstallStopsWhenPluginUninstallFails(t *testing.T) {
+	s := newSetup(t, "supervised")
+	ctx := context.Background()
+	if err := s.in.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s.in.Plugin = loggedPlugin{Fake: s.plugin, w: s.w, uninstErr: errors.New("claude exploded")}
+	s.w.log = nil
+	if err := s.in.Uninstall(ctx, true); err == nil {
+		t.Fatal("uninstall went on after the plugin uninstall failed")
+	}
+	if len(s.w.log) != 1 {
+		t.Fatalf("did more than try the plugin: %v", s.w.log)
+	}
+	if _, err := os.Stat(s.in.Paths.Bin); err != nil {
+		t.Fatal("binary removed although hooks may still point at it")
+	}
+}
+
+func TestRunningFromInstall(t *testing.T) {
+	s := newSetup(t, "supervised")
+	if RunningFromInstall(s.in.Paths, s.in.Source) {
+		t.Fatal("downloaded copy counted as installed")
+	}
+	_ = s.in.Install(context.Background())
+	if !RunningFromInstall(s.in.Paths, s.in.Paths.Bin) {
+		t.Fatal("installed copy not recognised")
+	}
+	// Installing from the installed copy does not copy onto itself.
+	s.in.Source = s.in.Paths.Bin
+	s.out.Reset()
+	if err := s.in.Install(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(s.out.String(), "Running from") {
+		t.Fatalf("self-copy:\n%s", s.out)
+	}
+}
+
+func TestUnavailablePlugin(t *testing.T) {
+	var m claudeplugin.Manager = UnavailablePlugin{}
+	ctx := context.Background()
+	if _, err := m.Render(ctx); !errors.Is(err, ErrPluginUnavailable) {
+		t.Fatal(err)
+	}
+	if err := m.Uninstall(ctx); !errors.Is(err, claudeplugin.ErrCLINotFound) {
+		t.Fatal(err)
+	}
+	if m.Install(ctx) == nil || m.Repair(ctx) == nil || m.SetTranscriptRetention(ctx, 1) == nil {
+		t.Fatal("should fail")
+	}
+	if _, err := m.Status(ctx); err == nil {
+		t.Fatal("status")
+	}
+}

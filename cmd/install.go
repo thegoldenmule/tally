@@ -21,18 +21,156 @@ THE SOFTWARE.
 */
 package cmd
 
-import "github.com/spf13/cobra"
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	goruntime "runtime"
+	"strings"
 
-// installCmd represents the install command
+	"github.com/spf13/cobra"
+
+	"tally/internal/claudeplugin"
+	"tally/internal/runtime"
+	"tally/internal/runtime/autostart"
+	"tally/internal/runtime/install"
+	"tally/internal/runtime/pathenv"
+	"tally/internal/runtime/winreg"
+)
+
+var (
+	installDataDir  string
+	installClaude   bool
+	installNoClaude bool
+	installNoOpen   bool
+)
+
+// newPluginManager returns the Claude plugin manager for a data directory.
+// WP A implements the real one; Phase 3 wires it in here.
+var newPluginManager = func(runtime.Paths) claudeplugin.Manager { return install.UnavailablePlugin{} }
+
+// installCmd copies the binary into the data directory, puts it on PATH,
+// registers autostart, starts the daemon and sets up the Claude plugin.
 var installCmd = &cobra.Command{
 	Use:   "install",
 	Short: "Install tally: copy binary, register autostart, render the Claude plugin",
+	Long: "Install tally for this user (no admin rights):\n" +
+		"  1. copy this binary to <data>/bin and put that copy on PATH\n" +
+		"     (Windows: user Path; macOS/Linux: ~/.local/bin symlink, or the line to add)\n" +
+		"  2. register autostart (launchd agent / systemd user unit / Run key) and start the daemon\n" +
+		"  3. render the Claude Code plugin and, if you agree, install it (--claude / --no-claude)\n" +
+		"  4. open the UI",
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return errNotImplemented(cmd)
+		if installClaude && installNoClaude {
+			return errors.New("--claude and --no-claude are mutually exclusive")
+		}
+		p, err := resolvePaths(installDataDir)
+		if err != nil {
+			return err
+		}
+		in, err := newInstaller(cmd, p)
+		if err != nil {
+			return err
+		}
+		switch {
+		case installClaude:
+			in.Claude = install.ClaudeYes
+		case installNoClaude:
+			in.Claude = install.ClaudeNo
+		case !isTerminal(os.Stdin):
+			in.Claude = install.ClaudeNo
+			fmt.Fprintln(cmd.OutOrStdout(), "Not a terminal: skipping the Claude plugin question (use --claude to install it).")
+		}
+		if installNoOpen {
+			in.Open = nil
+		}
+		return in.Install(contextOf(cmd))
 	},
+}
+
+// newInstaller wires the real system into an install.Installer.
+func newInstaller(cmd *cobra.Command, p runtime.Paths) (*install.Installer, error) {
+	env, err := autostart.DefaultEnv()
+	if err != nil {
+		return nil, err
+	}
+	m, err := autostart.For(env)
+	if err != nil {
+		return nil, err
+	}
+	var editor pathenv.Editor = pathenv.Symlink{Home: env.Home, PATH: os.Getenv("PATH")}
+	if goruntime.GOOS == "windows" {
+		editor = pathenv.Registry{Open: winreg.OpenCurrentUser, Broadcast: winreg.BroadcastEnvironmentChange, Expand: expandWindowsEnv}
+	}
+	out := cmd.OutOrStdout()
+	in := &install.Installer{
+		Paths:        p,
+		Source:       currentExe(),
+		Autostart:    m,
+		AutostartAll: autostart.All(env),
+		PathEditor:   editor,
+		Plugin:       newPluginManager(p),
+		Out:          out,
+		Running:      func() bool { return install.IsRunning(p) },
+		StopDaemon:   func(ctx context.Context) error { return install.StopDaemon(ctx, p) },
+		SpawnDaemon:  func(context.Context) error { return install.SpawnDaemon(p, p.Bin) },
+		WaitReady:    func(ctx context.Context) (string, error) { return install.WaitReady(ctx, p) },
+		Open:         func(ctx context.Context) error { return openUI(ctx, out, p, false, false, 0) },
+		Confirm:      func(q string) (bool, error) { return confirm(cmd.InOrStdin(), out, q) },
+		RemoveLater:  install.RemoveLater,
+	}
+	return in, nil
+}
+
+// expandWindowsEnv expands %VAR% references the way the Windows shell does.
+func expandWindowsEnv(s string) string {
+	var b strings.Builder
+	for {
+		i := strings.IndexByte(s, '%')
+		if i < 0 {
+			break
+		}
+		j := strings.IndexByte(s[i+1:], '%')
+		if j < 0 {
+			break
+		}
+		name := s[i+1 : i+1+j]
+		b.WriteString(s[:i])
+		if v, ok := os.LookupEnv(name); ok && name != "" {
+			b.WriteString(v)
+		} else {
+			b.WriteString(s[i : i+j+2])
+		}
+		s = s[i+j+2:]
+	}
+	b.WriteString(s)
+	return b.String()
+}
+
+func isTerminal(f *os.File) bool {
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+// confirm asks a yes/no question; anything but y/yes is no.
+func confirm(in io.Reader, out io.Writer, q string) (bool, error) {
+	fmt.Fprintf(out, "%s [y/N] ", q)
+	line, err := bufio.NewReader(in).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, err
+	}
+	a := strings.ToLower(strings.TrimSpace(line))
+	return a == "y" || a == "yes", nil
 }
 
 func init() {
 	rootCmd.AddCommand(installCmd)
-
+	addDataDirFlag(installCmd, &installDataDir)
+	installCmd.Flags().BoolVar(&installClaude, "claude", false, "install the Claude Code plugin without asking")
+	installCmd.Flags().BoolVar(&installNoClaude, "no-claude", false, "do not install the Claude Code plugin (it is still rendered)")
+	installCmd.Flags().BoolVar(&installNoOpen, "no-open", false, "do not open the UI at the end")
 }
