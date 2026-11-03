@@ -6,7 +6,7 @@
 | Date | 2026-11-03 |
 | Local OS | macOS (Darwin 25.3.0 arm64), Go 1.27.0 |
 | PR | #8 |
-| Status | **BLOCKED: CCR** ([docs/ccr/G-1.md](../ccr/G-1.md)). `check (windows-latest)` is green. `check (ubuntu-latest)` passes every real step (check, bench, e2e, snapshot) but fails in `Post Run actions/setup-go@v5` with "No space left on device" (twice, same place). This PR changes `go.sum`, so setup-go saves a new, much larger cache. The fix is in orchestrator-owned `ci.yml`. |
+| Status | Rebased onto `origin/main` after PR #12 (CI restructure) and #10. The ubuntu disk exhaustion ([CCR G-1](../ccr/G-1.md)) is resolved by #12's restructured CI. |
 
 ## 1. Summary
 
@@ -55,9 +55,9 @@
     - ldflags: `main.version/commit/date`, `DefaultSource` (`off` for snapshots and an empty `REPO_OWNER`), and `TrustedKeys`;
     - `release.prerelease: auto`.
   - `release/sign` signs in-process with a pre-hashed signature. It refuses keys that are not trusted, verifies its own output, and is a no-op for snapshots.
-  - `.github/workflows/release.yml` runs on `v*` tags. It writes the secret to `$RUNNER_TEMP/minisign.key`, exports `MINISIGN_KEY_FILE` and runs `goreleaser release --clean`. Every step is skipped (with a notice) while `MINISIGN_SECRET_KEY` does not exist.
+  - `.github/workflows/release.yml` runs on `v*` tags. It uses the shared `./.github/actions/setup` (tools + UI, no Go cache), writes the secret to `$RUNNER_TEMP/minisign.key`, exports `MINISIGN_KEY_FILE` and runs `goreleaser/goreleaser-action@v6` (the version pinned in Taskfile.yml) with `release --clean`. Every step is skipped (with a notice) while `MINISIGN_SECRET_KEY` does not exist.
 - **Tests**: no network, with ephemeral keys generated in-process (`internal/update/updatetest`).
-  - The stub daemon is `internal/update/testdata/stubdaemon`: a test main that runs the real `Startup`, then writes update-ok, crashes or hangs according to an ldflag. It is built once per run and served from `file://`.
+  - The stub daemon is `internal/update/testdata/stubdaemon`: a test main that runs the real `Startup`, then writes update-ok, crashes or hangs as `$STUB_MODE_<version>` says. It is built once per version (1.0.0 and 1.1.0, concurrently) per test run and served from `file://`. The integration tests run in parallel with short injected timeouts (takeover 300 ms, health 10 ms); the package takes about 4 s.
   - Integration tests:
     - supervised healthy update;
     - supervised crash: exit codes `3,3,3,75,0`, then the binary is back at 1.0.0, the DB is restored, newer events and the blob survive, and `system.updated{rolled_back}` is appended;
@@ -76,7 +76,8 @@
   - `cmd/update_test.go`;
   - `docs/handoffs/G.md`.
 - Modified: `.goreleaser.yaml`, `cmd/update.go`, `cmd/updateCheck.go`, `cmd/updateApply.go`, `cmd/updateRollback.go`, `go.mod`, `go.sum`.
-- Not touched: `release/minisign.pub`, `docs/PLAN.md`, `Taskfile.yml`, `ci.yml`, contracts.
+- Also new: `docs/ccr/G-1.md` (resolved by PR #12).
+- Not touched: `release/minisign.pub`, `docs/PLAN.md`, `Taskfile.yml`, `ci.yml`, `.github/actions/setup`, contracts.
 - New direct dependencies, all from §3: `github.com/creativeprojects/go-selfupdate v1.7.0`, `aead.dev/minisign v0.3.0`, `github.com/gofrs/flock v0.13.1`. Everything else is indirect via go-selfupdate.
 
 ## 3. Commands run and results
@@ -85,14 +86,14 @@
 |---|---|
 | `task setup` | OK |
 | **`task check` (local macOS leg)** | **green** (only the existing oxlint warning in `button.tsx`) |
-| `go test -race -count=1 ./internal/update/ ./cmd/` | pass (update 28.5 s with -race; about 10 s without) |
+| `go test -race -count=1 ./internal/update/ ./cmd/` | pass (update 7.9 s with -race; about 4 s without, down from 10–15 s) |
 | `goreleaser check` | OK |
 | `goreleaser release --snapshot --clean` | OK: 6 archives + `checksums.txt`; the snapshot binary reports `default: the build's default (off)`; GoReleaser warns "the signer did not write dist/checksums.txt.minisig: this will be an error in v3" (expected, see §4) |
 | `go build -ldflags "-X tally/internal/update.DefaultSource=github://someone/tally"` then `tally update check --help` | shows `github://someone/tally`, so the -X path works |
 | `minisign -G -W` (ephemeral key in the scratchpad) → `go run ./release/sign …` → `minisign -V` | "Signature and comment signature verified": `release/sign` output interoperates with the minisign CLI |
 | `GODEBUG=inittrace=1 tally hook` | new dependencies add ~0.9 ms of package init (31 packages); total init 2.7 ms (input for A4) |
 | `curl -sI` against a public GitHub release asset and API asset URL (research, not tests) | both 302 to `release-assets.githubusercontent.com` |
-| CI on PR #8 at `dd97dc6` (`ghx ci wait 8 --foreground`, exit 10; one rerun of the ubuntu job, exit 10 again) | windows green (includes the stub-daemon integration tests); ubuntu: all steps green, then the setup-go post step runs out of disk (CCR G-1) |
+| CI on PR #8 at `dd97dc6` and `d6fcf2a` (old single-job CI; `ghx ci wait 8 --foreground` exit 10, one ubuntu rerun) | windows green (includes the stub-daemon integration tests); ubuntu ran out of disk: in the setup-go post step, then (after F merged) in the snapshot compile. CCR G-1, resolved by PR #12 |
 
 ## 4. Deviations from the plan, and why
 
@@ -130,7 +131,7 @@
 
 ## 7. Suggested follow-ups
 
-- **CI (orchestrator):** apply CCR G-1 (free disk space on ubuntu, or don't cache the snapshot's cross builds). Add `--skip=sign` to the snapshot step before moving to GoReleaser v3. `release.yml` already sets `cache: false` on setup-go.
+- **CI (orchestrator):** add `--skip=sign` to the snapshot job's goreleaser args before moving to GoReleaser v3.
 - **Phase 3 step 5 (real update test):** build vN/vN+1 with `-X tally/internal/update.TrustedKeys=<updatetest key>.PublicLine()`, publish with `updatetest.Write` into a `file://` dir, and drive `update.Service.Apply` + the daemon's restart path.
 - **Install scripts** (`install.sh`/`install.ps1`, §12.4 optional) can verify with the minisign CLI. `release/sign` signatures are standard pre-hashed minisign.
 - **Docs (`docs/OPERATIONS.md`, §12.5):** the module rename must also update `tally/internal/update` in `.goreleaser.yaml`. `TestGoreleaserLdflagsMatchModule` fails until it does.

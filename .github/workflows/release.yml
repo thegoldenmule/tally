@@ -43,31 +43,15 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-go@v5
+      # Go, task, sqlc/staticcheck (for the gen:check before-hook) and the UI
+      # dependencies (build:ui). No Go cache: releases are rare, and six
+      # cross-compiled targets would only bloat the cache quota.
+      - uses: ./.github/actions/setup
         if: env.HAS_SIGNING_KEY == 'true'
+        id: setup
         with:
-          go-version-file: go.mod
-          # Releases are rare; saving a cache of six cross-compiled targets
-          # can fill the runner's disk (docs/ccr/G-1.md).
-          cache: false
-
-      - uses: actions/setup-node@v4
-        if: env.HAS_SIGNING_KEY == 'true'
-        with:
-          node-version: 22
-
-      - uses: pnpm/action-setup@v4
-        if: env.HAS_SIGNING_KEY == 'true'
-        with:
-          version: 10
-
-      - name: Install task and the pinned tools
-        if: env.HAS_SIGNING_KEY == 'true'
-        run: |
-          go install github.com/go-task/task/v3/cmd/task@latest
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-          export PATH="$(go env GOPATH)/bin:$PATH"
-          task setup
+          tools: 'true'
+          node: 'true'
 
       - name: Write the signing key to a temp file
         if: env.HAS_SIGNING_KEY == 'true'
@@ -79,11 +63,14 @@ jobs:
           printf '%s\n' "$MINISIGN_SECRET_KEY" > "$key_file"
           echo "MINISIGN_KEY_FILE=$key_file" >> "$GITHUB_ENV"
 
-      - name: GoReleaser
+      - uses: goreleaser/goreleaser-action@v6
         if: env.HAS_SIGNING_KEY == 'true'
+        with:
+          distribution: goreleaser
+          version: ${{ steps.setup.outputs.goreleaser-version }}
+          args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: goreleaser release --clean
 
       - name: Remove the signing key
         if: always()

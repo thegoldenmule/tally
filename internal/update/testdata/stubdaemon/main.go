@@ -1,10 +1,14 @@
 // Command stubdaemon is the stub daemon binary of the internal/update
-// integration tests (PLAN.md §15.3 row G). Tests build it with
+// integration tests (PLAN.md §15.3 row G). Tests build it once per version
+// with
 //
-//	go build -ldflags "-X main.version=1.1.0 -X main.mode=ok" ./testdata/stubdaemon
+//	go build -ldflags "-X main.version=1.1.0" ./testdata/stubdaemon
 //
 // and install it as <data>/bin/tally. `stubdaemon daemon --data-dir <d>
-// [--takeover <pid>]` runs the real update.Startup step and then, by mode:
+// [--takeover <pid>]` runs the real update.Startup step and then behaves as
+// $STUB_MODE_<version with dots as underscores> says (e.g. STUB_MODE_1_1_0;
+// default ok), so one environment can make the new version crash while the
+// old one stays healthy:
 //
 //	ok     waits $STUB_HEALTH_AFTER (default 100ms), writes update-ok, exits 0
 //	crash  exits 3 before update-ok
@@ -21,16 +25,14 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"strings"
 	"time"
 
 	"tally/internal/runtime"
 	"tally/internal/update"
 )
 
-var (
-	version = "0.0.0"
-	mode    = "ok"
-)
+var version = "0.0.0"
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "--version" {
@@ -50,6 +52,10 @@ func main() {
 		suffix = ".exe"
 	}
 	p := runtime.NewPaths(*dataDir, suffix)
+	mode := os.Getenv("STUB_MODE_" + strings.ReplaceAll(version, ".", "_"))
+	if mode == "" {
+		mode = "ok"
+	}
 	logf(p, "start version=%s mode=%s takeover=%d", version, mode, *takeover)
 
 	ctx := context.Background()
