@@ -27,7 +27,10 @@ const (
 // Fields mirror what Claude Code 2.1.317 actually sends (C0 fixtures in
 // testdata/fixtures/hooks/); a field is empty when the hook event does not
 // carry it. Free text never appears here: each non-empty spool text field is
-// stored as a blob and referenced by its hash, so purges remove it (PLAN.md §5.5).
+// stored as its own blob and referenced by a random blob id, so purges really
+// remove it and the log keeps no content hash (PLAN.md §5.5). The ingester
+// puts the blobs in the same store.Command transaction as the event, and only
+// when the event id is new.
 type ClaudeHookV1 struct {
 	// HookEvent is payload.hook_event_name, e.g. UserPromptSubmit.
 	HookEvent string `json:"hook_event" doc:"payload.hook_event_name"`
@@ -76,16 +79,18 @@ type ClaudeHookV1 struct {
 	// Attended is env CLAUDE_CODE_SESSION_ATTENDED: false for -p/SDK sessions,
 	// nil when the variable was not set.
 	Attended *bool `json:"attended,omitempty" doc:"env CLAUDE_CODE_SESSION_ATTENDED == 1"`
-	// Blob hashes (store.BlobHash) of the spool text fields.
-	PromptBlob             string `json:"prompt_blob,omitempty" doc:"blob of text.prompt"`
-	CommandBlob            string `json:"command_blob,omitempty" doc:"blob of text.command"`
-	AssistantBlob          string `json:"assistant_blob,omitempty" doc:"blob of text.last_assistant_message"`
-	ErrorBlob              string `json:"error_blob,omitempty" doc:"blob of text.error"`
-	CompactSummaryBlob     string `json:"compact_summary_blob,omitempty" doc:"blob of text.compact_summary"`
-	CustomInstructionsBlob string `json:"custom_instructions_blob,omitempty" doc:"blob of text.custom_instructions"`
+	// Blob ids (random ULIDs minted by store.Blobs.PutBlob, never content
+	// hashes) of the spool text fields. A purged blob leaves a dangling id.
+	PromptBlob             string `json:"prompt_blob,omitempty" doc:"blob id of text.prompt"`
+	CommandBlob            string `json:"command_blob,omitempty" doc:"blob id of text.command"`
+	AssistantBlob          string `json:"assistant_blob,omitempty" doc:"blob id of text.last_assistant_message"`
+	ErrorBlob              string `json:"error_blob,omitempty" doc:"blob id of text.error"`
+	ErrorDetailsBlob       string `json:"error_details_blob,omitempty" doc:"blob id of text.error_details"`
+	CompactSummaryBlob     string `json:"compact_summary_blob,omitempty" doc:"blob id of text.compact_summary"`
+	CustomInstructionsBlob string `json:"custom_instructions_blob,omitempty" doc:"blob id of text.custom_instructions"`
 	// RawBlob is the redacted spool payload (no free text), kept so new
 	// Claude Code fields can be re-normalized later.
-	RawBlob string `json:"raw_blob" doc:"blob of the redacted spool payload"`
+	RawBlob string `json:"raw_blob" doc:"blob id of the redacted spool payload"`
 }
 
 // ClaudeTranscriptSeenV1 is one transcript line seen by backfill (PLAN.md
@@ -132,13 +137,14 @@ type CalendarSourceAddedV1 struct {
 	ApprovedHosts []string                 `json:"approved_hosts,omitempty" doc:"extra egress hosts the user approved"`
 }
 
-// CalendarSourceUpdatedV1 replaces a source's configuration.
+// CalendarSourceUpdatedV1 replaces a source's whole configuration (not a
+// patch): an empty ApprovedHosts means none are approved.
 type CalendarSourceUpdatedV1 struct {
 	Kind          model.CalendarSourceKind `json:"kind" enum:"ics_url,ics_file,caldav"`
 	DisplayName   string                   `json:"display_name"`
 	SecretRef     string                   `json:"secret_ref"`
 	Host          string                   `json:"host,omitempty"`
-	ApprovedHosts []string                 `json:"approved_hosts,omitempty"`
+	ApprovedHosts []string                 `json:"approved_hosts"`
 }
 
 // CalendarSourceRemovedV1 removes a source; its past occurrences stay in the
