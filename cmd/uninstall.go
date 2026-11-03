@@ -21,18 +21,52 @@ THE SOFTWARE.
 */
 package cmd
 
-import "github.com/spf13/cobra"
+import (
+	"errors"
+	"fmt"
 
-// uninstallCmd represents the uninstall command
+	"github.com/spf13/cobra"
+)
+
+var (
+	uninstallDataDir string
+	uninstallPurge   bool
+	uninstallYes     bool
+)
+
+// uninstallCmd reverses install, removing the Claude plugin first.
 var uninstallCmd = &cobra.Command{
 	Use:   "uninstall",
 	Short: "Reverse install",
+	Long: "Reverse `tally install`: uninstall the Claude Code plugin first (so hooks never point at a\n" +
+		"missing binary), remove autostart, stop the daemon, undo the PATH setup and delete\n" +
+		"<data>/bin. --purge-data also deletes the data directory (all events and settings).",
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return errNotImplemented(cmd)
+		p, err := resolvePaths(uninstallDataDir)
+		if err != nil {
+			return err
+		}
+		if uninstallPurge && !uninstallYes {
+			ok, err := confirm(cmd.InOrStdin(), cmd.OutOrStdout(), fmt.Sprintf("Delete %s and every event, entry and setting in it?", p.DataDir))
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return errors.New("uninstall cancelled")
+			}
+		}
+		in, err := newInstaller(cmd, p)
+		if err != nil {
+			return err
+		}
+		return in.Uninstall(contextOf(cmd), uninstallPurge)
 	},
 }
 
 func init() {
 	rootCmd.AddCommand(uninstallCmd)
-
+	addDataDirFlag(uninstallCmd, &uninstallDataDir)
+	uninstallCmd.Flags().BoolVar(&uninstallPurge, "purge-data", false, "also delete the data directory")
+	uninstallCmd.Flags().BoolVarP(&uninstallYes, "yes", "y", false, "do not ask before --purge-data")
 }

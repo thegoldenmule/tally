@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -100,6 +101,21 @@ func normalize(t *testing.T, v any) any {
 	return out
 }
 
+// sortByRoot returns a copy of a decoded repo list ordered by "root".
+func sortByRoot(v any) any {
+	list, ok := v.([]any)
+	if !ok {
+		return v
+	}
+	out := append([]any(nil), list...)
+	sort.SliceStable(out, func(i, j int) bool {
+		ri, _ := out[i].(map[string]any)["root"].(string)
+		rj, _ := out[j].(map[string]any)["root"].(string)
+		return ri < rj
+	})
+	return out
+}
+
 func scenarios(t *testing.T) []string {
 	t.Helper()
 	ents, err := os.ReadDir(daysDir)
@@ -159,9 +175,15 @@ func TestIngestDayScenarios(t *testing.T) {
 			}
 			for field, got := range map[string]any{"turns": gotTurns, "interactions": gotInter, "repos": gotRepos} {
 				g := normalize(t, got)
-				if !reflect.DeepEqual(g, want[field]) {
+				w := want[field]
+				if field == "repos" {
+					// The engine canonicalizes repo order, so fixtures may list
+					// repos in any order; compare them sorted by root.
+					g, w = sortByRoot(g), sortByRoot(w)
+				}
+				if !reflect.DeepEqual(g, w) {
 					gb, _ := json.MarshalIndent(g, "", " ")
-					wb, _ := json.MarshalIndent(want[field], "", " ")
+					wb, _ := json.MarshalIndent(w, "", " ")
 					t.Errorf("%s differ\n got: %s\nwant: %s", field, gb, wb)
 				}
 			}
