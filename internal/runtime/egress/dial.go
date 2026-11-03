@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -39,14 +40,13 @@ func guardedDial(ctx context.Context, d *net.Dialer, rules []AllowRule, network,
 		return nil, err
 	}
 	src := sourceOf(rules, host)
-	matched := false
+	var matching []AllowRule
 	for _, r := range rules {
 		if r.Matches(host) {
-			matched = true
-			break
+			matching = append(matching, r)
 		}
 	}
-	if !matched {
+	if len(matching) == 0 {
 		return nil, &BlockedError{Host: host, Source: src, Reason: ReasonHostNotAllowed}
 	}
 	var ips []net.IP
@@ -64,7 +64,14 @@ func guardedDial(ctx context.Context, d *net.Dialer, rules []AllowRule, network,
 	var lastErr error
 	tried := false
 	for _, ip := range ips {
-		if !AddressAllowed(host, ip) {
+		ok := false
+		for _, r := range matching {
+			if AddressAllowed(r, host, ip) {
+				ok = true
+				break
+			}
+		}
+		if !ok {
 			continue
 		}
 		tried = true
@@ -83,16 +90,34 @@ func guardedDial(ctx context.Context, d *net.Dialer, rules []AllowRule, network,
 	return nil, lastErr
 }
 
-// AddressAllowed reports whether egress may connect to ip for host: never
-// to unspecified, link-local or multicast addresses, and to loopback only
-// when host itself is loopback ([IsLoopback]).
-func AddressAllowed(host string, ip net.IP) bool {
+// AddressAllowed reports whether egress may connect to ip for host under
+// rule:
+//   - never to unspecified, link-local (169.254.0.0/16, fe80::/10, which
+//     includes cloud metadata endpoints) or multicast addresses;
+//   - to loopback only when host itself is loopback ([IsLoopback]);
+//   - to private addresses (RFC 1918, ULA fc00::/7) only when the rule's
+//     host is an IP literal, ends in .local or .lan, or the rule sets
+//     AllowPrivate. So a public calendar name cannot be pointed at the LAN
+//     by its DNS answer, while a NAS by IP or mDNS name still works.
+func AddressAllowed(rule AllowRule, host string, ip net.IP) bool {
 	switch {
 	case ip == nil, ip.IsUnspecified(), ip.IsLinkLocalUnicast(), ip.IsLinkLocalMulticast(),
 		ip.IsInterfaceLocalMulticast(), ip.IsMulticast():
 		return false
 	case ip.IsLoopback():
 		return IsLoopback(host)
+	case ip.IsPrivate():
+		return rule.AllowPrivate || localName(rule.Host)
 	}
 	return true
+}
+
+// localName reports whether a rule host names a LAN target explicitly: an
+// IP literal or a .local/.lan name.
+func localName(h string) bool {
+	h = strings.ToLower(strings.TrimSuffix(h, "."))
+	if net.ParseIP(h) != nil {
+		return true
+	}
+	return strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".lan")
 }

@@ -7,8 +7,10 @@
 // twice: by attribute key (any key whose words include token, secret,
 // cookie, prompt, command, url, …) and by value (bearer credentials, 256-bit
 // hex secrets and URL paths and queries are scrubbed from every string,
-// including the message). Code should still not try: redaction is the
-// backstop, not the policy.
+// including the message). Maps, structs and slices are marshaled to JSON and
+// redacted the same way (keys and strings), so an http.Header cannot leak an
+// Authorization value. Code should still not try: redaction is the backstop,
+// not the policy.
 package logging
 
 import (
@@ -68,6 +70,9 @@ type RotatingWriter struct {
 	backups  int
 	f        *os.File
 	size     int64
+	// RotateErrors counts rotations that failed (logging carried on in the
+	// live file). Read it only while no writes are in flight (tests).
+	RotateErrors int
 }
 
 // NewRotatingWriter opens (appending) path, keeping at most backups rotated
@@ -118,27 +123,35 @@ func (w *RotatingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// rotate closes the file before renaming it (Windows cannot rename open files).
+// rotate closes the file before renaming it (Windows cannot rename open
+// files). A failed rename (for example another process holding a rotated
+// file open on Windows) never kills logging: the live file is reopened for
+// appending and rotation is retried on a later write.
 func (w *RotatingWriter) rotate() error {
-	if err := w.f.Close(); err != nil {
-		return err
-	}
+	_ = w.f.Close()
 	w.f = nil
 	name := func(i int) string { return fmt.Sprintf("%s.%d", w.path, i) }
+	var renameErr error
 	if w.backups == 0 {
-		_ = os.Remove(w.path)
+		renameErr = os.Remove(w.path)
 	} else {
 		_ = os.Remove(name(w.backups))
-		for i := w.backups - 1; i >= 1; i-- {
+		for i := w.backups - 1; i >= 1 && renameErr == nil; i-- {
 			if err := os.Rename(name(i), name(i+1)); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return err
+				renameErr = err
 			}
 		}
-		if err := os.Rename(w.path, name(1)); err != nil {
-			return err
+		if renameErr == nil {
+			renameErr = os.Rename(w.path, name(1))
 		}
 	}
-	return w.open()
+	if err := w.open(); err != nil {
+		return errors.Join(renameErr, err)
+	}
+	if renameErr != nil {
+		w.RotateErrors++
+	}
+	return nil
 }
 
 // Close closes the current file.

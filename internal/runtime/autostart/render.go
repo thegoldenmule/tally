@@ -2,7 +2,6 @@ package autostart
 
 import (
 	"errors"
-	"path/filepath"
 	"strings"
 
 	"tally/internal/runtime"
@@ -14,10 +13,10 @@ var errTemplateAction = errors.New(`autostart: paths must not contain "{{"`)
 
 var xmlEscaper = strings.NewReplacer(`&`, "&amp;", `<`, "&lt;", `>`, "&gt;", `"`, "&quot;", `'`, "&apos;")
 
-// LaunchdLogPath is where launchd sends the daemon's stdout and stderr (the
-// structured log is logs/daemon.log; this only catches panics and the
-// startup line).
-func LaunchdLogPath(dataDir string) string { return filepath.Join(dataDir, "logs", "launchd.log") }
+// LaunchdStdio is where launchd sends the daemon's stdout and stderr: the
+// null device, because launchd never rotates those files. The daemon logs
+// to logs/daemon.log (rotated) and Go crash output to logs/crash.log.
+const LaunchdStdio = "/dev/null"
 
 // RenderLaunchdPlist renders the user agent plist (PLAN.md §10.3).
 func RenderLaunchdPlist(spec Spec) (string, error) {
@@ -57,9 +56,9 @@ func RenderLaunchdPlist(spec Spec) (string, error) {
 	<key>ThrottleInterval</key>
 	<integer>10</integer>
 	<key>StandardOutPath</key>
-	<string>` + x(LaunchdLogPath(spec.DataDir)) + `</string>
+	<string>` + LaunchdStdio + `</string>
 	<key>StandardErrorPath</key>
-	<string>` + x(LaunchdLogPath(spec.DataDir)) + `</string>
+	<string>` + LaunchdStdio + `</string>
 </dict>
 </plist>
 `)

@@ -17,8 +17,10 @@
 //     resolves to must be acceptable: never unspecified, link-local
 //     (169.254.0.0/16 includes cloud metadata endpoints) or multicast, and
 //     loopback only when the host itself is a loopback name or literal (so an
-//     allowed public name cannot be rebound to tally's own daemon). Private
-//     LAN addresses stay allowed for self-hosted CalDAV servers;
+//     allowed public name cannot be rebound to tally's own daemon), and
+//     private (RFC 1918, ULA) only when the rule's host is an IP literal or a
+//     .local/.lan name, or the rule sets [AllowRule.AllowPrivate] (a
+//     self-hosted CalDAV server on the LAN under a normal DNS name);
 //   - the connection goes to the vetted IP, not to a second DNS answer;
 //   - TLS 1.2 is the minimum.
 //
@@ -42,6 +44,11 @@ type AllowRule struct {
 	// suffix wildcard "*.githubusercontent.com", which matches any subdomain
 	// but not the apex. Matching is case-insensitive and ignores the port.
 	Host string
+	// AllowPrivate lets a public-looking name resolve to a private address
+	// (RFC 1918 IPv4, IPv6 ULA fc00::/7), for a self-hosted server on the
+	// LAN reached by a normal DNS name. Without it, private addresses are
+	// allowed only when Host is an IP literal or ends in .local or .lan.
+	AllowPrivate bool
 }
 
 // Matches reports whether host (without port) is allowed by r.

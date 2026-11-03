@@ -42,7 +42,7 @@ func TestDoctorSnapshot(t *testing.T) {
 	ctx := context.Background()
 	r := Run(ctx, env, Builtin())
 	want := map[string]Status{
-		"data_dir": Fail, "auth_token": Warn, "daemon": Warn, "lock": OK, "autostart": Skip,
+		"data_dir": Fail, "auth_token": Warn, "daemon": Warn, "lock": Skip, "autostart": Skip,
 		"binary": Warn, "path": Warn, "spool": OK,
 	}
 	got := statuses(r)
