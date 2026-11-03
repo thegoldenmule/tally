@@ -220,6 +220,10 @@ func TestForPicksTheMechanism(t *testing.T) {
 		t.Fatal("linux uninstall must check systemd and xdg")
 	}
 	// An existing unit wins even when the user manager is unreachable now.
+	// (The systemd manager is only linked into darwin and linux builds.)
+	if goruntime.GOOS == "windows" {
+		return
+	}
 	_ = os.MkdirAll(filepath.Dir(runtime.SystemdUserUnitPath(env.Home)), 0o700)
 	_ = os.WriteFile(runtime.SystemdUserUnitPath(env.Home), []byte("[Unit]\n"), 0o600)
 	if m, _ := For(env); m.Kind() != KindSystemd {
