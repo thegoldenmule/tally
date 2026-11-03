@@ -15,6 +15,7 @@ import (
 
 	"tally/internal/app"
 	"tally/internal/app/compose"
+	"tally/internal/app/daymodel"
 	"tally/internal/app/scenario"
 	"tally/internal/claudeplugin/plugintest"
 	"tally/internal/model"
@@ -150,6 +151,10 @@ func TestDaemonServesScenarioDays(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := d.waitDay(sc.Date, want.InputsHash)
+			if got.EntriesHash != daymodel.EntriesHash(got.Entries) {
+				t.Fatalf("entries_hash %q, want the digest of the entries", got.EntriesHash)
+			}
+			got.EntriesHash = "" // set by the builder, not part of the engine output
 			if g, w := marshal(t, got), marshal(t, want); !bytes.Equal(g, w) {
 				t.Fatalf("GET /api/days/%s differs from the engine on inputs.json (hash %s, want %s)", sc.Date, got.InputsHash, want.InputsHash)
 			}
