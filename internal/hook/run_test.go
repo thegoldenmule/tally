@@ -95,8 +95,8 @@ func TestErrorsAreLoggedNotPrinted(t *testing.T) {
 
 func TestErrorLogIsCapped(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "logs", "hook-errors.log")
-	line := errorLine{At: time.Now(), Event: "Stop", Error: strings.Repeat("x", 4000)}
-	for range (2*MaxErrorLogBytes)/4000 + 10 {
+	line := errorLine{At: time.Now(), Event: "Stop", Error: strings.Repeat("x", 40000)}
+	for range (2*MaxErrorLogBytes)/40000 + 4 {
 		logError(path, line)
 	}
 	for _, p := range []string{path, path + ".1"} {

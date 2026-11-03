@@ -2,6 +2,7 @@ package hook
 
 import (
 	"bytes"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -18,14 +18,24 @@ import (
 	"tally/internal/spool"
 )
 
+// buildLDFlags are the link flags of the binary every exec test, the
+// cold-start gate and the benchmark run (one build per test process, and
+// `task test` and `task bench:hook` share the build cache).
+const buildLDFlags = "-s -w -X main.version=0.0.0-test"
+
 var (
-	buildOnce sync.Once
-	buildDir  string
-	buildExe  string
-	buildErr  error
+	buildDir string
+	buildExe string
+	buildErr error
 )
 
+// TestMain builds the full tally binary once, before any test runs, unless
+// -short is set or TALLY_HOOK_EXE names a prebuilt binary.
 func TestMain(m *testing.M) {
+	flag.Parse()
+	if !testing.Short() && os.Getenv("TALLY_HOOK_EXE") == "" {
+		buildExe, buildErr = buildTally()
+	}
 	code := m.Run()
 	if buildDir != "" {
 		_ = os.RemoveAll(buildDir)
@@ -33,32 +43,60 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// tallyBinary builds the full tally binary once per test process. Set
-// TALLY_HOOK_EXE to measure a prebuilt binary instead (for example a
-// split tally-hook or a release build).
+func buildTally() (string, error) {
+	var err error
+	buildDir, err = os.MkdirTemp("", "tally-hook-exec-")
+	if err != nil {
+		return "", err
+	}
+	exe := filepath.Join(buildDir, "tally"+exeSuffix())
+	out, err := exec.Command("go", "build", "-trimpath", "-ldflags", buildLDFlags, "-o", exe, "tally").CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("go build: %v\n%s", err, out)
+	}
+	return exe, nil
+}
+
+// tallyBinary returns the binary built by TestMain. Set TALLY_HOOK_EXE to
+// measure a prebuilt binary instead (for example a split tally-hook or a
+// release build).
 func tallyBinary(tb testing.TB) string {
 	tb.Helper()
 	if exe := os.Getenv("TALLY_HOOK_EXE"); exe != "" {
 		return exe
 	}
 	if testing.Short() {
-		tb.Skip("builds the tally binary")
+		tb.Skip("execs the tally binary")
 	}
-	buildOnce.Do(func() {
-		buildDir, buildErr = os.MkdirTemp("", "tally-hook-exec-")
-		if buildErr != nil {
-			return
-		}
-		buildExe = filepath.Join(buildDir, "tally"+exeSuffix())
-		out, err := exec.Command("go", "build", "-trimpath", "-ldflags", "-s -w -X main.version=0.0.0-test", "-o", buildExe, "tally").CombinedOutput()
-		if err != nil {
-			buildErr = fmt.Errorf("go build: %v\n%s", err, out)
-		}
-	})
 	if buildErr != nil {
 		tb.Fatal(buildErr)
 	}
 	return buildExe
+}
+
+// benchMode reports whether TALLY_HOOK_BENCH=1 (task bench:hook) asked for
+// the high exec counts.
+func benchMode() bool { return os.Getenv("TALLY_HOOK_BENCH") == "1" }
+
+// execFixtures are the fixtures the exec test runs: one per hook event
+// normally (the in-process golden test covers all 46), every fixture in
+// bench mode.
+func execFixtures(t *testing.T) []string {
+	t.Helper()
+	all := fixtures(t)
+	if benchMode() {
+		return all
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, p := range all {
+		event, _, _ := strings.Cut(filepath.Base(p), ".")
+		if !seen[event] {
+			seen[event] = true
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // hookEnv is a minimal environment for the hook child: no inherited CLAUDE_*
@@ -101,6 +139,7 @@ func runHook(tb testing.TB, exe string, stdin []byte, env []string, args ...stri
 // TestBinaryNeverPrints execs the real binary on every C0 fixture and on
 // hostile inputs: it must exit 0 with empty stdout and stderr every time.
 func TestBinaryNeverPrints(t *testing.T) {
+	t.Parallel()
 	exe := tallyBinary(t)
 	data := t.TempDir()
 	args := []string{"--data-dir", data, "--plugin-version", "0.3.0"}
@@ -109,7 +148,7 @@ func TestBinaryNeverPrints(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := 0
-	for _, path := range fixtures(t) {
+	for _, path := range execFixtures(t) {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
@@ -161,6 +200,7 @@ func TestBinaryNeverPrints(t *testing.T) {
 // TestBinaryRelativeDataDir: a relative --data-dir or TALLY_DATA_DIR must
 // write nothing, least of all spool files in the repo Claude runs in.
 func TestBinaryRelativeDataDir(t *testing.T) {
+	t.Parallel()
 	exe := tallyBinary(t)
 	cwd := t.TempDir()
 	for _, c := range []struct{ args, env []string }{
@@ -212,7 +252,7 @@ var benchPayloads = []string{
 // GODEBUG=inittrace=1. Enabled by TALLY_HOOK_BENCH=1 (runs default 200 per
 // payload, TALLY_HOOK_BENCH_N overrides).
 func TestColdStartBudget(t *testing.T) {
-	if os.Getenv("TALLY_HOOK_BENCH") != "1" {
+	if !benchMode() {
 		t.Skip("set TALLY_HOOK_BENCH=1 (task bench:hook)")
 	}
 	exe := tallyBinary(t)

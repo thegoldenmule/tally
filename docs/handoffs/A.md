@@ -184,6 +184,16 @@ No new questions.
 - **`TestRealClaude` and `TestClaudeValidateStrict`:** pass, with an empty `CLAUDE_CONFIG_DIR`. Afterwards `~/.claude` has no `tally-local` entries, no tally cache and no `settings.json.tally-backup*`.
 - **`task bench:hook`:** pass. ALL n=800: p50 4.67 ms, p95 5.08 ms, p99 5.38 ms, max 5.82 ms; the benchmark gives 4.75 ms/op.
 
+**Revision 3** (the orchestrator's CI note):
+- **Rebase:** onto `origin/main` at `4631417`, which brings PR #12 (the CI split into lint, ui, check (ubuntu-latest) and check (windows-latest)) and PR #10 (UI). No conflicts; the `Taskfile.yml` changes merged cleanly and my `bench:hook` body is intact.
+- **Faster hook tests:**
+  - `TestMain` builds the tally binary once, with `buildLDFlags` (`-s -w -X main.version=0.0.0-test`), the flags the bench uses too. It skips the build with `-short` or when `TALLY_HOOK_EXE` is set.
+  - The exec tests and `go list` run with `t.Parallel()`.
+  - Outside bench mode, `TestBinaryNeverPrints` execs one fixture per hook event, plus the hostile cases. All 46 fixtures still run in process (golden test).
+  - With `TALLY_HOOK_BENCH=1` it execs all 46, and `bench:hook` now runs `^(TestColdStartBudget|TestBinaryNeverPrints)$` so CI keeps that coverage.
+  - `TestErrorLogIsCapped` writes 40 KB lines instead of 4 KB.
+- **Results:** locally `internal/hook` takes 1.0 s under `task check`. `task check` is green and `task bench:hook` passes (macOS p95 4.80 ms, 4.31 ms/op).
+
 **Revision 2 CI** (PR #6, run 41709663126 at `42a7772`): **green** on `check (ubuntu-latest)` and `check (windows-latest)`.
 - **bench:hook on ubuntu:** ALL n=800, p50 4.25 ms, p95 4.59 ms, p99 4.94 ms, max 7.21 ms (budget 30 ms); benchmark 4.32 ms/op.
 - **bench:hook on windows:** ALL n=800, p50 26.37 ms, p95 31.43 ms, p99 36.29 ms, max 41.71 ms (budget 60 ms); benchmark 27.7 ms/op.
