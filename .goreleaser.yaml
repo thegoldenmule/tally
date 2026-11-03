@@ -51,5 +51,5 @@ changelog:
 
 release:
   github:
-    owner: '{{ .Env.REPO_OWNER }}'
-    name: '{{ .Env.REPO_NAME }}'
+    owner: '{{ envOrDefault "REPO_OWNER" "" }}'
+    name: '{{ envOrDefault "REPO_NAME" "tally" }}'
