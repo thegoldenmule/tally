@@ -67,6 +67,20 @@ func (q *Queries) DeleteRule(ctx context.Context, id string) error {
 	return err
 }
 
+const deleteTurn = `-- name: DeleteTurn :exec
+DELETE FROM turns WHERE session_id = ?1 AND prompt_id = ?2
+`
+
+type DeleteTurnParams struct {
+	SessionID string
+	PromptID  string
+}
+
+func (q *Queries) DeleteTurn(ctx context.Context, arg DeleteTurnParams) error {
+	_, err := q.db.ExecContext(ctx, deleteTurn, arg.SessionID, arg.PromptID)
+	return err
+}
+
 const getClient = `-- name: GetClient :one
 
 SELECT id, version, code, name, billable_default, external_refs_json, archived
@@ -341,6 +355,48 @@ func (q *Queries) InsertInteraction(ctx context.Context, arg InsertInteractionPa
 		arg.PromptID,
 		arg.Cwd,
 		arg.RepoID,
+	)
+	return err
+}
+
+const insertTurnFact = `-- name: InsertTurnFact :exec
+
+INSERT INTO turn_facts (event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch,
+                        attended, file_paths_json)
+VALUES (?1, ?2, ?3, ?4, ?5,
+        ?6, ?7, ?8, ?9, ?10,
+        ?11)
+ON CONFLICT (event_id) DO NOTHING
+`
+
+type InsertTurnFactParams struct {
+	EventID       string
+	SessionID     string
+	PromptID      string
+	At            string
+	HookEvent     string
+	Cwd           string
+	RepoID        string
+	RepoRoot      string
+	Branch        string
+	Attended      int64
+	FilePathsJson string
+}
+
+// ---------------------------------------------------------------- turn facts
+func (q *Queries) InsertTurnFact(ctx context.Context, arg InsertTurnFactParams) error {
+	_, err := q.db.ExecContext(ctx, insertTurnFact,
+		arg.EventID,
+		arg.SessionID,
+		arg.PromptID,
+		arg.At,
+		arg.HookEvent,
+		arg.Cwd,
+		arg.RepoID,
+		arg.RepoRoot,
+		arg.Branch,
+		arg.Attended,
+		arg.FilePathsJson,
 	)
 	return err
 }
@@ -802,6 +858,54 @@ func (q *Queries) ListTasks(ctx context.Context) ([]Task, error) {
 	return items, nil
 }
 
+const listTurnFacts = `-- name: ListTurnFacts :many
+SELECT event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch, attended,
+       file_paths_json
+FROM turn_facts
+WHERE session_id = ?1 AND prompt_id = ?2
+ORDER BY at, event_id
+`
+
+type ListTurnFactsParams struct {
+	SessionID string
+	PromptID  string
+}
+
+func (q *Queries) ListTurnFacts(ctx context.Context, arg ListTurnFactsParams) ([]TurnFact, error) {
+	rows, err := q.db.QueryContext(ctx, listTurnFacts, arg.SessionID, arg.PromptID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TurnFact
+	for rows.Next() {
+		var i TurnFact
+		if err := rows.Scan(
+			&i.EventID,
+			&i.SessionID,
+			&i.PromptID,
+			&i.At,
+			&i.HookEvent,
+			&i.Cwd,
+			&i.RepoID,
+			&i.RepoRoot,
+			&i.Branch,
+			&i.Attended,
+			&i.FilePathsJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTurnsStartedBetween = `-- name: ListTurnsStartedBetween :many
 SELECT session_id, prompt_id, started_at, ended_at, end_kind, last_heartbeat_at, repo_id, branch,
        attended, tool_count, subagent_count, file_paths_json, cwd_changes_json, source
@@ -853,6 +957,38 @@ func (q *Queries) ListTurnsStartedBetween(ctx context.Context, arg ListTurnsStar
 	return items, nil
 }
 
+const setClientVersion = `-- name: SetClientVersion :exec
+UPDATE clients SET version = ?1 WHERE id = ?2
+`
+
+type SetClientVersionParams struct {
+	Version int64
+	ID      string
+}
+
+func (q *Queries) SetClientVersion(ctx context.Context, arg SetClientVersionParams) error {
+	_, err := q.db.ExecContext(ctx, setClientVersion, arg.Version, arg.ID)
+	return err
+}
+
+const setDayVersion = `-- name: SetDayVersion :exec
+
+INSERT INTO days (date, version) VALUES (?1, ?2)
+ON CONFLICT (date) DO UPDATE SET version = excluded.version
+`
+
+type SetDayVersionParams struct {
+	Date    string
+	Version int64
+}
+
+// ---------------------------------------------------------------- stream versions
+// Row versions follow their stream for every event on it (StreamVersioner).
+func (q *Queries) SetDayVersion(ctx context.Context, arg SetDayVersionParams) error {
+	_, err := q.db.ExecContext(ctx, setDayVersion, arg.Date, arg.Version)
+	return err
+}
+
 const setEntryVersion = `-- name: SetEntryVersion :exec
 UPDATE entries SET version = ?1 WHERE id = ?2
 `
@@ -864,6 +1000,48 @@ type SetEntryVersionParams struct {
 
 func (q *Queries) SetEntryVersion(ctx context.Context, arg SetEntryVersionParams) error {
 	_, err := q.db.ExecContext(ctx, setEntryVersion, arg.Version, arg.ID)
+	return err
+}
+
+const setProjectVersion = `-- name: SetProjectVersion :exec
+UPDATE projects SET version = ?1 WHERE id = ?2
+`
+
+type SetProjectVersionParams struct {
+	Version int64
+	ID      string
+}
+
+func (q *Queries) SetProjectVersion(ctx context.Context, arg SetProjectVersionParams) error {
+	_, err := q.db.ExecContext(ctx, setProjectVersion, arg.Version, arg.ID)
+	return err
+}
+
+const setRuleVersion = `-- name: SetRuleVersion :exec
+UPDATE rules SET version = ?1 WHERE id = ?2
+`
+
+type SetRuleVersionParams struct {
+	Version int64
+	ID      string
+}
+
+func (q *Queries) SetRuleVersion(ctx context.Context, arg SetRuleVersionParams) error {
+	_, err := q.db.ExecContext(ctx, setRuleVersion, arg.Version, arg.ID)
+	return err
+}
+
+const setTaskVersion = `-- name: SetTaskVersion :exec
+UPDATE tasks SET version = ?1 WHERE id = ?2
+`
+
+type SetTaskVersionParams struct {
+	Version int64
+	ID      string
+}
+
+func (q *Queries) SetTaskVersion(ctx context.Context, arg SetTaskVersionParams) error {
+	_, err := q.db.ExecContext(ctx, setTaskVersion, arg.Version, arg.ID)
 	return err
 }
 

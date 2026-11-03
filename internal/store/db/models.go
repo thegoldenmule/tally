@@ -209,3 +209,17 @@ type Turn struct {
 	CwdChangesJson  string
 	Source          string
 }
+
+type TurnFact struct {
+	EventID       string
+	SessionID     string
+	PromptID      string
+	At            string
+	HookEvent     string
+	Cwd           string
+	RepoID        string
+	RepoRoot      string
+	Branch        string
+	Attended      int64
+	FilePathsJson string
+}

@@ -58,28 +58,49 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 }
 
 // Load returns model.DefaultSettings(updateSource) with every stored key
-// applied. Unknown keys and values that do not fit the setting's type are
-// ignored, so one bad value cannot hide the others. The result is not
-// validated against ranges; callers that need that call Validate.
+// applied; see [LoadReport].
 func Load(ctx context.Context, q db.DBTX, updateSource string) (model.Settings, error) {
-	s := model.DefaultSettings(updateSource)
+	s, _, err := LoadReport(ctx, q, updateSource)
+	return s, err
+}
+
+// LoadReport overlays the stored keys (in key order) on
+// model.DefaultSettings(updateSource) and returns the result, which always
+// passes Settings.Validate when the defaults do. A stored JSON null means
+// "use the default" (the key is not applied). Unknown keys are skipped
+// silently (a newer binary may have written them). A value that does not
+// fit the setting's type, or that makes the settings fail Validate, is
+// ignored and its key returned in ignored, so one bad value can neither
+// hide the others nor reach the daemon (for example a bad
+// prompt_retention_days turning into "purge everything").
+func LoadReport(ctx context.Context, q db.DBTX, updateSource string) (s model.Settings, ignored []string, err error) {
+	s = model.DefaultSettings(updateSource)
 	rows, err := db.New(q).ListSettings(ctx)
 	if err != nil {
-		return s, err
+		return s, nil, err
 	}
 	for _, r := range rows {
 		if !slices.Contains(model.SettingKeys, r.Key) {
 			continue
 		}
-		if next, err := apply(s, r.Key, json.RawMessage(r.Value)); err == nil {
-			s = next
+		if strings.TrimSpace(r.Value) == "null" {
+			continue
 		}
+		next, err := apply(s, r.Key, json.RawMessage(r.Value), updateSource)
+		if err == nil {
+			err = next.Validate()
+		}
+		if err != nil {
+			ignored = append(ignored, r.Key)
+			continue
+		}
+		s = next
 	}
-	return s, nil
+	return s, ignored, nil
 }
 
 // apply sets dotted key to value in s through its JSON form.
-func apply(s model.Settings, key string, value json.RawMessage) (model.Settings, error) {
+func apply(s model.Settings, key string, value json.RawMessage, updateSource string) (model.Settings, error) {
 	b, err := json.Marshal(s)
 	if err != nil {
 		return s, err
@@ -106,7 +127,9 @@ func apply(s model.Settings, key string, value json.RawMessage) (model.Settings,
 	if b, err = json.Marshal(root); err != nil {
 		return s, err
 	}
-	var out model.Settings
+	// Decode over a fresh copy of the defaults (new slices and maps, so s is
+	// never aliased): a null nested inside the value keeps the default.
+	out := model.DefaultSettings(updateSource)
 	if err := json.Unmarshal(b, &out); err != nil {
 		return s, err
 	}

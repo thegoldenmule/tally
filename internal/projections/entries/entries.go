@@ -121,6 +121,17 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 	return save(ctx, q, e)
 }
 
+// StreamPrefixes implements projections.StreamVersioner.
+func (Projector) StreamPrefixes() []string { return []string{"entry:"} }
+
+// SetStreamVersion implements projections.StreamVersioner: the entry's
+// version follows every event on its stream, including types this binary
+// does not handle.
+func (Projector) SetStreamVersion(ctx context.Context, tx *sql.Tx, env events.Envelope) error {
+	id := strings.TrimPrefix(env.Stream, "entry:")
+	return db.New(tx).SetEntryVersion(ctx, db.SetEntryVersionParams{ID: id, Version: env.StreamVersion})
+}
+
 func save(ctx context.Context, q *db.Queries, e db.Entry) error {
 	return q.UpsertEntry(ctx, db.UpsertEntryParams(e))
 }

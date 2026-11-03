@@ -44,4 +44,34 @@ func TestLoadOverlaysDefaults(t *testing.T) {
 	if rows := h.Dump("settings"); len(rows) != 6 {
 		t.Fatalf("rows %v", rows)
 	}
+
+	// null means "use the default"; out-of-range values are ignored and
+	// reported, never applied.
+	h.Append(
+		set("prompt_retention_days", "30"),
+		set("prompt_retention_days", "null"),
+		set("grid_minutes", "7"),         // not an allowed grid
+		set("backups.daily_keep", "500"), // above the 1-60 range
+		set("work_hours", "null"),
+	)
+	s, ignored, err := LoadReport(context.Background(), h.DB, model.UpdateSourceOff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.PromptRetentionDays != 90 || s.GridMinutes != def.GridMinutes || s.Backups.DailyKeep != def.Backups.DailyKeep ||
+		len(s.WorkHours.Mon) != 1 {
+		t.Fatalf("settings after null/invalid %+v", s)
+	}
+	want := map[string]bool{"timezone": true, "grid_minutes": true, "backups.daily_keep": true}
+	if len(ignored) != len(want) {
+		t.Fatalf("ignored %v", ignored)
+	}
+	for _, k := range ignored {
+		if !want[k] {
+			t.Fatalf("ignored %v", ignored)
+		}
+	}
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
 }

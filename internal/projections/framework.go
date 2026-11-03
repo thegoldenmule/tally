@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"tally/internal/events"
 	"tally/internal/store/db"
@@ -28,6 +29,61 @@ type Checkpoint struct {
 // events whose type no registration in events.Default knows (written by a
 // newer binary, PLAN.md §5.2 forward compatibility).
 const UnknownTypeProjector = "*"
+
+// ErrFrozen is returned by Register on a registry the store has frozen:
+// the projector set is fixed when the store opens.
+var ErrFrozen = errors.New("projections: registry is frozen")
+
+// Freeze makes every later Register fail with [ErrFrozen]. store.Open
+// freezes the registry it is given, so checkpoints and the set of
+// projectors applied in append transactions cannot drift apart.
+func (r *Registry) Freeze() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.frozen = true
+}
+
+// StreamVersioner is implemented by projectors whose rows carry their
+// stream's version (entries, days, catalog, rules): the version commands
+// send back as expected_version. [ApplyEvent] calls SetStreamVersion for
+// every event on a stream whose prefix the projector owns, including
+// types it does not handle (undo/redo markers, types or versions from a
+// newer binary), so the row version always equals the stream version.
+type StreamVersioner interface {
+	// StreamPrefixes are the stream prefixes the projector owns, e.g. "entry:".
+	StreamPrefixes() []string
+	// SetStreamVersion records env.StreamVersion on the row of env.Stream.
+	// It runs after Apply and must be idempotent.
+	SetStreamVersion(ctx context.Context, tx *sql.Tx, env events.Envelope) error
+}
+
+// ApplyEvent is the framework's per-event step, used by the store's append
+// transaction and by every replay: it runs r.Apply, bumps the row versions
+// of [StreamVersioner]s owning env.Stream, and counts events whose type no
+// registration in events.Default knows under [UnknownTypeProjector].
+func ApplyEvent(ctx context.Context, tx *sql.Tx, r *Registry, env events.Envelope, skipped map[SkipKey]int) error {
+	if _, known := events.Default.Latest(env.Type); !known && skipped != nil {
+		skipped[SkipKey{Projector: UnknownTypeProjector, Type: env.Type}]++
+	}
+	if err := r.Apply(ctx, tx, env, skipped); err != nil {
+		return err
+	}
+	for _, p := range r.Projectors() {
+		sv, ok := p.(StreamVersioner)
+		if !ok {
+			continue
+		}
+		for _, pre := range sv.StreamPrefixes() {
+			if strings.HasPrefix(env.Stream, pre) {
+				if err := sv.SetStreamVersion(ctx, tx, env); err != nil {
+					return fmt.Errorf("projections: %s version of %s: %w", p.Name(), env.Stream, err)
+				}
+				break
+			}
+		}
+	}
+	return nil
+}
 
 // replayBatch is how many events Replay reads per query.
 const replayBatch = 1000
@@ -88,7 +144,7 @@ func Replay(ctx context.Context, tx *sql.Tx, ps []Projector, afterSeq int64, src
 			return last, fmt.Errorf("projections: replay read after %d: %w", last, err)
 		}
 		for _, env := range envs {
-			if err := sub.Apply(ctx, tx, env, skipped); err != nil {
+			if err := ApplyEvent(ctx, tx, sub, env, skipped); err != nil {
 				return last, err
 			}
 			last = env.Seq

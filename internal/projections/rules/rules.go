@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 
 	"tally/internal/events"
 	"tally/internal/model"
@@ -67,6 +68,15 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 	}
 	return q.UpsertRule(ctx, db.UpsertRuleParams{ID: id, Version: env.StreamVersion, Priority: int64(r.Priority),
 		Enabled: pjutil.Int(r.Enabled), RuleJson: string(b)})
+}
+
+// StreamPrefixes implements projections.StreamVersioner.
+func (Projector) StreamPrefixes() []string { return []string{"rule:"} }
+
+// SetStreamVersion implements projections.StreamVersioner.
+func (Projector) SetStreamVersion(ctx context.Context, tx *sql.Tx, env events.Envelope) error {
+	id := strings.TrimPrefix(env.Stream, "rule:")
+	return db.New(tx).SetRuleVersion(ctx, db.SetRuleVersionParams{ID: id, Version: env.StreamVersion})
 }
 
 // List returns every rule (enabled or not) in descending priority, then id.

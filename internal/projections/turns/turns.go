@@ -8,6 +8,13 @@
 // StopFailure with the same prompt_id; the engine owns the single turn-close
 // rule (PLAN.md §6.1 step 1, model.Turn). The derivation rules are those of
 // testdata/fixtures/days/README.md.
+//
+// The projection does not depend on ingest order. Hooks run async, so a
+// Stop or PostToolUse can be ingested before its UserPromptSubmit. Every
+// turn-related hook event is kept as a fact in turn_facts (a fact without
+// its prompt yet is a stub that the prompt later completes), and the turns
+// row is recomputed from all facts of its (session, prompt_id) by event
+// time, never by seq: any order of the same events yields the same rows.
 package turns
 
 import (
@@ -41,7 +48,7 @@ const (
 	hookNotification       = "Notification"
 )
 
-// Projector maintains the turns and interactions tables.
+// Projector maintains the turns, turn_facts and interactions tables.
 type Projector struct{}
 
 // New returns the turns projector.
@@ -57,7 +64,7 @@ func (Projector) SchemaVersion() int { return 1 }
 func (Projector) Handles() []string { return []string{events.TypeClaudeHook} }
 
 // Tables implements projections.Projector.
-func (Projector) Tables() []string { return []string{"turns", "interactions"} }
+func (Projector) Tables() []string { return []string{"turns", "turn_facts", "interactions"} }
 
 // Apply implements projections.Projector.
 func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) error {
@@ -70,33 +77,20 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 		return nil
 	}
 	q := db.New(tx)
-	at := env.OccurredAt
 	switch h.HookEvent {
 	case hookUserPromptSubmit:
 		if err := interaction(ctx, q, env, h, model.InteractionPrompt, ""); err != nil {
 			return err
 		}
-		return startTurn(ctx, q, env, h)
-	case hookStop, hookStopFailure:
-		t, err := openTurn(ctx, q, h)
-		if err != nil || t == nil {
-			return err
-		}
-		t.EndedAt = sql.NullString{String: pjutil.Time(at), Valid: true}
-		t.EndKind = string(model.TurnEndStop)
-		if h.HookEvent == hookStopFailure {
-			t.EndKind = string(model.TurnEndStopFailure)
-		}
-		return save(ctx, q, *t)
-	case hookPostToolUse, hookPostToolUseFailure, hookSubagentStart, hookSubagentStop:
+		return fact(ctx, q, env, h, promptKey(env, h))
+	case hookStop, hookStopFailure, hookPostToolUse, hookPostToolUseFailure, hookSubagentStart, hookSubagentStop:
 		if h.HookEvent == hookSubagentStop && h.AgentType == "" {
 			return nil // internal agent (compaction, title generator): not a heartbeat
 		}
-		t, err := openTurn(ctx, q, h)
-		if err != nil || t == nil {
-			return err
+		if h.PromptID == "" {
+			return nil // cannot join a turn
 		}
-		return heartbeat(ctx, q, t, at, h)
+		return fact(ctx, q, env, h, h.PromptID)
 	case hookSessionStart:
 		return interaction(ctx, q, env, h, model.InteractionSessionStart, h.Source)
 	case hookSessionEnd:
@@ -119,9 +113,9 @@ func interaction(ctx context.Context, q *db.Queries, env events.Envelope, h even
 	})
 }
 
-// promptKey is the turn key of a hook event: its prompt_id. A prompt
-// without one (never observed in C0) is keyed by its event id, so it still
-// forms a turn, though no heartbeat can join it.
+// promptKey is the turn key of a prompt: its prompt_id. A prompt without
+// one (never observed in C0) is keyed by its event id, so it still forms a
+// turn, though no other event can join it.
 func promptKey(env events.Envelope, h events.ClaudeHookV1) string {
 	if h.PromptID != "" {
 		return h.PromptID
@@ -129,84 +123,96 @@ func promptKey(env events.Envelope, h events.ClaudeHookV1) string {
 	return "event:" + env.ID
 }
 
-func segment(at time.Time, h events.ClaudeHookV1) model.TurnSegment {
-	return model.TurnSegment{At: at, Cwd: h.Cwd, RepoID: h.RepoID, RepoRoot: h.RepoRoot, Branch: h.Branch}
-}
-
-func startTurn(ctx context.Context, q *db.Queries, env events.Envelope, h events.ClaudeHookV1) error {
-	key := promptKey(env, h)
-	if _, err := q.GetTurn(ctx, db.GetTurnParams{SessionID: h.SessionID, PromptID: key}); err == nil {
-		return nil // a repeated prompt id keeps the first turn
-	} else if !pjutil.NotFound(err) {
+// fact records the event under (session, key) and recomputes that turn.
+func fact(ctx context.Context, q *db.Queries, env events.Envelope, h events.ClaudeHookV1, key string) error {
+	if err := q.InsertTurnFact(ctx, db.InsertTurnFactParams{
+		EventID: env.ID, SessionID: h.SessionID, PromptID: key, At: pjutil.Time(env.OccurredAt),
+		HookEvent: h.HookEvent, Cwd: h.Cwd, RepoID: h.RepoID, RepoRoot: h.RepoRoot, Branch: h.Branch,
+		Attended: pjutil.Int(h.Attended != nil && *h.Attended), FilePathsJson: pjutil.JSON(h.FilePaths, "[]"),
+	}); err != nil {
 		return err
 	}
-	at := env.OccurredAt
-	segs := []model.TurnSegment{segment(at, h)}
-	return save(ctx, q, db.Turn{
-		SessionID: h.SessionID, PromptID: key, StartedAt: pjutil.Time(at),
-		LastHeartbeatAt: pjutil.Time(at), RepoID: h.RepoID, Branch: h.Branch,
-		Attended: pjutil.Int(h.Attended != nil && *h.Attended), FilePathsJson: "[]",
-		CwdChangesJson: pjutil.JSON(segs, "[]"), Source: "hook",
-	})
+	return recompute(ctx, q, h.SessionID, key)
 }
 
-// openTurn returns the not-yet-ended turn h belongs to, or nil.
-func openTurn(ctx context.Context, q *db.Queries, h events.ClaudeHookV1) (*db.Turn, error) {
-	if h.PromptID == "" {
-		return nil, nil
-	}
-	t, err := q.GetTurn(ctx, db.GetTurnParams{SessionID: h.SessionID, PromptID: h.PromptID})
-	if pjutil.NotFound(err) {
-		return nil, nil
-	}
+func segmentOf(f db.TurnFact) (model.TurnSegment, error) {
+	at, err := pjutil.ParseTime(f.At)
+	return model.TurnSegment{At: at, Cwd: f.Cwd, RepoID: f.RepoID, RepoRoot: f.RepoRoot, Branch: f.Branch}, err
+}
+
+// recompute derives the turns row of (session, key) from its facts, sorted
+// by (time, event id), with the day-fixture README rules: the earliest
+// prompt starts the turn; the first Stop/StopFailure at or after it ends
+// it; heartbeats count from the prompt up to the end (inclusive). Without a
+// prompt fact there is no row yet.
+func recompute(ctx context.Context, q *db.Queries, session, key string) error {
+	facts, err := q.ListTurnFacts(ctx, db.ListTurnFactsParams{SessionID: session, PromptID: key})
 	if err != nil {
-		return nil, err
-	}
-	if t.EndedAt.Valid {
-		return nil, nil
-	}
-	return &t, nil
-}
-
-func heartbeat(ctx context.Context, q *db.Queries, t *db.Turn, at time.Time, h events.ClaudeHookV1) error {
-	if last, err := pjutil.ParseTime(t.LastHeartbeatAt); err != nil {
 		return err
-	} else if at.After(last) {
-		t.LastHeartbeatAt = pjutil.Time(at)
 	}
-	switch h.HookEvent {
-	case hookPostToolUse, hookPostToolUseFailure:
-		t.ToolCount++
-	case hookSubagentStart:
-		t.SubagentCount++
+	pi := slices.IndexFunc(facts, func(f db.TurnFact) bool { return f.HookEvent == hookUserPromptSubmit })
+	if pi < 0 {
+		return q.DeleteTurn(ctx, db.DeleteTurnParams{SessionID: session, PromptID: key})
 	}
-	if len(h.FilePaths) > 0 {
-		var paths []string
-		if err := json.Unmarshal([]byte(t.FilePathsJson), &paths); err != nil {
+	p := facts[pi]
+	first, err := segmentOf(p)
+	if err != nil {
+		return err
+	}
+	t := db.Turn{
+		SessionID: session, PromptID: key, StartedAt: p.At, LastHeartbeatAt: p.At,
+		RepoID: p.RepoID, Branch: p.Branch, Attended: p.Attended, Source: "hook",
+	}
+	for _, f := range facts {
+		if (f.HookEvent == hookStop || f.HookEvent == hookStopFailure) && f.At >= p.At {
+			t.EndedAt = sql.NullString{String: f.At, Valid: true}
+			t.EndKind = string(model.TurnEndStop)
+			if f.HookEvent == hookStopFailure {
+				t.EndKind = string(model.TurnEndStopFailure)
+			}
+			break
+		}
+	}
+	segs := []model.TurnSegment{first}
+	paths := []string{}
+	for _, f := range facts {
+		switch f.HookEvent {
+		case hookPostToolUse, hookPostToolUseFailure, hookSubagentStart, hookSubagentStop:
+		default:
+			continue
+		}
+		if f.At < p.At || (t.EndedAt.Valid && f.At > t.EndedAt.String) {
+			continue
+		}
+		if f.At > t.LastHeartbeatAt {
+			t.LastHeartbeatAt = f.At
+		}
+		switch f.HookEvent {
+		case hookPostToolUse, hookPostToolUseFailure:
+			t.ToolCount++
+		case hookSubagentStart:
+			t.SubagentCount++
+		}
+		var fp []string
+		if err := json.Unmarshal([]byte(f.FilePathsJson), &fp); err != nil {
 			return fmt.Errorf("turns: file_paths_json: %w", err)
 		}
-		for _, p := range h.FilePaths {
-			if p != "" && !slices.Contains(paths, p) {
-				paths = append(paths, p)
+		for _, s := range fp {
+			if s != "" && !slices.Contains(paths, s) {
+				paths = append(paths, s)
 			}
 		}
-		slices.Sort(paths)
-		t.FilePathsJson = pjutil.JSON(paths, "[]")
-	}
-	if h.Cwd != "" {
-		var segs []model.TurnSegment
-		if err := json.Unmarshal([]byte(t.CwdChangesJson), &segs); err != nil {
-			return fmt.Errorf("turns: cwd_changes_json: %w", err)
-		}
-		if len(segs) == 0 || segs[len(segs)-1].Cwd != h.Cwd {
-			segs = append(segs, segment(at, h))
-			t.CwdChangesJson = pjutil.JSON(segs, "[]")
+		if f.Cwd != "" && segs[len(segs)-1].Cwd != f.Cwd {
+			seg, err := segmentOf(f)
+			if err != nil {
+				return err
+			}
+			segs = append(segs, seg)
 		}
 	}
-	return save(ctx, q, *t)
-}
-
-func save(ctx context.Context, q *db.Queries, t db.Turn) error {
+	slices.Sort(paths)
+	t.FilePathsJson = pjutil.JSON(paths, "[]")
+	t.CwdChangesJson = pjutil.JSON(segs, "[]")
 	return q.UpsertTurn(ctx, db.UpsertTurnParams(t))
 }
 
