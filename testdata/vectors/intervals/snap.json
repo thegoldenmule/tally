@@ -1,0 +1,105 @@
+{
+  "format": 1,
+  "description": "snap: move an instant to a local grid line (floor, ceil, nearest; ties to the later line)",
+  "cases": [
+    {
+      "name": "floor 15",
+      "op": "snap",
+      "args": {
+        "t": "2026-11-02T15:07:30Z",
+        "tz": "America/Chicago",
+        "grid_minutes": 15,
+        "mode": "floor"
+      },
+      "want": "2026-11-02T15:00:00Z"
+    },
+    {
+      "name": "ceil 15",
+      "op": "snap",
+      "args": {
+        "t": "2026-11-02T15:07:30Z",
+        "tz": "America/Chicago",
+        "grid_minutes": 15,
+        "mode": "ceil"
+      },
+      "want": "2026-11-02T15:15:00Z"
+    },
+    {
+      "name": "nearest 15 rounds down",
+      "op": "snap",
+      "args": {
+        "t": "2026-11-02T15:07:29Z",
+        "tz": "America/Chicago",
+        "grid_minutes": 15,
+        "mode": "nearest"
+      },
+      "want": "2026-11-02T15:00:00Z"
+    },
+    {
+      "name": "nearest tie goes to later line",
+      "op": "snap",
+      "args": {
+        "t": "2026-11-02T15:07:30Z",
+        "tz": "America/Chicago",
+        "grid_minutes": 15,
+        "mode": "nearest"
+      },
+      "want": "2026-11-02T15:15:00Z"
+    },
+    {
+      "name": "on a line is unchanged in every mode",
+      "op": "snap",
+      "args": {
+        "t": "2026-11-02T15:45:00Z",
+        "tz": "America/Chicago",
+        "grid_minutes": 15,
+        "mode": "ceil"
+      },
+      "want": "2026-11-02T15:45:00Z"
+    },
+    {
+      "name": "grid 6 minutes",
+      "op": "snap",
+      "args": {
+        "t": "2026-11-02T15:10:00Z",
+        "tz": "America/Chicago",
+        "grid_minutes": 6,
+        "mode": "floor"
+      },
+      "want": "2026-11-02T15:06:00Z"
+    },
+    {
+      "name": "ceil crosses local midnight",
+      "op": "snap",
+      "args": {
+        "t": "2026-11-03T05:50:00Z",
+        "tz": "America/Chicago",
+        "grid_minutes": 30,
+        "mode": "ceil"
+      },
+      "want": "2026-11-03T06:00:00Z"
+    },
+    {
+      "name": "half-hour offset zone grid 60 floor",
+      "op": "snap",
+      "args": {
+        "t": "2026-11-02T03:59:00Z",
+        "tz": "Asia/Kolkata",
+        "grid_minutes": 60,
+        "mode": "floor"
+      },
+      "want": "2026-11-02T03:30:00Z"
+    },
+    {
+      "name": "half-hour offset zone grid 60 nearest",
+      "op": "snap",
+      "args": {
+        "t": "2026-11-02T04:01:00Z",
+        "tz": "Asia/Kolkata",
+        "grid_minutes": 60,
+        "mode": "nearest"
+      },
+      "want": "2026-11-02T04:30:00Z"
+    }
+  ]
+}

@@ -1,0 +1,308 @@
+{
+  "format": 1,
+  "description": "sweep: segments where the set of active keys is constant",
+  "cases": [
+    {
+      "name": "no sets",
+      "op": "sweep",
+      "args": {
+        "sets": []
+      },
+      "want": []
+    },
+    {
+      "name": "single key",
+      "op": "sweep",
+      "args": {
+        "sets": [
+          {
+            "key": "a",
+            "intervals": [
+              [
+                "2026-11-02T15:00:00Z",
+                "2026-11-02T16:00:00Z"
+              ]
+            ]
+          }
+        ]
+      },
+      "want": [
+        {
+          "start": "2026-11-02T15:00:00Z",
+          "end": "2026-11-02T16:00:00Z",
+          "keys": [
+            "a"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "two keys overlapping",
+      "op": "sweep",
+      "args": {
+        "sets": [
+          {
+            "key": "b",
+            "intervals": [
+              [
+                "2026-11-02T15:30:00Z",
+                "2026-11-02T17:00:00Z"
+              ]
+            ]
+          },
+          {
+            "key": "a",
+            "intervals": [
+              [
+                "2026-11-02T15:00:00Z",
+                "2026-11-02T16:00:00Z"
+              ]
+            ]
+          }
+        ]
+      },
+      "want": [
+        {
+          "start": "2026-11-02T15:00:00Z",
+          "end": "2026-11-02T15:30:00Z",
+          "keys": [
+            "a"
+          ]
+        },
+        {
+          "start": "2026-11-02T15:30:00Z",
+          "end": "2026-11-02T16:00:00Z",
+          "keys": [
+            "a",
+            "b"
+          ]
+        },
+        {
+          "start": "2026-11-02T16:00:00Z",
+          "end": "2026-11-02T17:00:00Z",
+          "keys": [
+            "b"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "gap between keys produces no segment",
+      "op": "sweep",
+      "args": {
+        "sets": [
+          {
+            "key": "a",
+            "intervals": [
+              [
+                "2026-11-02T15:00:00Z",
+                "2026-11-02T15:30:00Z"
+              ]
+            ]
+          },
+          {
+            "key": "b",
+            "intervals": [
+              [
+                "2026-11-02T16:00:00Z",
+                "2026-11-02T16:30:00Z"
+              ]
+            ]
+          }
+        ]
+      },
+      "want": [
+        {
+          "start": "2026-11-02T15:00:00Z",
+          "end": "2026-11-02T15:30:00Z",
+          "keys": [
+            "a"
+          ]
+        },
+        {
+          "start": "2026-11-02T16:00:00Z",
+          "end": "2026-11-02T16:30:00Z",
+          "keys": [
+            "b"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "touching intervals of one key merge into one segment",
+      "op": "sweep",
+      "args": {
+        "sets": [
+          {
+            "key": "a",
+            "intervals": [
+              [
+                "2026-11-02T15:00:00Z",
+                "2026-11-02T15:30:00Z"
+              ],
+              [
+                "2026-11-02T15:30:00Z",
+                "2026-11-02T16:00:00Z"
+              ]
+            ]
+          }
+        ]
+      },
+      "want": [
+        {
+          "start": "2026-11-02T15:00:00Z",
+          "end": "2026-11-02T16:00:00Z",
+          "keys": [
+            "a"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "same key in two sets is unioned",
+      "op": "sweep",
+      "args": {
+        "sets": [
+          {
+            "key": "a",
+            "intervals": [
+              [
+                "2026-11-02T15:00:00Z",
+                "2026-11-02T15:40:00Z"
+              ]
+            ]
+          },
+          {
+            "key": "a",
+            "intervals": [
+              [
+                "2026-11-02T15:20:00Z",
+                "2026-11-02T16:00:00Z"
+              ]
+            ]
+          }
+        ]
+      },
+      "want": [
+        {
+          "start": "2026-11-02T15:00:00Z",
+          "end": "2026-11-02T16:00:00Z",
+          "keys": [
+            "a"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "three keys with nested interval",
+      "op": "sweep",
+      "args": {
+        "sets": [
+          {
+            "key": "meeting",
+            "intervals": [
+              [
+                "2026-11-02T15:30:00Z",
+                "2026-11-02T16:00:00Z"
+              ]
+            ]
+          },
+          {
+            "key": "repo:api",
+            "intervals": [
+              [
+                "2026-11-02T15:00:00Z",
+                "2026-11-02T17:00:00Z"
+              ]
+            ]
+          },
+          {
+            "key": "repo:web",
+            "intervals": [
+              [
+                "2026-11-02T15:45:00Z",
+                "2026-11-02T16:15:00Z"
+              ]
+            ]
+          }
+        ]
+      },
+      "want": [
+        {
+          "start": "2026-11-02T15:00:00Z",
+          "end": "2026-11-02T15:30:00Z",
+          "keys": [
+            "repo:api"
+          ]
+        },
+        {
+          "start": "2026-11-02T15:30:00Z",
+          "end": "2026-11-02T15:45:00Z",
+          "keys": [
+            "meeting",
+            "repo:api"
+          ]
+        },
+        {
+          "start": "2026-11-02T15:45:00Z",
+          "end": "2026-11-02T16:00:00Z",
+          "keys": [
+            "meeting",
+            "repo:api",
+            "repo:web"
+          ]
+        },
+        {
+          "start": "2026-11-02T16:00:00Z",
+          "end": "2026-11-02T16:15:00Z",
+          "keys": [
+            "repo:api",
+            "repo:web"
+          ]
+        },
+        {
+          "start": "2026-11-02T16:15:00Z",
+          "end": "2026-11-02T17:00:00Z",
+          "keys": [
+            "repo:api"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "zero-length intervals ignored",
+      "op": "sweep",
+      "args": {
+        "sets": [
+          {
+            "key": "a",
+            "intervals": [
+              [
+                "2026-11-02T15:00:00Z",
+                "2026-11-02T15:00:00Z"
+              ]
+            ]
+          },
+          {
+            "key": "b",
+            "intervals": [
+              [
+                "2026-11-02T15:00:00Z",
+                "2026-11-02T15:10:00Z"
+              ]
+            ]
+          }
+        ]
+      },
+      "want": [
+        {
+          "start": "2026-11-02T15:00:00Z",
+          "end": "2026-11-02T15:10:00Z",
+          "keys": [
+            "b"
+          ]
+        }
+      ]
+    }
+  ]
+}

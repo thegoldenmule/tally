@@ -1,0 +1,15 @@
+{
+  "name": "single-repo",
+  "description": "One interactive session in acme-api (feature/ABC-123): bridged idle gap, cwd change inside a turn, an interrupted turn with no Stop that hits max_unattended_turn, an idle_prompt notification, and an afternoon session. Two commits; one repo rule.",
+  "date": "2026-11-02",
+  "timezone": "America/Chicago",
+  "settings": {
+    "timezone": "America/Chicago",
+    "identity": {
+      "emails": [
+        "me@example.com"
+      ]
+    }
+  },
+  "expected": "pending"
+}

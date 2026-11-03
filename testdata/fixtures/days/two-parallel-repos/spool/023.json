@@ -1,0 +1,43 @@
+{
+  "spool_v": 1,
+  "id": "01M6EJ3JR097RSYYNSDDER8DJP",
+  "received_at": "2026-11-02T16:40:00.000000Z",
+  "hook_version": "0.3.0",
+  "plugin_version": "0.3.0",
+  "os": "darwin",
+  "pid": 70944,
+  "ppid": 46832,
+  "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "CLAUDE_CODE_SESSION_ATTENDED": "1",
+    "CLAUDE_CODE_SESSION_ID": "780c4b16-a510-49fa-a2b2-bbd1c38dbe31",
+    "CLAUDE_PID": "46832",
+    "CLAUDE_PROJECT_DIR": "/Users/me/src/acme-api",
+    "CLAUDE_PLUGIN_ROOT": "/Users/me/tally-capture/plugin",
+    "AI_AGENT": "claude-code_2-1-317_harness",
+    "CLAUDE_EFFORT": "medium"
+  },
+  "git": {
+    "repo_root": "/Users/me/src/acme-api",
+    "branch": "feature/ABC-123",
+    "detached": false
+  },
+  "payload": {
+    "session_id": "780c4b16-a510-49fa-a2b2-bbd1c38dbe31",
+    "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/780c4b16-a510-49fa-a2b2-bbd1c38dbe31.jsonl",
+    "cwd": "/Users/me/src/acme-api",
+    "scratchpad_dir": "/private/tmp/claude-501/-Users-me-src-acme-api/780c4b16-a510-49fa-a2b2-bbd1c38dbe31/scratchpad",
+    "prompt_id": "a5a51992-0f60-4731-b0f2-ab1ff76dc16f",
+    "permission_mode": "default",
+    "effort": {
+      "level": "medium"
+    },
+    "hook_event_name": "Stop",
+    "stop_hook_active": false,
+    "background_tasks": [],
+    "session_crons": []
+  },
+  "text": {
+    "last_assistant_message": "Index added."
+  }
+}

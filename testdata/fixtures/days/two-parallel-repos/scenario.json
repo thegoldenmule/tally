@@ -1,0 +1,15 @@
+{
+  "name": "two-parallel-repos",
+  "description": "Two interactive sessions at once (acme-api feature/ABC-123 and acme-web main) with interleaved prompts, so last_prompt attribution decides the overlap; then a short headless -p session (CLAUDE_CODE_SESSION_ATTENDED=0) in acme-web. One rule per repo.",
+  "date": "2026-11-02",
+  "timezone": "America/Chicago",
+  "settings": {
+    "timezone": "America/Chicago",
+    "identity": {
+      "emails": [
+        "me@example.com"
+      ]
+    }
+  },
+  "expected": "pending"
+}
