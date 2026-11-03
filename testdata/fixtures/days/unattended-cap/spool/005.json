@@ -1,0 +1,50 @@
+{
+  "spool_v": 1,
+  "id": "01M6GZMN90E8STNKXJMJJBGWDM",
+  "received_at": "2026-11-03T15:15:00Z",
+  "hook_version": "0.3.0",
+  "plugin_version": "0.3.0",
+  "os": "darwin",
+  "pid": 40004,
+  "ppid": 55200,
+  "env": {
+    "AI_AGENT": "claude-code_2-1-317_harness",
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "CLAUDE_CODE_SESSION_ATTENDED": "1",
+    "CLAUDE_CODE_SESSION_ID": "883ab89f-c411-418e-a02c-46e494436e49",
+    "CLAUDE_EFFORT": "medium",
+    "CLAUDE_PID": "55200",
+    "CLAUDE_PLUGIN_ROOT": "/Users/me/tally-capture/plugin",
+    "CLAUDE_PROJECT_DIR": "/Users/me/src/acme-api"
+  },
+  "git": {
+    "repo_root": "/Users/me/src/acme-api",
+    "branch": "feature/ABC-123",
+    "detached": false
+  },
+  "payload": {
+    "agent_id": "af96708f6baeed332",
+    "agent_transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/883ab89f-c411-418e-a02c-46e494436e49/subagents/agent-af96708f6baeed332.jsonl",
+    "agent_type": "Explore",
+    "background_tasks": {
+      "_count": 0
+    },
+    "cwd": "/Users/me/src/acme-api",
+    "effort": {
+      "level": "medium"
+    },
+    "hook_event_name": "SubagentStop",
+    "permission_mode": "default",
+    "prompt_id": "96ebc379-ac43-435b-a7b8-3e8abc06d85a",
+    "scratchpad_dir": "/private/tmp/claude-501/-Users-me-src-acme-api/883ab89f-c411-418e-a02c-46e494436e49/scratchpad",
+    "session_crons": {
+      "_count": 0
+    },
+    "session_id": "883ab89f-c411-418e-a02c-46e494436e49",
+    "stop_hook_active": false,
+    "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/883ab89f-c411-418e-a02c-46e494436e49.jsonl"
+  },
+  "text": {
+    "last_assistant_message": "The repo has one .go file: `main.go`, at `/Users/me/src/acme-api/main.go`."
+  }
+}

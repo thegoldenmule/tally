@@ -1,0 +1,29 @@
+{
+  "spool_v": 1,
+  "id": "01M6H06Z704BSZMBBP76SN1JA0",
+  "received_at": "2026-11-03T15:25:00Z",
+  "hook_version": "0.3.0",
+  "plugin_version": "0.3.0",
+  "os": "darwin",
+  "pid": 40004,
+  "ppid": 34500,
+  "env": {
+    "AI_AGENT": "claude-code_2-1-317_harness",
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "CLAUDE_CODE_SESSION_ATTENDED": "1",
+    "CLAUDE_CODE_SESSION_ID": "27f90b41-b79a-4aa5-aaf4-6eab22891970",
+    "CLAUDE_PID": "34500",
+    "CLAUDE_PLUGIN_ROOT": "/Users/me/tally-capture/plugin",
+    "CLAUDE_PROJECT_DIR": "/Users/me/notes"
+  },
+  "payload": {
+    "cwd": "/Users/me/notes",
+    "hook_event_name": "SessionEnd",
+    "prompt_id": "d2a0d1ec-a1e5-4d11-a0f7-faf0d051d3f4",
+    "reason": "prompt_input_exit",
+    "scratchpad_dir": "/private/tmp/claude-501/-Users-me-notes/27f90b41-b79a-4aa5-aaf4-6eab22891970/scratchpad",
+    "session_id": "27f90b41-b79a-4aa5-aaf4-6eab22891970",
+    "transcript_path": "/Users/me/.claude/projects/-Users-me-notes/27f90b41-b79a-4aa5-aaf4-6eab22891970.jsonl"
+  },
+  "text": {}
+}

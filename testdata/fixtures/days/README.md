@@ -10,7 +10,8 @@ golden `DayModel` the engine must produce. The scenarios are used by:
   `inputs.json` (derivation rules below).
 - **Phase 3 E2E smoke** (PLAN.md §15.3 Phase 3 step 6): `spool/*.json` dropped into a daemon's
   `spool/incoming/` → DB → `GET /api/days/{date}`.
-- **WP E** (UI): `daymodel.sample.json` as MSW mock data until real goldens exist.
+- **WP E** (UI): `expected.json` (the goldens) as MSW mock data. `daymodel.sample.json` of the three C5
+  scenarios is the Phase 1 illustration; for every other scenario it is a copy of `expected.json`.
 
 `internal/model/testdata_test.go` checks the format of every scenario (strict decoding into the model
 types, valid settings, valid spool records).
@@ -47,9 +48,10 @@ processed in `(received_at, id)` order.
 
 The projection records **facts only**. It never closes a turn by inference: `ended_at` comes only from a
 matching `Stop`/`StopFailure`. The engine owns the single turn-close rule (PLAN.md §6.1 step 1, `model.Turn`
-godoc): matching Stop/StopFailure → the session's next `prompt` interaction → its next `session_end` →
-its next `idle_prompt` − 60 s → `last_heartbeat_at` + 1 min, always capped at `max_unattended_turn`. That is
-why `interactions` must include every `session_end` and `idle_prompt`.
+godoc): the matching Stop/StopFailure if there is one, otherwise the **earliest** of the session's next
+`prompt` interaction, its next `session_end`, its next `idle_prompt` − 60 s and `last_heartbeat_at` + 1 min
+(over those that exist after the prompt), always capped at `max_unattended_turn`. That is why
+`interactions` must include every `session_end` and `idle_prompt`.
 
 - **Turn:** one per `UserPromptSubmit`, keyed by `(session_id, prompt_id)`.
   - `prompt_at` = the prompt's `received_at`.
@@ -89,7 +91,20 @@ non-allowlisted `tool_input` keys listed in `_dropped`, `session_crons` and `bac
 fixture for that mode (`interactive` or print). `git` is what the hook's HEAD walk would report: acme-api
 is on `feature/ABC-123`, acme-web on `main`. IDs are ULIDs whose time part equals `received_at`.
 
-## `daymodel.sample.json` is illustrative only
+The scenarios added by WP C (every directory except the three C5 ones) are **generated**, not hand-made:
+`go test ./internal/engine -run TestGenerateFixtures -gen-fixtures` rebuilds them from the specs in
+`internal/engine/fixturespecs_test.go`. The generator starts each record from a C5 or
+`testdata/fixtures/hooks/spool/` record of the same hook event, overrides the same fields as above (plus
+the `env` session keys, `pid`/`ppid` and `git`), validates it with `spool.Parse`, derives `inputs.json` with
+the rules of the previous section (`internal/engine/derive_test.go`; `TestDeriveMatchesFixtures` checks it
+against **every** scenario, the C5 ones included) and writes `scenario.json` with `expected: "pending"`.
+`go test ./internal/engine -update` then writes `expected.json` and `daymodel.sample.json`. The generated
+scenarios also use acme-docs (`/Users/me/src/acme-docs`, branch `docs/DOC-42`) and a directory outside any
+repository, `/Users/me/notes`; their catalog adds `prj-acme-docs` and `tsk-internal-notes`.
+`dismissed-ignored-suspended` is the only scenario with non-empty `dismissed_proposal_ids` /
+`ignored_conflict_ids`; the generator takes them from a first engine run.
+
+## `daymodel.sample.json` of the C5 scenarios is illustrative only
 
 It was produced by a rough approximation of PLAN.md §6.1 (minute resolution, 15-minute cells, no partial
 cells, simplified descriptions) so that the UI has realistic shapes to render: lanes, proposals with
@@ -99,7 +114,7 @@ WP C's `expected.json` is the only authority; once it exists, WP E should switch
 
 ## Scenarios
 
-All three are Monday 2026-11-02 in `America/Chicago` (CST, UTC−6, the day after the fall-back
+The three C5 scenarios are Monday 2026-11-02 in `America/Chicago` (CST, UTC−6, the day after the fall-back
 transition). Catalog ids are readable (`cli-acme`, `prj-acme-api`, `prj-acme-web`, `prj-internal`,
 `tsk-acme-api-dev`, `tsk-internal-standup`); entries, gap marks and rules use ULIDs.
 
@@ -108,5 +123,25 @@ transition). Catalog ids are readable (`cli-acme`, `prj-acme-api`, `prj-acme-web
 | `single-repo` | One interactive acme-api session: a turn bridged to the next (5 m 40 s < `idle_threshold`), a `cd` inside a turn (second segment), an internal `SubagentStop` after a `Stop`, an `idle_prompt` notification, a 43-minute idle gap (not bridged), an **interrupted turn with no `Stop`** whose next prompt comes 43 minutes later (hits `max_unattended_turn`), a `PostToolUseFailure`, and an afternoon session. Two commits; a `repo` rule → `prj-acme-api` / `tsk-acme-api-dev`. |
 | `two-parallel-repos` | Two interactive sessions at the same time in acme-api and acme-web with interleaved prompts (`parallel_attribution = last_prompt` decides the overlap), then a 1.5-minute headless `-p` session in acme-web (`attended: false`). One commit per repo; one `repo` rule per repo. |
 | `meeting-overlap` | Two acme-api sessions plus meetings: an accepted 09:30–10:00 standup with a prompt at 09:40 (`multitasking`), a declined 11:00–12:00 meeting and a transparent all-day event (both excluded), a tentative 15:00–15:30 1:1 with no matching rule (counted, low confidence, `meeting_unmapped`), a user entry 13:00–14:00 that a 13:15 turn overlaps (the entry wins), and a 12:00–12:45 `break` gap mark. A `calendar_title_regex` rule `(?i)standup` → `prj-internal` at a higher priority than the repo rule. |
+
+WP C scenarios (`America/Chicago`; settings beyond `timezone` and `identity.emails` in brackets):
+
+| Scenario | Exercises |
+|---|---|
+| `dst-spring-forward` | Sunday 2026-03-08, a 23-hour day [`grid_minutes` 30, Sunday work hours 00:00–04:00]: a session works across 02:00 CST → 03:00 CDT; the 01:30 CST–03:00 CDT cell is 30 real minutes. |
+| `dst-fall-back` | Sunday 2026-11-01, a 25-hour day [Sunday work hours 00:00–04:00]: work across the repeated 01:00–02:00 hour; the 01:45 CDT line is followed by 01:00 CST. |
+| `midnight-spanning` | Tuesday 2026-11-03: work from 23:42 the evening before runs past midnight, work from 23:20 runs past the end of the day (its proposal ends exactly at midnight), and an entry of the previous day is in the inputs but not in the model. |
+| `missing-stop-fallbacks` | Four interrupted turns, one per turn-close fallback, each the earliest candidate: next prompt, SessionEnd, `idle_prompt` − 60 s, last heartbeat + 1 min. |
+| `unattended-cap` | Two turns capped by `max_unattended_turn` (one with a `Stop` 55 minutes after its prompt and a subagent, one interrupted with 35 minutes of heartbeats) and a `StopFailure` turn after a `PostToolUseFailure`: `unattended_cap` conflicts, low confidence. |
+| `tentative-not-counted` | [`count_tentative` false] a `STATUS:TENTATIVE` meeting and a tentatively answered one are not counted, so Claude keeps the time; an accepted meeting the user organizes is counted and mapped by a `calendar_organizer` rule, with a prompt during it (`multitasking`). |
+| `declined-and-free` | Declined, transparent, cancelled, unanswered (`needs_action`) and all-day meetings during Claude work: none counts, no multitasking. |
+| `fragmented-cell` | [`grid_minutes` 30] three sessions in three repos inside one cell; the unmapped acme-docs session wins with 13 of 30 minutes: `fragmented` and `needs_project`, low confidence. |
+| `partial-cells` | Off-grid entries (09:07–09:52, 12:05–12:10) and a break 11:20–11:35: proposal edges on entry edges, a too-small partial cell left as a gap, one cell split into two proposal pieces. |
+| `parallel-split-even` | The `two-parallel-repos` spool [`parallel_attribution` split_even]: overlaps are shared with weight 0.5. |
+| `parallel-longest` | The `two-parallel-repos` spool [`parallel_attribution` longest]: the session with the longer engaged interval wins every overlap. |
+| `meeting-claude-over-meeting` | The `meeting-overlap` spool and extras [`meeting_precedence` claude_over_meeting]: Claude wins the overlap and the rest of the standup is kept. |
+| `meeting-conflict` | The `meeting-overlap` spool and extras [`meeting_precedence` conflict]: the overlapping cells get no proposal; `multitasking`. |
+| `rules-config` | A `dir` rule outside any repository with a `description_template`, a higher-priority `path_glob` rule (billable overridden) over a `repo` rule, a disabled rule, and a `repo` + `branch_regex` tie at the same priority: a configuration error, so `needs_project` whose detail starts with `rule_tie:` and whose candidates are the tied rules. |
+| `dismissed-ignored-suspended` | A `system.suspended` interval inside a turn, a dismissed proposal (its time is a gap), and two overlapping entry pairs (`overlap`), one of them ignored. |
 
 Rule `match.value` for `kind: "repo"` is the repo id (`RepoIDForRoot(root)`), not the path.

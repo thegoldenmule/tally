@@ -1,0 +1,23 @@
+{
+  "name": "dst-fall-back",
+  "description": "Sunday 2026-11-01 in America/Chicago, a 25-hour day: 01:00–02:00 happens twice (CDT, then CST). A session works across the repeated hour with 15-minute cells, so 01:45 CDT is followed by 01:00 CST. Sunday work hours 00:00–04:00.",
+  "date": "2026-11-01",
+  "timezone": "America/Chicago",
+  "settings": {
+    "identity": {
+      "emails": [
+        "me@example.com"
+      ]
+    },
+    "timezone": "America/Chicago",
+    "work_hours": {
+      "sun": [
+        {
+          "end": "04:00",
+          "start": "00:00"
+        }
+      ]
+    }
+  },
+  "expected": "golden"
+}

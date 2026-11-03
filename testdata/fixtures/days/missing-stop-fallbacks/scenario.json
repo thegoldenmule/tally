@@ -1,0 +1,15 @@
+{
+  "name": "missing-stop-fallbacks",
+  "description": "Four interrupted turns (no Stop), one per turn-close fallback, each the earliest candidate: closed by the next prompt (Esc, then a new prompt 30 s after the last tool), by SessionEnd (Ctrl-C 20 s after the last tool), by idle_prompt − 60 s (70 s after the last tool), and by the last heartbeat + 1 min (the next prompt comes 25 minutes later).",
+  "date": "2026-11-03",
+  "timezone": "America/Chicago",
+  "settings": {
+    "identity": {
+      "emails": [
+        "me@example.com"
+      ]
+    },
+    "timezone": "America/Chicago"
+  },
+  "expected": "golden"
+}
