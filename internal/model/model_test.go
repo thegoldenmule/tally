@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	_ "time/tzdata" // zone data independent of the host (Windows CI)
 )
 
 func TestLocalDate(t *testing.T) {
