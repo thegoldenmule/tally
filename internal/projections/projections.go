@@ -51,8 +51,9 @@ func Skip(err error) error { return fmt.Errorf("%w: %w", ErrSkip, err) }
 
 // Registry holds the projectors of one daemon, in registration order.
 type Registry struct {
-	mu   sync.RWMutex
-	list []Projector
+	mu     sync.RWMutex
+	list   []Projector
+	frozen bool // set by Freeze (store.Open); Register then fails
 }
 
 // NewRegistry returns an empty registry.
@@ -62,6 +63,9 @@ func NewRegistry() *Registry { return &Registry{} }
 func (r *Registry) Register(p Projector) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.frozen {
+		return fmt.Errorf("%w: cannot register %q", ErrFrozen, p.Name())
+	}
 	for _, q := range r.list {
 		if q.Name() == p.Name() {
 			return fmt.Errorf("projections: %q registered twice", p.Name())

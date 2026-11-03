@@ -42,6 +42,24 @@ CREATE TABLE turns (
 );
 CREATE INDEX turns_started ON turns(started_at);
 
+-- The hook events of each (session, prompt_id), whatever order they were
+-- ingested in; turns rows are recomputed from them, so the projection does
+-- not depend on ingest order (async hooks can arrive before their prompt).
+CREATE TABLE turn_facts (
+  event_id        TEXT    PRIMARY KEY,
+  session_id      TEXT    NOT NULL,
+  prompt_id       TEXT    NOT NULL,
+  at              TEXT    NOT NULL,
+  hook_event      TEXT    NOT NULL,
+  cwd             TEXT    NOT NULL DEFAULT '',
+  repo_id         TEXT    NOT NULL DEFAULT '',
+  repo_root       TEXT    NOT NULL DEFAULT '',
+  branch          TEXT    NOT NULL DEFAULT '',
+  attended        INTEGER NOT NULL DEFAULT 0,
+  file_paths_json TEXT    NOT NULL DEFAULT '[]'
+);
+CREATE INDEX turn_facts_turn ON turn_facts(session_id, prompt_id, at, event_id);
+
 CREATE TABLE interactions (
   event_id   TEXT PRIMARY KEY,
   session_id TEXT NOT NULL,
@@ -176,5 +194,6 @@ DROP TABLE days;
 DROP TABLE entries;
 DROP TABLE repos;
 DROP TABLE interactions;
+DROP TABLE turn_facts;
 DROP TABLE turns;
 DROP TABLE sessions;

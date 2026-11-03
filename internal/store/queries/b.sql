@@ -260,3 +260,42 @@ DELETE FROM rules WHERE id = sqlc.arg(id);
 
 -- name: ListRules :many
 SELECT id, version, priority, enabled, rule_json FROM rules ORDER BY priority DESC, id;
+
+-- ---------------------------------------------------------------- stream versions
+-- Row versions follow their stream for every event on it (StreamVersioner).
+
+-- name: SetDayVersion :exec
+INSERT INTO days (date, version) VALUES (sqlc.arg(date), sqlc.arg(version))
+ON CONFLICT (date) DO UPDATE SET version = excluded.version;
+
+-- name: SetClientVersion :exec
+UPDATE clients SET version = sqlc.arg(version) WHERE id = sqlc.arg(id);
+
+-- name: SetProjectVersion :exec
+UPDATE projects SET version = sqlc.arg(version) WHERE id = sqlc.arg(id);
+
+-- name: SetTaskVersion :exec
+UPDATE tasks SET version = sqlc.arg(version) WHERE id = sqlc.arg(id);
+
+-- name: SetRuleVersion :exec
+UPDATE rules SET version = sqlc.arg(version) WHERE id = sqlc.arg(id);
+
+-- ---------------------------------------------------------------- turn facts
+
+-- name: InsertTurnFact :exec
+INSERT INTO turn_facts (event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch,
+                        attended, file_paths_json)
+VALUES (sqlc.arg(event_id), sqlc.arg(session_id), sqlc.arg(prompt_id), sqlc.arg(at), sqlc.arg(hook_event),
+        sqlc.arg(cwd), sqlc.arg(repo_id), sqlc.arg(repo_root), sqlc.arg(branch), sqlc.arg(attended),
+        sqlc.arg(file_paths_json))
+ON CONFLICT (event_id) DO NOTHING;
+
+-- name: ListTurnFacts :many
+SELECT event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch, attended,
+       file_paths_json
+FROM turn_facts
+WHERE session_id = sqlc.arg(session_id) AND prompt_id = sqlc.arg(prompt_id)
+ORDER BY at, event_id;
+
+-- name: DeleteTurn :exec
+DELETE FROM turns WHERE session_id = sqlc.arg(session_id) AND prompt_id = sqlc.arg(prompt_id);

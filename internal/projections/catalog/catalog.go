@@ -124,6 +124,23 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 	return nil
 }
 
+// StreamPrefixes implements projections.StreamVersioner.
+func (Projector) StreamPrefixes() []string { return []string{"catalog:"} }
+
+// SetStreamVersion implements projections.StreamVersioner: whichever
+// client, project or task owns the stream follows every event on it.
+func (Projector) SetStreamVersion(ctx context.Context, tx *sql.Tx, env events.Envelope) error {
+	id := strings.TrimPrefix(env.Stream, "catalog:")
+	q := db.New(tx)
+	if err := q.SetClientVersion(ctx, db.SetClientVersionParams{ID: id, Version: env.StreamVersion}); err != nil {
+		return err
+	}
+	if err := q.SetProjectVersion(ctx, db.SetProjectVersionParams{ID: id, Version: env.StreamVersion}); err != nil {
+		return err
+	}
+	return q.SetTaskVersion(ctx, db.SetTaskVersionParams{ID: id, Version: env.StreamVersion})
+}
+
 func refs(m map[string]string) string {
 	if m == nil {
 		return "{}"

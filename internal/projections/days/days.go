@@ -79,6 +79,16 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 	return decErr
 }
 
+// StreamPrefixes implements projections.StreamVersioner.
+func (Projector) StreamPrefixes() []string { return []string{"day:"} }
+
+// SetStreamVersion implements projections.StreamVersioner: the day row
+// (created open if needed) follows every event on the day stream.
+func (Projector) SetStreamVersion(ctx context.Context, tx *sql.Tx, env events.Envelope) error {
+	date := strings.TrimPrefix(env.Stream, "day:")
+	return db.New(tx).SetDayVersion(ctx, db.SetDayVersionParams{Date: date, Version: env.StreamVersion})
+}
+
 func apply(ctx context.Context, q *db.Queries, day *db.Day, env events.Envelope, v any) error {
 	date := day.Date
 	switch p := v.(type) {
