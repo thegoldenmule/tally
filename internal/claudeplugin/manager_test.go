@@ -14,13 +14,19 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/app"
 	"tally/internal/claudeplugin/integrationproj"
 	"tally/internal/events"
 	"tally/internal/projections/projtest"
 )
 
-var _ app.Service = (*StatusService)(nil)
+// StatusService must satisfy app.Service. The interface is restated here
+// because importing internal/app from this package's tests is an import
+// cycle (app -> api -> api/system -> claudeplugin).
+var _ interface {
+	Name() string
+	Start(context.Context) error
+	Stop(context.Context) error
+} = (*StatusService)(nil)
 
 // fakeClaude simulates the claude plugin CLI of 2.1.317 (C0 shapes),
 // including load-in-place: plugin list reports the folder on disk.
