@@ -221,6 +221,56 @@ components:
         - occurrences
         - hosts_needing_approval
       type: object
+    ClaudeIntegration:
+      additionalProperties: false
+      properties:
+        advice:
+          items:
+            type: string
+          type: array
+        claude_cli:
+          $ref: "#/components/schemas/CLIInfo"
+        daemon_version:
+          type: string
+        health:
+          enum:
+            - ok
+            - degraded
+            - broken
+          type: string
+        last_event:
+          $ref: "#/components/schemas/LastEvent"
+        manual_commands:
+          $ref: "#/components/schemas/ManualCommands"
+        marketplace_registered:
+          type: boolean
+        plugin:
+          $ref: "#/components/schemas/PluginInfo"
+        policy_blockers:
+          items:
+            $ref: "#/components/schemas/PolicyBlocker"
+          type: array
+        rendered_version:
+          type: string
+        stale_sessions:
+          items:
+            $ref: "#/components/schemas/StaleSession"
+          type: array
+        transcripts:
+          $ref: "#/components/schemas/TranscriptInfo"
+      required:
+        - manual_commands
+        - claude_cli
+        - marketplace_registered
+        - plugin
+        - rendered_version
+        - daemon_version
+        - stale_sessions
+        - policy_blockers
+        - transcripts
+        - health
+        - advice
+      type: object
     Client:
       additionalProperties: false
       properties:
@@ -1011,6 +1061,26 @@ components:
         - last_heartbeat_at
         - tool_count
       type: object
+    ManualCommands:
+      additionalProperties: false
+      properties:
+        install:
+          items:
+            type: string
+          type: array
+        repair:
+          items:
+            type: string
+          type: array
+        uninstall:
+          items:
+            type: string
+          type: array
+      required:
+        - install
+        - repair
+        - uninstall
+      type: object
     MarkGapBody:
       additionalProperties: false
       properties:
@@ -1428,6 +1498,42 @@ components:
         ignored:
           type: boolean
       type: object
+    Report:
+      additionalProperties: false
+      properties:
+        generated_at:
+          format: date-time
+          type: string
+        ok:
+          type: boolean
+        results:
+          items:
+            $ref: "#/components/schemas/Result"
+          type: array
+        version:
+          type: string
+      required:
+        - generated_at
+        - version
+        - ok
+        - results
+      type: object
+    Result:
+      additionalProperties: false
+      properties:
+        detail:
+          type: string
+        fix:
+          type: string
+        name:
+          type: string
+        status:
+          type: string
+      required:
+        - name
+        - status
+        - detail
+      type: object
     RetentionBody:
       additionalProperties: false
       properties:
@@ -1754,53 +1860,6 @@ components:
         - session_id
         - plugin_version
         - last_seen
-      type: object
-    Status:
-      additionalProperties: false
-      properties:
-        advice:
-          items:
-            type: string
-          type: array
-        claude_cli:
-          $ref: "#/components/schemas/CLIInfo"
-        daemon_version:
-          type: string
-        health:
-          enum:
-            - ok
-            - degraded
-            - broken
-          type: string
-        last_event:
-          $ref: "#/components/schemas/LastEvent"
-        marketplace_registered:
-          type: boolean
-        plugin:
-          $ref: "#/components/schemas/PluginInfo"
-        policy_blockers:
-          items:
-            $ref: "#/components/schemas/PolicyBlocker"
-          type: array
-        rendered_version:
-          type: string
-        stale_sessions:
-          items:
-            $ref: "#/components/schemas/StaleSession"
-          type: array
-        transcripts:
-          $ref: "#/components/schemas/TranscriptInfo"
-      required:
-        - claude_cli
-        - marketplace_registered
-        - plugin
-        - rendered_version
-        - daemon_version
-        - stale_sessions
-        - policy_blockers
-        - transcripts
-        - health
-        - advice
       type: object
     SystemInfo:
       additionalProperties: false
@@ -3691,7 +3750,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Status"
+                $ref: "#/components/schemas/ClaudeIntegration"
           description: OK
         default:
           content:
@@ -3710,7 +3769,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Status"
+                $ref: "#/components/schemas/ClaudeIntegration"
           description: OK
         "409":
           content:
@@ -3741,7 +3800,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Status"
+                $ref: "#/components/schemas/ClaudeIntegration"
           description: OK
         "409":
           content:
@@ -3778,7 +3837,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Status"
+                $ref: "#/components/schemas/ClaudeIntegration"
           description: OK
         "400":
           content:
@@ -3809,7 +3868,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Status"
+                $ref: "#/components/schemas/ClaudeIntegration"
           description: OK
         "409":
           content:
@@ -4665,6 +4724,25 @@ paths:
                 $ref: "#/components/schemas/ErrorModel"
           description: Error
       summary: Take a database backup now
+      tags:
+        - system
+  /api/system/doctor:
+    get:
+      operationId: runDoctor
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Report"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      summary: Run tally doctor's checks inside the daemon
       tags:
         - system
   /api/system/purge:
