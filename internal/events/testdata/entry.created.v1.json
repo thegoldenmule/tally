@@ -1,0 +1,53 @@
+[
+  {
+    "seq": 41,
+    "id": "01M6H0V0000000000000000001",
+    "stream": "entry:01M6H0V0000000000000000ENT",
+    "stream_version": 1,
+    "type": "entry.created",
+    "type_version": 1,
+    "occurred_at": "2026-11-02T15:00:00Z",
+    "recorded_at": "2026-11-02T15:00:00.25Z",
+    "source": "user",
+    "actor": "user",
+    "correlation_id": "01M6H0V00000000000000000C1",
+    "data": {
+      "date": "2026-11-02",
+      "start": "2026-11-02T15:00:00Z",
+      "end": "2026-11-02T16:15:00Z",
+      "project_id": "01M6H0V0000000000000000PRJ",
+      "description": "acme-api · ABC-123 — fix pagination",
+      "billable": true,
+      "origin": "proposal",
+      "proposal_snapshot": {
+        "engine_version": 1,
+        "proposal_id": "p-3f2a",
+        "confidence": "high",
+        "evidence": [
+          {"kind": "turn", "ref": "5dc60f6a-856f-42df-81d1-90f1232deca9/62afc05c-cc84-4bfd-b2c0-d3d3f2ce1441", "seconds": 4500}
+        ]
+      },
+      "field_from_the_future": "ignored by v1 readers"
+    }
+  },
+  {
+    "seq": 42,
+    "id": "01M6H0V0000000000000000002",
+    "stream": "entry:01M6H0V0000000000000000EN2",
+    "stream_version": 1,
+    "type": "entry.created",
+    "type_version": 1,
+    "occurred_at": "2026-11-02T17:00:00Z",
+    "recorded_at": "2026-11-02T17:00:00Z",
+    "source": "user",
+    "actor": "user",
+    "data": {
+      "date": "2026-11-02",
+      "start": "2026-11-02T17:00:00Z",
+      "end": "2026-11-02T17:30:00Z",
+      "description": "",
+      "billable": false,
+      "origin": "user"
+    }
+  }
+]

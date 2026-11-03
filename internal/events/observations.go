@@ -1,0 +1,188 @@
+package events
+
+import (
+	"time"
+
+	"tally/internal/model"
+)
+
+// Observation event types (PLAN.md §5.3): facts about the world, produced by sensors.
+const (
+	TypeClaudeHook            = "claude.hook"
+	TypeClaudeTranscriptSeen  = "claude.transcript_seen"
+	TypeRepoDiscovered        = "repo.discovered"
+	TypeGitCommitSeen         = "git.commit_seen"
+	TypeCalendarSourceAdded   = "calendar.source_added"
+	TypeCalendarSourceUpdated = "calendar.source_updated"
+	TypeCalendarSourceRemoved = "calendar.source_removed"
+	TypeCalendarEventUpserted = "calendar.event_upserted"
+	TypeCalendarEventRemoved  = "calendar.event_removed"
+	TypeSystemSuspended       = "system.suspended"
+)
+
+// ClaudeHookV1 is one Claude Code hook event, normalized from a spool record
+// (internal/spool) by the ingester. The event id is the spool id and
+// occurred_at is the record's received_at.
+//
+// Fields mirror what Claude Code 2.1.317 actually sends (C0 fixtures in
+// testdata/fixtures/hooks/); a field is empty when the hook event does not
+// carry it. Free text never appears here: each non-empty spool text field is
+// stored as a blob and referenced by its hash, so purges remove it (PLAN.md §5.5).
+type ClaudeHookV1 struct {
+	// HookEvent is payload.hook_event_name, e.g. UserPromptSubmit.
+	HookEvent string `json:"hook_event" doc:"payload.hook_event_name"`
+	SessionID string `json:"session_id" doc:"payload.session_id; /clear and fork start a new one"`
+	// PromptID is absent before the first input of a session and changes with
+	// every input, including slash commands that emit no UserPromptSubmit.
+	PromptID       string `json:"prompt_id,omitempty" doc:"payload.prompt_id; new for every input"`
+	Cwd            string `json:"cwd" doc:"payload.cwd: the shell cwd, follows cd"`
+	TranscriptPath string `json:"transcript_path" doc:"payload.transcript_path; reveals the real transcript root"`
+	// RepoRoot, RepoID, Branch and Detached come from the hook's git enrichment.
+	RepoRoot string `json:"repo_root,omitempty" doc:"spool git.repo_root"`
+	RepoID   string `json:"repo_id,omitempty" doc:"model.RepoIDForRoot(repo_root)"`
+	Branch   string `json:"branch,omitempty" doc:"spool git.branch"`
+	Detached bool   `json:"detached,omitempty" doc:"spool git.detached"`
+	// PermissionMode appears only on prompt, tool, Stop and SubagentStop events.
+	PermissionMode string `json:"permission_mode,omitempty" doc:"payload.permission_mode"`
+	Effort         string `json:"effort,omitempty" doc:"payload.effort.level"`
+	Model          string `json:"model,omitempty" doc:"payload.model (SessionStart)"`
+	// Tool events (PostToolUse, PostToolUseFailure).
+	ToolName  string `json:"tool_name,omitempty" doc:"payload.tool_name"`
+	ToolUseID string `json:"tool_use_id,omitempty" doc:"payload.tool_use_id"`
+	// FilePaths are tool_input.file_path, path and notebook_path, in that order, deduplicated.
+	FilePaths   []string `json:"file_paths,omitempty" doc:"tool_input file_path/path/notebook_path"`
+	DurationMS  *int64   `json:"duration_ms,omitempty" doc:"payload.duration_ms (tool time)"`
+	IsInterrupt bool     `json:"is_interrupt,omitempty" doc:"payload.is_interrupt (PostToolUseFailure)"`
+	// Subagent events. An internal agent (compaction, title generator) sends
+	// only SubagentStop, with agent_id set and agent_type "" (so absent here);
+	// ignore those for attribution.
+	AgentID             string `json:"agent_id,omitempty" doc:"payload.agent_id"`
+	AgentType           string `json:"agent_type,omitempty" doc:"payload.agent_type; empty for internal agents"`
+	AgentTranscriptPath string `json:"agent_transcript_path,omitempty" doc:"payload.agent_transcript_path (SubagentStop)"`
+	// Lifecycle.
+	Source           string `json:"source,omitempty" doc:"SessionStart source: startup|resume|clear|compact|fork"`
+	Reason           string `json:"reason,omitempty" doc:"SessionEnd reason: clear|resume|logout|prompt_input_exit|other"`
+	NotificationType string `json:"notification_type,omitempty" doc:"Notification type, e.g. permission_prompt, idle_prompt (open set)"`
+	OldCwd           string `json:"old_cwd,omitempty" doc:"CwdChanged old_cwd"`
+	NewCwd           string `json:"new_cwd,omitempty" doc:"CwdChanged new_cwd"`
+	Trigger          string `json:"trigger,omitempty" doc:"Pre/PostCompact trigger: manual|auto"`
+	// StopError is the StopFailure error enum (payload.error on StopFailure).
+	StopError string `json:"stop_error,omitempty" doc:"StopFailure error enum, e.g. authentication_failed"`
+	// Provenance.
+	HookVersion   string    `json:"hook_version" doc:"spool hook_version"`
+	PluginVersion string    `json:"plugin_version" doc:"spool plugin_version (observed plugin version)"`
+	ReceivedAt    time.Time `json:"received_at" doc:"spool received_at"`
+	Entrypoint    string    `json:"entrypoint,omitempty" doc:"env CLAUDE_CODE_ENTRYPOINT (cli, sdk-cli, …)"`
+	// Attended is env CLAUDE_CODE_SESSION_ATTENDED: false for -p/SDK sessions,
+	// nil when the variable was not set.
+	Attended *bool `json:"attended,omitempty" doc:"env CLAUDE_CODE_SESSION_ATTENDED == 1"`
+	// Blob hashes (store.BlobHash) of the spool text fields.
+	PromptBlob             string `json:"prompt_blob,omitempty" doc:"blob of text.prompt"`
+	CommandBlob            string `json:"command_blob,omitempty" doc:"blob of text.command"`
+	AssistantBlob          string `json:"assistant_blob,omitempty" doc:"blob of text.last_assistant_message"`
+	ErrorBlob              string `json:"error_blob,omitempty" doc:"blob of text.error"`
+	CompactSummaryBlob     string `json:"compact_summary_blob,omitempty" doc:"blob of text.compact_summary"`
+	CustomInstructionsBlob string `json:"custom_instructions_blob,omitempty" doc:"blob of text.custom_instructions"`
+	// RawBlob is the redacted spool payload (no free text), kept so new
+	// Claude Code fields can be re-normalized later.
+	RawBlob string `json:"raw_blob" doc:"blob of the redacted spool payload"`
+}
+
+// ClaudeTranscriptSeenV1 is one transcript line seen by backfill (PLAN.md
+// §7.2). Deduplicated against hook events by the turns projection.
+type ClaudeTranscriptSeenV1 struct {
+	SessionID      string    `json:"session_id" doc:"sessionId"`
+	UUID           string    `json:"uuid" doc:"line uuid"`
+	ParentUUID     string    `json:"parent_uuid,omitempty" doc:"parentUuid"`
+	Timestamp      time.Time `json:"timestamp" doc:"line timestamp (UTC)"`
+	LineType       string    `json:"type" doc:"user|assistant"`
+	Cwd            string    `json:"cwd,omitempty"`
+	GitBranch      string    `json:"git_branch,omitempty" doc:"gitBranch"`
+	Entrypoint     string    `json:"entrypoint,omitempty" doc:"cli|sdk-cli"`
+	Version        string    `json:"version,omitempty" doc:"Claude Code version"`
+	PromptID       string    `json:"prompt_id,omitempty" doc:"promptId; joins the hook prompt_id"`
+	PromptSource   string    `json:"prompt_source,omitempty" doc:"promptSource: typed|sdk; absent for slash commands"`
+	TurnOrigin     string    `json:"turn_origin,omitempty" doc:"turnOrigin: human|sdk"`
+	PermissionMode string    `json:"permission_mode,omitempty" doc:"permissionMode"`
+	IsSidechain    bool      `json:"is_sidechain,omitempty" doc:"isSidechain"`
+	AgentID        string    `json:"agent_id,omitempty" doc:"set for subagents/*.jsonl lines"`
+	TranscriptPath string    `json:"transcript_path" doc:"file the line came from"`
+}
+
+// RepoDiscoveredV1 is emitted when ingest first sees a repo_root.
+type RepoDiscoveredV1 struct {
+	Root      string `json:"root"`
+	RemoteURL string `json:"remote_url,omitempty" doc:"from .git/config"`
+	Name      string `json:"name" doc:"display name (last path element)"`
+	UserEmail string `json:"user_email,omitempty" doc:"git -C <root> config user.email (includes global config)"`
+}
+
+// GitCommitSeenV1 is a commit by the user (PLAN.md §7.4), stream "repo:<id>".
+type GitCommitSeenV1 struct {
+	model.Commit
+}
+
+// CalendarSourceAddedV1 registers a calendar source. The URL or password is
+// never in the event; SecretRef is the keyring key.
+type CalendarSourceAddedV1 struct {
+	Kind          model.CalendarSourceKind `json:"kind" enum:"ics_url,ics_file,caldav"`
+	DisplayName   string                   `json:"display_name"`
+	SecretRef     string                   `json:"secret_ref" doc:"keyring key holding the URL/credentials"`
+	Host          string                   `json:"host,omitempty" doc:"non-secret host for display and egress rules"`
+	ApprovedHosts []string                 `json:"approved_hosts,omitempty" doc:"extra egress hosts the user approved"`
+}
+
+// CalendarSourceUpdatedV1 replaces a source's configuration.
+type CalendarSourceUpdatedV1 struct {
+	Kind          model.CalendarSourceKind `json:"kind" enum:"ics_url,ics_file,caldav"`
+	DisplayName   string                   `json:"display_name"`
+	SecretRef     string                   `json:"secret_ref"`
+	Host          string                   `json:"host,omitempty"`
+	ApprovedHosts []string                 `json:"approved_hosts,omitempty"`
+}
+
+// CalendarSourceRemovedV1 removes a source; its past occurrences stay in the
+// log, the projection drops them.
+type CalendarSourceRemovedV1 struct{}
+
+// CalendarEventUpsertedV1 is a normalized occurrence, emitted only when its
+// content hash changes (PLAN.md §7.3).
+type CalendarEventUpsertedV1 struct {
+	model.CalendarOccurrence
+}
+
+// CalendarEventRemovedV1 removes an occurrence. Only occurrences inside the
+// fetched window can be removed; aged-out ones keep their last state.
+type CalendarEventRemovedV1 struct {
+	OccurrenceKey string `json:"occurrence_key"`
+}
+
+// SystemSuspendedV1 is a wall-clock gap detected by the daemon tick (PLAN.md §7.5).
+type SystemSuspendedV1 struct {
+	Start time.Time `json:"start" doc:"last tick before the gap"`
+	End   time.Time `json:"end" doc:"first tick after the gap"`
+}
+
+func init() {
+	obs := WithCategory(CategoryObservation)
+	Register[ClaudeHookV1](TypeClaudeHook, 1, obs, WithStream("session:<session_id>"),
+		WithDoc("One Claude Code hook event, normalized from a spool record. Event id = spool id; occurred_at = received_at. Free text is stored in blobs."))
+	Register[ClaudeTranscriptSeenV1](TypeClaudeTranscriptSeen, 1, obs, WithStream("session:<session_id>"),
+		WithDoc("A transcript line seen by backfill (user/assistant). The turns projection uses it to fill holes not covered by hook events."))
+	Register[RepoDiscoveredV1](TypeRepoDiscovered, 1, obs, WithStream("repo:<repo_id>"),
+		WithDoc("A git repository seen for the first time in a hook event."))
+	Register[GitCommitSeenV1](TypeGitCommitSeen, 1, obs, WithStream("repo:<repo_id>"),
+		WithDoc("A commit authored by one of the user's identities. Point evidence for descriptions and confidence."))
+	Register[CalendarSourceAddedV1](TypeCalendarSourceAdded, 1, obs, WithStream("calendar:<source_id>"),
+		WithDoc("A calendar source was configured. Secrets live in the keyring; only the reference is stored."))
+	Register[CalendarSourceUpdatedV1](TypeCalendarSourceUpdated, 1, obs, WithStream("calendar:<source_id>"),
+		WithDoc("A calendar source's configuration was replaced."))
+	Register[CalendarSourceRemovedV1](TypeCalendarSourceRemoved, 1, obs, WithStream("calendar:<source_id>"),
+		WithDoc("A calendar source was removed."))
+	Register[CalendarEventUpsertedV1](TypeCalendarEventUpserted, 1, obs, WithStream("calendar:<source_id>"),
+		WithDoc("A meeting occurrence was added or changed (emitted only when its content hash changes)."))
+	Register[CalendarEventRemovedV1](TypeCalendarEventRemoved, 1, obs, WithStream("calendar:<source_id>"),
+		WithDoc("A meeting occurrence inside the fetched window disappeared or was cancelled."))
+	Register[SystemSuspendedV1](TypeSystemSuspended, 1, obs, WithStream(SystemStream),
+		WithDoc("The machine slept: the daemon saw a wall-clock gap between ticks."))
+}
