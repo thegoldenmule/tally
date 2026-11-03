@@ -5,7 +5,8 @@
 | Branch | `wp/G` (from `origin/main` at `ac90229`) |
 | Date | 2026-11-03 |
 | Local OS | macOS (Darwin 25.3.0 arm64), Go 1.27.0 |
-| PR / CI | see the PR description and the orchestrator report |
+| PR | #8 |
+| Status | **BLOCKED: CCR** ([docs/ccr/G-1.md](../ccr/G-1.md)). `check (windows-latest)` is green. `check (ubuntu-latest)` passes every real step (check, bench, e2e, snapshot) but fails in `Post Run actions/setup-go@v5` with "No space left on device" (twice, same place). This PR changes `go.sum`, so setup-go saves a new, much larger cache. The fix is in orchestrator-owned `ci.yml`. |
 
 ## 1. Summary
 
@@ -91,6 +92,7 @@
 | `minisign -G -W` (ephemeral key in the scratchpad) → `go run ./release/sign …` → `minisign -V` | "Signature and comment signature verified": `release/sign` output interoperates with the minisign CLI |
 | `GODEBUG=inittrace=1 tally hook` | new dependencies add ~0.9 ms of package init (31 packages); total init 2.7 ms (input for A4) |
 | `curl -sI` against a public GitHub release asset and API asset URL (research, not tests) | both 302 to `release-assets.githubusercontent.com` |
+| CI on PR #8 at `dd97dc6` (`ghx ci wait 8 --foreground`, exit 10; one rerun of the ubuntu job, exit 10 again) | windows green (includes the stub-daemon integration tests); ubuntu: all steps green, then the setup-go post step runs out of disk (CCR G-1) |
 
 ## 4. Deviations from the plan, and why
 
@@ -118,7 +120,7 @@
   - The aead minisign CLI v0.3.0 `-W` key and signature formats interoperate with `release/sign` and the verifier.
 - **Remaining:**
   - The release workflow has not run: it needs the `MINISIGN_SECRET_KEY` secret and a tag. The first real release is the end-to-end check. Signing with the P0 key was not exercised, by rule: I never read it.
-  - Windows CI is the first Windows run of the stub-daemon integration tests (renaming a running exe, killing during takeover, SQLite `ATTACH` with `file:C:/…?mode=ro&immutable=1`).
+  - Now resolved: Windows CI passed the stub-daemon integration tests (renaming a running exe, killing during takeover, SQLite `ATTACH` with `file:C:/…?mode=ro&immutable=1`).
 
 ## 6. Open questions
 
@@ -128,7 +130,7 @@
 
 ## 7. Suggested follow-ups
 
-- **CI (orchestrator):** add `--skip=sign` to the snapshot step before moving to GoReleaser v3.
+- **CI (orchestrator):** apply CCR G-1 (free disk space on ubuntu, or don't cache the snapshot's cross builds). Add `--skip=sign` to the snapshot step before moving to GoReleaser v3. `release.yml` already sets `cache: false` on setup-go.
 - **Phase 3 step 5 (real update test):** build vN/vN+1 with `-X tally/internal/update.TrustedKeys=<updatetest key>.PublicLine()`, publish with `updatetest.Write` into a `file://` dir, and drive `update.Service.Apply` + the daemon's restart path.
 - **Install scripts** (`install.sh`/`install.ps1`, §12.4 optional) can verify with the minisign CLI. `release/sign` signatures are standard pre-hashed minisign.
 - **Docs (`docs/OPERATIONS.md`, §12.5):** the module rename must also update `tally/internal/update` in `.goreleaser.yaml`. `TestGoreleaserLdflagsMatchModule` fails until it does.
