@@ -21,18 +21,41 @@ THE SOFTWARE.
 */
 package cmd
 
-import "github.com/spf13/cobra"
+import (
+	"fmt"
 
-// restartCmd represents the restart command
+	"github.com/spf13/cobra"
+
+	"tally/internal/runtime/install"
+)
+
+var restartDataDir string
+
+// restartCmd is stop followed by start.
 var restartCmd = &cobra.Command{
 	Use:   "restart",
 	Short: "Restart the daemon",
+	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return errNotImplemented(cmd)
+		p, err := resolvePaths(restartDataDir)
+		if err != nil {
+			return err
+		}
+		warnNotInstalled(cmd.ErrOrStderr(), p)
+		ctx := contextOf(cmd)
+		if err := install.StopDaemon(ctx, p); err != nil {
+			return err
+		}
+		url, err := startDaemon(ctx, p)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(cmd.OutOrStdout(), "tally is running at", url)
+		return nil
 	},
 }
 
 func init() {
 	rootCmd.AddCommand(restartCmd)
-
+	addDataDirFlag(restartCmd, &restartDataDir)
 }

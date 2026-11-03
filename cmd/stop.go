@@ -21,18 +21,43 @@ THE SOFTWARE.
 */
 package cmd
 
-import "github.com/spf13/cobra"
+import (
+	"fmt"
 
-// stopCmd represents the stop command
+	"github.com/spf13/cobra"
+
+	"tally/internal/runtime/install"
+)
+
+var stopDataDir string
+
+// stopCmd asks the daemon to exit 0 (which launchd and systemd do not
+// restart) and waits for it; a daemon that does not exit in time is killed.
 var stopCmd = &cobra.Command{
 	Use:   "stop",
 	Short: "Stop the daemon",
+	Long: "Stop the daemon. It exits 0, so launchd and systemd leave it stopped until the next\n" +
+		"login, `tally start`, or Claude Code session start.",
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return errNotImplemented(cmd)
+		p, err := resolvePaths(stopDataDir)
+		if err != nil {
+			return err
+		}
+		warnNotInstalled(cmd.ErrOrStderr(), p)
+		if !install.IsRunning(p) {
+			fmt.Fprintln(cmd.OutOrStdout(), "tally is not running")
+			return nil
+		}
+		if err := install.StopDaemon(contextOf(cmd), p); err != nil {
+			return err
+		}
+		fmt.Fprintln(cmd.OutOrStdout(), "tally stopped")
+		return nil
 	},
 }
 
 func init() {
 	rootCmd.AddCommand(stopCmd)
-
+	addDataDirFlag(stopCmd, &stopDataDir)
 }

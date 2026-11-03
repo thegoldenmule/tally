@@ -5,93 +5,183 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
-	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	goruntime "runtime"
 	"strconv"
 	"syscall"
-	"time"
 
 	"github.com/spf13/cobra"
 
-	"tally/internal/web"
-)
+	// The daemon interprets time zones (day boundaries, calendars); embed the
+	// zone database so Windows machines without one still work.
+	_ "time/tzdata"
 
-// defaultPort is the preferred daemon port (plan 10.2).
-const defaultPort = 47615
+	"tally/internal/api/server"
+	"tally/internal/app"
+	"tally/internal/runtime"
+	"tally/internal/runtime/autostart"
+	"tally/internal/runtime/install"
+)
 
 var (
-	daemonPort    int
-	daemonDev     bool
-	daemonDataDir string
+	daemonPort     int
+	daemonDev      bool
+	daemonVitePort int
+	daemonDataDir  string
 )
 
-// daemonCmd runs the long-lived daemon in the foreground.
+// daemonCmd runs the long-lived daemon in the foreground; service managers
+// and the hook's lazy spawn run exactly this.
 var daemonCmd = &cobra.Command{
 	Use:   "daemon",
 	Short: "Run the tally daemon in the foreground",
-	Long: "Run the tally daemon in the foreground. Phase 0 only serves the embedded UI on 127.0.0.1;\n" +
-		"locking, auth and the API arrive with the daemon runtime work package.",
+	Long: "Run the tally daemon in the foreground on 127.0.0.1 (what launchd, systemd and the\n" +
+		"hook's lazy start run). If another daemon already holds the data directory's lock,\n" +
+		"it prints a message and exits 0, which service managers treat as \"do not restart\".",
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		port := daemonPort
-		if !cmd.Flags().Changed("port") {
-			if env := os.Getenv("TALLY_PORT"); env != "" {
-				p, err := strconv.Atoi(env)
-				if err != nil {
-					return fmt.Errorf("invalid TALLY_PORT %q: %w", env, err)
-				}
-				port = p
-			}
-		}
-		ln, err := listenLoopback(port)
+		p, err := resolvePaths(daemonDataDir)
 		if err != nil {
 			return err
 		}
-		return serve(cmd.Context(), ln, cmd.OutOrStdout())
+		port, err := flagOrEnvInt(cmd, "port", daemonPort, "TALLY_PORT")
+		if err != nil {
+			return err
+		}
+		vite, err := flagOrEnvInt(cmd, "vite-port", daemonVitePort, "VITE_PORT")
+		if err != nil {
+			return err
+		}
+		ctx, stop := signal.NotifyContext(contextOf(cmd), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		err = app.RunDaemon(ctx, app.DaemonOptions{
+			Paths: p, Version: rootCmd.Version, Port: port, Dev: daemonDev, VitePort: vite,
+			Out: cmd.OutOrStdout(),
+		})
+		if errors.Is(err, app.ErrAlreadyRunning) {
+			return nil // exit 0: "do not restart" (PLAN.md §10.2)
+		}
+		return err
 	},
-}
-
-// listenLoopback binds 127.0.0.1:port, falling back to an ephemeral port when
-// the preferred one is taken.
-func listenLoopback(port int) (net.Listener, error) {
-	ln, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
-	if err == nil {
-		return ln, nil
-	}
-	return net.Listen("tcp4", "127.0.0.1:0")
-}
-
-// serve serves the embedded UI on ln until the context is cancelled or the
-// process receives SIGINT/SIGTERM.
-func serve(parent context.Context, ln net.Listener, out io.Writer) error {
-	if parent == nil {
-		parent = context.Background()
-	}
-	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	srv := &http.Server{Handler: web.Handler(), ReadHeaderTimeout: 10 * time.Second}
-	errCh := make(chan error, 1)
-	go func() { errCh <- srv.Serve(ln) }()
-	fmt.Fprintf(out, "tally listening on http://%s\n", ln.Addr())
-
-	select {
-	case err := <-errCh:
-		return err
-	case <-ctx.Done():
-	}
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	return nil
 }
 
 func init() {
 	rootCmd.AddCommand(daemonCmd)
-	daemonCmd.Flags().IntVar(&daemonPort, "port", defaultPort, "preferred port on 127.0.0.1 (env TALLY_PORT); falls back to a random port if busy")
-	daemonCmd.Flags().BoolVar(&daemonDev, "dev", false, "development mode (reserved; implemented by the daemon runtime)")
-	daemonCmd.Flags().StringVar(&daemonDataDir, "data-dir", "", "data directory (reserved; implemented by the daemon runtime)")
+	daemonCmd.Flags().IntVar(&daemonPort, "port", runtime.DefaultPort, "preferred port on 127.0.0.1 (env TALLY_PORT); a random port is used only if it is in use")
+	daemonCmd.Flags().BoolVar(&daemonDev, "dev", false, "development mode: trust the Vite dev server origin http://localhost:<vite-port>")
+	daemonCmd.Flags().IntVar(&daemonVitePort, "vite-port", server.DefaultVitePort, "Vite dev server port for --dev (env VITE_PORT)")
+	addDataDirFlag(daemonCmd, &daemonDataDir)
+}
+
+// --- helpers shared by the runtime commands (start, stop, status, open, …) ---
+
+// addDataDirFlag adds --data-dir (overrides TALLY_DATA_DIR and the default).
+func addDataDirFlag(c *cobra.Command, p *string) {
+	c.Flags().StringVar(p, "data-dir", "", "data directory (env "+runtime.EnvDataDir+"; default: the per-user data directory)")
+}
+
+func exeSuffix() string {
+	if goruntime.GOOS == "windows" {
+		return ".exe"
+	}
+	return ""
+}
+
+// resolvePaths returns the data layout for a --data-dir value.
+func resolvePaths(flag string) (runtime.Paths, error) {
+	dir, err := runtime.ResolveDataDir(flag)
+	if err != nil {
+		return runtime.Paths{}, err
+	}
+	return runtime.NewPaths(dir, exeSuffix()), nil
+}
+
+// flagOrEnvInt returns the flag if set, else the env variable if set, else
+// the flag default.
+func flagOrEnvInt(cmd *cobra.Command, flag string, val int, env string) (int, error) {
+	if cmd.Flags().Changed(flag) {
+		return val, nil
+	}
+	if s := os.Getenv(env); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 0 || n > 65535 {
+			return 0, fmt.Errorf("invalid %s %q", env, s)
+		}
+		return n, nil
+	}
+	return val, nil
+}
+
+func contextOf(cmd *cobra.Command) context.Context {
+	if ctx := cmd.Context(); ctx != nil {
+		return ctx
+	}
+	return context.Background()
+}
+
+// currentExe is the running binary with symlinks resolved.
+func currentExe() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if r, err := filepath.EvalSymlinks(exe); err == nil {
+		return r
+	}
+	return exe
+}
+
+// warnNotInstalled prints a warning when this CLI is not the installed
+// binary (PLAN.md §10.3: the downloaded copy never self-updates).
+func warnNotInstalled(w io.Writer, p runtime.Paths) {
+	if _, err := os.Stat(p.Bin); err != nil {
+		return // not installed at all; nothing better to point to
+	}
+	if !install.RunningFromInstall(p, currentExe()) {
+		fmt.Fprintf(w, "warning: running %s, not the installed %s (which self-updates)\n", currentExe(), p.Bin)
+	}
+}
+
+// autostartManagers returns the managers for this OS, or nil when the real
+// session environment is unavailable.
+func autostartManagers() (autostart.Manager, []autostart.Manager) {
+	env, err := autostart.DefaultEnv()
+	if err != nil {
+		return nil, nil
+	}
+	m, err := autostart.For(env)
+	if err != nil {
+		return nil, autostart.All(env)
+	}
+	return m, autostart.All(env)
+}
+
+// startDaemon starts the daemon of p if it is not running and returns its
+// URL: through the service manager when a supervised registration exists,
+// otherwise detached from the installed binary (or this one).
+func startDaemon(ctx context.Context, p runtime.Paths) (string, error) {
+	if install.IsRunning(p) {
+		return install.WaitReady(ctx, p)
+	}
+	started := false
+	if m, _ := autostartManagers(); m != nil && m.Supervised() {
+		if ok, _ := m.Installed(); ok && m.Start() == nil {
+			started = true
+		}
+	}
+	if !started {
+		exe := p.Bin
+		if _, err := os.Stat(exe); err != nil {
+			exe = currentExe()
+		}
+		if err := runtime.EnsureDirs(p); err != nil {
+			return "", err
+		}
+		if err := install.SpawnDaemon(p, exe); err != nil {
+			return "", err
+		}
+	}
+	return install.WaitReady(ctx, p)
 }
