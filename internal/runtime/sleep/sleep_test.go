@@ -103,11 +103,25 @@ func TestDetectorNeedsAppender(t *testing.T) {
 }
 
 func TestDetectorRealTicker(t *testing.T) {
-	d := &Detector{Appender: storetest.NewMemory(), Tick: time.Millisecond}
+	// Now is called once by Start and once per tick: wait for the tick.
+	calls := make(chan struct{}, 8)
+	d := &Detector{Appender: storetest.NewMemory(), Tick: time.Millisecond,
+		Now: func() time.Time {
+			select {
+			case calls <- struct{}{}:
+			default:
+			}
+			return time.Now()
+		}}
 	if err := d.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(10 * time.Millisecond)
+	<-calls // Start
+	select {
+	case <-calls: // the real ticker fired
+	case <-time.After(10 * time.Second):
+		t.Fatal("the real ticker never ticked")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	if err := d.Stop(ctx); err != nil {

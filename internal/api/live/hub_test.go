@@ -117,19 +117,26 @@ func TestStreamOverHTTP(t *testing.T) {
 		t.Fatalf("replayed event %q", got)
 	}
 	// A live event published after connecting.
-	for hub.Subscribers() == 0 {
-		time.Sleep(5 * time.Millisecond)
+	if err := hub.WaitSubscribers(ctx, 1); err != nil {
+		t.Fatal(err)
 	}
 	_ = hub.Publish(0, apitypes.ToastEvent{Level: "info", Message: "hi"})
 	if got := readEvent(); !strings.HasPrefix(got, "id: 8\nevent: toast\n") || !strings.Contains(got, `"message":"hi"`) {
 		t.Fatalf("live event %q", got)
 	}
 	cancel()
-	deadline := time.Now().Add(2 * time.Second)
-	for hub.Subscribers() != 0 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
+	wctx, wcancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer wcancel()
+	if err := hub.WaitSubscribers(wctx, 0); err != nil {
+		t.Fatal("subscriber not removed after disconnect:", err)
 	}
-	if hub.Subscribers() != 0 {
-		t.Fatal("subscriber not removed after disconnect")
+}
+
+func TestWaitSubscribersTimesOut(t *testing.T) {
+	h := NewHub(0)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	if err := h.WaitSubscribers(ctx, 1); err == nil {
+		t.Fatal("no subscriber, no timeout")
 	}
 }
