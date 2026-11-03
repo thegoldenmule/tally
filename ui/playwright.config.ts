@@ -1,8 +1,44 @@
+import { mkdtempSync } from 'node:fs'
+import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
 import { defineConfig, devices } from '@playwright/test'
 
-// E2E runs against a fixture daemon on its own port so it never collides with a
-// developer's real daemon (47615) or with parallel worktrees (see plan 10.2).
-const port = Number(process.env.E2E_PORT ?? 47699)
+// Three servers, all on free ports so parallel worktrees and a developer's real daemon (47615)
+// never collide:
+//  - `daemon`: the fixture daemon (`go run .. daemon`) with a temp --data-dir, serving the UI built
+//    by `task build:ui` (smoke + CSP checks of the production bundle);
+//  - `app`: the Vite dev server with VITE_MSW=1, serving the C5 fixtures (timeline tests);
+//  - `csp`: a production build with VITE_MSW=1 under `vite preview`, so the whole timeline runs
+//    with the bundle's CSP meta (default-src 'self') in force.
+// The config is evaluated in the runner and again in each worker; the ports and data dir are
+// chosen once in the runner and handed to workers through the environment.
+
+async function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer()
+    srv.unref()
+    srv.on('error', reject)
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address()
+      const port = typeof addr === 'object' && addr ? addr.port : 0
+      srv.close(() => resolve(port))
+    })
+  })
+}
+
+process.env.E2E_DAEMON_PORT ??= String(await freePort())
+process.env.E2E_APP_PORT ??= String(await freePort())
+process.env.E2E_CSP_PORT ??= String(await freePort())
+process.env.E2E_DATA_DIR ??= mkdtempSync(path.join(os.tmpdir(), 'tally-e2e-'))
+
+const daemonPort = process.env.E2E_DAEMON_PORT
+const appPort = process.env.E2E_APP_PORT
+const daemonURL = `http://127.0.0.1:${daemonPort}`
+const appURL = `http://127.0.0.1:${appPort}`
+const cspPort = process.env.E2E_CSP_PORT
+const cspURL = `http://127.0.0.1:${cspPort}`
+const cspDist = 'node_modules/.tmp/e2e-csp-dist'
 
 export default defineConfig({
   testDir: './tests',
@@ -11,16 +47,45 @@ export default defineConfig({
   retries: process.env.CI ? 2 : 0,
   workers: process.env.CI ? 1 : undefined,
   reporter: process.env.CI ? 'github' : 'list',
-  use: {
-    baseURL: `http://127.0.0.1:${port}`,
-    trace: 'on-first-retry',
-  },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
-  webServer: {
-    // `go run ..` builds the module root, embedding the UI built by `task build:ui`.
-    command: `go run .. daemon --port ${port}`,
-    url: `http://127.0.0.1:${port}/`,
-    reuseExistingServer: !process.env.CI,
-    timeout: 120_000,
-  },
+  use: { trace: 'on-first-retry' },
+  projects: [
+    {
+      name: 'daemon',
+      testMatch: /daemon\/.*\.spec\.ts/,
+      use: { ...devices['Desktop Chrome'], baseURL: daemonURL },
+    },
+    {
+      name: 'app',
+      testMatch: /app\/.*\.spec\.ts/,
+      use: { ...devices['Desktop Chrome'], baseURL: appURL, viewport: { width: 1440, height: 900 } },
+    },
+    {
+      name: 'csp',
+      testMatch: /csp\/.*\.spec\.ts/,
+      use: { ...devices['Desktop Chrome'], baseURL: cspURL, viewport: { width: 1440, height: 900 } },
+    },
+  ],
+  webServer: [
+    {
+      // `go run ..` builds the module root, embedding the UI built by `task build:ui`.
+      command: `go run .. daemon --port ${daemonPort} --data-dir "${process.env.E2E_DATA_DIR}"`,
+      url: `${daemonURL}/`,
+      reuseExistingServer: false,
+      timeout: 180_000,
+    },
+    {
+      command: `pnpm exec vite --host 127.0.0.1 --port ${appPort} --strictPort`,
+      url: `${appURL}/`,
+      env: { VITE_MSW: '1' },
+      reuseExistingServer: false,
+      timeout: 120_000,
+    },
+    {
+      command: `pnpm exec vite build --outDir ${cspDist} --emptyOutDir && pnpm exec vite preview --outDir ${cspDist} --host 127.0.0.1 --port ${cspPort} --strictPort`,
+      url: `${cspURL}/`,
+      env: { VITE_MSW: '1' },
+      reuseExistingServer: false,
+      timeout: 180_000,
+    },
+  ],
 })
