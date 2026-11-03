@@ -100,11 +100,11 @@ func binaries(t *testing.T) (key updatetest.Key, n, next []byte) {
 }
 
 type updateRig struct {
-	t      *testing.T
-	p      runtime.Paths
-	home   string
-	source string
-	env    []string
+	t       *testing.T
+	p       runtime.Paths
+	home    string
+	source  string
+	env     []string
 	proc    *exec.Cmd
 	exited  chan struct{} // closed once proc has exited; exitErr is set then
 	exitErr error
