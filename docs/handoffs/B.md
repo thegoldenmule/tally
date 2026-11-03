@@ -106,6 +106,8 @@
 | Revision 2: `go get github.com/gofrs/flock@v0.13.1` (§3) | OK |
 | Revision 2: `go vet`, `staticcheck`, `go test -race` on spool, projections, store, sources/claude and cmd | pass |
 | **Revision 2: `task check` (local macOS leg)** | **green** |
+| Revision 2: CI on `b49f6db` | windows green. The ubuntu job failed only in the `Post Run actions/setup-go` cache step; every real step passed. |
+| Revision 2: rebased onto `origin/main` at `4631417` (new CI layout PR #12, UI PR #10); only my EVENTS.md `gen` step and `GEN_PATHS` entry are kept in `Taskfile.yml` | OK, no conflicts |
 
 ## 4. Deviations from the plan, and why
 
@@ -189,3 +191,7 @@
    - pre-migrate backups are pruned to the newest 3 (`PrunePreMigrateBackups`);
    - the retention caveat is in the handoff and PLAN.md §5.5.
 9. **Repeated failures**: a record that fails to commit `MaxAttempts` = 5 passes in a row is quarantined with the error (`TestQuarantineAfterRepeatedFailures`).
+10. **Test speed** (orchestrator note):
+    - `store.Options.UnsafeFastTestIO` (tests only) opens with `journal_mode=MEMORY` and `synchronous=OFF`.
+    - `TestReplayEqualsIncremental` runs its seeds with `t.Parallel()` on such stores, and the ingest tests use them too.
+    - The 200 ms sleep in `TestSecondWriterWaits` and the poll loops in the backup-service and ingester-service tests are replaced with channel/`OnAppend` waits.
