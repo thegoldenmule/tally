@@ -57,7 +57,7 @@ var purgeCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		d, _, err := openStoreRW(cmd.Context(), purgeDataDir)
+		d, err := openStoreRW(cmd.Context(), purgeDataDir)
 		if err != nil {
 			return err
 		}

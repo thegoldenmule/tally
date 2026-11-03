@@ -42,7 +42,7 @@ var rebuildCmd = &cobra.Command{
 		"runs, use POST /api/system/rebuild instead.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		d, _, err := openStoreRW(cmd.Context(), rebuildDataDir)
+		d, err := openStoreRW(cmd.Context(), rebuildDataDir)
 		if err != nil {
 			return err
 		}
