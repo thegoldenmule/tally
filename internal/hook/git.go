@@ -2,6 +2,7 @@ package hook
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,8 +24,9 @@ const headLimit = 4096
 // anything else (a commit id, another ref) is detached. It never spawns git.
 //
 // It returns nil when cwd is not absolute or no .git is found. When .git is
-// found but HEAD cannot be read, the repo root is still returned, with no
-// branch and detached false.
+// found but HEAD cannot be read (or .git or HEAD is not a regular file or
+// directory, e.g. a FIFO that would block), the repo root is still
+// returned, with no branch and detached false.
 func FindGit(cwd string) *spool.Git {
 	if cwd == "" || !filepath.IsAbs(cwd) {
 		return nil
@@ -33,8 +35,11 @@ func FindGit(cwd string) *spool.Git {
 	for range MaxGitDepth {
 		dotgit := filepath.Join(dir, ".git")
 		if fi, err := os.Stat(dotgit); err == nil {
-			gitDir := dotgit
-			if !fi.IsDir() {
+			gitDir := ""
+			switch {
+			case fi.IsDir():
+				gitDir = dotgit
+			case fi.Mode().IsRegular():
 				gitDir = readGitdirFile(dotgit, dir)
 			}
 			g := &spool.Git{RepoRoot: dir}
@@ -94,7 +99,17 @@ func readHead(path string) (branch string, detached bool) {
 	return "", true
 }
 
+// readLimited reads the start of a regular file. Anything else (a FIFO, a
+// device) is refused before it is opened, because opening or reading it
+// could block the hook forever.
 func readLimited(path string) ([]byte, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err

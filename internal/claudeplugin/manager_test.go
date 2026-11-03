@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -31,6 +32,9 @@ type fakeClaude struct {
 	version   string // last install/update version
 	calls     []string
 	failOn    string
+	// updateNoop makes `plugin update` report success without changing
+	// the recorded version.
+	updateNoop bool
 }
 
 func newFakeClaude() *fakeClaude { return &fakeClaude{mkts: map[string]string{}} }
@@ -79,7 +83,9 @@ func (f *fakeClaude) run(_ context.Context, env []string, _ string, args ...stri
 		f.installed, f.enabled = false, false
 		return j(map[string]string{"command": "uninstall", "outcome": "ok"})
 	case cmd == "plugin update tally@tally-local -s user -y --json":
-		f.version = folderVersion(f.mkts[MarketplaceName])
+		if !f.updateNoop {
+			f.version = folderVersion(f.mkts[MarketplaceName])
+		}
 		return j(map[string]string{"command": "update", "outcome": "ok"})
 	case cmd == "plugin enable tally@tally-local -s user":
 		f.enabled = true
@@ -284,6 +290,73 @@ func TestManagerLifecycle(t *testing.T) {
 
 func withVersion(c Config, v string) Config { c.Version = v; return c }
 
+// lastInstalled returns the latest integration.claude_plugin_installed.
+func (e *env) lastInstalled(t *testing.T) events.ClaudePluginInstalledV1 {
+	t.Helper()
+	envs, err := e.h.Store.ReadStream(context.Background(), events.ClaudeIntegrationStream, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var last events.ClaudePluginInstalledV1
+	for _, v := range envs {
+		if v.Type == events.TypeClaudePluginInstalled {
+			p, _, err := events.Decode(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			last = p.(events.ClaudePluginInstalledV1)
+		}
+	}
+	return last
+}
+
+func TestInstallOverOlderVersion(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, "0.3.0")
+	if err := e.m.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.mk(t, withVersion(e.cfg, "0.4.0")).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.claude.took("plugin install"); n != 1 {
+		t.Errorf("plugin install ran %d times; an installed plugin must be updated", n)
+	}
+	if n := e.claude.took("plugin update"); n != 1 {
+		t.Errorf("plugin update ran %d times", n)
+	}
+	if ev := e.lastInstalled(t); ev.Version != "0.4.0" || ev.CLIVersion != "2.1.317" {
+		t.Errorf("installed event %+v", ev)
+	}
+
+	// The event records what the CLI reports, not the version tally wanted.
+	e.claude.updateNoop = true
+	if err := e.mk(t, withVersion(e.cfg, "0.5.0")).Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ev := e.lastInstalled(t); ev.Version != "0.4.0" {
+		t.Errorf("installed event claims %s, CLI reports 0.4.0", ev.Version)
+	}
+}
+
+func TestDataDirIsAbsolute(t *testing.T) {
+	t.Chdir(t.TempDir())
+	m, err := New(Config{DataDir: filepath.Join("rel", "data"), Version: "0.3.0", ClaudeConfigDir: t.TempDir(), Run: newFakeClaude().run})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !filepath.IsAbs(m.MarketplaceDir()) {
+		t.Errorf("marketplace dir %s", m.MarketplaceDir())
+	}
+	cmd, _ := filepath.Abs("tally")
+	if _, err := RenderFiles(RenderConfig{DataDir: filepath.Join("rel", "data"), Version: "0.3.0", Command: cmd}); err == nil {
+		t.Error("RenderFiles accepted a relative data dir")
+	}
+	if _, err := RenderTo(filepath.Join("rel", "claude-marketplace"), map[string][]byte{"a": nil}); err == nil {
+		t.Error("RenderTo accepted a relative dir")
+	}
+}
+
 func TestManagerErrors(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t, "0.3.0")
@@ -454,6 +527,52 @@ func TestTranscriptsAndRetention(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(settings); string(b) != "{\n  \"cleanupPeriodDays\": 90\n}\n" {
 		t.Errorf("new settings %q", b)
+	}
+}
+
+func TestRetentionBackupsAndSymlinks(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, "0.3.0") // e.now is fixed: every edit falls in the same second
+	cfg := e.cfg.ClaudeConfigDir
+	settings := filepath.Join(cfg, "settings.json")
+	if goruntime.GOOS != "windows" {
+		target := filepath.Join(t.TempDir(), "dotfiles", "claude-settings.json")
+		touch(t, target)
+		if err := os.WriteFile(target, []byte(`{"cleanupPeriodDays": 30}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(cfg, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, settings); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		touch(t, settings)
+		if err := os.WriteFile(settings, []byte(`{"cleanupPeriodDays": 30}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range []int{90, 180} {
+		if err := e.m.SetTranscriptRetention(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if goruntime.GOOS != "windows" {
+		if fi, err := os.Lstat(settings); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+			t.Errorf("settings.json is no longer a symlink: %v %v", fi, err)
+		}
+	}
+	if b, _ := os.ReadFile(settings); !strings.Contains(string(b), `"cleanupPeriodDays": 180`) {
+		t.Errorf("settings %s", b)
+	}
+	backups, _ := filepath.Glob(settings + ".tally-backup-*")
+	slices.Sort(backups)
+	if len(backups) != 2 {
+		t.Fatalf("backups %v", backups)
+	}
+	if b, _ := os.ReadFile(backups[0]); !strings.Contains(string(b), `"cleanupPeriodDays": 30`) {
+		t.Errorf("the pristine backup was overwritten: %s", b)
 	}
 }
 

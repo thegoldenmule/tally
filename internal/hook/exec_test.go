@@ -158,6 +158,29 @@ func TestBinaryNeverPrints(t *testing.T) {
 	}
 }
 
+// TestBinaryRelativeDataDir: a relative --data-dir or TALLY_DATA_DIR must
+// write nothing, least of all spool files in the repo Claude runs in.
+func TestBinaryRelativeDataDir(t *testing.T) {
+	exe := tallyBinary(t)
+	cwd := t.TempDir()
+	for _, c := range []struct{ args, env []string }{
+		{[]string{"--data-dir", "tally-data", "--plugin-version", "0.3.0"}, nil},
+		{nil, []string{runtime.EnvDataDir + "=rel/data"}},
+	} {
+		cmd := exec.Command(exe, append([]string{"hook"}, c.args...)...)
+		cmd.Stdin = bytes.NewReader(stopFixture(t))
+		cmd.Env = append(hookEnv("unused"), c.env...) // later entries win
+		cmd.Dir = cwd
+		out, err := cmd.CombinedOutput()
+		if err != nil || len(out) != 0 {
+			t.Errorf("args %v env %v: err %v output %q", c.args, c.env, err, out)
+		}
+	}
+	if entries, _ := os.ReadDir(cwd); len(entries) != 0 {
+		t.Errorf("relative data dir wrote into the cwd: %v", entries)
+	}
+}
+
 func readFixture(t testing.TB, name string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join(fixtureDir, name))

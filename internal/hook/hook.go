@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	goruntime "runtime"
 	"strings"
 	"time"
@@ -119,7 +120,7 @@ func Run(o Options) (res Result, err error) {
 		if p := recover(); p != nil {
 			err = fmt.Errorf("hook: panic: %v", p)
 		}
-		if err != nil && o.DataDir != "" { // without a data dir there is nowhere to log
+		if err != nil && filepath.IsAbs(o.DataDir) { // without a usable data dir there is nowhere to log
 			logError(paths.HookErrorsLog, errorLine{At: o.Now().UTC(), Event: event, SessionID: session, Error: err.Error()})
 		}
 	}()
@@ -129,6 +130,11 @@ func Run(o Options) (res Result, err error) {
 	}
 	if o.DataDir == "" {
 		return res, errors.New("hook: no data directory (--data-dir or TALLY_DATA_DIR)")
+	}
+	if !filepath.IsAbs(o.DataDir) {
+		// A relative dir would put spool files (with prompts) in whatever
+		// repo Claude runs in. Write nothing.
+		return res, fmt.Errorf("hook: data directory %q is not absolute", o.DataDir)
 	}
 
 	raw, truncated, err := readStdin(o.Stdin)
@@ -273,8 +279,9 @@ func ParseArgs(args []string) Args {
 
 // Main is the entry point used by `tally hook` (and a split tally-hook
 // binary): it parses args, resolves the data directory (--data-dir, then
-// $TALLY_DATA_DIR, then the platform default) and runs the fast path. It
-// never panics and never writes to stdout or stderr.
+// $TALLY_DATA_DIR, then the platform default) and runs the fast path. A
+// data directory that is not absolute writes nothing at all. It never
+// panics and never writes to stdout or stderr.
 func Main(args []string, version string) {
 	defer func() { _ = recover() }()
 	if v := os.Getenv(runtime.EnvChild); v == "1" {
@@ -286,6 +293,9 @@ func Main(args []string, version string) {
 	}
 	if a.DataDir == "" {
 		a.DataDir = defaultDataDir()
+	}
+	if !filepath.IsAbs(a.DataDir) {
+		return
 	}
 	o := Options{DataDir: a.DataDir, PluginVersion: a.PluginVersion, HookVersion: version}
 	if os.Getenv(EnvNoDaemon) == "1" {

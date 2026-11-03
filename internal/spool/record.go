@@ -79,7 +79,8 @@ const (
 	// ToolCallsKey is PostToolBatch's tool_calls[]: each call's tool_input is
 	// filtered like a top-level tool_input except that command is dropped
 	// (listed in _dropped; the PostToolUse of the same call carries it), and
-	// each call's tool_response is removed entirely.
+	// each call's tool_response, error and other [FreeTextPayloadKeys] are
+	// removed entirely.
 	ToolCallsKey = "tool_calls"
 )
 
@@ -404,6 +405,11 @@ func validatePayload(raw json.RawMessage) []error {
 		for i, c := range calls {
 			if _, ok := c[ToolResponseKey]; ok {
 				bad("payload.tool_calls[%d].tool_response must be dropped", i)
+			}
+			for _, k := range append([]string{"error"}, FreeTextPayloadKeys...) {
+				if _, ok := c[k]; ok {
+					bad("payload.tool_calls[%d].%s is free text and must be dropped", i, k)
+				}
 			}
 			if ti, ok := c[ToolInputKey]; ok {
 				errs = append(errs, validateToolInput(fmt.Sprintf("payload.tool_calls[%d].tool_input", i), ti)...)

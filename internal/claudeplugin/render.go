@@ -109,6 +109,10 @@ func RenderFiles(c RenderConfig) (map[string][]byte, error) {
 	if !filepath.IsAbs(c.Command) {
 		return nil, fmt.Errorf("claudeplugin: hook command %q is not absolute", c.Command)
 	}
+	if !filepath.IsAbs(c.DataDir) {
+		// The hook would write spool files relative to Claude's cwd (a repo).
+		return nil, fmt.Errorf("claudeplugin: data directory %q is not absolute", c.DataDir)
+	}
 	d := templateData{
 		Marketplace: MarketplaceName, Plugin: PluginName, Description: Description,
 		Version: c.Version, Command: c.Command, DataDir: c.DataDir,
@@ -154,6 +158,9 @@ var swapOrder = []string{ReadmeFile, HooksFile, PluginManifestFile, MarketplaceM
 // atomic rename. Files under dir that are no longer rendered are removed
 // afterwards. It reports whether anything changed.
 func RenderTo(dir string, files map[string][]byte) (changed bool, err error) {
+	if !filepath.IsAbs(dir) {
+		return false, fmt.Errorf("claudeplugin: marketplace directory %q is not absolute", dir)
+	}
 	if same, err := sameTree(dir, files); err != nil {
 		return false, err
 	} else if same {
@@ -297,16 +304,16 @@ func renameRetry(src, dst string) error {
 // HookCommand picks the hook executable for dataDir: a split tally-hook
 // binary is preferred when it exists (PLAN.md §4.3 cold start), first in
 // <data>/bin, then beside exe; otherwise <data>/bin/tally, otherwise exe
-// itself (the running binary, symlinks resolved).
+// itself (the path as invoked, made absolute; symlinks are not resolved).
 func HookCommand(dataDir, exe string) string {
 	suffix := ""
 	if goruntime.GOOS == "windows" {
 		suffix = ".exe"
 	}
 	if exe != "" {
-		if r, err := filepath.EvalSymlinks(exe); err == nil {
-			exe = r
-		}
+		// Absolute, but symlinks are kept on purpose: resolving
+		// /opt/homebrew/bin/tally would pin a Cellar/<version> path that
+		// `brew upgrade` deletes, and then no hook would run.
 		if a, err := filepath.Abs(exe); err == nil {
 			exe = a
 		}

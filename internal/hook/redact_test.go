@@ -124,6 +124,13 @@ func TestRedactToolCalls(t *testing.T) {
 	if strings.Contains(string(r.Payload), "rm -rf") {
 		t.Error("command text leaked into payload")
 	}
+
+	// A failed call's error output and any other free text are dropped.
+	r = redact(t, `"hook_event_name":"PostToolBatch","tool_calls":[{"tool_name":"Bash","error":"cat: secret.txt: No such file","prompt":"p","last_assistant_message":"m","tool_use_id":"u"}]`)
+	c = payloadMap(t, r)["tool_calls"].([]any)[0].(map[string]any)
+	if !reflect.DeepEqual(c, map[string]any{"tool_name": "Bash", "tool_use_id": "u"}) {
+		t.Errorf("free text kept in tool_calls[]: %v", c)
+	}
 }
 
 func TestRedactFreeText(t *testing.T) {

@@ -40,7 +40,7 @@ var claudeUninstallCmd = &cobra.Command{
 			return err
 		}
 		if err := m.Uninstall(cmd.Context()); err != nil {
-			return explainNoCLI(cmd, m, err)
+			return explainNoCLI(cmd, claudeplugin.ManualUninstallCommands(), err)
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "Uninstalled %s and removed the %s marketplace. Claude Code may leave empty keys in its settings.json.\n",
 			claudeplugin.PluginID, claudeplugin.MarketplaceName)

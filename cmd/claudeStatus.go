@@ -23,6 +23,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -34,8 +35,13 @@ import (
 
 var claudeStatusJSON bool
 
+// errClaudeBroken makes `tally claude status` exit 1 when health is broken
+// (0 for ok and degraded), so scripts can check it.
+var errClaudeBroken = errors.New("claude integration health is broken")
+
 // claudeStatusCmd reports the three version signals, policy blockers and
 // health (PLAN.md §11.3, §11.4). --json prints the Integrations page model.
+// It exits 1 when health is broken.
 var claudeStatusCmd = &cobra.Command{
 	Use:   "status",
 	Short: "Show Claude plugin status",
@@ -52,9 +58,15 @@ var claudeStatusCmd = &cobra.Command{
 			enc := json.NewEncoder(cmd.OutOrStdout())
 			enc.SetIndent("", "  ")
 			enc.SetEscapeHTML(false)
-			return enc.Encode(s)
+			if err := enc.Encode(s); err != nil {
+				return err
+			}
+		} else {
+			printClaudeStatus(cmd.OutOrStdout(), s)
 		}
-		printClaudeStatus(cmd.OutOrStdout(), s)
+		if s.Health == claudeplugin.HealthBroken {
+			return errClaudeBroken
+		}
 		return nil
 	},
 }

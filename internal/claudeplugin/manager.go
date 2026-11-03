@@ -35,7 +35,7 @@ type Runner func(ctx context.Context, env []string, exe string, args ...string) 
 
 // Config configures [CLIManager]. Only DataDir and Version are required.
 type Config struct {
-	// DataDir is the tally data directory.
+	// DataDir is the tally data directory; [New] makes it absolute.
 	DataDir string
 	// Version is the daemon version (rendered as the plugin version).
 	Version string
@@ -91,6 +91,11 @@ func New(cfg Config) (*CLIManager, error) {
 	if cfg.DataDir == "" || cfg.Version == "" {
 		return nil, errors.New("claudeplugin: Config needs DataDir and Version")
 	}
+	abs, err := filepath.Abs(cfg.DataDir)
+	if err != nil {
+		return nil, fmt.Errorf("claudeplugin: data directory: %w", err)
+	}
+	cfg.DataDir = abs
 	if cfg.Exe == "" {
 		if exe, err := os.Executable(); err == nil {
 			cfg.Exe = exe
@@ -310,11 +315,37 @@ func (m *CLIManager) ensureMarketplace(ctx context.Context, cli string) error {
 	return err
 }
 
+// install installs the plugin, or updates it when an older version is
+// already installed (`plugin install` is a no-op then), and records the
+// version the CLI reports afterwards.
 func (m *CLIManager) install(ctx context.Context, cli string) error {
-	if _, err := m.run(ctx, cli, "plugin", "install", PluginID, "--scope", Scope, "-y", "--json"); err != nil {
+	plugins, err := m.plugins(ctx, cli)
+	if err != nil {
 		return err
 	}
-	return m.emit(ctx, events.ClaudePluginInstalledV1{Version: m.cfg.Version, Scope: Scope, CLIVersion: m.cliVersion(ctx, cli)})
+	switch p, ok := findPlugin(plugins); {
+	case !ok:
+		if _, err := m.run(ctx, cli, "plugin", "install", PluginID, "--scope", Scope, "-y", "--json"); err != nil {
+			return err
+		}
+	case p.Version != m.cfg.Version:
+		if _, err := m.run(ctx, cli, "plugin", "update", PluginID, "-s", Scope, "-y", "--json"); err != nil {
+			return err
+		}
+	}
+	plugins, err = m.plugins(ctx, cli)
+	if err != nil {
+		return err
+	}
+	p, ok := findPlugin(plugins)
+	if !ok {
+		return fmt.Errorf("claudeplugin: %s is not listed after install", PluginID)
+	}
+	version := p.Version
+	if version == "" {
+		version = p.FolderVersion
+	}
+	return m.emit(ctx, events.ClaudePluginInstalledV1{Version: version, Scope: Scope, CLIVersion: m.cliVersion(ctx, cli)})
 }
 
 func (m *CLIManager) ensureEnabled(ctx context.Context, cli string) error {
@@ -409,12 +440,30 @@ type probe struct {
 	cliErrors            []string
 }
 
-// ManualInstallCommands are the commands the user runs when tally cannot
-// find the claude CLI (PLAN.md §11.2 fallback).
+// ManualInstallCommands are the commands the user runs to install when
+// tally cannot find the claude CLI (PLAN.md §11.2 fallback).
 func ManualInstallCommands(marketplaceDir string) []string {
 	return []string{
 		fmt.Sprintf("claude plugin marketplace add %q --scope %s", marketplaceDir, Scope),
 		fmt.Sprintf("claude plugin install %s --scope %s", PluginID, Scope),
+	}
+}
+
+// ManualRepairCommands re-add the marketplace, reinstall and enable.
+func ManualRepairCommands(marketplaceDir string) []string {
+	return []string{
+		fmt.Sprintf("claude plugin marketplace remove %s --scope %s", MarketplaceName, Scope),
+		fmt.Sprintf("claude plugin marketplace add %q --scope %s", marketplaceDir, Scope),
+		fmt.Sprintf("claude plugin install %s --scope %s", PluginID, Scope),
+		fmt.Sprintf("claude plugin enable %s -s %s", PluginID, Scope),
+	}
+}
+
+// ManualUninstallCommands remove the plugin, then the marketplace.
+func ManualUninstallCommands() []string {
+	return []string{
+		fmt.Sprintf("claude plugin uninstall %s -s %s", PluginID, Scope),
+		fmt.Sprintf("claude plugin marketplace remove %s --scope %s", MarketplaceName, Scope),
 	}
 }
 

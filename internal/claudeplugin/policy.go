@@ -221,7 +221,13 @@ func (m *CLIManager) SetTranscriptRetention(_ context.Context, days int) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	path := filepath.Join(m.cfg.ClaudeConfigDir, "settings.json")
+	settings := filepath.Join(m.cfg.ClaudeConfigDir, "settings.json")
+	// A symlinked settings.json (dotfiles repos) is edited at its target:
+	// the temp-then-rename below would otherwise replace the link itself.
+	path := settings
+	if target, err := filepath.EvalSymlinks(settings); err == nil {
+		path = target
+	}
 	mode := fs.FileMode(0o600)
 	orig, err := os.ReadFile(path)
 	switch {
@@ -233,8 +239,7 @@ func (m *CLIManager) SetTranscriptRetention(_ context.Context, days int) error {
 		if fi, err := os.Stat(path); err == nil {
 			mode = fi.Mode().Perm()
 		}
-		backup := path + ".tally-backup-" + m.cfg.Now().UTC().Format("20060102T150405Z")
-		if err := os.WriteFile(backup, orig, mode); err != nil {
+		if _, err := writeBackup(settings+".tally-backup-"+m.cfg.Now().UTC().Format("20060102T150405Z"), orig, mode); err != nil {
 			return fmt.Errorf("claudeplugin: backup settings: %w", err)
 		}
 	}
@@ -254,6 +259,34 @@ func (m *CLIManager) SetTranscriptRetention(_ context.Context, days int) error {
 		return fmt.Errorf("claudeplugin: %w", err)
 	}
 	return nil
+}
+
+// writeBackup creates base (or base-1, base-2, …) exclusively, so two
+// edits within one second never overwrite the earlier, pristine backup.
+func writeBackup(base string, data []byte, mode fs.FileMode) (string, error) {
+	for i := 0; i < 1000; i++ {
+		name := base
+		if i > 0 {
+			name = fmt.Sprintf("%s-%d", base, i)
+		}
+		f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		_, werr := f.Write(data)
+		if cerr := f.Close(); werr == nil {
+			werr = cerr
+		}
+		if werr != nil {
+			_ = os.Remove(name)
+			return "", werr
+		}
+		return name, nil
+	}
+	return "", fmt.Errorf("too many backups named %s", base)
 }
 
 // setTopLevelKey replaces (or appends) key in a JSON object, keeping the
