@@ -34,8 +34,12 @@
     },
     "hook_event_name": "Stop",
     "stop_hook_active": false,
-    "background_tasks": [],
-    "session_crons": []
+    "background_tasks": {
+      "_count": 0
+    },
+    "session_crons": {
+      "_count": 0
+    }
   },
   "text": {
     "last_assistant_message": "I ran `touch perm-test.txt`. It completed with no output, so `perm-test.txt` should now exist in the working directory (`/Users/me/src/acme-api`). I didn't verify that the file exists."

@@ -37,8 +37,12 @@
     "hook_event_name": "SubagentStop",
     "stop_hook_active": false,
     "agent_transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/9b1b9fc8-810f-4851-8f55-b266e2a94850/subagents/agent-ae097581e70708478.jsonl",
-    "background_tasks": [],
-    "session_crons": []
+    "background_tasks": {
+      "_count": 0
+    },
+    "session_crons": {
+      "_count": 0
+    }
   },
   "text": {
     "last_assistant_message": "delete perm-test.txt"

@@ -83,6 +83,25 @@ func TestValidateRejects(t *testing.T) {
 		"text too long":     func(r *Record) { r.Text.Command = strings.Repeat("x", MaxCommandBytes+1) },
 		"missing header":    func(r *Record) { r.Payload = json.RawMessage(`{"cwd":"/x"}`) },
 		"detached branch":   func(r *Record) { r.Git.Detached = true },
+		"crons not counted": func(r *Record) {
+			r.Payload = setKey(r.Payload, "session_crons", []any{map[string]any{"prompt": "every day: deploy"}})
+		},
+		"tasks not counted": func(r *Record) { r.Payload = setKey(r.Payload, "background_tasks", []any{}) },
+		"permission suggestions": func(r *Record) {
+			r.Payload = setKey(r.Payload, "permission_suggestions", []any{map[string]any{"type": "addRules"}})
+		},
+		"error_details in payload": func(r *Record) {
+			r.Payload = setKey(setKey(r.Payload, "hook_event_name", "StopFailure"), "error_details", "upstream said no")
+		},
+		"batch tool_response": func(r *Record) {
+			r.Payload = setKey(r.Payload, "tool_calls", []any{map[string]any{"tool_name": "Read", "tool_response": "1\tsecret"}})
+		},
+		"batch command": func(r *Record) {
+			r.Payload = setKey(r.Payload, "tool_calls", []any{map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": "ls"}}})
+		},
+		"batch unknown input key": func(r *Record) {
+			r.Payload = setKey(r.Payload, "tool_calls", []any{map[string]any{"tool_name": "Edit", "tool_input": map[string]any{"old_string": "x"}}})
+		},
 	}
 	base := validRecord()
 	if err := base.Validate(); err != nil {
@@ -102,6 +121,14 @@ func TestValidateRejects(t *testing.T) {
 	r.Payload = setKey(setKey(r.Payload, "hook_event_name", "StopFailure"), "error", "model_not_found")
 	if err := r.Validate(); err != nil {
 		t.Fatalf("StopFailure error enum rejected: %v", err)
+	}
+	// The redacted forms are accepted.
+	r = validRecord()
+	r.Payload = setKey(setKey(r.Payload, "session_crons", map[string]any{"_count": 2}), "background_tasks", map[string]any{"_count": 0})
+	r.Payload = setKey(r.Payload, "tool_calls", []any{map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"description": "list", "_dropped": []string{"command"}}}})
+	r.Text.ErrorDetails = "upstream said no"
+	if err := r.Validate(); err != nil {
+		t.Fatalf("redacted forms rejected: %v", err)
 	}
 }
 
