@@ -193,9 +193,7 @@
       }
     ],
     "keySteps": [
-      "Setup, check and hook benchmark",
-      "End-to-end tests (ubuntu)",
-      "Packaging snapshot (ubuntu)"
+      "Setup, check and hook benchmark"
     ],
     "ignore": []
   }
