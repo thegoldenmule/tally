@@ -1,0 +1,42 @@
+{
+  "session_id": "5dc60f6a-856f-42df-81d1-90f1232deca9",
+  "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/5dc60f6a-856f-42df-81d1-90f1232deca9.jsonl",
+  "cwd": "/Users/me/src/acme-api",
+  "prompt_id": "62afc05c-cc84-4bfd-b2c0-d3d3f2ce1441",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Edit",
+  "tool_input": {
+    "file_path": "/Users/me/src/acme-api/README.md",
+    "old_string": "Hello.",
+    "new_string": "Hello there.",
+    "replace_all": false
+  },
+  "tool_response": {
+    "filePath": "/Users/me/src/acme-api/README.md",
+    "oldString": "Hello.",
+    "newString": "Hello there.",
+    "originalFile": "# acme-api\n\nHello.\n",
+    "structuredPatch": [
+      {
+        "oldStart": 1,
+        "oldLines": 3,
+        "newStart": 1,
+        "newLines": 3,
+        "lines": [
+          " # acme-api",
+          " ",
+          "-Hello.",
+          "+Hello there."
+        ]
+      }
+    ],
+    "userModified": false,
+    "replaceAll": false
+  },
+  "tool_use_id": "toolu_01HR5R4MeziT2L8vbMt23B3m",
+  "duration_ms": 5
+}
