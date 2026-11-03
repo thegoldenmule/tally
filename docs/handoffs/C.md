@@ -168,7 +168,7 @@ The plan leaves these points open. Each is documented in godoc where it is decid
 
 ## 8. Review round 1 (orchestrator review of PR #11, "fix first")
 
-After rebasing onto `origin/main` (`0ff8daf`, with PR #5 merged; no conflicts), each finding has a regression test in `internal/engine/review_test.go` or `unit_test.go`. Each test was checked to fail with its fix reverted.
+After rebasing onto `origin/main` (`0ff8daf`, with PR #5 merged; later rebased again onto `4631417`, which has PR #10's UI and PR #12's restructured CI and Taskfile; no conflicts either time), each finding has a regression test in `internal/engine/review_test.go` or `unit_test.go`. Each test was checked to fail with its fix reverted.
 
 | # | Finding | Fix | Test |
 |---|---|---|---|
