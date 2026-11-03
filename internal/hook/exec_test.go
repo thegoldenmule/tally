@@ -20,7 +20,10 @@ import (
 
 // buildLDFlags are the link flags of the binary every exec test, the
 // cold-start gate and the benchmark run (one build per test process, and
-// `task test` and `task bench:hook` share the build cache).
+// `task test` and `task bench:hook` share the build cache). There is no
+// -trimpath on purpose: it changes build IDs, so the build could not reuse
+// the package archives `go test ./...` already compiled, and on Windows CI
+// that recompile took most of the package's 40 s.
 const buildLDFlags = "-s -w -X main.version=0.0.0-test"
 
 var (
@@ -50,7 +53,7 @@ func buildTally() (string, error) {
 		return "", err
 	}
 	exe := filepath.Join(buildDir, "tally"+exeSuffix())
-	out, err := exec.Command("go", "build", "-trimpath", "-ldflags", buildLDFlags, "-o", exe, "tally").CombinedOutput()
+	out, err := exec.Command("go", "build", "-ldflags", buildLDFlags, "-o", exe, "tally").CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("go build: %v\n%s", err, out)
 	}

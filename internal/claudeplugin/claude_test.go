@@ -17,7 +17,7 @@ import (
 func buildTally(t *testing.T) string {
 	t.Helper()
 	exe := filepath.Join(t.TempDir(), "tally"+exeSuffixForTest())
-	out, err := exec.Command("go", "build", "-trimpath", "-o", exe, "tally").CombinedOutput()
+	out, err := exec.Command("go", "build", "-o", exe, "tally").CombinedOutput()
 	if err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
