@@ -101,6 +101,8 @@ func TestCatalogComplete(t *testing.T) {
 		"task.created", "task.updated", "task.archived",
 		"rule.created", "rule.updated", "rule.deleted", "settings.changed",
 		"undo.applied", "redo.applied",
+		"entry.restored", "repo.updated", "proposal.dismissed", "proposal.undismissed",
+		"conflict.ignored", "conflict.unignored",
 		"system.daemon_started", "system.updated", "system.migrated", "system.backup_created",
 		"integration.claude_plugin_rendered", "integration.claude_plugin_installed",
 		"integration.claude_plugin_uninstalled", "integration.claude_status_changed",

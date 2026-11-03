@@ -10,31 +10,37 @@ import (
 // User-action event types (PLAN.md §5.3): produced by the user or by
 // accepting an engine suggestion.
 const (
-	TypeEntryCreated    = "entry.created"
-	TypeEntryUpdated    = "entry.updated"
-	TypeEntrySplit      = "entry.split"
-	TypeEntryMerged     = "entry.merged"
-	TypeEntryDeleted    = "entry.deleted"
-	TypeGapMarked       = "gap.marked"
-	TypeGapUnmarked     = "gap.unmarked"
-	TypeDayApproved     = "day.approved"
-	TypeDayReopened     = "day.reopened"
-	TypeExportCompleted = "export.completed"
-	TypeClientCreated   = "client.created"
-	TypeClientUpdated   = "client.updated"
-	TypeClientArchived  = "client.archived"
-	TypeProjectCreated  = "project.created"
-	TypeProjectUpdated  = "project.updated"
-	TypeProjectArchived = "project.archived"
-	TypeTaskCreated     = "task.created"
-	TypeTaskUpdated     = "task.updated"
-	TypeTaskArchived    = "task.archived"
-	TypeRuleCreated     = "rule.created"
-	TypeRuleUpdated     = "rule.updated"
-	TypeRuleDeleted     = "rule.deleted"
-	TypeSettingsChanged = "settings.changed"
-	TypeUndoApplied     = "undo.applied"
-	TypeRedoApplied     = "redo.applied"
+	TypeEntryCreated        = "entry.created"
+	TypeEntryUpdated        = "entry.updated"
+	TypeEntrySplit          = "entry.split"
+	TypeEntryMerged         = "entry.merged"
+	TypeEntryDeleted        = "entry.deleted"
+	TypeGapMarked           = "gap.marked"
+	TypeGapUnmarked         = "gap.unmarked"
+	TypeDayApproved         = "day.approved"
+	TypeDayReopened         = "day.reopened"
+	TypeExportCompleted     = "export.completed"
+	TypeClientCreated       = "client.created"
+	TypeClientUpdated       = "client.updated"
+	TypeClientArchived      = "client.archived"
+	TypeProjectCreated      = "project.created"
+	TypeProjectUpdated      = "project.updated"
+	TypeProjectArchived     = "project.archived"
+	TypeTaskCreated         = "task.created"
+	TypeTaskUpdated         = "task.updated"
+	TypeTaskArchived        = "task.archived"
+	TypeRuleCreated         = "rule.created"
+	TypeRuleUpdated         = "rule.updated"
+	TypeRuleDeleted         = "rule.deleted"
+	TypeSettingsChanged     = "settings.changed"
+	TypeUndoApplied         = "undo.applied"
+	TypeRedoApplied         = "redo.applied"
+	TypeRepoUpdated         = "repo.updated"
+	TypeEntryRestored       = "entry.restored"
+	TypeProposalDismissed   = "proposal.dismissed"
+	TypeProposalUndismissed = "proposal.undismissed"
+	TypeConflictIgnored     = "conflict.ignored"
+	TypeConflictUnignored   = "conflict.unignored"
 )
 
 // EntryCreatedV1 creates an entry; the entry id is in the stream name.
@@ -87,6 +93,47 @@ type EntryDeletedV1 struct {
 	Reason string `json:"reason" doc:"user|merged|undo|…"`
 }
 
+// EntryRestoredV1 undoes an entry.deleted (alone, or the entry.deleted of an
+// absorbed entry when an entry.merged is undone). Projector semantics: the
+// entry's deleted flag is cleared and every other field keeps the value it
+// had when it was deleted (deletion is a soft delete, so the row keeps them).
+// Restoring an entry that is not deleted is a no-op. Undo of a merge appends
+// entry.updated (start/end back) on the surviving entry plus entry.restored
+// on each absorbed entry, under one correlation id.
+type EntryRestoredV1 struct {
+	Reason string `json:"reason" doc:"undo|…"`
+}
+
+// RepoUpdatedV1 records the user's ignore toggle for a repo (PATCH
+// /api/repos/{id}), stream "repo:<repo_id>". Ignored repos produce no
+// activity lanes or proposals.
+type RepoUpdatedV1 struct {
+	Ignored bool `json:"ignored"`
+}
+
+// ProposalDismissedV1 hides engine proposals of the day (the ✕ on a
+// suggestion). IDs are the deterministic Proposal.ID values; a dismissal
+// stops matching when the proposal's range or key changes.
+type ProposalDismissedV1 struct {
+	ProposalIDs []string `json:"proposal_ids"`
+}
+
+// ProposalUndismissedV1 shows dismissed proposals again.
+type ProposalUndismissedV1 struct {
+	ProposalIDs []string `json:"proposal_ids"`
+}
+
+// ConflictIgnoredV1 hides one conflict of the day ("ignore" in the conflicts
+// drawer), keyed by the deterministic Conflict.ID.
+type ConflictIgnoredV1 struct {
+	ConflictID string `json:"conflict_id"`
+}
+
+// ConflictUnignoredV1 shows an ignored conflict again.
+type ConflictUnignoredV1 struct {
+	ConflictID string `json:"conflict_id"`
+}
+
 // GapMarkedV1 marks a stretch without entries as break, personal, … .
 type GapMarkedV1 struct {
 	GapID string        `json:"gap_id"`
@@ -128,13 +175,15 @@ type ClientCreatedV1 struct {
 	ExternalRefs    map[string]string `json:"external_refs,omitempty"`
 }
 
-// ClientUpdatedV1 patches a client: nil fields are unchanged; a non-nil
-// ExternalRefs replaces the whole map.
+// ClientUpdatedV1 patches a client. Patch semantics for every *Updated
+// catalog event: an absent (nil) field is unchanged; a present field
+// replaces the value, so ExternalRefs {} clears the map and an empty
+// ClientID/ProjectID string clears the reference.
 type ClientUpdatedV1 struct {
-	Code            *string           `json:"code,omitempty"`
-	Name            *string           `json:"name,omitempty"`
-	BillableDefault *bool             `json:"billable_default,omitempty"`
-	ExternalRefs    map[string]string `json:"external_refs,omitempty"`
+	Code            *string            `json:"code,omitempty"`
+	Name            *string            `json:"name,omitempty"`
+	BillableDefault *bool              `json:"billable_default,omitempty"`
+	ExternalRefs    *map[string]string `json:"external_refs,omitempty" doc:"present: replaces the whole map ({} clears)"`
 }
 
 // ClientArchivedV1 archives a client (it stays referenced by old entries).
@@ -151,11 +200,11 @@ type ProjectCreatedV1 struct {
 
 // ProjectUpdatedV1 patches a project (see [ClientUpdatedV1]).
 type ProjectUpdatedV1 struct {
-	ClientID        *string           `json:"client_id,omitempty"`
-	Code            *string           `json:"code,omitempty"`
-	Name            *string           `json:"name,omitempty"`
-	BillableDefault *bool             `json:"billable_default,omitempty"`
-	ExternalRefs    map[string]string `json:"external_refs,omitempty"`
+	ClientID        *string            `json:"client_id,omitempty"`
+	Code            *string            `json:"code,omitempty"`
+	Name            *string            `json:"name,omitempty"`
+	BillableDefault *bool              `json:"billable_default,omitempty"`
+	ExternalRefs    *map[string]string `json:"external_refs,omitempty" doc:"present: replaces the whole map ({} clears)"`
 }
 
 // ProjectArchivedV1 archives a project.
@@ -172,11 +221,11 @@ type TaskCreatedV1 struct {
 
 // TaskUpdatedV1 patches a task (see [ClientUpdatedV1]).
 type TaskUpdatedV1 struct {
-	ProjectID       *string           `json:"project_id,omitempty"`
-	Code            *string           `json:"code,omitempty"`
-	Name            *string           `json:"name,omitempty"`
-	BillableDefault *bool             `json:"billable_default,omitempty"`
-	ExternalRefs    map[string]string `json:"external_refs,omitempty"`
+	ProjectID       *string            `json:"project_id,omitempty"`
+	Code            *string            `json:"code,omitempty"`
+	Name            *string            `json:"name,omitempty"`
+	BillableDefault *bool              `json:"billable_default,omitempty"`
+	ExternalRefs    *map[string]string `json:"external_refs,omitempty" doc:"present: replaces the whole map ({} clears)"`
 }
 
 // TaskArchivedV1 archives a task.
@@ -223,7 +272,13 @@ func init() {
 	Register[EntryUpdatedV1](TypeEntryUpdated, 1, ua, entry, WithDoc("An entry was patched; moves and resizes are start/end patches."))
 	Register[EntrySplitV1](TypeEntrySplit, 1, ua, entry, WithDoc("An entry was cut at `at`; the remainder is new_entry_id (paired entry.created, same correlation id)."))
 	Register[EntryMergedV1](TypeEntryMerged, 1, ua, entry, WithDoc("An entry absorbed others (each absorbed entry gets entry.deleted, same correlation id)."))
-	Register[EntryDeletedV1](TypeEntryDeleted, 1, ua, entry, WithDoc("An entry was deleted."))
+	Register[EntryDeletedV1](TypeEntryDeleted, 1, ua, entry, WithDoc("An entry was deleted (soft delete)."))
+	Register[RepoUpdatedV1](TypeRepoUpdated, 1, ua, WithStream("repo:<repo_id>"), WithDoc("The user ignored or un-ignored a repository."))
+	Register[EntryRestoredV1](TypeEntryRestored, 1, ua, entry, WithDoc("A deleted entry was restored with the fields it had when deleted (undo of entry.deleted or of a merge)."))
+	Register[ProposalDismissedV1](TypeProposalDismissed, 1, ua, day, WithDoc("Engine proposals of the day were dismissed; the engine leaves them out."))
+	Register[ProposalUndismissedV1](TypeProposalUndismissed, 1, ua, day, WithDoc("Dismissed proposals were shown again."))
+	Register[ConflictIgnoredV1](TypeConflictIgnored, 1, ua, day, WithDoc("A conflict of the day was ignored; the engine leaves it out."))
+	Register[ConflictUnignoredV1](TypeConflictUnignored, 1, ua, day, WithDoc("An ignored conflict was shown again."))
 	Register[GapMarkedV1](TypeGapMarked, 1, ua, day, WithDoc("A gap was marked (break, personal, non-billable, or acknowledged unknown)."))
 	Register[GapUnmarkedV1](TypeGapUnmarked, 1, ua, day, WithDoc("A gap mark was removed."))
 	Register[DayApprovedV1](TypeDayApproved, 1, ua, day, WithDoc("A day was approved; entry commands on it are locked (423) until reopened."))
