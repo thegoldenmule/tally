@@ -4,6 +4,7 @@ import { announce } from '@react-aria/live-announcer'
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
 import { $api } from '@/api/client'
 import type { Gap, GridMinutes } from '@/api/types'
+import { Button } from '@/components/ui/button'
 import { HelpDialog } from '@/timeline/HelpDialog'
 import { SelectionPanel } from '@/timeline/SelectionPanel'
 import { Timeline } from '@/timeline/Timeline'
@@ -13,6 +14,7 @@ import { buildLanes, unresolvedFilter, type BlockFilter, type Catalog } from '@/
 import { applyOps, hiddenProposals, resolveId, useOverlay } from '@/timeline/overlay'
 import { emptySelection, selectionReducer } from '@/timeline/selection'
 import { DayHeader } from './DayHeader'
+import { problemOf } from './problem'
 
 /** Extension points for WP L (gaps, conflicts, review). */
 export interface DayViewSlots {
@@ -103,10 +105,17 @@ export function DayView({ date, review, slots }: DayViewProps) {
   })
 
   if (dayQ.isError) {
+    const problem = problemOf(dayQ.error)
     return (
       <div role="alert" className="p-6">
         <h1 className="font-heading text-lg font-semibold">Could not load {date}</h1>
-        <p className="text-muted-foreground">The tally daemon did not return this day. Is it running? Try `tally open`.</p>
+        {problem ? (
+          <p className="text-muted-foreground" data-testid="day-problem">
+            {problem}
+          </p>
+        ) : (
+          <p className="text-muted-foreground">The tally daemon did not answer. Is it running? Try `tally open`.</p>
+        )}
       </div>
     )
   }
@@ -139,7 +148,14 @@ export function DayView({ date, review, slots }: DayViewProps) {
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <section aria-label={`Timeline for ${day.date}`} className="min-w-0 flex-1 overflow-x-auto px-4 py-3">
           {review && <p className="mb-2 text-sm text-muted-foreground">Review mode: only unresolved items are shown.</p>}
-          {readOnly && <p className="mb-2 text-sm text-muted-foreground">This day is approved. Reopen it to make changes.</p>}
+          {readOnly && (
+            <div className="mb-2 flex items-center gap-2 text-sm text-muted-foreground" data-testid="approved-banner">
+              <span>This day is approved. Reopen it to make changes.</span>
+              <Button size="sm" variant="outline" onPress={() => void commands.reopen()}>
+                Reopen day
+              </Button>
+            </div>
+          )}
           <Timeline
             day={day}
             entries={entries}

@@ -1,0 +1,195 @@
+// Day editing against the real daemon (WP H, PLAN.md §8.2, §9): the timeline's gestures go through
+// the command queue to the real entry commands, and the results are read back from
+// GET /api/days/{date}. Each test uses its own (otherwise empty) day so the tests can run in
+// parallel with each other and with lanes.spec.ts, which reads 2026-11-02. The staged scenario's
+// zone is America/Chicago (CST, UTC−6, in these weeks).
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { expect, test, type Page } from '@playwright/test'
+import { laneY, tracks, xAt } from '../app/helpers'
+
+interface Entry {
+  id: string
+  version: number
+  start: string
+  end: string
+  origin: string
+  project_id?: string
+}
+interface Day {
+  status: string
+  inputs_hash: string
+  entries_hash?: string
+  entries: Entry[]
+  proposals: { id: string; start: string; end: string }[]
+}
+
+async function signIn(page: Page) {
+  const token = readFileSync(path.join(process.env.E2E_DATA_DIR!, 'auth.token'), 'utf8').trim()
+  const res = await page.request.post('/auth/code', { headers: { Authorization: `Bearer ${token}` } })
+  expect(res.ok()).toBeTruthy()
+  const { path: signInPath } = (await res.json()) as { path: string }
+  await page.goto(signInPath)
+}
+
+async function day(page: Page, date: string): Promise<Day> {
+  const r = await page.request.get(`/api/days/${date}`)
+  expect(r.ok()).toBeTruthy()
+  return (await r.json()) as Day
+}
+
+async function ranges(page: Page, date: string): Promise<string[]> {
+  return (await day(page, date)).entries.map((e) => `${e.start}/${e.end}`).sort()
+}
+
+async function createEntry(page: Page, start: string, end: string): Promise<Entry> {
+  const r = await page.request.post('/api/entries', { data: { start, end } })
+  expect(r.status()).toBe(201)
+  return ((await r.json()) as { entries: Entry[] }).entries[0]
+}
+
+async function openDay(page: Page, date: string) {
+  await page.goto(`/#/day/${date}`)
+  await expect(page.getByTestId('timeline')).toBeVisible()
+}
+
+const block = (page: Page, id: string) => page.locator(`[data-block-id="entry:${id}"]`)
+
+async function select(page: Page, id: string, modifiers: 'Shift'[] = []) {
+  const el = block(page, id)
+  const box = (await el.boundingBox())!
+  await el.click({ position: { x: 6, y: box.height / 2 }, modifiers })
+}
+
+test.beforeEach(async ({ page }) => {
+  await signIn(page)
+})
+
+test('drag moves an entry and an edge drag resizes it', async ({ page }) => {
+  const date = '2026-11-10'
+  const e = await createEntry(page, '2026-11-10T15:00:00Z', '2026-11-10T16:00:00Z') // 09:00–10:00
+  await openDay(page, date)
+  const el = block(page, e.id)
+  const box = (await el.boundingBox())!
+  const tbox = (await tracks(page).boundingBox())!
+  // Grab the middle (09:30) and drop at 11:32: the start snaps to 11:00.
+  await el.dragTo(tracks(page), {
+    steps: 20,
+    sourcePosition: { x: box.width / 2, y: box.height / 2 },
+    targetPosition: { x: (await xAt(page, '2026-11-10T17:32:00Z')) - tbox.x, y: (await laneY(page, 'timesheet')) - tbox.y },
+  })
+  await expect.poll(() => ranges(page, date)).toEqual(['2026-11-10T17:00:00Z/2026-11-10T18:00:00Z'])
+
+  // End edge: 12:00 → 12:28 snaps to 12:30.
+  const b2 = (await el.boundingBox())!
+  const y = b2.y + b2.height / 2
+  await page.mouse.move(b2.x + b2.width - 2, y)
+  await page.mouse.down()
+  await page.mouse.move(await xAt(page, '2026-11-10T18:28:00Z'), y, { steps: 10 })
+  await page.mouse.up()
+  await expect.poll(() => ranges(page, date)).toEqual(['2026-11-10T17:00:00Z/2026-11-10T18:30:00Z'])
+})
+
+test('click-drag on the empty timesheet creates an entry', async ({ page }) => {
+  const date = '2026-11-11'
+  await openDay(page, date)
+  const y = await laneY(page, 'timesheet')
+  await page.mouse.move(await xAt(page, '2026-11-11T20:05:00Z'), y)
+  await page.mouse.down()
+  await page.mouse.move(await xAt(page, '2026-11-11T20:50:00Z'), y, { steps: 8 })
+  await page.mouse.up()
+  await expect.poll(() => ranges(page, date)).toEqual(['2026-11-11T20:00:00Z/2026-11-11T21:00:00Z'])
+  await expect(page.getByTestId('project-picker')).toBeFocused()
+})
+
+test('S splits, M merges, and undo/redo replay them on the server', async ({ page }) => {
+  const date = '2026-11-12'
+  const e = await createEntry(page, '2026-11-12T15:00:00Z', '2026-11-12T17:00:00Z') // 09:00–11:00
+  await openDay(page, date)
+  await select(page, e.id)
+  await page.keyboard.press('s')
+  const split = ['2026-11-12T15:00:00Z/2026-11-12T16:00:00Z', '2026-11-12T16:00:00Z/2026-11-12T17:00:00Z']
+  await expect.poll(() => ranges(page, date)).toEqual(split)
+
+  await block(page, e.id).focus()
+  await page.keyboard.press('m')
+  await expect.poll(() => ranges(page, date)).toEqual(['2026-11-12T15:00:00Z/2026-11-12T17:00:00Z'])
+
+  await page.keyboard.press('ControlOrMeta+z') // undo the merge
+  await expect.poll(() => ranges(page, date)).toEqual(split)
+  await page.keyboard.press('ControlOrMeta+z') // undo the split
+  await expect.poll(() => ranges(page, date)).toEqual(['2026-11-12T15:00:00Z/2026-11-12T17:00:00Z'])
+  await page.keyboard.press('ControlOrMeta+Shift+z') // redo the split
+  await expect.poll(() => ranges(page, date)).toEqual(split)
+})
+
+test('deleting two entries is one undo step', async ({ page }) => {
+  const date = '2026-11-13'
+  const a = await createEntry(page, '2026-11-13T15:00:00Z', '2026-11-13T16:00:00Z')
+  const b = await createEntry(page, '2026-11-13T17:00:00Z', '2026-11-13T18:00:00Z')
+  await openDay(page, date)
+  await select(page, a.id)
+  await select(page, b.id, ['Shift'])
+  await page.keyboard.press('Delete')
+  await expect.poll(() => ranges(page, date)).toEqual([])
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect.poll(() => ranges(page, date)).toHaveLength(2)
+  await page.keyboard.press('ControlOrMeta+Shift+z')
+  await expect.poll(() => ranges(page, date)).toEqual([])
+})
+
+test('accepting a suggestion creates an entry, and undo brings the suggestion back', async ({ page }) => {
+  const date = '2026-11-02' // the staged single-repo day, the only one with suggestions
+  await expect.poll(async () => (await day(page, date)).proposals.length, { timeout: 20_000 }).toBeGreaterThan(0)
+  const before = await day(page, date)
+  const p = before.proposals[0]
+  await openDay(page, date)
+  await page.getByRole('button', { name: /^Accept suggestion: / }).first().click()
+  await expect
+    .poll(async () => (await day(page, date)).entries.filter((e) => e.origin === 'proposal').map((e) => `${e.start}/${e.end}`))
+    .toEqual([`${p.start}/${p.end}`])
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect.poll(async () => (await day(page, date)).entries.length).toBe(before.entries.length)
+  await expect.poll(async () => (await day(page, date)).proposals.map((x) => x.id)).toContain(p.id)
+})
+
+test('an edit made elsewhere during a drag gives a 409 toast and the latest version', async ({ page }) => {
+  const date = '2026-11-16'
+  const e = await createEntry(page, '2026-11-16T15:00:00Z', '2026-11-16T16:00:00Z')
+  await openDay(page, date)
+  const box = (await block(page, e.id).boundingBox())!
+  const y = box.y + box.height / 2
+  await page.mouse.move(box.x + box.width / 2, y)
+  await page.mouse.down() // the gesture captures version 1
+  // Another window changes the entry meanwhile.
+  const r = await page.request.patch(`/api/entries/${e.id}`, { data: { expected_version: 1, description: 'from elsewhere' } })
+  expect(r.ok()).toBeTruthy()
+  await page.mouse.move(await xAt(page, '2026-11-16T18:30:00Z'), y, { steps: 10 })
+  await page.mouse.up()
+  await expect(page.getByText(/changed in another window/)).toBeVisible()
+  // Nothing was overwritten: the server kept the other edit and the old range.
+  await expect.poll(() => ranges(page, date)).toEqual(['2026-11-16T15:00:00Z/2026-11-16T16:00:00Z'])
+  expect((await day(page, date)).entries[0]).toMatchObject({ version: 2 })
+})
+
+test('an approved day refuses edits with 423 and offers Reopen', async ({ page }) => {
+  const date = '2026-11-17'
+  const e = await createEntry(page, '2026-11-17T15:00:00Z', '2026-11-17T16:00:00Z')
+  // The UI hides editing on an approved day, so the edit races the approval: open the day,
+  // approve it behind the UI's back, then edit before the refetch lands.
+  await openDay(page, date)
+  const d = await day(page, date)
+  const approve = await page.request.post(`/api/days/${date}/approve`, { data: { entries_hash: d.entries_hash ?? '' } })
+  test.skip(approve.status() === 501, 'approve/reopen are WP I endpoints; this test runs once they are implemented')
+  expect(approve.ok()).toBeTruthy()
+  // Direct API edits are refused with a 423 problem naming the day.
+  const r = await page.request.patch(`/api/entries/${e.id}`, { data: { expected_version: 1, description: 'x' } })
+  expect(r.status()).toBe(423)
+  expect(((await r.json()) as { detail: string }).detail).toMatch(/Reopen/)
+  // The day view shows the lock and reopens.
+  await expect(page.getByTestId('approved-banner')).toBeVisible()
+  await page.getByTestId('approved-banner').getByRole('button', { name: 'Reopen day' }).click()
+  await expect.poll(async () => (await day(page, date)).status).toBe('open')
+  const ok = await page.request.patch(`/api/entries/${e.id}`, { data: { expected_version: 1, description: 'x' } })
+  expect(ok.ok()).toBeTruthy()
+})

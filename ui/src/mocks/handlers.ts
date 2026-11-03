@@ -5,6 +5,7 @@ import type {
   AcceptProposalsBody,
   ApproveDayBodyT,
   CorrelationBody,
+  DeleteBody,
   MarkGapBodyT,
   MergeBody,
   ProposalIDsBodyT,
@@ -56,6 +57,10 @@ export function makeHandlers(db: MockDb) {
     http.get<never, never, LiveModel>('/api/live', () => HttpResponse.json({ now: new Date().toISOString(), sessions: [] })),
 
     http.post<never, CreateEntryBody>('/api/entries', async ({ request }) => reply(db.createEntry(await request.json()))),
+    http.post<never, DeleteBody>('/api/entries/delete', async ({ request }) => {
+      const b = await request.json()
+      return reply(db.deleteEntries(b.entry_ids, b.expected_versions))
+    }),
     http.post<never, MergeBody>('/api/entries/merge', async ({ request }) => {
       const b = await request.json()
       return reply(db.mergeEntries(b.entry_ids, b.expected_versions))

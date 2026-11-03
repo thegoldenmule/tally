@@ -139,11 +139,7 @@ export function DayHeader(p: DayHeaderProps) {
           <Button
             size="sm"
             variant="outline"
-            onPress={async () => {
-              const { response } = await api.POST('/api/days/{date}/reopen', { params: { path: { date: day.date } } })
-              if (!response.ok) toast(`Could not reopen the day (${response.status}).`, 'error')
-              await refresh()
-            }}
+            onPress={() => void p.commands.reopen()}
           >
             Reopen day
           </Button>
