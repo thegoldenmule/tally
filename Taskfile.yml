@@ -30,13 +30,31 @@ tasks:
   setup:
     desc: Install pinned developer tools and UI dependencies
     cmds:
+      - task: setup:tools
+      - task: setup:ui
+
+  # Every tool is pinned. CI keys its tool cache on these `go install` lines
+  # and reads the task and goreleaser versions from them (.github/actions/setup).
+  setup:tools:
+    desc: Install the pinned Go developer tools into GOBIN
+    cmds:
+      - task: setup:tools:check
       - go install github.com/spf13/cobra-cli@v1.3.0
       - go install github.com/pressly/goose/v3/cmd/goose@v3.29.0
-      - go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
       - go install github.com/goreleaser/goreleaser/v2@v2.19.0
-      - go install github.com/go-task/task/v3/cmd/task@latest
+      - go install github.com/go-task/task/v3/cmd/task@v3.54.0
       - go install aead.dev/minisign/cmd/minisign@v0.3.0
-      - go install honnef.co/go/tools/cmd/staticcheck@latest
+
+  setup:tools:check:
+    desc: Install only the pinned tools `task check` needs (sqlc, staticcheck)
+    cmds:
+      - go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
+      # staticcheck 2026.2.2; built from source so it understands the module's Go version.
+      - go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+
+  setup:ui:
+    desc: Install the UI dependencies
+    cmds:
       - pnpm -C ui install --frozen-lockfile
 
   gen:
@@ -83,9 +101,9 @@ tasks:
     deps: [dev:daemon, dev:ui]
 
   test:
-    desc: Go tests
+    desc: Go tests (extra go test flags after --, e.g. `task test -- -count=1`)
     cmds:
-      - go test ./...
+      - go test {{.CLI_ARGS}} ./...
 
   test:ui:
     desc: UI unit tests
@@ -106,6 +124,12 @@ tasks:
       - staticcheck ./...
       - pnpm -C ui exec tsc -b
       - pnpm -C ui exec oxlint
+
+  vet:cross:
+    desc: go vet for every release OS from one host (CI has no macOS runner; cheap stand-in for the snapshot build)
+    cmds:
+      - for: [linux, windows, darwin]
+        cmd: GOOS={{.ITEM}} go vet ./...
 
   bench:hook:
     desc: Hook cold-start benchmark (stub until the hook package exists)

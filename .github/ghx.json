@@ -184,16 +184,41 @@
   "ci": {
     "expected": [
       {
-        "name": "check (ubuntu-latest)",
+        "name": "lint",
         "workflow": "CI"
       },
       {
-        "name": "check (windows-latest)",
+        "name": "ui",
         "workflow": "CI"
+      },
+      {
+        "name": "go test (ubuntu-latest)",
+        "workflow": "CI"
+      },
+      {
+        "name": "go test (windows-latest)",
+        "workflow": "CI"
+      },
+      {
+        "name": "packaging snapshot",
+        "workflow": "Snapshot",
+        "paths": [
+          ".goreleaser.yaml",
+          "release/**",
+          "Taskfile.yml",
+          ".github/workflows/snapshot.yml",
+          ".github/actions/setup/**"
+        ]
       }
     ],
     "keySteps": [
-      "Setup, check and hook benchmark"
+      "Generated files are current",
+      "Lint",
+      "Vet every release OS",
+      "UI unit tests",
+      "End-to-end tests",
+      "Go tests",
+      "Hook benchmark"
     ],
     "ignore": []
   }
