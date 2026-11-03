@@ -35,6 +35,17 @@ var claudeRepairCmd = &cobra.Command{
 	Use:   "repair",
 	Short: "Repair the Claude plugin install",
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if c := claudeDaemon(cmd); c != nil { // the daemon runs: it owns the plugin lifecycle
+			s, err := claudeAction(cmd, c, "repair")
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "Repaired; health is %s.\n", s.Health)
+			for _, a := range s.Advice {
+				fmt.Fprintln(cmd.OutOrStdout(), "  - "+a)
+			}
+			return nil
+		}
 		m, err := claudeManager()
 		if err != nil {
 			return err
