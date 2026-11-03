@@ -3,6 +3,7 @@ package install
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"time"
 
@@ -48,33 +49,67 @@ func (UnavailablePlugin) SetTranscriptRetention(context.Context, int) error {
 	return ErrPluginUnavailable
 }
 
-// Daemon control used by the CLI (start, stop, install). Timeouts are generous
-// because a cold first start may run migrations (Phase 3).
+// Daemon control used by the CLI (start, stop, install). StopTimeout is
+// comfortably above the daemon's own shutdown deadline (app.ShutdownTimeout,
+// 10 s), so a daemon that is shutting down cleanly is never killed.
 const (
 	ReadyTimeout = 20 * time.Second
-	StopTimeout  = 15 * time.Second
+	StopTimeout  = 20 * time.Second
+	healthWait   = 3 * time.Second
 )
 
-// IsRunning reports whether a daemon for p is running.
+// ErrUnverified means daemon.json names a live process that does not answer
+// as tally and whose identity cannot be proven, so it is left alone.
+var ErrUnverified = errors.New("cannot verify that the process in daemon.json is tally")
+
+// healthy returns a client when daemon.json names a live process that
+// answers /control/health with its own pid.
+func healthy(ctx context.Context, p runtime.Paths) (*client.Client, runtime.DaemonInfo, error) {
+	info, err := runtime.ReadDaemonInfo(p)
+	if err != nil {
+		return nil, info, err
+	}
+	c, err := client.Connect(p)
+	if err != nil {
+		return nil, info, err
+	}
+	hctx, cancel := context.WithTimeout(ctx, healthWait)
+	defer cancel()
+	if _, err := c.Health(hctx); err != nil {
+		return nil, info, err
+	}
+	return c, info, nil
+}
+
+// IsRunning reports whether a daemon for p is running and answering. A
+// stale daemon.json (dead or reused pid, or a pid that does not answer as
+// tally) counts as not running, so callers start a new daemon; if a real but
+// hung daemon still holds the lock, the new one exits 0 and nothing breaks.
 func IsRunning(p runtime.Paths) bool {
-	_, err := runtime.ReadDaemonInfo(p)
+	_, _, err := healthy(context.Background(), p)
 	return err == nil
 }
 
-// StopDaemon asks the daemon of p to stop and waits for its process to
-// exit; if it does not exit in time it is killed. A daemon that is not
-// running is not an error.
+// StopDaemon stops the daemon of p and waits for its process to exit. It
+// never signals a process whose identity is not proven:
+//   - daemon.json missing or proven stale (dead pid, reused pid): the stale
+//     file is removed, nothing is signalled;
+//   - the process answers /control/health with its pid: it is asked to stop,
+//     and killed only if it is still the same process (identity re-checked)
+//     after StopTimeout;
+//   - it does not answer: it is killed only if its recorded process identity
+//     matches and the daemon lock is held; if the lock is free it is not a
+//     daemon at all (stale file removed); otherwise [ErrUnverified].
 func StopDaemon(ctx context.Context, p runtime.Paths) error {
-	info, err := runtime.ReadDaemonInfo(p)
+	c, info, err := healthy(ctx, p)
 	if errors.Is(err, runtime.ErrNoDaemon) {
+		if info.PID != 0 {
+			_ = runtime.RemoveDaemonInfo(p, info.PID)
+		}
 		return nil
-	}
-	if err != nil {
-		return err
 	}
 	if info.PID == os.Getpid() {
 		// The daemon runs inside this process (tests): wait for its lock.
-		c, err := client.Connect(p)
 		if err != nil {
 			return err
 		}
@@ -83,13 +118,36 @@ func StopDaemon(ctx context.Context, p runtime.Paths) error {
 		}
 		return waitUnlocked(ctx, p, StopTimeout)
 	}
-	if c, cerr := client.Connect(p); cerr == nil {
-		if serr := c.Stop(ctx); serr == nil {
-			if client.WaitExit(ctx, info.PID, StopTimeout) == nil {
-				return nil
-			}
+	if err == nil {
+		if serr := c.Stop(ctx); serr == nil && client.WaitExit(ctx, info.PID, StopTimeout) == nil {
+			return nil
 		}
+		// It answered as tally, so the pid was ours; make sure it still is.
+		if !runtime.ProcessAlive(info.PID) {
+			return nil
+		}
+		if !runtime.IdentityMatches(info) {
+			_ = runtime.RemoveDaemonInfo(p, info.PID)
+			return nil
+		}
+		return kill(ctx, p, info)
 	}
+	if info.PID == 0 {
+		return err // daemon.json unreadable for another reason
+	}
+	held, lerr := lock.Held(p.DaemonLock)
+	if lerr == nil && !held {
+		// No daemon holds the lock: whatever runs under this pid is not one.
+		_ = runtime.RemoveDaemonInfo(p, info.PID)
+		return nil
+	}
+	if held && runtime.IdentityProven(info) {
+		return kill(ctx, p, info)
+	}
+	return fmt.Errorf("%w: pid %d does not answer on port %d (%v); not killing it. If it is a hung tally, end it yourself", ErrUnverified, info.PID, info.Port, err)
+}
+
+func kill(ctx context.Context, p runtime.Paths, info runtime.DaemonInfo) error {
 	proc, err := os.FindProcess(info.PID)
 	if err != nil {
 		return err
@@ -102,7 +160,6 @@ func StopDaemon(ctx context.Context, p runtime.Paths) error {
 	}
 	return runtime.RemoveDaemonInfo(p, info.PID)
 }
-
 func waitUnlocked(ctx context.Context, p runtime.Paths, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

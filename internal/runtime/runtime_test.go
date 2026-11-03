@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,10 @@ import (
 
 // TestMain doubles as the helper process for TestSpawnDetached.
 func TestMain(m *testing.M) {
+	if os.Getenv("TALLY_TEST_SLEEP") != "" {
+		time.Sleep(2 * time.Minute)
+		os.Exit(0)
+	}
 	if out := os.Getenv("TALLY_TEST_SPAWN_OUT"); out != "" {
 		cwd, _ := os.Getwd()
 		rec := map[string]any{"pid": os.Getpid(), "cwd": cwd, "env": os.Environ(), "args": os.Args[1:], "pgrp": pgrp()}
@@ -112,6 +117,14 @@ func TestDaemonInfoRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := ReadDaemonInfo(p)
+	self, idErr := ProcessIdentity(os.Getpid())
+	if idErr != nil {
+		t.Fatalf("ProcessIdentity(self): %v", idErr)
+	}
+	if got.ProcStart != self {
+		t.Fatalf("proc_start %q, want %q", got.ProcStart, self)
+	}
+	got.ProcStart = ""
 	if err != nil || got != info {
 		t.Fatalf("got %+v %v", got, err)
 	}
@@ -254,6 +267,82 @@ func (f *fakeEnv) ensurer(goos, home string) ensurer {
 			}
 			return DaemonInfo{}, ErrNoDaemon
 		},
+		probe: func(int) bool { return f.alive },
+	}
+}
+
+// startForeign starts a process that is not tally (the test binary sleeping)
+// and returns its pid; it is killed at cleanup.
+func startForeign(t *testing.T) int {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	cmd.Env = append(os.Environ(), "TALLY_TEST_SLEEP=1")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	return cmd.Process.Pid
+}
+
+func closedPort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	return port
+}
+
+// TestStaleDaemonJSONWithForeignPid: a daemon.json whose pid now belongs to
+// another live process is not mistaken for a running daemon.
+func TestStaleDaemonJSONWithForeignPid(t *testing.T) {
+	p := testPaths(t)
+	pid := startForeign(t)
+	port := closedPort(t)
+	foreignID, err := ProcessIdentity(pid)
+	if err != nil {
+		t.Fatalf("identity of a live child: %v", err)
+	}
+	if self, _ := ProcessIdentity(os.Getpid()); self == foreignID {
+		t.Fatal("two processes share an identity")
+	}
+
+	// The recorded identity is that of an earlier process: proven stale.
+	_ = WriteDaemonInfo(p, DaemonInfo{PID: pid, Port: port, ProcStart: "darwin:1.2"})
+	info, err := ReadDaemonInfo(p)
+	if !errors.Is(err, ErrNoDaemon) || info.PID != pid {
+		t.Fatalf("reused pid: %+v %v", info, err)
+	}
+	if IdentityProven(info) || IdentityMatches(info) {
+		t.Fatal("identity matched a foreign process")
+	}
+
+	spawnedFor := func(info DaemonInfo) int {
+		_ = WriteDaemonInfo(p, info)
+		f := &fakeEnv{}
+		e := f.ensurer("windows", t.TempDir())
+		e.read = ReadDaemonInfo
+		e.probe = tcpProbe
+		if err := e.ensure(p); err != nil {
+			t.Fatal(err)
+		}
+		return len(f.spawned)
+	}
+	if n := spawnedFor(DaemonInfo{PID: pid, Port: port, ProcStart: "darwin:1.2"}); n != 1 {
+		t.Fatal("reused pid: not spawned")
+	}
+	// No recorded identity (an older daemon.json) and nothing listening.
+	if n := spawnedFor(DaemonInfo{PID: pid, Port: port}); n != 1 {
+		t.Fatal("alive pid, refused port: not spawned")
+	}
+	// Even the right identity does not help when the port refuses.
+	if n := spawnedFor(DaemonInfo{PID: pid, Port: port, ProcStart: foreignID}); n != 1 {
+		t.Fatal("matching identity, refused port: not spawned")
+	}
+	if !ProcessAlive(pid) {
+		t.Fatal("the foreign process was harmed")
 	}
 }
 

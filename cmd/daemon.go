@@ -158,6 +158,9 @@ func autostartManagers() (autostart.Manager, []autostart.Manager) {
 	return m, autostart.All(env)
 }
 
+// spawnDaemon starts an unsupervised daemon; tests replace it.
+var spawnDaemon = install.SpawnDaemon
+
 // startDaemon starts the daemon of p if it is not running and returns its
 // URL: through the service manager when a supervised registration exists,
 // otherwise detached from the installed binary (or this one).
@@ -179,7 +182,7 @@ func startDaemon(ctx context.Context, p runtime.Paths) (string, error) {
 		if err := runtime.EnsureDirs(p); err != nil {
 			return "", err
 		}
-		if err := install.SpawnDaemon(p, exe); err != nil {
+		if err := spawnDaemon(p, exe); err != nil {
 			return "", err
 		}
 	}
