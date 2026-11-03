@@ -15,6 +15,39 @@ type Blob struct {
 	CreatedAt string
 }
 
+type CalendarEvent struct {
+	SourceID      string
+	OccurrenceKey string
+	Start         string
+	End           string
+	AllDay        int64
+	Title         string
+	Status        string
+	MyRsvp        string
+	Transparency  string
+	OrganizerIsMe int64
+	Organizer     string
+	AttendeeCount int64
+	MeetingUrl    string
+	Hash          string
+}
+
+type CalendarSource struct {
+	ID                string
+	Kind              string
+	DisplayName       string
+	SecretRef         string
+	Host              string
+	ApprovedHostsJson string
+	AddedAt           string
+}
+
+type CalendarSyncState struct {
+	SourceID   string
+	LastSyncAt sql.NullString
+	LastError  string
+}
+
 type Event struct {
 	Seq           int64
 	ID            string
