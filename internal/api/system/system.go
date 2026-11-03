@@ -138,9 +138,10 @@ type RebuildOutput struct {
 	Body RebuildResult
 }
 
-// PurgeBody selects blobs to purge; empty fields apply the retention setting.
+// PurgeBody selects blobs to purge. Empty fields apply prompt_retention_days
+// to every text blob kind (store.TextBlobKinds).
 type PurgeBody struct {
-	Kind   string           `json:"kind,omitempty" enum:"prompt,command,last_assistant_message,error,compact_summary,custom_instructions"`
+	Kind   string           `json:"kind,omitempty" enum:"prompt,command,last_assistant_message,error,error_details,compact_summary,custom_instructions"`
 	Before *model.LocalDate `json:"before,omitempty"`
 }
 
@@ -172,7 +173,7 @@ type EventsInput struct {
 }
 
 // EventsPage is one page of the audit log. Free text is never inlined;
-// events reference blobs by hash.
+// events reference blobs by id.
 type EventsPage struct {
 	Events       []events.Envelope `json:"events"`
 	NextAfterSeq int64             `json:"next_after_seq" doc:"Pass as after_seq for the next page"`
