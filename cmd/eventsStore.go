@@ -8,7 +8,7 @@ import (
 
 	"github.com/gofrs/flock"
 
-	"tally/internal/projections/builtin"
+	"tally/internal/app/projectors"
 	"tally/internal/runtime"
 	"tally/internal/store"
 )
@@ -62,15 +62,15 @@ func (o *offlineStore) Close() error {
 	return errors.Join(err, o.lock.Unlock())
 }
 
-// openStoreRW opens the database for writing, with the WP B projectors and
+// openStoreRW opens the database for writing, with every projector and
 // pre-migrate backups into <data>/backups. It first takes <data>/daemon.lock
 // (the daemon's single-instance lock, PLAN.md §10.2) and refuses with
 // [ErrDaemonRunning] when the daemon holds it; the lock is held until
 // Close, so the daemon cannot start meanwhile. It refuses to create a
 // database that does not exist yet.
 //
-// The projector set here is WP B's; Phase 3 replaces it with the shared
-// list the daemon's composition root uses.
+// The projectors are the shared list the daemon's composition root uses
+// ([projectors.Registry]), so rebuild and purge cover every projection.
 func openStoreRW(ctx context.Context, flag string) (*offlineStore, error) {
 	p, err := dataPaths(flag)
 	if err != nil {
@@ -87,7 +87,7 @@ func openStoreRW(ctx context.Context, flag string) (*offlineStore, error) {
 	if !ok {
 		return nil, fmt.Errorf("%w (it holds %s); stop it first, or use the daemon's API", ErrDaemonRunning, p.DaemonLock)
 	}
-	reg, err := builtin.Registry()
+	reg, err := projectors.Registry()
 	if err != nil {
 		_ = lock.Unlock()
 		return nil, err

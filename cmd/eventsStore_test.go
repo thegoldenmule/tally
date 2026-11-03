@@ -18,7 +18,7 @@ import (
 
 	"tally/internal/events"
 	"tally/internal/model"
-	"tally/internal/projections/builtin"
+	"tally/internal/app/projectors"
 	"tally/internal/runtime"
 	"tally/internal/store"
 )
@@ -57,7 +57,7 @@ func seed(t *testing.T) (string, *store.DB) {
 	t.Helper()
 	dir := t.TempDir()
 	p := runtime.NewPaths(dir, "")
-	reg, err := builtin.Registry()
+	reg, err := projectors.Registry()
 	if err != nil {
 		t.Fatal(err)
 	}
