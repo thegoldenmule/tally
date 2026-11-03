@@ -1,3 +1,25 @@
 .claude/settings.local.json
 .devdata/
 bin/
+
+# GoReleaser output (anchored so internal/web/dist/.gitkeep stays tracked)
+/dist/
+
+# Node / UI
+node_modules/
+ui/dist/
+ui/test-results/
+ui/playwright-report/
+ui/blob-report/
+ui/playwright/.cache/
+*.tsbuildinfo
+
+# Vite build output embedded into the binary (keep dist/.gitkeep)
+internal/web/dist/app/
+
+# Local secrets
+release/*.key
+*.key
+
+# Agent worktrees
+.claude/worktrees/

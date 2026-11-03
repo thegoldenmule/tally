@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]  # no hosted macOS runners for this repo; macOS is verified locally (PLAN.md §14 CI)
+    defaults:
+      run:
+        shell: bash
+    env:
+      # GoReleaser release section reads these; empty until the repo exists (plan 12.5).
+      REPO_OWNER: ''
+      REPO_NAME: tally
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Install task and put Go tools on PATH
+        run: |
+          go install github.com/go-task/task/v3/cmd/task@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Setup, check and hook benchmark
+        run: task setup check bench:hook
+
+      - name: Install Playwright browser dependencies (ubuntu)
+        if: runner.os == 'Linux'
+        run: pnpm -C ui exec playwright install --with-deps chromium
+
+      - name: End-to-end tests (ubuntu)
+        if: runner.os == 'Linux'
+        run: task e2e
+
+      - name: Packaging snapshot (ubuntu)
+        if: runner.os == 'Linux'
+        run: goreleaser release --snapshot --clean
