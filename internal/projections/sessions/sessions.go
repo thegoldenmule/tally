@@ -1,0 +1,148 @@
+// Package sessions is the sessions projector (PLAN.md §5.4): one row per
+// Claude Code session id seen in claude.hook events.
+package sessions
+
+import (
+	"context"
+	"database/sql"
+	"time"
+
+	"tally/internal/events"
+	"tally/internal/projections/pjutil"
+	"tally/internal/store/db"
+)
+
+// Name is the projector name.
+const Name = "sessions"
+
+// Projector maintains the sessions table.
+type Projector struct{}
+
+// New returns the sessions projector.
+func New() Projector { return Projector{} }
+
+// Name implements projections.Projector.
+func (Projector) Name() string { return Name }
+
+// SchemaVersion implements projections.Projector.
+func (Projector) SchemaVersion() int { return 1 }
+
+// Handles implements projections.Projector.
+func (Projector) Handles() []string { return []string{events.TypeClaudeHook} }
+
+// Tables implements projections.Projector.
+func (Projector) Tables() []string { return []string{"sessions"} }
+
+// Apply implements projections.Projector. started_at is the earliest event,
+// last_seen_at the latest; ended_at is the latest SessionEnd and is cleared
+// by a later SessionStart (resume); surface, attended and the plugin version
+// follow the latest event that reports them.
+func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) error {
+	v, err := pjutil.Decode(env)
+	if err != nil {
+		return err
+	}
+	h, ok := v.(events.ClaudeHookV1)
+	if !ok || h.SessionID == "" {
+		return nil
+	}
+	q := db.New(tx)
+	at := env.OccurredAt
+	s, err := q.GetSession(ctx, h.SessionID)
+	switch {
+	case pjutil.NotFound(err):
+		s = db.Session{SessionID: h.SessionID, StartedAt: pjutil.Time(at), LastSeenAt: pjutil.Time(at), FirstCwd: h.Cwd}
+	case err != nil:
+		return err
+	}
+	started, err := pjutil.ParseTime(s.StartedAt)
+	if err != nil {
+		return err
+	}
+	if at.Before(started) {
+		s.StartedAt = pjutil.Time(at)
+		if h.Cwd != "" {
+			s.FirstCwd = h.Cwd
+		}
+	}
+	last, err := pjutil.ParseTime(s.LastSeenAt)
+	if err != nil {
+		return err
+	}
+	if !at.Before(last) {
+		s.LastSeenAt = pjutil.Time(at)
+		if h.Entrypoint != "" {
+			s.Surface = h.Entrypoint
+		}
+		if h.Attended != nil {
+			s.Attended = sql.NullInt64{Int64: pjutil.Int(*h.Attended), Valid: true}
+		}
+		if h.PluginVersion != "" {
+			s.PluginVersionLast = h.PluginVersion
+		}
+		if h.TranscriptPath != "" {
+			s.TranscriptPath = h.TranscriptPath
+		}
+	}
+	if s.FirstCwd == "" {
+		s.FirstCwd = h.Cwd
+	}
+	switch h.HookEvent {
+	case "SessionEnd":
+		if ended, err := pjutil.ParseNullTime(s.EndedAt); err != nil {
+			return err
+		} else if ended == nil || !at.Before(*ended) {
+			s.EndedAt = pjutil.NullTime(&at)
+			s.EndReason = h.Reason
+		}
+	case "SessionStart":
+		if ended, err := pjutil.ParseNullTime(s.EndedAt); err != nil {
+			return err
+		} else if ended != nil && at.After(*ended) {
+			s.EndedAt, s.EndReason = sql.NullString{}, ""
+		}
+	}
+	return q.UpsertSession(ctx, db.UpsertSessionParams(s))
+}
+
+// Session is one row of the sessions projection.
+type Session struct {
+	SessionID         string     `json:"session_id"`
+	StartedAt         time.Time  `json:"started_at"`
+	EndedAt           *time.Time `json:"ended_at,omitempty"`
+	EndReason         string     `json:"end_reason,omitempty"`
+	LastSeenAt        time.Time  `json:"last_seen_at"`
+	Surface           string     `json:"surface,omitempty"`
+	Attended          *bool      `json:"attended,omitempty"`
+	FirstCwd          string     `json:"first_cwd"`
+	TranscriptPath    string     `json:"transcript_path,omitempty"`
+	PluginVersionLast string     `json:"plugin_version_last,omitempty"`
+}
+
+// SeenSince returns the sessions with an event at or after since.
+func SeenSince(ctx context.Context, q db.DBTX, since time.Time) ([]Session, error) {
+	rows, err := db.New(q).ListSessionsSeenAfter(ctx, pjutil.Time(since))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Session, 0, len(rows))
+	for _, r := range rows {
+		s := Session{SessionID: r.SessionID, EndReason: r.EndReason, Surface: r.Surface, FirstCwd: r.FirstCwd,
+			TranscriptPath: r.TranscriptPath, PluginVersionLast: r.PluginVersionLast}
+		if s.StartedAt, err = pjutil.ParseTime(r.StartedAt); err != nil {
+			return nil, err
+		}
+		if s.LastSeenAt, err = pjutil.ParseTime(r.LastSeenAt); err != nil {
+			return nil, err
+		}
+		if s.EndedAt, err = pjutil.ParseNullTime(r.EndedAt); err != nil {
+			return nil, err
+		}
+		if r.Attended.Valid {
+			b := r.Attended.Int64 != 0
+			s.Attended = &b
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
