@@ -265,13 +265,14 @@ func TestReplayEqualsIncremental(t *testing.T) {
 	}
 	for seed := range seeds {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
+			t.Parallel()
 			g := &gen{r: rand.New(rand.NewPCG(uint64(seed), 7)), base: time.Date(2026, 11, 2, 14, 0, 0, 0, time.UTC)}
 			reg, err := Registry()
 			if err != nil {
 				t.Fatal(err)
 			}
 			path := filepath.Join(t.TempDir(), "tally.db")
-			d, err := store.Open(ctx, path, store.Options{Projections: reg})
+			d, err := store.Open(ctx, path, store.Options{Projections: reg, UnsafeFastTestIO: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -306,7 +307,7 @@ func TestReplayEqualsIncremental(t *testing.T) {
 			}
 			_ = raw.Close()
 			reg, _ = Registry()
-			d, err = store.Open(ctx, path, store.Options{Projections: reg})
+			d, err = store.Open(ctx, path, store.Options{Projections: reg, UnsafeFastTestIO: true})
 			if err != nil {
 				t.Fatal(err)
 			}

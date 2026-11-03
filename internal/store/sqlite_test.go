@@ -352,16 +352,28 @@ func TestSecondWriterWaits(t *testing.T) {
 	b := openAt(t, path, store.Options{})
 	hold := make(chan struct{})
 	entered := make(chan struct{})
+	aDone := make(chan error, 1)
 	go func() {
-		_, _ = a.Command(ctx, func(context.Context, store.Tx) ([]events.Draft, error) {
+		_, err := a.Command(ctx, func(context.Context, store.Tx) ([]events.Draft, error) {
 			close(entered)
 			<-hold
 			return []events.Draft{draft("entry:a", 0)}, nil
 		})
+		aDone <- err
 	}()
 	<-entered
-	go func() { time.Sleep(200 * time.Millisecond); close(hold) }()
-	if _, err := b.Append(ctx, []events.Draft{draft("entry:a", 0)}); err != nil {
+	// a holds the write lock until hold closes, so b's append can only
+	// complete after a commits; it must wait (busy_timeout), not fail.
+	bDone := make(chan error, 1)
+	go func() {
+		_, err := b.Append(ctx, []events.Draft{draft("entry:a", 0)})
+		bDone <- err
+	}()
+	close(hold)
+	if err := <-aDone; err != nil {
+		t.Fatalf("first writer: %v", err)
+	}
+	if err := <-bDone; err != nil {
 		t.Fatalf("second writer: %v", err)
 	}
 	if v, _ := b.StreamVersion(ctx, "entry:a"); v != 2 {

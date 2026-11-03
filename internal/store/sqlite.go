@@ -47,6 +47,11 @@ type Options struct {
 	OnAppend func([]events.Envelope)
 	// Logger receives operational messages (default slog.Default()).
 	Logger *slog.Logger
+	// UnsafeFastTestIO is for tests only: it opens a new database with
+	// journal_mode MEMORY and synchronous OFF instead of WAL/NORMAL, which
+	// is much faster (notably on Windows) but neither crash-safe nor
+	// concurrent-reader friendly. Never set it in the daemon or the CLI.
+	UnsafeFastTestIO bool
 }
 
 // ErrReadOnly is returned by writes on a store opened with [OpenReadOnly].
@@ -129,7 +134,11 @@ func Open(ctx context.Context, path string, opts Options) (*DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("store: %w", err)
 	}
-	w, err := sql.Open("sqlite", DSN(path))
+	dsn := DSN(path)
+	if opts.UnsafeFastTestIO {
+		dsn = strings.NewReplacer("journal_mode(WAL)", "journal_mode(MEMORY)", "synchronous(NORMAL)", "synchronous(OFF)").Replace(dsn)
+	}
+	w, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("store: open %s: %w", path, err)
 	}

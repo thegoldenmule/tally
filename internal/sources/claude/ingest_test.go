@@ -36,11 +36,18 @@ func fixtureGit(_ context.Context, root string) (string, string) {
 
 func openStore(t *testing.T) *store.DB {
 	t.Helper()
+	return openStoreWith(t, nil)
+}
+
+// openStoreWith opens a test store (fast, non-durable I/O) whose commits
+// are reported to onAppend.
+func openStoreWith(t *testing.T, onAppend func([]events.Envelope)) *store.DB {
+	t.Helper()
 	reg, err := builtin.Registry()
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := store.Open(ctx, filepath.Join(t.TempDir(), "tally.db"), store.Options{Projections: reg})
+	d, err := store.Open(ctx, filepath.Join(t.TempDir(), "tally.db"), store.Options{Projections: reg, OnAppend: onAppend, UnsafeFastTestIO: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +342,16 @@ func TestIngestWithMemoryStore(t *testing.T) {
 
 // The service picks up files dropped while it runs (fsnotify, or the poll).
 func TestServiceWatchesIncoming(t *testing.T) {
-	d := openStore(t)
+	hooks := make(chan int, 64)
+	d := openStoreWith(t, func(envs []events.Envelope) {
+		k := 0
+		for _, e := range envs {
+			if e.Type == events.TypeClaudeHook {
+				k++
+			}
+		}
+		hooks <- k
+	})
 	sp := filepath.Join(t.TempDir(), "spool")
 	ing := New(Options{Store: d, Spool: sp, GitInfo: fixtureGit, PollInterval: 500 * time.Millisecond})
 	if err := ing.Start(ctx); err != nil {
@@ -358,17 +374,14 @@ func TestServiceWatchesIncoming(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		var n int
-		_ = d.ReadDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM events WHERE type = 'claude.hook'`).Scan(&n)
-		if n == len(names) {
-			break
-		}
-		if time.Now().After(deadline) {
+	timeout := time.After(10 * time.Second)
+	for n := 0; n < len(names); {
+		select {
+		case k := <-hooks:
+			n += k
+		case <-timeout:
 			t.Fatalf("ingested %d of %d", n, len(names))
 		}
-		time.Sleep(20 * time.Millisecond)
 	}
 	if err := ing.Stop(ctx); err != nil {
 		t.Fatal(err)
