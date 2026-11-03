@@ -160,8 +160,29 @@ The plan leaves these points open. Each is documented in godoc where it is decid
 
 ## 7. Suggested follow-ups
 
-- **H0/D:** call `engine.InputsHash` to key the in-memory cache and to check `accept`'s `inputs_hash`, and set `ReadyForReview` in the handler.
+- **H0/D:** call `engine.InputsHash` to key the in-memory cache and to check `accept`'s `inputs_hash`, and set `ReadyForReview` in the handler. Resolve the zone with `engine.ResolveZone(settings.timezone)` and never pass `time.Local`. On `ErrSystemZoneUnknown` (typically Windows without `TZ`), ask the user to set the timezone.
 - **E:** switch the MSW mocks to `expected.json`, which now exists for all 18 scenarios. The new scenarios cover DST, partial cells, conflicts of every kind and `split_even` weights.
 - **B:** `internal/engine/derive_test.go` is a reference implementation of the README's spool → turns/interactions/repos rules. It is checked against all 18 scenarios and is useful as an oracle for the turns projection's tests.
 - **I:** the "test a rule against a past day" UI can reuse `engine.Propose` with a candidate rule set. Rule ties already show up in the DayModel.
 - **Phase 5 performance:** the heavy-day benchmark is a ready baseline.
+
+## 8. Review round 1 (orchestrator review of PR #11, "fix first")
+
+After rebasing onto `origin/main` (`0ff8daf`, with PR #5 merged; no conflicts), each finding has a regression test in `internal/engine/review_test.go` or `unit_test.go`. Each test was checked to fail with its fix reverted.
+
+| # | Finding | Fix | Test |
+|---|---|---|---|
+| 1 (MED) | The cell tie-break never used the earliest-starting evidence | Every item carries `start` (the turn's own engaged start, or the meeting's start), and `beats` compares that | `TestTieGoesToEarliestStartingEvidence` (`split_even`: web 09:00–10:00 vs api 09:10–10:00 → web keeps the whole hour; the same for two overlapping meetings) |
+| 2 | The multitasking claims loop assumed turn items were sorted | Sort them by start before the loop | `TestMultitaskingClaimsSeeReorderedItems` (entries reorder the pieces; the Claude candidate total was 150 s before the fix, 300 s after) |
+| 3 | A free piece of a winning partial cell with no winner coverage became an evidence-less proposal | Skip pieces the winner does not touch | `TestNoEvidencelessPartialPiece`, plus a new property: every proposal has turn or meeting evidence (3 random days violated it before the fix) |
+| 4 | `unattended_cap` and `meeting_unmapped` ignored entries and gap marks | Skip them when the range minus entries and gap marks is empty (`fullyPinned`) | `TestNoConflictsOnPinnedTime` |
+| 5 | A stale `idle_prompt` collapsed an interrupted turn | Count an `idle_prompt` only when its time − 60 s is after `PromptAt` and its `prompt_id` is not an earlier turn's. The `model.Turn` godoc sentence says so (authorized) | `TestTurnCloseRule`: the old "clamps to the prompt" case now expects the heartbeat; new cases for a stale earlier-turn id, this turn's id and an unknown id |
+| 6 | `tz` "Local" | `engine.ResolveZone(setting)` resolves an IANA name, or `system` via `TZ`, the `/etc/localtime` symlink, then `time.Local` only if it has an IANA name. It never returns "Local"; otherwise it returns `ErrSystemZoneUnknown`. `Propose` stays pure and documents that `tz` must come from `ResolveZone`; it substitutes nothing | `TestResolveZone` |
+| nit | Confidence used a float average | The 0.8 check is exact (`big.Rat`: 5·Σ cover ≥ 4·n) | `TestConfidenceAtExactlyPointEight` |
+
+**Goldens:** no `expected.json` changed. `go test ./internal/engine -update` produced no diff: none of the 18 scenarios hits these edge cases, and `dst-fall-back` already compared as ≥ 0.8 in floats.
+
+**Commands:**
+- `go test ./internal/engine ./internal/intervals ./internal/model`: pass.
+- `staticcheck` and `gofmt -l` on the engine: clean.
+- **`task check` on macOS after the rebase: green.**
