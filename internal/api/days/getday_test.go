@@ -16,7 +16,9 @@ import (
 
 type modeler func(context.Context, model.LocalDate) (model.DayModel, error)
 
-func (f modeler) Day(ctx context.Context, d model.LocalDate) (model.DayModel, error) { return f(ctx, d) }
+func (f modeler) Day(ctx context.Context, d model.LocalDate) (model.DayModel, error) {
+	return f(ctx, d)
+}
 
 func TestGetDay(t *testing.T) {
 	_, api := humatest.New(t)

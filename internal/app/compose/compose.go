@@ -214,7 +214,9 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 		}
 		return cur
 	}
-	bg := func() (context.Context, context.CancelFunc) { return context.WithTimeout(context.Background(), 5*time.Second) }
+	bg := func() (context.Context, context.CancelFunc) {
+		return context.WithTimeout(context.Background(), 5*time.Second)
+	}
 
 	dm := &Daemon{Store: d, Hub: hub, Builder: builder, Bridge: bridge, Plugin: plugin}
 	services := app.NewRegistry()
