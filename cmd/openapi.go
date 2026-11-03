@@ -22,26 +22,23 @@ THE SOFTWARE.
 package cmd
 
 import (
-	"fmt"
-
 	"github.com/spf13/cobra"
+
+	"tally/internal/api"
 )
 
-// emptySpec is a minimal valid OpenAPI 3.1 document. The API contract work
-// package replaces this with the spec generated from the huma registry.
-const emptySpec = `openapi: 3.1.0
-info:
-  title: tally
-  version: 0.0.0
-paths: {}
-`
-
-// openapiCmd prints the OpenAPI 3.1 specification to stdout.
+// openapiCmd prints the OpenAPI 3.1 specification generated from the huma
+// registrations in internal/api.
 var openapiCmd = &cobra.Command{
 	Use:   "openapi",
 	Short: "Print the OpenAPI 3.1 specification",
+	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		_, err := fmt.Fprint(cmd.OutOrStdout(), emptySpec)
+		spec, err := api.SpecYAML()
+		if err != nil {
+			return err
+		}
+		_, err = cmd.OutOrStdout().Write(spec)
 		return err
 	},
 }

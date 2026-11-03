@@ -45,9 +45,9 @@ type CLIInfo struct {
 	Version string `json:"version,omitempty"`
 }
 
-// ErrorDetail is one item of Claude's errorDetails, e.g.
+// PluginErrorDetail is one item of Claude's errorDetails, e.g.
 // {"type": "marketplace-load-failed", "marketplace": "tally-local"}.
-type ErrorDetail struct {
+type PluginErrorDetail struct {
 	Type        string `json:"type"`
 	Marketplace string `json:"marketplace,omitempty"`
 }
@@ -62,9 +62,9 @@ type PluginInfo struct {
 	// FolderVersion is the version actually loaded (Claude's "folderVersion").
 	FolderVersion string `json:"folder_version,omitempty"`
 	// ReadFromFolder must equal <data>/claude-marketplace/plugins/tally.
-	ReadFromFolder string        `json:"read_from_folder,omitempty"`
-	Errors         []string      `json:"errors"`
-	ErrorDetails   []ErrorDetail `json:"error_details"`
+	ReadFromFolder string              `json:"read_from_folder,omitempty"`
+	Errors         []string            `json:"errors"`
+	ErrorDetails   []PluginErrorDetail `json:"error_details"`
 }
 
 // LastEvent is the most recent hook event the daemon ingested.
