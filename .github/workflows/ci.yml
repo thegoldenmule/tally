@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]  # no hosted macOS runners for this repo; macOS is verified locally (PLAN.md §14 CI)
     defaults:
       run:
         shell: bash
