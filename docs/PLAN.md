@@ -773,7 +773,7 @@ claude plugin marketplace remove tally-local --scope user
   "marketplace_registered": true,
   "plugin": {"installed": true, "enabled": true, "scope": "user", "version": "0.3.0",
              "folder_version": "0.3.0", "read_from_folder": "/Users/me/Library/Application Support/tally/claude-marketplace/plugins/tally",
-             "errors": [], "errorDetails": []},
+             "errors": [], "error_details": []},
   "rendered_version": "0.3.0", "daemon_version": "0.3.0",
   "last_event": {"at": "2026-11-02T21:40:11Z", "plugin_version": "0.3.0", "session_id": "…"},
   "stale_sessions": [{"session_id": "…", "plugin_version": "0.2.4", "last_seen": "…"}],
@@ -782,7 +782,7 @@ claude plugin marketplace remove tally-local --scope user
   "health": "ok | degraded | broken", "advice": ["…"]
 }
 ```
-- `errors` items are strings; `errorDetails` items are objects such as `{type: "marketplace-load-failed", marketplace}`.
+- `errors` items are strings; `error_details` (from Claude's `errorDetails`) items are objects such as `{type: "marketplace-load-failed", marketplace}`.
 - **Policy checks (read-only):** the managed settings files for each OS (Appendix A.1) and user settings, for `allowManagedHooksOnly`, `disableAllHooks`, `strictPluginOnlyCustomization`, `strictKnownMarketplaces`, `blockedMarketplaces`, and `enabledPlugins["tally@tally-local"] == false`.
 - **Actions:** Install, Repair (re-render, re-add the marketplace, reinstall, enable), Uninstall, and Set transcript retention.
 
