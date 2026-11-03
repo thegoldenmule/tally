@@ -136,10 +136,10 @@ type ClientBody struct {
 
 // ClientPatch patches a client; absent fields are unchanged.
 type ClientPatch struct {
-	Code            *string           `json:"code,omitempty"`
-	Name            *string           `json:"name,omitempty"`
-	BillableDefault *bool             `json:"billable_default,omitempty"`
-	ExternalRefs    map[string]string `json:"external_refs,omitempty" doc:"Replaces the whole map when present"`
+	Code            *string            `json:"code,omitempty"`
+	Name            *string            `json:"name,omitempty"`
+	BillableDefault *bool              `json:"billable_default,omitempty"`
+	ExternalRefs    *map[string]string `json:"external_refs,omitempty" doc:"When present, replaces the whole map; {} clears it"`
 }
 
 // ProjectBody creates a project.
@@ -153,11 +153,11 @@ type ProjectBody struct {
 
 // ProjectPatch patches a project.
 type ProjectPatch struct {
-	ClientID        *string           `json:"client_id,omitempty"`
-	Code            *string           `json:"code,omitempty"`
-	Name            *string           `json:"name,omitempty"`
-	BillableDefault *bool             `json:"billable_default,omitempty"`
-	ExternalRefs    map[string]string `json:"external_refs,omitempty"`
+	ClientID        *string            `json:"client_id,omitempty"`
+	Code            *string            `json:"code,omitempty"`
+	Name            *string            `json:"name,omitempty"`
+	BillableDefault *bool              `json:"billable_default,omitempty"`
+	ExternalRefs    *map[string]string `json:"external_refs,omitempty" doc:"When present, replaces the whole map; {} clears it"`
 }
 
 // TaskBody creates a task.
@@ -171,11 +171,11 @@ type TaskBody struct {
 
 // TaskPatch patches a task.
 type TaskPatch struct {
-	ProjectID       *string           `json:"project_id,omitempty"`
-	Code            *string           `json:"code,omitempty"`
-	Name            *string           `json:"name,omitempty"`
-	BillableDefault *bool             `json:"billable_default,omitempty"`
-	ExternalRefs    map[string]string `json:"external_refs,omitempty"`
+	ProjectID       *string            `json:"project_id,omitempty"`
+	Code            *string            `json:"code,omitempty"`
+	Name            *string            `json:"name,omitempty"`
+	BillableDefault *bool              `json:"billable_default,omitempty"`
+	ExternalRefs    *map[string]string `json:"external_refs,omitempty" doc:"When present, replaces the whole map; {} clears it"`
 }
 
 // RuleBody is a rule without its id (create and full update).

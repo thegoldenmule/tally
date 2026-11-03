@@ -44,6 +44,14 @@ func Register(api huma.API, d Deps) {
 		Summary: "Snap entries to the grid", Errors: apitypes.ErrsCommand}, h.snapEntries)
 	huma.Register(api, huma.Operation{OperationID: "acceptProposals", Method: http.MethodPost, Path: "/api/days/{date}/accept", Tags: tag,
 		Summary: "Accept proposals as entries (one correlation id)", Errors: apitypes.ErrsCommand}, h.acceptProposals)
+	huma.Register(api, huma.Operation{OperationID: "dismissProposals", Method: http.MethodPost, Path: "/api/days/{date}/dismiss", Tags: tag,
+		Summary: "Dismiss proposals (proposal.dismissed)", Errors: apitypes.ErrsCommand}, h.dismissProposals)
+	huma.Register(api, huma.Operation{OperationID: "undismissProposals", Method: http.MethodPost, Path: "/api/days/{date}/undismiss", Tags: tag,
+		Summary: "Show dismissed proposals again (proposal.undismissed)", Errors: apitypes.ErrsCommand}, h.undismissProposals)
+	huma.Register(api, huma.Operation{OperationID: "ignoreConflict", Method: http.MethodPost, Path: "/api/days/{date}/conflicts/{id}/ignore", Tags: tag,
+		Summary: "Ignore a conflict (conflict.ignored)", Errors: apitypes.ErrsCommand}, h.ignoreConflict)
+	huma.Register(api, huma.Operation{OperationID: "unignoreConflict", Method: http.MethodPost, Path: "/api/days/{date}/conflicts/{id}/unignore", Tags: tag,
+		Summary: "Show an ignored conflict again (conflict.unignored)", Errors: apitypes.ErrsCommand}, h.unignoreConflict)
 	huma.Register(api, huma.Operation{OperationID: "markGap", Method: http.MethodPost, Path: "/api/gaps", Tags: tag, DefaultStatus: http.StatusCreated,
 		Summary: "Mark a gap (break, personal, non-billable, unknown)", Errors: apitypes.ErrsCommand}, h.markGap)
 	huma.Register(api, huma.Operation{OperationID: "unmarkGap", Method: http.MethodDelete, Path: "/api/gaps/{gap_id}", Tags: tag,
@@ -176,6 +184,23 @@ type AcceptProposalsInput struct {
 	Body AcceptProposalsBody
 }
 
+// ProposalIDsBody lists deterministic proposal ids of the day.
+type ProposalIDsBody struct {
+	ProposalIDs []string `json:"proposal_ids" minItems:"1"`
+}
+
+// ProposalIDsInput is the dismissProposals/undismissProposals request.
+type ProposalIDsInput struct {
+	DateInput
+	Body ProposalIDsBody
+}
+
+// ConflictInput selects one conflict of a day by its deterministic id.
+type ConflictInput struct {
+	DateInput
+	ID string `path:"id" doc:"Conflict.id"`
+}
+
 // MarkGapBody marks [start, end) on a day.
 type MarkGapBody struct {
 	Date  model.LocalDate `json:"date"`
@@ -238,6 +263,22 @@ func (h *handlers) snapEntries(context.Context, *SnapEntriesInput) (*apitypes.Co
 
 func (h *handlers) acceptProposals(context.Context, *AcceptProposalsInput) (*apitypes.CommandOutput, error) {
 	return nil, apitypes.NotImplemented("acceptProposals")
+}
+
+func (h *handlers) dismissProposals(context.Context, *ProposalIDsInput) (*apitypes.CommandOutput, error) {
+	return nil, apitypes.NotImplemented("dismissProposals")
+}
+
+func (h *handlers) undismissProposals(context.Context, *ProposalIDsInput) (*apitypes.CommandOutput, error) {
+	return nil, apitypes.NotImplemented("undismissProposals")
+}
+
+func (h *handlers) ignoreConflict(context.Context, *ConflictInput) (*apitypes.CommandOutput, error) {
+	return nil, apitypes.NotImplemented("ignoreConflict")
+}
+
+func (h *handlers) unignoreConflict(context.Context, *ConflictInput) (*apitypes.CommandOutput, error) {
+	return nil, apitypes.NotImplemented("unignoreConflict")
 }
 
 func (h *handlers) markGap(context.Context, *MarkGapInput) (*apitypes.CommandOutput, error) {

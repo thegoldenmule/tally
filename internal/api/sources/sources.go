@@ -38,7 +38,7 @@ func Register(api huma.API, d Deps) {
 	huma.Register(api, huma.Operation{OperationID: "listRepos", Method: http.MethodGet, Path: "/api/repos", Tags: tag,
 		Summary: "List discovered repositories"}, h.listRepos)
 	huma.Register(api, huma.Operation{OperationID: "patchRepo", Method: http.MethodPatch, Path: "/api/repos/{id}", Tags: tag,
-		Summary: "Ignore or un-ignore a repository", Errors: apitypes.ErrsRead}, h.patchRepo)
+		Summary: "Ignore or un-ignore a repository (repo.updated)", Errors: apitypes.ErrsRead}, h.patchRepo)
 }
 
 type handlers struct{ d Deps }
@@ -74,8 +74,8 @@ type CalendarTestResult struct {
 
 // CalendarPatchBody patches a source; absent fields are unchanged.
 type CalendarPatchBody struct {
-	DisplayName   *string  `json:"display_name,omitempty"`
-	ApprovedHosts []string `json:"approved_hosts,omitempty" doc:"Replaces the list when present"`
+	DisplayName   *string   `json:"display_name,omitempty"`
+	ApprovedHosts *[]string `json:"approved_hosts,omitempty" doc:"When present, replaces the list; [] clears it"`
 }
 
 // IDInput selects a source or repo.

@@ -162,6 +162,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/days/{date}/conflicts/{id}/ignore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ignore a conflict (conflict.ignored) */
+        post: operations["ignoreConflict"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/days/{date}/conflicts/{id}/unignore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Show an ignored conflict again (conflict.unignored) */
+        post: operations["unignoreConflict"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/days/{date}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Dismiss proposals (proposal.dismissed) */
+        post: operations["dismissProposals"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/days/{date}/reopen": {
         parameters: {
             query?: never;
@@ -173,6 +224,23 @@ export interface paths {
         put?: never;
         /** Reopen an approved day */
         post: operations["reopenDay"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/days/{date}/undismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Show dismissed proposals again (proposal.undismissed) */
+        post: operations["undismissProposals"];
         delete?: never;
         options?: never;
         head?: never;
@@ -536,7 +604,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Ignore or un-ignore a repository */
+        /** Ignore or un-ignore a repository (repo.updated) */
         patch: operations["patchRepo"];
         trace?: never;
     };
@@ -833,9 +901,11 @@ export interface components {
             capped: boolean;
             /** Format: date-time */
             end: string;
+            key: components["schemas"]["ProjectKey"];
             /** @enum {string} */
             kind: "turn" | "attention";
             prompt_id?: string;
+            rule_id?: string;
             session_id: string;
             /** Format: date-time */
             start: string;
@@ -870,7 +940,7 @@ export interface components {
             version?: string;
         };
         CalendarPatchBody: {
-            /** @description Replaces the list when present */
+            /** @description When present, replaces the list; [] clears it */
             approved_hosts?: string[];
             display_name?: string;
         };
@@ -931,7 +1001,7 @@ export interface components {
         ClientPatch: {
             billable_default?: boolean;
             code?: string;
-            /** @description Replaces the whole map when present */
+            /** @description When present, replaces the whole map; {} clears it */
             external_refs?: {
                 [key: string]: string;
             };
@@ -960,6 +1030,7 @@ export interface components {
             subject: string;
         };
         Conflict: {
+            candidates: components["schemas"]["ConflictCandidate"][];
             detail?: string;
             /** Format: date-time */
             end: string;
@@ -972,6 +1043,16 @@ export interface components {
             session_ids: string[];
             /** Format: date-time */
             start: string;
+        };
+        ConflictCandidate: {
+            key: components["schemas"]["ProjectKey"];
+            label?: string;
+            refs: string[];
+            rule_id?: string;
+            /** Format: int64 */
+            seconds: number;
+            /** @enum {string} */
+            source: "turn" | "meeting" | "commit";
         };
         CorrelationBody: {
             correlation_id: string;
@@ -1000,6 +1081,7 @@ export interface components {
             approved_at?: string;
             conflicts: components["schemas"]["Conflict"][];
             date: string;
+            dismissed_proposal_ids: string[];
             /** Format: date-time */
             end: string;
             /** Format: int64 */
@@ -1008,6 +1090,7 @@ export interface components {
             entries_hash?: string;
             gap_marks: components["schemas"]["GapMark"][];
             gaps: components["schemas"]["Gap"][];
+            ignored_conflict_ids: string[];
             inputs_hash: string;
             lanes: components["schemas"]["Lanes"];
             proposals: components["schemas"]["Proposal"][];
@@ -1239,11 +1322,12 @@ export interface components {
             counted: boolean;
             /** Format: date-time */
             end: string;
+            key: components["schemas"]["ProjectKey"];
             meeting_url?: string;
             /** @enum {string} */
             my_rsvp: "accepted" | "tentative" | "declined" | "needs_action" | "none";
             occurrence_key: string;
-            project_id?: string;
+            rule_id?: string;
             source_id: string;
             /** Format: date-time */
             start: string;
@@ -1322,6 +1406,7 @@ export interface components {
             billable_default?: boolean;
             client_id?: string;
             code?: string;
+            /** @description When present, replaces the whole map; {} clears it */
             external_refs?: {
                 [key: string]: string;
             };
@@ -1353,10 +1438,13 @@ export interface components {
             /** Format: date-time */
             start: string;
         };
+        ProposalIDsBody: {
+            proposal_ids: string[];
+        };
         PurgeBody: {
             before?: string;
             /** @enum {string} */
-            kind?: "prompt" | "command" | "last_assistant_message" | "error" | "compact_summary" | "custom_instructions";
+            kind?: "prompt" | "command" | "last_assistant_message" | "error" | "error_details" | "compact_summary" | "custom_instructions";
         };
         PurgeResult: {
             /** Format: int64 */
@@ -1598,6 +1686,7 @@ export interface components {
         TaskPatch: {
             billable_default?: boolean;
             code?: string;
+            /** @description When present, replaces the whole map; {} clears it */
             external_refs?: {
                 [key: string]: string;
             };
@@ -2501,6 +2590,245 @@ export interface operations {
             };
         };
     };
+    ignoreConflict: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Local day, YYYY-MM-DD */
+                date: string;
+                /** @description Conflict.id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Locked */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    unignoreConflict: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Local day, YYYY-MM-DD */
+                date: string;
+                /** @description Conflict.id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Locked */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    dismissProposals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Local day, YYYY-MM-DD */
+                date: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProposalIDsBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Locked */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     reopenDay: {
         parameters: {
             query?: never;
@@ -2520,6 +2848,87 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DayStatusBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Locked */
+            423: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    undismissProposals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Local day, YYYY-MM-DD */
+                date: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProposalIDsBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandResult"];
                 };
             };
             /** @description Bad Request */

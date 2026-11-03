@@ -12,13 +12,16 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 )
 
-// planOps is every operation of PLAN.md §9 ("METHOD path"), plus the
-// calendar PATCH/DELETE added in C4 (see docs/handoffs/P1.md).
+// planOps is every operation of PLAN.md §9 ("METHOD path"), including the
+// calendar PATCH/DELETE and the dismiss/ignore commands added in Phase 1
+// (PLAN.md section 9).
 var planOps = []string{
 	"GET /api/days/{date}",
 	"POST /api/entries", "PATCH /api/entries/{id}", "DELETE /api/entries/{id}",
 	"POST /api/entries/{id}/split", "POST /api/entries/merge", "POST /api/entries/shift", "POST /api/entries/snap",
 	"POST /api/days/{date}/accept", "POST /api/days/{date}/approve", "POST /api/days/{date}/reopen",
+	"POST /api/days/{date}/dismiss", "POST /api/days/{date}/undismiss",
+	"POST /api/days/{date}/conflicts/{id}/ignore", "POST /api/days/{date}/conflicts/{id}/unignore",
 	"POST /api/gaps", "DELETE /api/gaps/{gap_id}",
 	"POST /api/undo", "POST /api/redo",
 	"GET /api/weeks/{isoWeek}",

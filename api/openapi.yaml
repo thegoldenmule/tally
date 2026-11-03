@@ -24,12 +24,16 @@ components:
         end:
           format: date-time
           type: string
+        key:
+          $ref: "#/components/schemas/ProjectKey"
         kind:
           enum:
             - turn
             - attention
           type: string
         prompt_id:
+          type: string
+        rule_id:
           type: string
         session_id:
           type: string
@@ -46,6 +50,7 @@ components:
         - end
         - capped
         - weight
+        - key
       type: object
     ActivityLane:
       additionalProperties: false
@@ -124,7 +129,7 @@ components:
       additionalProperties: false
       properties:
         approved_hosts:
-          description: Replaces the list when present
+          description: When present, replaces the list; [] clears it
           items:
             type: string
           type: array
@@ -271,7 +276,7 @@ components:
         external_refs:
           additionalProperties:
             type: string
-          description: Replaces the whole map when present
+          description: When present, replaces the whole map; {} clears it
           type: object
         name:
           type: string
@@ -340,6 +345,10 @@ components:
     Conflict:
       additionalProperties: false
       properties:
+        candidates:
+          items:
+            $ref: "#/components/schemas/ConflictCandidate"
+          type: array
         detail:
           type: string
         end:
@@ -384,6 +393,35 @@ components:
         - proposal_ids
         - session_ids
         - occurrence_keys
+        - candidates
+      type: object
+    ConflictCandidate:
+      additionalProperties: false
+      properties:
+        key:
+          $ref: "#/components/schemas/ProjectKey"
+        label:
+          type: string
+        refs:
+          items:
+            type: string
+          type: array
+        rule_id:
+          type: string
+        seconds:
+          format: int64
+          type: integer
+        source:
+          enum:
+            - turn
+            - meeting
+            - commit
+          type: string
+      required:
+        - key
+        - source
+        - refs
+        - seconds
       type: object
     CorrelationBody:
       additionalProperties: false
@@ -442,6 +480,10 @@ components:
           type: array
         date:
           type: string
+        dismissed_proposal_ids:
+          items:
+            type: string
+          type: array
         end:
           format: date-time
           type: string
@@ -461,6 +503,10 @@ components:
         gaps:
           items:
             $ref: "#/components/schemas/Gap"
+          type: array
+        ignored_conflict_ids:
+          items:
+            type: string
           type: array
         inputs_hash:
           type: string
@@ -507,6 +553,8 @@ components:
         - gap_marks
         - gaps
         - conflicts
+        - dismissed_proposal_ids
+        - ignored_conflict_ids
         - totals
         - settings
       type: object
@@ -997,6 +1045,8 @@ components:
         end:
           format: date-time
           type: string
+        key:
+          $ref: "#/components/schemas/ProjectKey"
         meeting_url:
           type: string
         my_rsvp:
@@ -1009,7 +1059,7 @@ components:
           type: string
         occurrence_key:
           type: string
-        project_id:
+        rule_id:
           type: string
         source_id:
           type: string
@@ -1040,6 +1090,7 @@ components:
         - my_rsvp
         - transparency
         - counted
+        - key
       type: object
     MergeEntriesBody:
       additionalProperties: false
@@ -1205,6 +1256,7 @@ components:
         external_refs:
           additionalProperties:
             type: string
+          description: When present, replaces the whole map; {} clears it
           type: object
         name:
           type: string
@@ -1270,6 +1322,17 @@ components:
         - evidence
         - conflict_ids
       type: object
+    ProposalIDsBody:
+      additionalProperties: false
+      properties:
+        proposal_ids:
+          items:
+            type: string
+          minItems: 1
+          type: array
+      required:
+        - proposal_ids
+      type: object
     PurgeBody:
       additionalProperties: false
       properties:
@@ -1281,6 +1344,7 @@ components:
             - command
             - last_assistant_message
             - error
+            - error_details
             - compact_summary
             - custom_instructions
           type: string
@@ -1857,6 +1921,7 @@ components:
         external_refs:
           additionalProperties:
             type: string
+          description: When present, replaces the whole map; {} clears it
           type: object
         name:
           type: string
@@ -2683,6 +2748,200 @@ paths:
       summary: Approve a day (locks its entries)
       tags:
         - catalog
+  /api/days/{date}/conflicts/{id}/ignore:
+    post:
+      operationId: ignoreConflict
+      parameters:
+        - description: Local day, YYYY-MM-DD
+          in: path
+          name: date
+          required: true
+          schema:
+            description: Local day, YYYY-MM-DD
+            format: date
+            type: string
+        - description: Conflict.id
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Conflict.id
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommandResult"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "423":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Locked
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Ignore a conflict (conflict.ignored)
+      tags:
+        - days
+  /api/days/{date}/conflicts/{id}/unignore:
+    post:
+      operationId: unignoreConflict
+      parameters:
+        - description: Local day, YYYY-MM-DD
+          in: path
+          name: date
+          required: true
+          schema:
+            description: Local day, YYYY-MM-DD
+            format: date
+            type: string
+        - description: Conflict.id
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Conflict.id
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommandResult"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "423":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Locked
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Show an ignored conflict again (conflict.unignored)
+      tags:
+        - days
+  /api/days/{date}/dismiss:
+    post:
+      operationId: dismissProposals
+      parameters:
+        - description: Local day, YYYY-MM-DD
+          in: path
+          name: date
+          required: true
+          schema:
+            description: Local day, YYYY-MM-DD
+            format: date
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProposalIDsBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommandResult"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "423":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Locked
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Dismiss proposals (proposal.dismissed)
+      tags:
+        - days
   /api/days/{date}/reopen:
     post:
       operationId: reopenDay
@@ -2741,6 +3000,70 @@ paths:
       summary: Reopen an approved day
       tags:
         - catalog
+  /api/days/{date}/undismiss:
+    post:
+      operationId: undismissProposals
+      parameters:
+        - description: Local day, YYYY-MM-DD
+          in: path
+          name: date
+          required: true
+          schema:
+            description: Local day, YYYY-MM-DD
+            format: date
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProposalIDsBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommandResult"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "423":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Locked
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Show dismissed proposals again (proposal.undismissed)
+      tags:
+        - days
   /api/entries:
     post:
       operationId: createEntry
@@ -3856,7 +4179,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorModel"
           description: Internal Server Error
-      summary: Ignore or un-ignore a repository
+      summary: Ignore or un-ignore a repository (repo.updated)
       tags:
         - sources
   /api/rules:
