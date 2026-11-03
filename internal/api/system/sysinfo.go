@@ -233,7 +233,7 @@ func (h *handlers) purgeBlobs(ctx context.Context, in *PurgeInput) (*PurgeOutput
 	case body.Before != nil:
 		loc, err := engine.ResolveZone(s.Timezone)
 		if err != nil {
-			return nil, huma.Error400BadRequest("cannot resolve the time zone: " + err.Error())
+			loc = time.Local // a system zone without an IANA name (Windows): purge by the OS's local midnight, as the CLI does
 		}
 		cutoff = body.Before.Start(loc)
 	case s.PromptRetentionDays < 0:
