@@ -47,6 +47,9 @@ jobs:
         if: env.HAS_SIGNING_KEY == 'true'
         with:
           go-version-file: go.mod
+          # Releases are rare; saving a cache of six cross-compiled targets
+          # can fill the runner's disk (docs/ccr/G-1.md).
+          cache: false
 
       - uses: actions/setup-node@v4
         if: env.HAS_SIGNING_KEY == 'true'
