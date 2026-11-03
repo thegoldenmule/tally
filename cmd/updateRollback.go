@@ -21,18 +21,71 @@ THE SOFTWARE.
 */
 package cmd
 
-import "github.com/spf13/cobra"
+import (
+	"fmt"
 
-// updateRollbackCmd represents the updateRollback command
+	"github.com/spf13/cobra"
+
+	"tally/internal/events"
+	"tally/internal/update"
+)
+
+var (
+	updateRollbackBackup string
+	updateRollbackDBOnly bool
+)
+
+// updateRollbackCmd swaps bin/tally.prev back and restores the pre-migrate
+// database without losing newer events.
 var updateRollbackCmd = &cobra.Command{
 	Use:   "rollback",
 	Short: "Roll back to the previous binary",
+	Long: "Roll back the last update (the daemon must be stopped): bin/tally.prev is swapped back,\n" +
+		"the pre-migrate database backup is restored, and every newer event is re-appended\n" +
+		"(it is also saved to backups/rollback-<ts>.jsonl).\n\n" +
+		"With --db-only --backup <file> only the database is restored, which is how to recover\n" +
+		"when a binary refuses to start because the database schema is newer than it supports.",
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return errNotImplemented(cmd)
+		p, err := updatePaths()
+		if err != nil {
+			return err
+		}
+		unlock, err := update.LockOffline(p)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		res, err := update.Rollback(cmd.Context(), update.RollbackOptions{
+			Paths: p, Backup: updateRollbackBackup, DBOnly: updateRollbackDBOnly, Actor: events.ActorCLI,
+		})
+		if err != nil {
+			return err
+		}
+		out := cmd.OutOrStdout()
+		if !updateRollbackDBOnly {
+			fmt.Fprintf(out, "Rolled back from %s to %s.\n", orUnknown(res.From), orUnknown(res.To))
+		}
+		if res.Backup != "" {
+			saved := "(nothing to save)"
+			if res.Export != nil {
+				saved = res.Export.EventsPath
+			}
+			fmt.Fprintf(out, "Restored %s; re-appended %d newer events (saved in %s).\n", res.Backup, res.Reappended, saved)
+		}
+		return nil
 	},
+}
+
+func orUnknown(s string) string {
+	if s == "" {
+		return "(unknown)"
+	}
+	return s
 }
 
 func init() {
 	updateCmd.AddCommand(updateRollbackCmd)
-
+	updateRollbackCmd.Flags().StringVar(&updateRollbackBackup, "backup", "", "pre-migrate backup to restore (default: the one taken by the update)")
+	updateRollbackCmd.Flags().BoolVar(&updateRollbackDBOnly, "db-only", false, "restore --backup but keep the binary")
 }

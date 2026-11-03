@@ -21,18 +21,109 @@ THE SOFTWARE.
 */
 package cmd
 
-import "github.com/spf13/cobra"
+import (
+	"fmt"
+	"os"
+	goruntime "runtime"
 
-// updateCmd represents the update command
+	"github.com/spf13/cobra"
+
+	"tally/internal/model"
+	"tally/internal/runtime"
+	"tally/internal/update"
+)
+
+var (
+	updateDataDir  string
+	updateSource   string
+	updateChannel  string
+	updateFromFile string
+)
+
+// updateCmd groups the self-update commands (PLAN.md §12.3 step 7). With
+// --from-file it installs a local release archive.
 var updateCmd = &cobra.Command{
 	Use:   "update",
 	Short: "Check for and apply updates",
+	Long: "Check for and apply signed tally releases (PLAN.md §12).\n\n" +
+		"These commands work on the data directory directly. `tally update apply` and\n" +
+		"`--from-file` replace <data>/bin/tally (keeping bin/tally.prev); restart the daemon\n" +
+		"afterwards. `tally update rollback` needs the daemon to be stopped.\n\n" +
+		"`tally update --from-file <archive>` installs a downloaded release archive. The\n" +
+		"release's checksums.txt and checksums.txt.minisig must sit next to it; the archive\n" +
+		"is verified exactly like a download.",
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return errNotImplemented(cmd)
+		if updateFromFile == "" {
+			return cmd.Help()
+		}
+		p, err := updatePaths()
+		if err != nil {
+			return err
+		}
+		st, err := update.ApplyFile(cmd.Context(), update.Options{Paths: p, CurrentVersion: rootCmd.Version}, updateFromFile)
+		if err != nil {
+			return err
+		}
+		printApplied(cmd, st)
+		return nil
 	},
 }
 
 func init() {
 	rootCmd.AddCommand(updateCmd)
+	updateCmd.PersistentFlags().StringVar(&updateDataDir, "data-dir", "", "data directory (env "+runtime.EnvDataDir+")")
+	updateCmd.PersistentFlags().StringVar(&updateSource, "source", "", "update source (github://owner/repo, https://host/path/, file:///abs/dir); default: the build's default ("+update.DefaultSource+")")
+	updateCmd.PersistentFlags().StringVar(&updateChannel, "channel", string(model.ChannelStable), "release channel: stable or beta")
+	updateCmd.Flags().StringVar(&updateFromFile, "from-file", "", "install this release archive (checksums.txt and checksums.txt.minisig must be next to it)")
+}
 
+// updatePaths resolves the data directory: --data-dir, $TALLY_DATA_DIR,
+// then the platform default.
+func updatePaths() (runtime.Paths, error) {
+	dir := updateDataDir
+	if dir == "" {
+		dir = os.Getenv(runtime.EnvDataDir)
+	}
+	if dir == "" {
+		var err error
+		if dir, err = runtime.ResolveDataDir(""); err != nil {
+			return runtime.Paths{}, err
+		}
+	}
+	suffix := ""
+	if goruntime.GOOS == "windows" {
+		suffix = ".exe"
+	}
+	return runtime.NewPaths(dir, suffix), nil
+}
+
+// newUpdater builds an updater from the flags.
+func newUpdater() (*update.Updater, runtime.Paths, error) {
+	p, err := updatePaths()
+	if err != nil {
+		return nil, p, err
+	}
+	switch model.UpdateChannel(updateChannel) {
+	case model.ChannelStable, model.ChannelBeta:
+	default:
+		return nil, p, fmt.Errorf("unknown channel %q (want stable or beta)", updateChannel)
+	}
+	spec := updateSource
+	if spec == "" {
+		spec = update.DefaultSource
+	}
+	src, err := update.ParseSource(spec, update.SourceOptions{UserAgent: "tally/" + rootCmd.Version})
+	if err != nil {
+		return nil, p, err
+	}
+	u, err := update.New(update.Options{
+		Paths: p, CurrentVersion: rootCmd.Version, Source: src, Channel: model.UpdateChannel(updateChannel),
+	})
+	return u, p, err
+}
+
+func printApplied(cmd *cobra.Command, st update.State) {
+	fmt.Fprintf(cmd.OutOrStdout(), "Installed tally %s (was %s); the previous binary is kept for rollback.\n", st.To, st.From)
+	fmt.Fprintln(cmd.OutOrStdout(), "Restart the daemon to finish the update: tally restart")
 }

@@ -51,8 +51,3 @@ func Execute() {
 		os.Exit(1)
 	}
 }
-
-// errNotImplemented is returned by commands whose work package has not landed yet.
-func errNotImplemented(cmd *cobra.Command) error {
-	return fmt.Errorf("%q is not implemented yet", cmd.CommandPath())
-}
