@@ -1,0 +1,143 @@
+# Shared CI setup: Go with a per-job module/build cache, task, and optionally
+# the pinned check tools (sqlc, staticcheck) and the UI dependencies.
+#
+# Why this exists (measured 2026-11-03): `task setup` compiled goreleaser, sqlc
+# and friends from source on every run (8.5 min ubuntu, 15 min windows), and
+# setup-go's cache then saved all of it, 2 GiB per OS, keyed on go.sum alone
+# with no fallback. Restoring that cache took 1.5 min on ubuntu and 7-9 min on
+# windows, saving it up to 10 min, and four of them filled the 10 GiB quota.
+# Now: task is a release binary, sqlc/staticcheck are cached as binaries only,
+# and each job caches just what the main module needs.
+name: Setup
+description: Go, task, cached tools and UI dependencies for tally CI jobs
+
+inputs:
+  go-cache:
+    description: Name of this job's Go module/build cache (e.g. lint, test); empty for none
+    default: ''
+  go-cache-save:
+    description: Save the Go cache when the key missed ('false' restores only)
+    default: 'true'
+  tools:
+    description: Install the pinned tools `task check` needs (sqlc, staticcheck)
+    default: 'false'
+  node:
+    description: Install Node, pnpm and the UI dependencies
+    default: 'false'
+
+outputs:
+  goreleaser-version:
+    description: The goreleaser version pinned in Taskfile.yml
+    value: ${{ steps.pins.outputs.goreleaser }}
+
+runs:
+  using: composite
+  steps:
+    # Real-time scanning of every file the Go cache and node_modules unpack is
+    # the bulk of windows I/O time; the runner VM is throwaway.
+    - name: Disable Defender real-time scanning (windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        try { Set-MpPreference -DisableRealtimeMonitoring $true; Write-Host 'Defender real-time scanning off' }
+        catch { Write-Host "Could not disable Defender: $_" }
+
+    - name: Read pinned tool versions from Taskfile.yml
+      id: pins
+      shell: bash
+      run: |
+        task_v=$(grep -oE 'go-task/task/v3/cmd/task@v[0-9.]+' Taskfile.yml | cut -d@ -f2)
+        goreleaser_v=$(grep -oE 'goreleaser/goreleaser/v2@v[0-9.]+' Taskfile.yml | cut -d@ -f2)
+        tools_hash=$(grep -E '^ *- go install ' Taskfile.yml | sha256sum | cut -c1-16)
+        test -n "$task_v" && test -n "$goreleaser_v"
+        {
+          echo "task=${task_v#v}"
+          echo "goreleaser=$goreleaser_v"
+          echo "tools-hash=$tools_hash"
+        } >> "$GITHUB_OUTPUT"
+
+    - uses: actions/setup-go@v5
+      with:
+        go-version-file: go.mod
+        cache: false
+
+    # Caches live under the runner temp dir: on windows that is the fast D:
+    # drive rather than the user profile on C:.
+    - name: Point Go caches at the runner temp dir
+      id: goenv
+      shell: bash
+      run: |
+        {
+          echo "GOMODCACHE=$RUNNER_TEMP/go-mod"
+          echo "GOCACHE=$RUNNER_TEMP/go-build"
+          echo "STATICCHECK_CACHE=$RUNNER_TEMP/staticcheck"
+        } >> "$GITHUB_ENV"
+        echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+        echo "gobin=$(go env GOPATH)/bin" >> "$GITHUB_OUTPUT"
+        echo "goversion=$(go env GOVERSION)" >> "$GITHUB_OUTPUT"
+
+    # Keyed on go.sum with a prefix fallback, so a PR that changes go.sum
+    # still starts from the last cache instead of from nothing.
+    - name: Go module and build cache
+      if: inputs.go-cache != '' && inputs.go-cache-save == 'true'
+      uses: actions/cache@v4
+      with:
+        path: |
+          ${{ runner.temp }}/go-mod
+          ${{ runner.temp }}/go-build
+          ${{ runner.temp }}/staticcheck
+        key: go-${{ runner.os }}-${{ inputs.go-cache }}-${{ steps.goenv.outputs.goversion }}-${{ hashFiles('go.sum') }}
+        restore-keys: go-${{ runner.os }}-${{ inputs.go-cache }}-${{ steps.goenv.outputs.goversion }}-
+
+    - name: Go module and build cache (restore only)
+      if: inputs.go-cache != '' && inputs.go-cache-save != 'true'
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ${{ runner.temp }}/go-mod
+          ${{ runner.temp }}/go-build
+          ${{ runner.temp }}/staticcheck
+        key: go-${{ runner.os }}-${{ inputs.go-cache }}-${{ steps.goenv.outputs.goversion }}-${{ hashFiles('go.sum') }}
+        restore-keys: go-${{ runner.os }}-${{ inputs.go-cache }}-${{ steps.goenv.outputs.goversion }}-
+
+    - uses: arduino/setup-task@v2
+      with:
+        version: ${{ steps.pins.outputs.task }}
+        repo-token: ${{ github.token }}
+
+    # Binaries only (a few tens of MB), keyed on the pinned `go install` lines
+    # and the Go version (staticcheck must match the toolchain).
+    - name: Tool binary cache
+      id: tools-cache
+      if: inputs.tools == 'true'
+      uses: actions/cache@v4
+      with:
+        path: |
+          ${{ steps.goenv.outputs.gobin }}/sqlc
+          ${{ steps.goenv.outputs.gobin }}/sqlc.exe
+          ${{ steps.goenv.outputs.gobin }}/staticcheck
+          ${{ steps.goenv.outputs.gobin }}/staticcheck.exe
+        key: tools-${{ runner.os }}-${{ steps.goenv.outputs.goversion }}-${{ steps.pins.outputs.tools-hash }}
+
+    # Built with throwaway caches so tool sources never land in the Go cache.
+    - name: Build pinned tools (tool cache miss)
+      if: inputs.tools == 'true' && steps.tools-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: GOCACHE="$RUNNER_TEMP/tools-build" GOMODCACHE="$RUNNER_TEMP/tools-mod" task setup:tools:check
+
+    - uses: pnpm/action-setup@v4
+      if: inputs.node == 'true'
+      with:
+        version: 10
+
+    - uses: actions/setup-node@v4
+      if: inputs.node == 'true'
+      with:
+        node-version: 22
+        cache: pnpm
+        cache-dependency-path: ui/pnpm-lock.yaml
+
+    - name: Install UI dependencies
+      if: inputs.node == 'true'
+      shell: bash
+      run: task setup:ui

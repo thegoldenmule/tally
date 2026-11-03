@@ -1,5 +1,12 @@
 name: CI
 
+# `task check` (gen:check, lint, test, test:ui) plus bench:hook and e2e, split
+# into parallel jobs. Only the Go tests and the hook benchmark need a real
+# second OS; generation, lint and the UI are OS-independent and run once on
+# ubuntu, where `task vet:cross` type-checks the windows and darwin builds.
+# Packaging (goreleaser snapshot) lives in snapshot.yml. No hosted macOS
+# runners for this repo; macOS is verified locally (PLAN.md §14 CI).
+
 on:
   push:
     branches: [main]
@@ -9,57 +16,81 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup
+        with:
+          go-cache: lint
+          tools: 'true'
+          node: 'true'
+
+      - name: Generated files are current
+        run: task gen:check
+
+      - name: Lint
+        run: task lint
+
+      - name: Vet every release OS
+        run: task vet:cross
+
+  ui:
+    name: ui
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup
+        with:
+          go-cache: ui
+          node: 'true'
+
+      - name: Install Playwright Chromium
+        run: pnpm -C ui exec playwright install --with-deps chromium
+
+      - name: UI unit tests
+        run: task test:ui
+
+      - name: End-to-end tests
+        run: task e2e
+
+  # The Go tests and hook benchmark per OS. The display name stays
+  # `check (<os>)` from the old single-job layout so the required checks in
+  # .github/ghx.json (and any branch already open against them) keep matching.
+  go-test:
     name: check (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]  # no hosted macOS runners for this repo; macOS is verified locally (PLAN.md §14 CI)
+        os: [ubuntu-latest, windows-latest]
     defaults:
       run:
         shell: bash
-    env:
-      # GoReleaser release section reads these; empty until the repo exists (plan 12.5).
-      REPO_OWNER: ''
-      REPO_NAME: tally
     steps:
       - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup
         with:
-          fetch-depth: 0
+          go-cache: test
 
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
+      # -count=1: the Go cache is restored from earlier runs, and some tests
+      # build and exec the tally binary, which go test's result cache cannot see.
+      - name: Go tests
+        run: task test -- -count=1
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-
-      - name: Install task and put Go tools on PATH
-        run: |
-          go install github.com/go-task/task/v3/cmd/task@latest
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-
-      - name: Setup, check and hook benchmark
-        run: task setup check bench:hook
-
-      - name: Install Playwright browser dependencies (ubuntu)
-        if: runner.os == 'Linux'
-        run: pnpm -C ui exec playwright install --with-deps chromium
-
-      - name: End-to-end tests (ubuntu)
-        if: runner.os == 'Linux'
-        run: task e2e
-
-      - name: Packaging snapshot (ubuntu)
-        if: runner.os == 'Linux'
-        run: goreleaser release --snapshot --clean
+      - name: Hook benchmark
+        run: task bench:hook
