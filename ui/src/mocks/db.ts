@@ -95,6 +95,8 @@ export class MockDb {
   private history = new Map<string, Change>()
   /** Called after any change with the dates that changed (the SSE `day.changed` feed). */
   onChange: (dates: string[]) => void = () => {}
+  /** Test hook: how long command replies take (ms). The change itself is applied at once. */
+  latencyMs = 0
 
   constructor(scenarioName: string = DEFAULT_SCENARIO) {
     this.scenario = scenarios[scenarioName] ?? scenarios[DEFAULT_SCENARIO]

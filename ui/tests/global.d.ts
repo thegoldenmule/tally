@@ -13,6 +13,7 @@ interface Window {
     db: {
       getDay(date: string): { entries: MockEntry[]; proposals: { id: string; start: string; end: string }[]; status: string }
       bumpVersion(id: string): boolean
+      latencyMs: number
     }
   }
 }

@@ -183,8 +183,11 @@ function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<Comman
   for (const id of cmd.touches) {
     const chained = (q.touching.get(id) ?? 0) > 0 || (resolveId(id) === id && id.startsWith('tmp-'))
     if (!chained) {
+      // A gesture can start before our own previous write to the entry returns; that write is not
+      // a foreign change, so never expect less than the version our own commands got back.
+      // Foreign changes only arrive through refetches, which never touch knownVersions.
       const v = cmd.base?.[id] ?? cacheVersion(qc, date, id)
-      if (v !== undefined) captured.set(id, v)
+      if (v !== undefined) captured.set(id, Math.max(v, knownVersions.get(resolveId(id)) ?? 0))
     }
     q.touching.set(id, (q.touching.get(id) ?? 0) + 1)
   }

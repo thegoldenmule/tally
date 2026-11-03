@@ -43,12 +43,18 @@ test.describe('fixture day', () => {
   })
 
   test('two quick Cmd/Ctrl+Z undo two edits in order, and redo replays them', async ({ page }) => {
+    // Slow replies so each grab starts, and each undo is pressed, while earlier writes are in flight.
+    await page.evaluate(() => (window.__tallyMock!.db.latencyMs = 300))
     await fixtureEntry(page).click()
-    for (let i = 0; i < 2; i++) {
-      await page.keyboard.press('Enter')
-      await page.keyboard.press('ArrowRight')
-      await page.keyboard.press('Enter')
-    }
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('Enter')
+    // Grab again while the first write is in flight, and drop only after it has returned: the
+    // version seen at grab time predates our own write, which must not count as a conflict.
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(600)
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('Enter')
     await expectServerEntry(page, '2026-11-02T19:30:00Z', '2026-11-02T20:30:00Z')
     await page.keyboard.press('ControlOrMeta+z')
     await page.keyboard.press('ControlOrMeta+z')
