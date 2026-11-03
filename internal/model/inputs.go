@@ -12,7 +12,7 @@ type Interval struct {
 type TurnEndKind string
 
 // TurnEndKind values. An interrupted turn (Esc) emits no hook at all (C0), so
-// its EndKind is TurnEndNone and the engine applies the fallback order of
+// its EndKind is TurnEndNone and the engine applies the fallback rule of
 // [Turn] (PLAN.md §6.1 step 1).
 const (
 	TurnEndStop        TurnEndKind = "stop"
@@ -37,15 +37,16 @@ type TurnSegment struct {
 //
 // The projection records facts only; it never closes a turn by inference.
 // The engine owns the single turn-close rule (PLAN.md §6.1 step 1): turn_end
-// is the first of
-//  1. EndedAt (the Stop/StopFailure with the same prompt_id);
-//  2. the session's next prompt Interaction after PromptAt;
-//  3. the session's next session_end Interaction after PromptAt;
-//  4. the session's next idle_prompt Interaction after PromptAt, minus 60 s
-//     (Claude sends it 60 s after the turn went idle);
-//  5. LastHeartbeatAt + 1 min;
+// is EndedAt (the Stop/StopFailure with the same prompt_id) when it exists.
+// Otherwise it is the earliest of these fallbacks, over the ones that exist
+// after PromptAt:
+//   - the session's next prompt Interaction;
+//   - the session's next session_end Interaction;
+//   - the session's next idle_prompt Interaction minus 60 s (Claude sends it
+//     60 s after the turn went idle);
+//   - LastHeartbeatAt + 1 min (always present).
 //
-// and the engaged end is always capped at PromptAt + max_unattended_turn.
+// The engaged end is always capped at PromptAt + max_unattended_turn.
 type Turn struct {
 	SessionID string `json:"session_id"`
 	// PromptID is the hook prompt_id of the UserPromptSubmit that started the turn.

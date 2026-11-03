@@ -420,7 +420,7 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
 
 1. **Turns to engaged intervals, per session.** For turn *k*:
    - `start = prompt_k − lead_in`.
-   - `turn_end` is the first that exists of (the single turn-close rule; projections record facts only): the `Stop`/`StopFailure` with the same `prompt_id`; the session's next `UserPromptSubmit`; the session's next `SessionEnd`; the session's next `idle_prompt` Notification − 60 s; last heartbeat + 1 min.
+   - `turn_end` (the single turn-close rule; projections record facts only) is the `Stop`/`StopFailure` with the same `prompt_id` if there is one. Otherwise it is the **earliest** of the fallbacks that exist after the prompt: the session's next `UserPromptSubmit`; the session's next `SessionEnd`; the session's next `idle_prompt` Notification − 60 s; last heartbeat + 1 min.
    - `end = min(turn_end, prompt_k + max_unattended_turn) + tail_after_stop`: always capped.
    - If the next prompt in the same session comes within `idle_threshold` of `turn_end`, bridge the gap.
    - Split at `CwdChanged` or cwd changes seen in heartbeats. Each piece is tagged with `repo_id`, or `dir:<path>` when there is no git repo, plus `branch`.
