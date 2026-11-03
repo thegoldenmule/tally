@@ -1,0 +1,14 @@
+[
+  {
+    "id": "tally-capture@tally-capture-local",
+    "version": "0.0.1",
+    "scope": "user",
+    "enabled": true,
+    "installPath": "/Users/me/.claude/plugins/cache/tally-capture-local/tally-capture/0.0.1",
+    "readFromFolder": "/Users/me/Library/Application Support/tally-capture/claude-marketplace/plugins/tally-capture",
+    "folderVersion": "0.0.2",
+    "installedAt": "2026-11-03T15:19:31.561Z",
+    "lastUpdated": "2026-11-03T15:19:31.561Z",
+    "projectEnabled": false
+  }
+]

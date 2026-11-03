@@ -1,0 +1,9 @@
+{
+  "session_id": "70e2fa4e-063d-4095-9259-4f33db60c8b9",
+  "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/70e2fa4e-063d-4095-9259-4f33db60c8b9.jsonl",
+  "cwd": "/Users/me/src/acme-api",
+  "scratchpad_dir": "/private/tmp/claude-501/-Users-me-src-acme-api/70e2fa4e-063d-4095-9259-4f33db60c8b9/scratchpad",
+  "prompt_id": "51650ce3-f65e-42cf-82af-b3280d1c014e",
+  "hook_event_name": "SessionEnd",
+  "reason": "prompt_input_exit"
+}

@@ -1,0 +1,9 @@
+{
+  "session_id": "b1657304-1d9d-44df-b94e-9137cf78969f",
+  "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/b1657304-1d9d-44df-b94e-9137cf78969f.jsonl",
+  "cwd": "/Users/me/src/acme-api",
+  "prompt_id": "6438dcfc-a913-4c03-a588-a35ec0ded43f",
+  "agent_id": "af96708f6baeed332",
+  "agent_type": "Explore",
+  "hook_event_name": "SubagentStart"
+}

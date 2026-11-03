@@ -1,0 +1,52 @@
+#!/usr/bin/expect -f
+# Interactive session 1: permission prompt, idle_prompt, /compact, /clear, /exit
+# Needs env W (work dir from run-capture.sh) with $W/cl.sh and $W/repos/acme-api.
+set S $env(W)
+set timeout 30
+log_file -noappend $S/logs/interactive1.screen.log
+set env(CAPTURE_SCENARIO) interactive1
+set stty_init "rows 50 cols 160"
+cd $S/repos/acme-api
+spawn $S/cl.sh --model haiku
+
+proc mark {m} {
+  global S
+  set f [open $S/logs/interactive-marks.log a]
+  puts $f "[clock milliseconds] interactive1 $m"
+  close $f
+}
+proc say {txt} {
+  send -- $txt
+  sleep 1
+  send -- "\r"
+  mark "said: $txt"
+}
+
+# Trust dialog (only if the folder is not yet trusted): move to "Yes" and confirm
+expect {
+  -re {confirm} { sleep 1; send -- "\033\[B"; sleep 1; send -- "\r"; mark "trusted" }
+  -re {shortcuts} { mark "ready-no-trust-dialog" }
+  timeout { mark "timeout-waiting-start" }
+}
+sleep 4
+say "Use the Bash tool to run exactly this command: touch perm-test.txt"
+expect {
+  -re {proceed} { mark "permission-dialog-shown" }
+  timeout { mark "no-permission-dialog" }
+}
+sleep 10
+send -- "\r"
+mark "approved (enter on default Yes)"
+sleep 15
+mark "idle wait 75s for idle_prompt"
+sleep 75
+say "/compact"
+sleep 45
+say "/clear"
+sleep 8
+say "Reply with just the word hello."
+sleep 15
+say "/exit"
+set timeout 20
+expect eof
+mark "eof"
