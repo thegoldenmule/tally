@@ -318,6 +318,13 @@ func (r *run) cellDismissed(c *cellInfo) bool {
 	return false
 }
 
+// fullyPinned reports whether iv is empty or entirely covered by entries
+// and gap marks: the user already decided that time, so there is nothing to
+// resolve.
+func (r *run) fullyPinned(iv intervals.Interval) bool {
+	return len(intervals.SubtractInto(nil, iv, r.blocked)) == 0
+}
+
 // unattended: a turn capped by max_unattended_turn. The range is the
 // turn's engaged interval inside the day.
 func (r *run) unattended() {
@@ -327,8 +334,8 @@ func (r *run) unattended() {
 			continue
 		}
 		iv := intervals.Clip(ti.own, r.bounds)
-		if intervals.Empty(iv) {
-			continue
+		if r.fullyPinned(iv) {
+			continue // entries and gap marks already cover the whole turn
 		}
 		r.addConflict(conflictDraft{c: model.Conflict{
 			Kind: model.ConflictUnattendedCap, Start: iv.Start, End: iv.End, SessionIDs: []string{ti.t.SessionID},
@@ -420,7 +427,7 @@ func (r *run) needsProject() {
 func (r *run) meetingUnmapped() {
 	for j := range r.meetings {
 		mi := &r.meetings[j]
-		if !mi.counted || intervals.Empty(mi.inDay) || mi.m.key.ProjectID != "" {
+		if !mi.counted || mi.m.key.ProjectID != "" || r.fullyPinned(mi.inDay) {
 			continue
 		}
 		d := conflictDraft{c: model.Conflict{

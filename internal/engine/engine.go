@@ -96,6 +96,11 @@ type run struct {
 // the inputs are not modified. ReadyForReview is left false; the API
 // handler sets it because it needs the clock.
 //
+// tz must be a named IANA zone: resolve settings.timezone with
+// [ResolveZone], never pass time.Local. A zone named "Local" still computes,
+// but DayModel.Timezone and InputsHash then say "Local" and depend on the
+// machine; Propose substitutes nothing.
+//
 // The caller passes every input item that overlaps the day plus
 // idle_threshold on either side (see [model.Inputs]); items outside the
 // day only influence it through turn closing and bridging.

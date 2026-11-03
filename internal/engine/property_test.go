@@ -153,8 +153,13 @@ func checkProperties(l loaded, dm model.DayModel) error {
 			return fmt.Errorf("dismissed proposal %s is present", p.ID)
 		}
 		var ev int64
+		timeEvidence := false
 		for _, e := range p.Evidence {
 			ev += e.Seconds
+			timeEvidence = timeEvidence || e.Kind != model.EvidenceCommit
+		}
+		if !timeEvidence {
+			return fmt.Errorf("proposal %s %v has no turn or meeting evidence", p.ID, iv)
 		}
 		if ev > int64(intervals.Len(iv)/time.Second)+int64(len(p.Evidence)) {
 			return fmt.Errorf("proposal %s: evidence %ds exceeds its length", p.ID, ev)

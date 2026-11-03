@@ -47,12 +47,20 @@ type turnInfo struct {
 	maps []*mapping
 }
 
+// idleNote is one Notification(idle_prompt).
+type idleNote struct {
+	at       time.Time
+	promptID string
+}
+
 // sessionIndex holds per-session instants used by the close rule and by
 // last_prompt attribution.
 type sessionIndex struct {
 	prompts     []time.Time // UserPromptSubmit instants (interactions and turns)
 	sessionEnds []time.Time
-	idlePrompts []time.Time
+	idlePrompts []idleNote // in time order
+	// promptAt maps the session's turn prompt ids to their prompt instants.
+	promptAt map[string]time.Time
 	// human is prompts plus SessionStart(startup|resume): the "latest human
 	// interaction" of parallel_attribution = last_prompt.
 	human []time.Time
@@ -63,7 +71,7 @@ func (r *run) indexSessions() {
 	get := func(id string) *sessionIndex {
 		s := r.sessions[id]
 		if s == nil {
-			s = &sessionIndex{}
+			s = &sessionIndex{promptAt: map[string]time.Time{}}
 			r.sessions[id] = s
 		}
 		return s
@@ -81,7 +89,7 @@ func (r *run) indexSessions() {
 		case model.InteractionSessionEnd:
 			s.sessionEnds = append(s.sessionEnds, x.At)
 		case model.InteractionIdlePrompt:
-			s.idlePrompts = append(s.idlePrompts, x.At)
+			s.idlePrompts = append(s.idlePrompts, idleNote{at: x.At, promptID: x.PromptID})
 		}
 	}
 	for i := range r.in.Turns {
@@ -89,9 +97,11 @@ func (r *run) indexSessions() {
 		s := get(t.SessionID)
 		s.prompts = append(s.prompts, t.PromptAt)
 		s.human = append(s.human, t.PromptAt)
+		s.promptAt[t.PromptID] = t.PromptAt
 	}
 	for _, s := range r.sessions {
-		for _, l := range []*[]time.Time{&s.prompts, &s.sessionEnds, &s.idlePrompts, &s.human} {
+		slices.SortStableFunc(s.idlePrompts, func(a, b idleNote) int { return a.at.Compare(b.at) })
+		for _, l := range []*[]time.Time{&s.prompts, &s.sessionEnds, &s.human} {
 			slices.SortFunc(*l, time.Time.Compare)
 			*l = slices.CompactFunc(*l, time.Time.Equal)
 		}
@@ -122,11 +132,32 @@ func lastAtOrBefore(ts []time.Time, t time.Time) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// idleFor returns the idle_prompt candidate of turn t: the first
+// notification whose time − 60 s is after the prompt and that does not carry
+// the prompt_id of an earlier turn of the session (a stale notification
+// about the previous turn says nothing about this one).
+func (s *sessionIndex) idleFor(t *model.Turn) (time.Time, bool) {
+	for _, n := range s.idlePrompts {
+		idleSince := n.at.Add(-idlePromptDelay)
+		if !idleSince.After(t.PromptAt) {
+			continue
+		}
+		if n.promptID != "" && n.promptID != t.PromptID {
+			if at, ok := s.promptAt[n.promptID]; ok && at.Before(t.PromptAt) {
+				continue
+			}
+		}
+		return idleSince, true
+	}
+	return time.Time{}, false
+}
+
 // closeTurn applies the single turn-close rule (model.Turn, PLAN.md §6.1
 // step 1): the matching Stop/StopFailure if there is one; otherwise the
 // earliest of the session's next prompt, its next SessionEnd, its next
-// idle_prompt − 60 s and the last heartbeat + 1 min, over the candidates
-// that exist after the prompt. The result is never before the prompt.
+// idle_prompt − 60 s (see idleFor) and the last heartbeat + 1 min, over the
+// candidates that exist after the prompt. The result is never before the
+// prompt.
 func (r *run) closeTurn(t *model.Turn) (time.Time, string) {
 	if t.EndedAt != nil {
 		if t.EndedAt.Before(t.PromptAt) {
@@ -143,8 +174,8 @@ func (r *run) closeTurn(t *model.Turn) (time.Time, string) {
 			end, by = c, name
 		}
 	}
-	if c, ok := firstAfter(s.idlePrompts, t.PromptAt); ok {
-		consider(c.Add(-idlePromptDelay), endIdlePrompt)
+	if c, ok := s.idleFor(t); ok {
+		consider(c, endIdlePrompt)
 	}
 	if c, ok := firstAfter(s.sessionEnds, t.PromptAt); ok {
 		consider(c, endSessionEnd)
