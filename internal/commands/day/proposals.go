@@ -1,0 +1,192 @@
+package day
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"tally/internal/app/daymodel"
+	"tally/internal/engine"
+	"tally/internal/events"
+	"tally/internal/intervals"
+	"tally/internal/model"
+	"tally/internal/projections/pjutil"
+	"tally/internal/store/db"
+)
+
+// Accept turns proposals of date into entries (origin "proposal", with a
+// proposal snapshot), under one correlation id. inputsHash is the
+// DayModel.inputs_hash the client saw: when the day's inputs changed since,
+// the proposals may have changed too, and Accept fails with a
+// [*ConflictError] (reason "inputs_hash"). With all, every current proposal
+// is accepted; otherwise ids lists them.
+func (s *Service) Accept(ctx context.Context, date model.LocalDate, ids []string, all bool, inputsHash string) (Result, error) {
+	return s.run(ctx, func(c *tx) error {
+		if inputsHash == "" {
+			return invalid("inputs_hash", "inputs_hash is required")
+		}
+		if !all && len(ids) == 0 {
+			return invalid("proposal_ids", "pass proposal_ids or all")
+		}
+		if err := c.lock(date); err != nil {
+			return err
+		}
+		b := &daymodel.Builder{DB: c.q, UpdateSource: s.UpdateSource}
+		snap, err := b.Snapshot(c.ctx, date)
+		if err != nil {
+			return err
+		}
+		if snap.Hash != inputsHash {
+			return &ConflictError{Reason: ConflictInputsHash,
+				Message: "the suggestions of " + date.String() + " changed since you loaded the day; refetch it and try again"}
+		}
+		dm := engine.Propose(date, snap.Zone, snap.Inputs, snap.Settings)
+		chosen := dm.Proposals
+		if !all {
+			byID := map[string]model.Proposal{}
+			for _, p := range dm.Proposals {
+				byID[p.ID] = p
+			}
+			chosen = nil
+			for _, id := range ids {
+				p, ok := byID[id]
+				if !ok {
+					return invalid("proposal_ids", "proposal %s is not a current suggestion of %s", id, date)
+				}
+				if !slices.ContainsFunc(chosen, func(x model.Proposal) bool { return x.ID == id }) {
+					chosen = append(chosen, p)
+				}
+			}
+		}
+		if len(chosen) == 0 {
+			return invalid("proposal_ids", "%s has no suggestions to accept", date)
+		}
+		for _, p := range chosen {
+			pdate, err := c.placed(p.Start, p.End)
+			if err != nil {
+				return err
+			}
+			if err := c.lock(pdate); err != nil {
+				return err
+			}
+			id, st := c.newEntry()
+			if err := c.emitEntry(id, st, events.EntryCreatedV1{
+				Date: pdate, Start: p.Start.UTC(), End: p.End.UTC(), ProjectID: p.Key.ProjectID, TaskID: p.Key.TaskID,
+				Description: p.Description, Billable: p.Key.Billable, Origin: model.OriginProposal,
+				ProposalSnapshot: &model.ProposalSnapshot{EngineVersion: dm.EngineVersion, ProposalID: p.ID,
+					Confidence: p.Confidence, Evidence: slices.Clone(p.Evidence)},
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// Dismiss hides proposals of date (proposal.dismissed).
+func (s *Service) Dismiss(ctx context.Context, date model.LocalDate, ids []string) (Result, error) {
+	return s.proposalIDs(ctx, date, ids, func(ids []string) any { return events.ProposalDismissedV1{ProposalIDs: ids} })
+}
+
+// Undismiss shows dismissed proposals of date again (proposal.undismissed).
+func (s *Service) Undismiss(ctx context.Context, date model.LocalDate, ids []string) (Result, error) {
+	return s.proposalIDs(ctx, date, ids, func(ids []string) any { return events.ProposalUndismissedV1{ProposalIDs: ids} })
+}
+
+func (s *Service) proposalIDs(ctx context.Context, date model.LocalDate, ids []string, payload func([]string) any) (Result, error) {
+	return s.run(ctx, func(c *tx) error {
+		ids = cleanIDs(ids)
+		if len(ids) == 0 {
+			return invalid("proposal_ids", "no proposal ids")
+		}
+		if err := c.lock(date); err != nil {
+			return err
+		}
+		return c.emitDay(date, payload(ids))
+	})
+}
+
+// IgnoreConflict hides a conflict of date (conflict.ignored). Ignoring is
+// allowed on approved days: it changes no entry.
+func (s *Service) IgnoreConflict(ctx context.Context, date model.LocalDate, id string) (Result, error) {
+	return s.conflict(ctx, date, id, events.ConflictIgnoredV1{ConflictID: id})
+}
+
+// UnignoreConflict shows an ignored conflict of date again.
+func (s *Service) UnignoreConflict(ctx context.Context, date model.LocalDate, id string) (Result, error) {
+	return s.conflict(ctx, date, id, events.ConflictUnignoredV1{ConflictID: id})
+}
+
+func (s *Service) conflict(ctx context.Context, date model.LocalDate, id string, payload any) (Result, error) {
+	return s.run(ctx, func(c *tx) error {
+		if strings.TrimSpace(id) == "" {
+			return invalid("id", "conflict id is required")
+		}
+		return c.emitDay(date, payload)
+	})
+}
+
+func cleanIDs(ids []string) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id = strings.TrimSpace(id); id != "" && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// MarkGap marks [start, end) of date as a break, personal, non-billable or
+// acknowledged-unknown time (gap.marked with a new gap id).
+func (s *Service) MarkGap(ctx context.Context, date model.LocalDate, start, end time.Time, kind model.GapKind) (Result, error) {
+	return s.run(ctx, func(c *tx) error {
+		switch kind {
+		case model.GapBreak, model.GapPersonal, model.GapNonBillable, model.GapUnknownAck:
+		default:
+			return invalid("kind", "unknown gap kind %q", kind)
+		}
+		if date.IsZero() {
+			return invalid("date", "date is required")
+		}
+		start, end = start.UTC(), end.UTC()
+		if !start.Before(end) {
+			return invalid("end", "start must be before end")
+		}
+		_, loc, err := c.cfg()
+		if err != nil {
+			return err
+		}
+		if b := intervals.DayBounds(date, loc); start.Before(b.Start) || end.After(b.End) {
+			return invalid("start", "the gap must lie within %s", date)
+		}
+		if err := c.lock(date); err != nil {
+			return err
+		}
+		m := model.GapMark{GapID: s.newID(), Date: date, Start: start, End: end, Kind: kind}
+		c.marks = append(c.marks, m)
+		return c.emitDay(date, events.GapMarkedV1{GapID: m.GapID, Start: start, End: end, Kind: kind})
+	})
+}
+
+// UnmarkGap removes a gap mark (gap.unmarked).
+func (s *Service) UnmarkGap(ctx context.Context, gapID string) (Result, error) {
+	return s.run(ctx, func(c *tx) error {
+		g, err := db.New(c.q).GetGapMark(c.ctx, gapID)
+		if pjutil.NotFound(err) || (err == nil && g.Deleted != 0) {
+			return &NotFoundError{Kind: "gap mark", ID: gapID}
+		}
+		if err != nil {
+			return fmt.Errorf("day: gap mark %s: %w", gapID, err)
+		}
+		date, err := model.ParseLocalDate(g.Date)
+		if err != nil {
+			return err
+		}
+		if err := c.lock(date); err != nil {
+			return err
+		}
+		return c.emitDay(date, events.GapUnmarkedV1{GapID: gapID})
+	})
+}
