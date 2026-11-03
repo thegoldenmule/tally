@@ -1,0 +1,7 @@
+{
+  "session_id": "5dc60f6a-856f-42df-81d1-90f1232deca9",
+  "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/5dc60f6a-856f-42df-81d1-90f1232deca9.jsonl",
+  "cwd": "/Users/me/src/acme-api",
+  "hook_event_name": "SessionStart",
+  "source": "startup"
+}

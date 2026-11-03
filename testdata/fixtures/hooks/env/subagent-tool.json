@@ -1,0 +1,49 @@
+{
+  "hook_event_name": "PostToolUse",
+  "argv": [
+    "/Users/me/Library/Application Support/tally-capture/bin/capture-hook",
+    "--log",
+    "/Users/me/tally-capture/logs/capture.jsonl",
+    "--tag",
+    "async",
+    "--event",
+    "PostToolUse",
+    "--plugin-version",
+    "0.0.1"
+  ],
+  "proc_cwd": "/Users/me/src/acme-api",
+  "env": {
+    "AI_AGENT": "claude-code_2-1-317_harness",
+    "CLAUDECODE": "1",
+    "CLAUDE_CODE_CHILD_SESSION": "1",
+    "CLAUDE_CODE_ENTRYPOINT": "sdk-cli",
+    "CLAUDE_CODE_MESSAGING_SOCKET": "/tmp/cc-socks/26137.sock",
+    "CLAUDE_CODE_MESSAGING_TOKEN": "00000000000000000000000000000000",
+    "CLAUDE_CODE_SESSION_ATTENDED": "0",
+    "CLAUDE_CODE_SESSION_ID": "b1657304-1d9d-44df-b94e-9137cf78969f",
+    "CLAUDE_EFFORT": "medium",
+    "CLAUDE_PID": "26137",
+    "CLAUDE_PLUGIN_DATA": "/Users/me/.claude/plugins/data/tally-capture-inline",
+    "CLAUDE_PLUGIN_ROOT": "/Users/me/tally-capture/plugin",
+    "CLAUDE_PROJECT_DIR": "/Users/me/src/acme-api",
+    "PWD": "/Users/me/src/acme-api",
+    "SHELL": "/bin/zsh",
+    "TERM": "xterm-ghostty",
+    "TERM_PROGRAM": "ghostty"
+  },
+  "claude_env_keys": [
+    "AI_AGENT",
+    "CLAUDECODE",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_EFFORT",
+    "CLAUDE_PID",
+    "CLAUDE_PLUGIN_DATA",
+    "CLAUDE_PLUGIN_ROOT",
+    "CLAUDE_PROJECT_DIR"
+  ]
+}

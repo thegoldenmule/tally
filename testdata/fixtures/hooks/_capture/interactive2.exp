@@ -1,0 +1,57 @@
+#!/usr/bin/expect -f
+# Interactive session 2: permission prompt (default mode), idle_prompt, interrupt, Ctrl-C exit
+# Needs env W (work dir from run-capture.sh) with $W/cl.sh and $W/repos/acme-api.
+set S $env(W)
+set timeout 30
+log_file -noappend $S/logs/interactive2.screen.log
+set env(CAPTURE_SCENARIO) interactive2
+set stty_init "rows 50 cols 160"
+cd $S/repos/acme-api
+spawn $S/cl.sh --model haiku --permission-mode default
+
+proc mark {m} {
+  global S
+  set f [open $S/logs/interactive-marks.log a]
+  puts $f "[clock milliseconds] interactive2 $m"
+  close $f
+}
+proc say {txt} {
+  send -- $txt
+  sleep 1
+  send -- "\r"
+  mark "said: $txt"
+}
+
+expect {
+  -re {confirm} { sleep 1; send -- "\033\[B"; sleep 1; send -- "\r"; mark "trusted" }
+  -re {shortcuts} { mark "ready" }
+  timeout { mark "timeout-waiting-start" }
+}
+sleep 4
+say "Use the Bash tool to run exactly this command: touch perm-test-2.txt"
+expect {
+  -re {proceed} { mark "permission-dialog-shown" }
+  timeout { mark "no-permission-dialog" }
+}
+mark "waiting 12s on permission dialog"
+sleep 12
+send -- "\r"
+mark "approved"
+mark "idle wait 85s, no keystrokes"
+sleep 85
+say "Use the Bash tool to run exactly this command: sleep 45"
+expect {
+  -re {proceed} { mark "permission-dialog-2-shown"; sleep 2; send -- "\r"; mark "approved-2" }
+  timeout { mark "no-permission-dialog-2" }
+}
+sleep 6
+send -- "\033"
+mark "sent Escape (interrupt)"
+sleep 8
+send -- "\003"
+sleep 1
+send -- "\003"
+mark "sent Ctrl-C twice"
+set timeout 20
+expect eof
+mark "eof"

@@ -1,0 +1,49 @@
+#!/usr/bin/expect -f
+# Interactive session 3: resume with --continue, a long tool call interrupted with
+# Escape, one more prompt, exit with Ctrl-D.
+# Needs env W (work dir from run-capture.sh) with $W/cl.sh and $W/repos/acme-api.
+set S $env(W)
+set timeout 30
+log_file -noappend $S/logs/interactive3.screen.log
+set env(CAPTURE_SCENARIO) interactive3
+set stty_init "rows 50 cols 160"
+cd $S/repos/acme-api
+spawn $S/cl.sh --model haiku --continue --permission-mode default
+
+proc mark {m} {
+  global S
+  set f [open $S/logs/interactive-marks.log a]
+  puts $f "[clock milliseconds] interactive3 $m"
+  close $f
+}
+proc say {txt} {
+  send -- $txt
+  sleep 1
+  send -- "\r"
+  mark "said: $txt"
+}
+
+expect {
+  -re {confirm} { sleep 1; send -- "\033\[B"; sleep 1; send -- "\r"; mark "trusted" }
+  -re {shortcuts} { mark "ready" }
+  timeout { mark "timeout-waiting-start" }
+}
+sleep 4
+say "Use the Bash tool to run exactly this command: ping -c 40 127.0.0.1"
+sleep 6
+# approve the permission dialog (default choice is Yes)
+send -- "\r"
+mark "approved"
+sleep 6
+send -- "\033"
+mark "sent Escape (interrupt)"
+sleep 8
+say "Reply with just the word resumed."
+sleep 15
+send -- "\004"
+sleep 1
+send -- "\004"
+mark "sent Ctrl-D twice"
+set timeout 20
+expect eof
+mark "eof"

@@ -1,0 +1,12 @@
+{
+  "session_id": "162c6e41-179e-4e14-a3c3-fd2f1ac2191f",
+  "transcript_path": "/Users/me/.claude-alt/projects/-Users-me-src-acme-web/162c6e41-179e-4e14-a3c3-fd2f1ac2191f.jsonl",
+  "cwd": "/Users/me/src/acme-web",
+  "prompt_id": "b514d4c7-f29a-448e-a9c6-bf2d88b97a48",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "StopFailure",
+  "error": "authentication_failed",
+  "last_assistant_message": "Not logged in · Please run /login"
+}

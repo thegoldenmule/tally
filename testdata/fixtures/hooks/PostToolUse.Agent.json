@@ -1,0 +1,90 @@
+{
+  "session_id": "b1657304-1d9d-44df-b94e-9137cf78969f",
+  "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/b1657304-1d9d-44df-b94e-9137cf78969f.jsonl",
+  "cwd": "/Users/me/src/acme-api",
+  "prompt_id": "6438dcfc-a913-4c03-a588-a35ec0ded43f",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Agent",
+  "tool_input": {
+    "description": "List Go files in repo",
+    "prompt": "List the .go files in this repo using Glob and report their names.",
+    "subagent_type": "Explore",
+    "run_in_background": false
+  },
+  "tool_response": {
+    "status": "completed",
+    "prompt": "List the .go files in this repo using Glob and report their names.",
+    "agentId": "af96708f6baeed332",
+    "agentType": "Explore",
+    "toolsUsed": [
+      "Glob"
+    ],
+    "harnessNoteCount": 1,
+    "harnessTailCount": 0,
+    "harnessSectionHash": "08055a437a3b06ff",
+    "content": [
+      {
+        "type": "text",
+        "text": "<tools-used-before-summary>Glob</tools-used-before-summary>\n"
+      },
+      {
+        "type": "text",
+        "text": "The repo has one .go file: `main.go`, at `/Users/me/src/acme-api/main.go`."
+      }
+    ],
+    "resolvedModel": "claude-haiku-5-5",
+    "totalDurationMs": 1958,
+    "totalTokens": 15516,
+    "totalToolUseCount": 1,
+    "usage": {
+      "output_tokens_details": {
+        "thinking_tokens": 0
+      },
+      "input_tokens": 2,
+      "cache_creation_input_tokens": 226,
+      "cache_read_input_tokens": 15186,
+      "output_tokens": 102,
+      "server_tool_use": {
+        "web_search_requests": 0,
+        "web_fetch_requests": 0
+      },
+      "service_tier": "standard",
+      "cache_creation": {
+        "ephemeral_1h_input_tokens": 0,
+        "ephemeral_5m_input_tokens": 226
+      },
+      "inference_geo": "global",
+      "iterations": [
+        {
+          "input_tokens": 2,
+          "output_tokens": 102,
+          "cache_read_input_tokens": 15186,
+          "cache_creation_input_tokens": 226,
+          "cache_creation": {
+            "ephemeral_5m_input_tokens": 226,
+            "ephemeral_1h_input_tokens": 0
+          },
+          "type": "message"
+        }
+      ],
+      "speed": "standard",
+      "fallback_credit": null
+    },
+    "toolStats": {
+      "readCount": 0,
+      "searchCount": 1,
+      "bashCount": 0,
+      "editFileCount": 0,
+      "linesAdded": 0,
+      "linesRemoved": 0,
+      "otherToolCount": 0
+    },
+    "canContinueAgent": true
+  },
+  "tool_use_id": "toolu_01RAT9F5amzf3h8f68kYqg4c",
+  "duration_ms": 1958
+}

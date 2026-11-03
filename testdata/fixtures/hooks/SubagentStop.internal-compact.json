@@ -1,0 +1,18 @@
+{
+  "session_id": "821dfcd7-7830-4e5e-a95c-6e2da8d24875",
+  "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/821dfcd7-7830-4e5e-a95c-6e2da8d24875.jsonl",
+  "cwd": "/Users/me/src/acme-api",
+  "prompt_id": "30c1a04f-cdb1-44c3-9d6c-5e2c038f630a",
+  "permission_mode": "default",
+  "agent_id": "aca3657ec6e31a268",
+  "agent_type": "",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "SubagentStop",
+  "stop_hook_active": false,
+  "agent_transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/821dfcd7-7830-4e5e-a95c-6e2da8d24875/subagents/agent-aca3657ec6e31a268.jsonl",
+  "last_assistant_message": "ok",
+  "background_tasks": [],
+  "session_crons": []
+}

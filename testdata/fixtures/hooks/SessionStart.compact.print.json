@@ -1,0 +1,9 @@
+{
+  "session_id": "821dfcd7-7830-4e5e-a95c-6e2da8d24875",
+  "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/821dfcd7-7830-4e5e-a95c-6e2da8d24875.jsonl",
+  "cwd": "/Users/me/src/acme-api",
+  "prompt_id": "30c1a04f-cdb1-44c3-9d6c-5e2c038f630a",
+  "hook_event_name": "SessionStart",
+  "source": "compact",
+  "model": "claude-haiku-5-5"
+}

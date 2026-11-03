@@ -1,0 +1,12 @@
+{
+  "session_id": "f2ba760a-a7e3-4c96-99be-eb76de97fcad",
+  "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/f2ba760a-a7e3-4c96-99be-eb76de97fcad.jsonl",
+  "cwd": "/Users/me/src/acme-api",
+  "prompt_id": "c19c6639-4d8c-470a-82be-aa4de18fa7e3",
+  "effort": {
+    "level": "high"
+  },
+  "hook_event_name": "StopFailure",
+  "error": "model_not_found",
+  "last_assistant_message": "There's an issue with the selected model (claude-nonexistent-model-9). It may not exist or you may not have access to it. Run --model to pick a different model."
+}
