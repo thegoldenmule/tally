@@ -5,12 +5,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gofrs/flock"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
@@ -182,6 +184,37 @@ func TestPurgeCommand(t *testing.T) {
 		if _, err := run(t, args...); err == nil {
 			t.Errorf("%v accepted", args)
 		}
+	}
+}
+
+// rebuild and purge refuse while the daemon holds daemon.lock.
+func TestOfflineWritesRefuseWhileDaemonRuns(t *testing.T) {
+	dir, _ := seed(t)
+	lock := flock.New(runtime.NewPaths(dir, "").DaemonLock)
+	ok, err := lock.TryLock()
+	if err != nil || !ok {
+		t.Fatalf("take lock: %v %v", ok, err)
+	}
+	for _, args := range [][]string{
+		{"rebuild", "--data-dir", dir},
+		{"purge", "--data-dir", dir, "--kind", "text", "--before", "2026-11-01"},
+	} {
+		if _, err := run(t, args...); !errors.Is(err, ErrDaemonRunning) {
+			t.Errorf("%v: want ErrDaemonRunning, got %v", args, err)
+		}
+	}
+	_ = lock.Unlock()
+	if _, err := run(t, "rebuild", "--data-dir", dir); err != nil {
+		t.Fatalf("after the daemon stopped: %v", err)
+	}
+	// Read-only commands never need the lock.
+	ok, _ = lock.TryLock()
+	defer lock.Unlock()
+	if !ok {
+		t.Fatal("rebuild kept the lock")
+	}
+	if _, err := run(t, "export-events", "--data-dir", dir); err != nil {
+		t.Fatal(err)
 	}
 }
 
