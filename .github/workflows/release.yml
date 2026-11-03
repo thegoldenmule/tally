@@ -4,9 +4,15 @@
 # Signing: the MINISIGN_SECRET_KEY Actions secret (the content of a
 # passwordless minisign secret key file, §12.2) is written to a temp file
 # whose path goes to GoReleaser as MINISIGN_KEY_FILE; release/sign signs
-# checksums.txt with it and refuses keys that release/*.pub does not trust.
-# Until the secret exists every step is skipped and the run stays green, so
-# a tag pushed early never publishes an unsigned release.
+# checksums.txt with it (trusted comment "tally <version>") and refuses keys
+# that release/*.pub does not trust. Until the secret exists every step is
+# skipped and the run stays green, so a tag pushed early never publishes an
+# unsigned release.
+#
+# Code generation and the UI build (pnpm, its dependency scripts) run before
+# the key file exists, and GoReleaser then runs with --skip=before, so no
+# third-party build step can read the key. Third-party actions are pinned
+# by commit SHA.
 name: Release
 
 on:
@@ -38,20 +44,25 @@ jobs:
         if: env.HAS_SIGNING_KEY != 'true'
         run: echo "::notice title=Release skipped::The MINISIGN_SECRET_KEY secret is not set, so nothing is built or published (PLAN.md §12.5 step 3)."
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         if: env.HAS_SIGNING_KEY == 'true'
         with:
           fetch-depth: 0
 
-      # Go, task, sqlc/staticcheck (for the gen:check before-hook) and the UI
-      # dependencies (build:ui). No Go cache: releases are rare, and six
-      # cross-compiled targets would only bloat the cache quota.
+      # Go, task, sqlc/staticcheck (for gen:check) and the UI dependencies.
+      # No Go cache: releases are rare, and six cross-compiled targets would
+      # only bloat the cache quota.
       - uses: ./.github/actions/setup
         if: env.HAS_SIGNING_KEY == 'true'
         id: setup
         with:
           tools: 'true'
           node: 'true'
+
+      # GoReleaser's before hooks, run here (before the key exists).
+      - name: Check generated files and build the UI
+        if: env.HAS_SIGNING_KEY == 'true'
+        run: task gen:check build:ui
 
       - name: Write the signing key to a temp file
         if: env.HAS_SIGNING_KEY == 'true'
@@ -63,12 +74,12 @@ jobs:
           printf '%s\n' "$MINISIGN_SECRET_KEY" > "$key_file"
           echo "MINISIGN_KEY_FILE=$key_file" >> "$GITHUB_ENV"
 
-      - uses: goreleaser/goreleaser-action@v6
+      - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6.4.0
         if: env.HAS_SIGNING_KEY == 'true'
         with:
           distribution: goreleaser
           version: ${{ steps.setup.outputs.goreleaser-version }}
-          args: release --clean
+          args: release --clean --skip=before
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
