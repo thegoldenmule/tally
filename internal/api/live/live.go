@@ -31,6 +31,7 @@ type Deps struct {
 // StreamEvents maps each SSE event name to its data type (PLAN.md §9).
 var StreamEvents = map[string]any{
 	"day.changed":         apitypes.DayChangedEvent{},
+	"days.changed":        apitypes.DaysChangedEvent{},
 	"live.changed":        apitypes.LiveChangedEvent{},
 	"integration.changed": apitypes.IntegrationChangedEvent{},
 	"update.status":       apitypes.UpdateStatus{},
@@ -44,7 +45,7 @@ func Register(api huma.API, d Deps) {
 	huma.Register(api, huma.Operation{OperationID: "getLive", Method: http.MethodGet, Path: "/api/live", Tags: tag,
 		Summary: "Open sessions and current turns"}, h.getLive)
 	sse.Register(api, huma.Operation{OperationID: "stream", Method: http.MethodGet, Path: "/api/stream", Tags: tag,
-		Summary: "Server-sent events: day.changed, live.changed, integration.changed, update.status, toast"}, StreamEvents, h.stream)
+		Summary: "Server-sent events: day.changed, days.changed, live.changed, integration.changed, update.status, toast"}, StreamEvents, h.stream)
 }
 
 type handlers struct{ d Deps }

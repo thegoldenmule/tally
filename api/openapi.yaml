@@ -264,7 +264,6 @@ components:
       required:
         - code
         - name
-        - billable_default
       type: object
     ClientPatch:
       additionalProperties: false
@@ -581,6 +580,15 @@ components:
         - entries_hash
         - correlation_id
       type: object
+    DaysChangedEvent:
+      additionalProperties: false
+      properties:
+        at:
+          format: date-time
+          type: string
+      required:
+        - at
+      type: object
     Entry:
       additionalProperties: false
       properties:
@@ -787,6 +795,11 @@ components:
     ExportResult:
       additionalProperties: false
       properties:
+        already_exported:
+          description: Approved days an earlier export already covers (unchanged since approval)
+          items:
+            type: string
+          type: array
         artifact:
           description: File path under exports/
           type: string
@@ -801,6 +814,8 @@ components:
           type: array
         exporter:
           type: string
+        reused:
+          type: boolean
         skipped:
           description: Days in range that are not approved
           items:
@@ -812,6 +827,8 @@ components:
         - entry_ids
         - days
         - skipped
+        - already_exported
+        - reused
       type: object
     Gap:
       additionalProperties: false
@@ -1230,7 +1247,6 @@ components:
       required:
         - code
         - name
-        - billable_default
       type: object
     ProjectKey:
       additionalProperties: false
@@ -1546,11 +1562,16 @@ components:
           items:
             type: string
           type: array
+        ties:
+          items:
+            type: string
+          type: array
       required:
         - date
         - matches
         - seconds
         - shadowed_by
+        - ties
       type: object
     RuleThen:
       additionalProperties: false
@@ -1909,7 +1930,6 @@ components:
         - project_id
         - code
         - name
-        - billable_default
       type: object
     TaskPatch:
       additionalProperties: false
@@ -4539,6 +4559,26 @@ paths:
                       type: object
                     - properties:
                         data:
+                          $ref: "#/components/schemas/DaysChangedEvent"
+                        event:
+                          const: days.changed
+                          description: The event name.
+                          type: string
+                        id:
+                          description: The event ID.
+                          oneOf:
+                            - type: integer
+                            - type: string
+                        retry:
+                          description: The retry time in milliseconds.
+                          type: integer
+                      required:
+                        - data
+                        - event
+                      title: Event days.changed
+                      type: object
+                    - properties:
+                        data:
                           $ref: "#/components/schemas/IntegrationChangedEvent"
                         event:
                           const: integration.changed
@@ -4626,7 +4666,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorModel"
           description: Error
-      summary: "Server-sent events: day.changed, live.changed, integration.changed, update.status, toast"
+      summary: "Server-sent events: day.changed, days.changed, live.changed, integration.changed, update.status, toast"
       tags:
         - live
   /api/system:
