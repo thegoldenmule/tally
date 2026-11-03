@@ -8,8 +8,13 @@ export const FIXTURE_DATE = '2026-11-02'
 /** Opens a day with a fresh mock backend. */
 export async function openDay(page: Page, date = FIXTURE_DATE, scenario = 'sample:meeting-overlap'): Promise<void> {
   await page.goto(`/?scenario=${scenario}#/day/${date}`)
-  await expect(page.getByTestId('timeline')).toBeVisible()
+  // The first load goes through the Vite dev server (on-demand transforms) and the MSW worker
+  // start-up, which are slow under load; later expectations keep the default timeout.
+  await expect(page.getByTestId('timeline')).toBeVisible({ timeout: FIRST_LOAD_TIMEOUT })
 }
+
+/** Generous bound for the first render of a page against the dev server. */
+export const FIRST_LOAD_TIMEOUT = 30_000
 
 /** The tracks element (the area every lane shares). */
 export function tracks(page: Page): Locator {
