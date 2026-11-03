@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -17,18 +16,6 @@ import (
 	"tally/internal/runtime"
 	"tally/internal/runtime/lock"
 )
-
-// run executes the root command with args and returns stdout+stderr.
-func run(t *testing.T, args ...string) (string, error) {
-	t.Helper()
-	var out bytes.Buffer
-	rootCmd.SetArgs(args)
-	rootCmd.SetOut(&out)
-	rootCmd.SetErr(&out)
-	rootCmd.SetIn(strings.NewReader(""))
-	err := rootCmd.Execute()
-	return out.String(), err
-}
 
 func TestDaemonExitsZeroWhenLockHeld(t *testing.T) {
 	dir := t.TempDir()
