@@ -24,14 +24,12 @@ package cmd
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 
 	"github.com/spf13/cobra"
 
 	"tally/internal/claudeplugin"
 	"tally/internal/events"
-	"tally/internal/runtime"
 )
 
 // claudeDataDir is the --data-dir flag of the claude subcommands.
@@ -57,7 +55,7 @@ func init() {
 
 // claudeManager builds the real plugin manager for the CLI commands.
 func claudeManager() (*claudeplugin.CLIManager, error) {
-	dir, err := resolveDataDir(claudeDataDir)
+	dir, err := claudeDataDirAbs(claudeDataDir)
 	if err != nil {
 		return nil, err
 	}
@@ -68,30 +66,15 @@ func claudeManager() (*claudeplugin.CLIManager, error) {
 	return claudeplugin.New(claudeplugin.Config{DataDir: dir, Version: version, Actor: events.ActorCLI})
 }
 
-// resolveDataDir returns flag, else $TALLY_DATA_DIR, else the runtime
-// default, made absolute: the rendered hooks get it as --data-dir, and a
-// relative path would make them write relative to Claude's cwd.
-func resolveDataDir(flag string) (string, error) {
-	dir, err := rawDataDir(flag)
+// claudeDataDirAbs is the shared resolveDataDir (flag, $TALLY_DATA_DIR, the
+// runtime default) made absolute: the rendered hooks get it as --data-dir,
+// and a relative path would make them write relative to Claude's cwd.
+func claudeDataDirAbs(flag string) (string, error) {
+	dir, err := resolveDataDir(flag)
 	if err != nil {
 		return "", err
 	}
 	return filepath.Abs(dir)
-}
-
-func rawDataDir(flag string) (dir string, err error) {
-	if flag != "" {
-		return flag, nil
-	}
-	if env := os.Getenv(runtime.EnvDataDir); env != "" {
-		return env, nil
-	}
-	defer func() {
-		if recover() != nil {
-			dir, err = "", errors.New("cannot determine the data directory: pass --data-dir or set TALLY_DATA_DIR")
-		}
-	}()
-	return runtime.ResolveDataDir("")
 }
 
 // explainNoCLI prints the manual commands for this action when claude is

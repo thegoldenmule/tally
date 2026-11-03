@@ -59,13 +59,13 @@ func TestClaudeManualCommandsPerAction(t *testing.T) {
 	}
 }
 
-func TestResolveDataDirIsAbsolute(t *testing.T) {
-	got, err := resolveDataDir(filepath.Join("rel", "data"))
+func TestClaudeDataDirIsAbsolute(t *testing.T) {
+	got, err := claudeDataDirAbs(filepath.Join("rel", "data"))
 	if err != nil || !filepath.IsAbs(got) {
-		t.Errorf("resolveDataDir = %q, %v", got, err)
+		t.Errorf("claudeDataDirAbs = %q, %v", got, err)
 	}
 	t.Setenv("TALLY_DATA_DIR", "rel-env")
-	if got, err := resolveDataDir(""); err != nil || !filepath.IsAbs(got) {
+	if got, err := claudeDataDirAbs(""); err != nil || !filepath.IsAbs(got) {
 		t.Errorf("from env = %q, %v", got, err)
 	}
 }
