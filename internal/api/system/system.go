@@ -5,8 +5,10 @@ package system
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -15,13 +17,55 @@ import (
 	"tally/internal/claudeplugin"
 	"tally/internal/events"
 	"tally/internal/model"
+	"tally/internal/projections"
+	"tally/internal/runtime"
+	"tally/internal/runtime/doctor"
+	"tally/internal/store"
 )
 
-// Deps are the handler dependencies; WP J adds fields here.
+// Deps are the handler dependencies. A nil dependency leaves the operations
+// that need it as 501 stubs (spec generation builds the API with Deps{}).
 type Deps struct {
 	// Updates backs POST /api/system/update/* (Phase 3: the update
-	// service, internal/update.Service). Nil leaves them 501 stubs.
+	// service, internal/update.Service).
 	Updates Updater
+	// Plugin backs /api/integrations/claude* (the daemon's plugin manager).
+	Plugin claudeplugin.Manager
+	// Store backs the system operations and /api/events (store.DB).
+	Store Store
+	// Settings loads the effective settings (daymodel.Builder.Settings).
+	Settings func(ctx context.Context) (model.Settings, error)
+	// Paths is the data directory layout.
+	Paths runtime.Paths
+	// Build is the running binary's metadata.
+	Build Build
+	// StartedAt is when the daemon started.
+	StartedAt time.Time
+	// Doctor runs `tally doctor`'s checks in the daemon.
+	Doctor func(ctx context.Context) (doctor.Report, error)
+	// Now is the clock (default time.Now).
+	Now func() time.Time
+}
+
+// Build is the binary's version metadata.
+type Build struct {
+	Version, Commit, Date string
+}
+
+// Store is the part of store.DB the system operations use.
+type Store interface {
+	Append(ctx context.Context, drafts []events.Draft) ([]events.Envelope, error)
+	ReadAfter(ctx context.Context, afterSeq int64, limit int) ([]events.Envelope, error)
+	MaxSeq(ctx context.Context) (int64, error)
+	// Backup writes a consistent copy of the database to dest.
+	Backup(ctx context.Context, dest string) error
+	// Rebuild replays the log into the named projections (all when empty).
+	Rebuild(ctx context.Context, names ...string) ([]string, error)
+	PurgeBlobs(ctx context.Context, kind store.BlobKind, before time.Time) (int64, error)
+	// ReadDB is the read connection pool (schema version, blob sizes).
+	ReadDB() *sql.DB
+	// Skipped counts events the projectors skipped since start.
+	Skipped() map[projections.SkipKey]int
 }
 
 // ErrUpdateConflict marks Updater errors that are a 409: busy, nothing to
@@ -70,6 +114,8 @@ func Register(api huma.API, d Deps) {
 		Summary: "Purge prompt/command blobs per retention", Errors: []int{400}}, h.purgeBlobs)
 	huma.Register(api, huma.Operation{OperationID: "createBackup", Method: http.MethodPost, Path: "/api/system/backup", Tags: sys, DefaultStatus: http.StatusCreated,
 		Summary: "Take a database backup now"}, h.createBackup)
+	huma.Register(api, huma.Operation{OperationID: "runDoctor", Method: http.MethodGet, Path: "/api/system/doctor", Tags: sys,
+		Summary: "Run tally doctor's checks inside the daemon"}, h.runDoctor)
 	huma.Register(api, huma.Operation{OperationID: "listEvents", Method: http.MethodGet, Path: "/api/events", Tags: sys,
 		Summary: "Audit log: events after a seq"}, h.listEvents)
 
@@ -79,11 +125,33 @@ func Register(api huma.API, d Deps) {
 		Summary: "Replace settings (validated; one settings.changed per changed key)", Errors: []int{400, 422}}, h.putSettings)
 }
 
-type handlers struct{ d Deps }
+type handlers struct {
+	d Deps
+	// pluginMu serialises the plugin actions: a second click while one runs
+	// is a 409, not a second claude CLI process fighting the first.
+	pluginMu sync.Mutex
+	// rebuildMu: one projection rebuild at a time.
+	rebuildMu sync.Mutex
+}
+
+// ManualCommands are what the user runs themselves when the claude CLI is
+// missing (PLAN.md §11.2).
+type ManualCommands struct {
+	Install   []string `json:"install"`
+	Repair    []string `json:"repair"`
+	Uninstall []string `json:"uninstall"`
+}
+
+// ClaudeIntegration is claudeplugin.Status (the shape of `tally claude
+// status --json`) plus the manual fallback commands.
+type ClaudeIntegration struct {
+	claudeplugin.Status
+	ManualCommands ManualCommands `json:"manual_commands"`
+}
 
 // ClaudeStatusOutput is the Claude integration status.
 type ClaudeStatusOutput struct {
-	Body claudeplugin.Status
+	Body ClaudeIntegration
 }
 
 // RetentionBody sets cleanupPeriodDays; Confirm must be true (explicit
@@ -213,30 +281,6 @@ type SettingsInput struct {
 	Body model.Settings
 }
 
-func (h *handlers) getClaudeIntegration(context.Context, *struct{}) (*ClaudeStatusOutput, error) {
-	return nil, apitypes.NotImplemented("getClaudeIntegration")
-}
-
-func (h *handlers) installClaudePlugin(context.Context, *struct{}) (*ClaudeStatusOutput, error) {
-	return nil, apitypes.NotImplemented("installClaudePlugin")
-}
-
-func (h *handlers) repairClaudePlugin(context.Context, *struct{}) (*ClaudeStatusOutput, error) {
-	return nil, apitypes.NotImplemented("repairClaudePlugin")
-}
-
-func (h *handlers) uninstallClaudePlugin(context.Context, *struct{}) (*ClaudeStatusOutput, error) {
-	return nil, apitypes.NotImplemented("uninstallClaudePlugin")
-}
-
-func (h *handlers) setTranscriptRetention(context.Context, *RetentionInput) (*ClaudeStatusOutput, error) {
-	return nil, apitypes.NotImplemented("setTranscriptRetention")
-}
-
-func (h *handlers) getSystem(context.Context, *struct{}) (*SystemOutput, error) {
-	return nil, apitypes.NotImplemented("getSystem")
-}
-
 // The update handlers are wired in Phase 3 (WP G's service, G.md §9).
 func (h *handlers) checkUpdate(ctx context.Context, _ *struct{}) (*UpdateOutput, error) {
 	if h.d.Updates == nil {
@@ -273,28 +317,4 @@ func updateResult(st apitypes.UpdateStatus, err error) (*UpdateOutput, error) {
 		st.Error = err.Error()
 	}
 	return &UpdateOutput{Body: st}, nil
-}
-
-func (h *handlers) rebuildProjections(context.Context, *RebuildInput) (*RebuildOutput, error) {
-	return nil, apitypes.NotImplemented("rebuildProjections")
-}
-
-func (h *handlers) purgeBlobs(context.Context, *PurgeInput) (*PurgeOutput, error) {
-	return nil, apitypes.NotImplemented("purgeBlobs")
-}
-
-func (h *handlers) createBackup(context.Context, *struct{}) (*BackupOutput, error) {
-	return nil, apitypes.NotImplemented("createBackup")
-}
-
-func (h *handlers) listEvents(context.Context, *EventsInput) (*EventsOutput, error) {
-	return nil, apitypes.NotImplemented("listEvents")
-}
-
-func (h *handlers) getSettings(context.Context, *struct{}) (*SettingsOutput, error) {
-	return nil, apitypes.NotImplemented("getSettings")
-}
-
-func (h *handlers) putSettings(context.Context, *SettingsInput) (*SettingsOutput, error) {
-	return nil, apitypes.NotImplemented("putSettings")
 }

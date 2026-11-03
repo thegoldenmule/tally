@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	goruntime "runtime"
@@ -22,8 +23,10 @@ import (
 	"tally/internal/api/server"
 	"tally/internal/app"
 	"tally/internal/app/compose"
+	"tally/internal/app/doctorchecks"
 	"tally/internal/runtime"
 	"tally/internal/runtime/autostart"
+	"tally/internal/runtime/doctor"
 	"tally/internal/runtime/install"
 	"tally/internal/store"
 )
@@ -73,7 +76,7 @@ var daemonCmd = &cobra.Command{
 		err = app.RunDaemon(ctx, app.DaemonOptions{
 			Paths: p, Version: rootCmd.Version, Port: port, PortFromSettings: fromSettings,
 			Dev: daemonDev, VitePort: vite, Out: cmd.OutOrStdout(), LockWait: lockWait,
-			Compose: compose.Options{}.Wire,
+			Compose: compose.Options{Commit: buildCommit, BuildDate: buildDate, Doctor: daemonDoctor}.Wire,
 		})
 		var exit *app.ExitCodeError
 		switch {
@@ -151,6 +154,16 @@ func contextOf(cmd *cobra.Command) context.Context {
 		return ctx
 	}
 	return context.Background()
+}
+
+// daemonDoctor runs the doctor's checks inside the daemon for the System
+// page (GET /api/system/doctor).
+func daemonDoctor(ctx context.Context, p runtime.Paths, version string) (doctor.Report, error) {
+	_, all := autostartManagers()
+	env := doctor.Env{Paths: p, Version: version, Exe: currentExe(), GOOS: goruntime.GOOS,
+		LookPath: exec.LookPath, Autostart: all, Now: time.Now}
+	doctorchecks.Register()
+	return doctor.Run(ctx, env, doctor.Checks()), nil
 }
 
 // currentExe is the running binary with symlinks resolved.

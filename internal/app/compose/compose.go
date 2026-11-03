@@ -46,6 +46,7 @@ import (
 	"tally/internal/model"
 	"tally/internal/projections"
 	"tally/internal/runtime"
+	"tally/internal/runtime/doctor"
 	"tally/internal/runtime/sleep"
 	"tally/internal/sources/calendar"
 	"tally/internal/sources/claude"
@@ -83,6 +84,12 @@ type Options struct {
 	UpdateKeys []minisign.PublicKey
 	// HealthyAfter overrides update.HealthyAfter (tests).
 	HealthyAfter time.Duration
+	// Commit and BuildDate are the binary's build metadata (System page).
+	Commit, BuildDate string
+	// Doctor runs `tally doctor`'s checks for GET /api/system/doctor. The
+	// checks live in internal/app/doctorchecks, which imports this package,
+	// so cmd/daemon.go supplies it. Nil leaves the endpoint a 501.
+	Doctor func(ctx context.Context, p runtime.Paths, version string) (doctor.Report, error)
 }
 
 // Daemon holds the wired components, for tests and diagnostics.
@@ -310,12 +317,21 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 		o.OnWired(dm)
 	}
 
+	var doctorFn func(context.Context) (doctor.Report, error)
+	if o.Doctor != nil {
+		doctorFn = func(ctx context.Context) (doctor.Report, error) { return o.Doctor(ctx, p, env.Version) }
+	}
+
 	return &app.Wiring{
 		Services: services,
 		Deps: api.Deps{
-			Days:   days.Deps{Model: builder},
-			Live:   live.Deps{Hub: hub, Live: func(ctx context.Context) (model.LiveModel, error) { return builder.Live(ctx, d) }},
-			System: system.Deps{Updates: updates{dm.Updates}},
+			Days: days.Deps{Model: builder},
+			Live: live.Deps{Hub: hub, Live: func(ctx context.Context) (model.LiveModel, error) { return builder.Live(ctx, d) }},
+			System: system.Deps{
+				Updates: updates{dm.Updates}, Plugin: plugin, Store: d, Settings: builder.Settings, Paths: p,
+				Build:     system.Build{Version: env.Version, Commit: o.Commit, Date: o.BuildDate},
+				StartedAt: now().UTC(), Now: now, Doctor: doctorFn,
+			},
 		},
 		PreferredPort: s.Server.PreferredPort,
 		// update-ok after 30 s of health is written by the update service
