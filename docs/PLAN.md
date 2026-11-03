@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Name** | `tally`: binary `tally` (`tally.exe` on Windows), data directory `tally`, Claude plugin `tally@tally-local` |
-| **Updated** | 2026-11-03 (CI: no hosted macOS runners; C0 findings applied) |
+| **Updated** | 2026-11-03 (Phase 1 contracts) |
 | **Status** | Phase 0 and C0 done; ready for Phase 1 contracts |
 | **Scope** | Everything except the Bizinta integration, which gets a seam (§18) and nothing more |
 | **Audience** | Implementing agents and their orchestrator |
@@ -156,7 +156,7 @@ The hooks ship as a Claude Code plugin in a local-directory marketplace that the
 |---|---|---|
 | `SessionStart` | sync, `timeout: 5` | Session opened, resumed, cleared, compacted or forked. Lazily starts the daemon if it is down. Only `command` and `mcp_tool` hooks are allowed here. Async is allowed (C0), but sync keeps the record ahead of the first prompt and guarantees the daemon spawn is not killed by a fast exit. `timeout` is honoured: a slow hook delays the first prompt by up to 5 s |
 | `UserPromptSubmit` | async | **The human-presence signal.** Starts a turn |
-| `Stop`, `StopFailure` | async | Ends a turn. **An interrupted turn (Esc) emits nothing**: the turns projection closes an open turn at the next `UserPromptSubmit`, `SessionEnd` or `idle_prompt`. `StopFailure` replaces `Stop` (`error` is an enum) |
+| `Stop`, `StopFailure` | async | Ends a turn. **An interrupted turn (Esc) emits nothing**: the turns projection records no end for it, and the engine closes it with the single turn-close rule (§6.1 step 1). `StopFailure` replaces `Stop` (`error` is an enum) |
 | `PostToolUse`, `PostToolUseFailure` | async, matcher `*` | Heartbeat inside a turn. Also gives file paths for attribution |
 | `SubagentStart`, `SubagentStop` | async | Subagent work belongs to the parent turn. Internal agents (compaction, the title generator) send only `SubagentStop`, with `agent_type: ""`. Ignore those for attribution |
 | `Notification` | async | `permission_prompt` (about 6 s after a dialog opens) and `idle_prompt` (60 s after a turn with no keypress, `messageIdleNotifThresholdMs`) show Claude waiting on the human. Used for away detection in v1.1 |
@@ -212,11 +212,14 @@ Package `internal/hook`. It must not import the store, API, calendar or UI packa
 1. If `TALLY_CHILD=1` is set (recursion guard for future `claude -p` use), exit 0.
 2. Read stdin, up to 4 MB. Discard anything beyond.
 3. Parse the JSON and **redact for size and privacy**:
-   - Keep all top-level fields (including `old_cwd` and `new_cwd`) except `tool_input`, `tool_response`, `last_assistant_message`, `error`, `compact_summary` and `custom_instructions`.
+   - Keep all top-level fields (including `old_cwd` and `new_cwd`) except `tool_input`, `tool_response`, `last_assistant_message`, `error` (kept on `StopFailure`, where it is an enum), `error_details`, `compact_summary`, `custom_instructions`, `session_crons`, `background_tasks`, `permission_suggestions` and `tool_calls`, which are handled below.
    - From `tool_input` keep only these keys: `file_path`, `path`, `notebook_path`, `pattern`, `glob`, `command` (truncated to 2 KB), `description`, `url`, `query`, `subagent_type`, `skill`. Record the names of dropped keys in `_dropped`. `tool_input.description` is model-written free text: keep it, but truncate it to 512 B.
-   - Replace `tool_response` with `{ "_present": true, "_bytes": n }`. If `PostToolBatch` is ever registered, drop `tool_calls[].tool_response` the same way.
-   - Truncate `last_assistant_message` (on `Stop`, `SubagentStop` and `StopFailure`), `error` and `custom_instructions` to 2 KB, `compact_summary` (a summary of the whole conversation) to 16 KB, and `prompt` to 16 KB.
-   - Move the free-text fields (`prompt`, `tool_input.command`, `last_assistant_message`, `error` from `PostToolUseFailure` (it contains command output), `compact_summary` and `custom_instructions`) into a separate `text` object in the spool record. The daemon stores each one as its own blob, and the rest of the record never contains free text. That way retention purges (§5.5) really remove them.
+   - Replace `tool_response` with `{ "_present": true, "_bytes": n }`.
+   - Reduce `session_crons[]` and `background_tasks[]` (`Stop`, `SubagentStop`) to `{ "_count": n }`: their items can hold cron prompts and task commands.
+   - Drop `permission_suggestions` (`PermissionRequest`; it repeats the command being approved).
+   - `PostToolBatch` `tool_calls[]` (if it is ever registered): filter each `tool_input` with the same key list, except that `command` is dropped (listed in `_dropped`; the `PostToolUse` of the same call carries it), and remove `tool_response` entirely.
+   - Truncate `last_assistant_message` (on `Stop`, `SubagentStop` and `StopFailure`), `error`, `error_details` and `custom_instructions` to 2 KB, `compact_summary` (a summary of the whole conversation) to 16 KB, and `prompt` to 16 KB.
+   - Move the free-text fields (`prompt`, `tool_input.command`, `last_assistant_message`, `error` from `PostToolUseFailure` (it contains command output), `error_details` from `StopFailure`, `compact_summary` and `custom_instructions`) into a separate `text` object in the spool record. The daemon stores each one as its own blob, and the rest of the record never contains free text. That way retention purges (§5.5) really remove them.
 4. **Git enrichment without spawning git.** Walk up from `cwd`, at most 64 levels, to find `.git`. It may be a directory, or a file containing `gitdir: …` (worktrees and submodules). Read `HEAD`: `ref: refs/heads/<branch>` gives the branch; anything else is detached. Record `repo_root`, `branch` and `detached`.
 5. Build the spool record (§4.4). Write it to `spool/tmp/<ulid>.json`, then rename it to `spool/incoming/<ulid>.json`. The rename is atomic on all three OSes within one volume. There is no fsync. The `env` object records only an allowlist: `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_SESSION_ATTENDED`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_PID`, `CLAUDE_PROJECT_DIR`, `CLAUDE_PLUGIN_ROOT`, `CLAUDE_CONFIG_DIR`, `CLAUDE_EFFORT`, `AI_AGENT`, `CLAUDE_CODE_REMOTE`, `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST`. **Never** record `CLAUDE_CODE_MESSAGING_TOKEN`.
 6. On `SessionStart` only: read `daemon.json` and check whether the pid is alive. If not, start the daemon and do not wait (`runtime.EnsureDaemon`, contract C6):
@@ -248,7 +251,7 @@ Package `internal/hook`. It must not import the store, API, calendar or UI packa
   "text": { "prompt": "…", "command": "…", "last_assistant_message": "…" }
 }
 ```
-Unknown payload fields are kept on purpose, so new Claude Code fields are captured without a release.
+Unknown payload fields are kept on purpose, so new Claude Code fields are captured without a release. `text` keys: `prompt`, `command`, `last_assistant_message`, `error`, `error_details`, `compact_summary`, `custom_instructions` (empty ones omitted). The contract and validator are `internal/spool/record.go`; reference records for every C0 payload are in `testdata/fixtures/hooks/spool/`.
 
 `CLAUDE_CODE_SESSION_ATTENDED=0` means a headless session (`-p`/SDK). The engine can use it to discount unattended sessions. `CLAUDE_CODE_CHILD_SESSION` is `1` on every hook and carries no signal, so it is not recorded.
 
@@ -292,9 +295,11 @@ CREATE INDEX events_stream      ON events(stream, stream_version);
 CREATE TRIGGER events_no_update BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
 CREATE TRIGGER events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
 
-CREATE TABLE blobs (                      -- deletable payloads (prompts, commands); events reference them by hash
-  hash TEXT PRIMARY KEY, kind TEXT NOT NULL, bytes BLOB NOT NULL, created_at TEXT NOT NULL
+CREATE TABLE blobs (                      -- deletable payloads (prompts, commands, ...); events reference them by a random ULID id
+  id TEXT PRIMARY KEY, kind TEXT NOT NULL, bytes BLOB NOT NULL,
+  created_at TEXT NOT NULL                -- the referencing event's occurred_at; retention purges by it
 );
+CREATE INDEX blobs_kind_created ON blobs(kind, created_at);
 CREATE TABLE projection_checkpoints (name TEXT PRIMARY KEY, last_seq INTEGER NOT NULL, schema_version INTEGER NOT NULL);
 ```
 
@@ -313,6 +318,8 @@ CREATE TABLE projection_checkpoints (name TEXT PRIMARY KEY, last_seq INTEGER NOT
   - A command is validated against current projections, then appends one or more events.
   - Projections are updated in the **same transaction**.
   - Optimistic concurrency: user commands carry `expected_version` (the entry's stream version). Multi-entry commands (merge, shift, accept) carry an `expected_versions` map. A mismatch returns HTTP 409.
+  - `Draft.ExpectedVersion`: `0` = no check (`events.ExpectAny`, the zero value), `-1` = the stream must be new (`events.ExpectNew`), `n > 0` = the stream must be at exactly `n`. It is checked against the stream version at the moment the draft is appended, including earlier drafts of the same batch. A draft whose id already exists is skipped and the stored envelope returned (idempotent ingest); its expected version is not checked.
+  - Commands run through `store.Commander.Command(ctx, fn)`: `fn` reads projections (`Tx.DB()`) and events inside one IMMEDIATE transaction, stages blobs (`Tx.PutBlob`) and returns drafts, which are appended and projected before commit. So the 423 day-lock check and approve's `entries_hash` check stay atomic. If `fn` returns an error, nothing is written.
   - Commands that touch entries on an **approved** day are rejected with HTTP 423 (Locked). The UI offers "Reopen day", which emits `day.reopened`, and then retries.
 - **Forward compatibility:** the store accepts any event type. Projectors **skip types and versions they don't know** and count them. This is what lets an older binary keep events a newer binary wrote after a rollback (§12.3).
 
@@ -322,12 +329,13 @@ CREATE TABLE projection_checkpoints (name TEXT PRIMARY KEY, last_seq INTEGER NOT
 
 | Type | Stream | Data |
 |---|---|---|
-| `claude.hook` | `session:<id>` | Normalized fields (`hook_event`, `prompt_id`, `cwd`, `repo_root`, `branch`, `tool_name`, `tool_use_id`, `file_paths[]`, `agent_id`, `source`/`reason`, `permission_mode`, `hook_version`, `plugin_version`, `received_at`), plus `prompt_blob`/`command_blob`/`assistant_blob` hashes (from the spool `text` object) and `raw_blob` (the redacted `payload`, which has no free text) |
+| `claude.hook` | `session:<id>` | Normalized fields (`hook_event`, `session_id`, `prompt_id`, `cwd`, `transcript_path`, `repo_root`, `repo_id`, `branch`, `detached`, `permission_mode`, `effort`, `model`, `tool_name`, `tool_use_id`, `file_paths[]`, `duration_ms`, `is_interrupt`, `agent_id`, `agent_type`, `agent_transcript_path`, `source`, `reason`, `notification_type`, `old_cwd`, `new_cwd`, `trigger`, `stop_error` (the `StopFailure` enum), `hook_version`, `plugin_version`, `received_at`, `entrypoint`, `attended`), plus blob **ids** `prompt_blob`/`command_blob`/`assistant_blob`/`error_blob`/`error_details_blob`/`compact_summary_blob`/`custom_instructions_blob` (one per spool `text` field) and `raw_blob` (the redacted `payload`, which has no free text). Field docs: `tally events types` |
 | `claude.transcript_seen` | `session:<id>` | Backfill: `uuid`, `timestamp`, `type`, `cwd`, `git_branch`, `entrypoint`, `version`. Deduplicated against hook events (§7.2) |
-| `repo.discovered` | `repo:<hash(root)>` | `root`, `remote_url` (from `.git/config`), `name`, `user_email` (from `git -C <root> config user.email`, which includes the global config) |
-| `git.commit_seen` | `repo:<…>` | `sha`, `author_time`, `committer_time`, `subject`, `files_changed`, `author_email` |
-| `calendar.source_added` / `_updated` / `_removed` | `calendar:<src>` | Kind (`ics_url`, `ics_file`, `caldav`), display name, secret reference (keyring key, never the URL itself) |
-| `calendar.event_upserted` | `calendar:<src>` | Normalized occurrence (§7.3) + content hash. Emitted **only when the hash changes** |
+| `repo.discovered` | `repo:<repo_id>` | `root`, `remote_url` (from `.git/config`), `name`, `user_email` (from `git -C <root> config user.email`, which includes the global config) |
+| `repo.updated` | `repo:<repo_id>` | `ignored` (the user's ignore toggle, `PATCH /api/repos/{id}`). `repo_id` = `model.RepoIDForRoot(root)`: the first 16 hex characters of SHA-256 over the cleaned, slash-separated root |
+| `git.commit_seen` | `repo:<repo_id>` | `sha`, `author_time`, `committer_time`, `subject`, `files_changed`, `author_email` |
+| `calendar.source_added` / `_updated` / `_removed` | `calendar:<src>` | Kind (`ics_url`, `ics_file`, `caldav`), display name, secret reference (keyring key, never the URL itself), non-secret `host`, `approved_hosts[]` (egress hosts the user approved). `_updated` replaces the whole configuration |
+| `calendar.event_upserted` | `calendar:<src>` | Normalized occurrence (§7.3, plus `organizer` email for `calendar_organizer` rules) + content hash. Emitted **only when the hash changes** |
 | `calendar.event_removed` | `calendar:<src>` | `occurrence_key` |
 | `system.suspended` | `system` | `{start, end}` detected from daemon clock gaps (§7.5) |
 
@@ -335,13 +343,16 @@ CREATE TABLE projection_checkpoints (name TEXT PRIMARY KEY, last_seq INTEGER NOT
 
 | Type | Stream | Data |
 |---|---|---|
-| `entry.created` | `entry:<ulid>` | `date`, `start`, `end`, `project_id`, `task_id`, `description`, `billable`, `origin` (`user|proposal|import`), `proposal_snapshot` (when origin is proposal: engine version, evidence refs, confidence) |
+| `entry.created` | `entry:<ulid>` | `date`, `start`, `end`, `project_id`, `task_id`, `description`, `billable`, `origin` (`user|proposal|import`), `proposal_snapshot` (when origin is proposal: engine version, `proposal_id`, evidence refs, confidence) |
 | `entry.updated` | `entry:<ulid>` | Patch of any of the above (moves and resizes are start/end patches) |
 | `entry.split` | `entry:<ulid>` | `at`, `new_entry_id` (paired with an `entry.created` for the new id, same correlation id) |
-| `entry.merged` | `entry:<ulid>` | `absorbed_ids[]` (each absorbed entry also gets an `entry.deleted`, same correlation id) |
-| `entry.deleted` | `entry:<ulid>` | `reason` |
+| `entry.merged` | `entry:<ulid>` | `absorbed_ids[]`, plus the merged `start`/`end` (each absorbed entry also gets an `entry.deleted`, same correlation id) |
+| `entry.deleted` | `entry:<ulid>` | `reason` (soft delete: the projection keeps the row's fields) |
+| `entry.restored` | `entry:<ulid>` | `reason`. Undo of `entry.deleted`: clears the deleted flag, every other field keeps its value at deletion; no-op if not deleted. Undo of a merge = `entry.updated` (start/end back) on the survivor + `entry.restored` per absorbed entry, one correlation id |
+| `proposal.dismissed` / `proposal.undismissed` | `day:<date>` | `proposal_ids[]` (deterministic proposal ids; the engine leaves dismissed ones out) |
+| `conflict.ignored` / `conflict.unignored` | `day:<date>` | `conflict_id` (deterministic; the engine leaves ignored ones out) |
 | `gap.marked` / `gap.unmarked` | `day:<date>` | `gap_id` (ULID), `start`, `end`, `kind` (`break|personal|non_billable|unknown_ack`) |
-| `day.approved` / `day.reopened` | `day:<date>` | `entries_hash` (snapshot of what was approved) |
+| `day.approved` / `day.reopened` | `day:<date>` | `entries_hash` (snapshot of what was approved); `day.approved` also lists `entry_ids[]` |
 | `export.completed` | `day:<date>` | `exporter`, `entry_ids[]`, `artifact` (file path) |
 | `client.*`, `project.*`, `task.*` (`created`, `updated`, `archived`) | `catalog:<id>` | `code`, `name`, `billable_default`, `external_refs{}` (for example `{"bizinta": "…"}` later) |
 | `rule.created` / `_updated` / `_deleted` | `rule:<id>` | §6.4 |
@@ -349,7 +360,7 @@ CREATE TABLE projection_checkpoints (name TEXT PRIMARY KEY, last_seq INTEGER NOT
 | `undo.applied` / `redo.applied` | (target stream) | `target_correlation_id`; the compensating (or re-applied) events follow with a new correlation id |
 
 **System and integration:**
-`system.daemon_started {version}`, `system.updated {from, to}`, `system.migrated {from, to}`, `system.backup_created {path}`, `integration.claude_plugin_rendered {version, path}`, `integration.claude_plugin_installed {version, scope, cli_version}`, `integration.claude_plugin_uninstalled`, `integration.claude_status_changed {…}` (emitted only on change).
+`system.daemon_started {version}`, `system.updated {from, to, rolled_back?}`, `system.migrated {from, to}`, `system.backup_created {path, reason}` (stream `system`); `integration.claude_plugin_rendered {version, path}`, `integration.claude_plugin_installed {version, scope, cli_version}`, `integration.claude_plugin_uninstalled`, `integration.claude_status_changed {health, cli_found, …}` (emitted only on change) (stream `integration:claude`).
 
 ### 5.4 Projections
 
@@ -369,7 +380,7 @@ Package `internal/projections` (framework, owned by B). Each projector declares 
 | Projection | Tables | Projector owner |
 |---|---|---|
 | sessions | `sessions(session_id, started_at, ended_at, last_seen_at, surface, first_cwd, plugin_version_last)` | B |
-| turns | `turns(session_id, prompt_id, started_at, ended_at NULL, last_heartbeat_at, repo_id, branch, tool_count, subagent_count, file_paths_json, cwd_changes_json)` | B |
+| turns | `turns(session_id, prompt_id, started_at, ended_at NULL, last_heartbeat_at, repo_id, branch, tool_count, subagent_count, file_paths_json, cwd_changes_json)`. Facts only: `ended_at` is set only by a matching `Stop`/`StopFailure`; the engine closes the rest (§6.1 step 1) from the session's prompts, `SessionEnd` and `idle_prompt` interactions | B |
 | repos | `repos(id, root, remote_url, name, user_email, first_seen, last_seen, ignored)` | B |
 | entries | `entries(id, version, date, start, end, project_id, task_id, description, billable, origin, deleted)` | B (projector); H (command handlers) |
 | days | `days(date, status, approved_at, entries_hash)`, `gap_marks(gap_id, date, start, end, kind, deleted)` | B |
@@ -383,7 +394,7 @@ Package `internal/projections` (framework, owned by B). Each projector declares 
 Engine proposals are **not stored**. They are computed on demand (§6) and cached in memory, keyed by an inputs hash.
 
 ### 5.5 Privacy, retention, backups
-- Prompt text and Bash command text live in `blobs`, not in event data. `tally purge --kind prompt --before <date>` and the retention setting (default 90 days) delete blobs. Events remain, and projections tolerate missing blobs.
+- Every spool `text` field (prompt, command, last_assistant_message, error, error_details, compact_summary, custom_instructions) lives in `blobs`, not in event data. Events reference blobs by a **random ULID id**, never a content hash (a hash in the append-only log would outlive the purge), and there is no dedupe. A blob's `created_at` is its event's `occurred_at`. `tally purge --kind prompt --before <date>` and `prompt_retention_days` (default 90; it purges **every** text kind) delete blobs by `created_at`. Events remain, and projections tolerate missing blobs.
 - Backups:
   - Daily `VACUUM INTO backups/daily-YYYY-MM-DD.db`, keeping 7.
   - `backups/pre-migrate-<schema_from>-<schema_to>.db` **whenever migrations are pending at startup**, however the binary got there (self-update, manual copy, reinstall).
@@ -409,8 +420,8 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
 
 1. **Turns to engaged intervals, per session.** For turn *k*:
    - `start = prompt_k − lead_in`.
-   - `turn_end` is the `Stop`/`StopFailure` with the same `prompt_id`; otherwise the session's next `UserPromptSubmit`; otherwise last heartbeat + 1 min.
-   - `end = min(turn_end, prompt_k + max_unattended_turn) + tail_after_stop`.
+   - `turn_end` is the first that exists of (the single turn-close rule; projections record facts only): the `Stop`/`StopFailure` with the same `prompt_id`; the session's next `UserPromptSubmit`; the session's next `SessionEnd`; the session's next `idle_prompt` Notification − 60 s; last heartbeat + 1 min.
+   - `end = min(turn_end, prompt_k + max_unattended_turn) + tail_after_stop`: always capped.
    - If the next prompt in the same session comes within `idle_threshold` of `turn_end`, bridge the gap.
    - Split at `CwdChanged` or cwd changes seen in heartbeats. Each piece is tagged with `repo_id`, or `dir:<path>` when there is no git repo, plus `branch`.
 2. **Resolve overlap across sessions (human attention).** Sweep the timeline. The `parallel_attribution` setting decides who gets overlapping time:
@@ -433,7 +444,7 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
    - **Cells partly covered by an entry or gap mark:** the free part of the cell is a "partial cell". It is eligible only if the free part is at least `min_cell_fill × cell` **and** the winner covers at least `min_cell_fill` of that free part. A winning partial cell's proposal edge sits on the entry or gap edge, not the grid line.
    - So proposal boundaries are always either grid lines or entry/gap-mark edges. Off-grid entries come from Alt-drags or an earlier grid size.
    - Changing `grid_minutes` never moves existing entries. The UI offers "Snap selected to grid" as an explicit action.
-8. **Merge** adjacent cells with the same key into **proposals**. Each proposal has a deterministic id `hash(date, start, end, key)` so UI selection is stable across regeneration, plus:
+8. **Merge** adjacent cells with the same key into **proposals**. Proposals whose id is in a `proposal.dismissed` (not undismissed) are left out, and their time is a gap; conflicts whose id is in a `conflict.ignored` are left out of step 10. Each proposal has a deterministic id `hash(date, start, end, key)` so UI selection is stable across regeneration, plus:
    - `evidence[]`: turn ids, meeting keys and commit shas, with the exact minutes each contributed.
    - `confidence`: `high | medium | low`.
    - `description`: from the template (§6.5).
@@ -467,6 +478,7 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
   "match": { "kind": "repo|branch_regex|path_glob|calendar_title_regex|calendar_organizer|dir", "value": "…", "repo_id": "optional scope" },
   "then":  { "project_id": "…", "task_id": "…", "billable": true, "description_template": "optional" } }
 ```
+- `match.value` by kind: `repo` = a repo id (`model.RepoIDForRoot`), not a path; `branch_regex`/`calendar_title_regex` = Go regexp; `path_glob` = slash-separated glob over touched files; `calendar_organizer` = email; `dir` = a directory (matches at or below it).
 - Evaluate rules in descending priority; the first match wins. A tie at equal priority is a configuration error and is shown in the UI.
 - When the user assigns a project to a block, the UI offers a "Remember this" option that creates a rule.
 
@@ -620,22 +632,26 @@ The API is code-first. `tally openapi > api/openapi.yaml` generates the spec, an
 | `GET /api/days/{date}` | `DayModel`: lanes, proposals, entries (with versions), gaps, conflicts, totals, status, settings snapshot |
 | `POST /api/entries` · `PATCH /api/entries/{id}` · `DELETE /api/entries/{id}` | Create, patch, delete (`expected_version` in body or `If-Match`) |
 | `POST /api/entries/{id}/split` · `POST /api/entries/merge` · `POST /api/entries/shift` · `POST /api/entries/snap` | Split, merge, bulk shift, snap to grid (multi-entry: `expected_versions{id: v}`) |
-| `POST /api/days/{date}/accept` | Accept proposals (`ids[]` or `all`); one correlation id |
-| `POST /api/days/{date}/approve` · `/reopen` | Day status. Entry commands on approved days return 423 |
+| `POST /api/days/{date}/accept` | Accept proposals (`proposal_ids[]` or `all`, plus `inputs_hash`; a stale hash returns 409); one correlation id |
+| `POST /api/days/{date}/dismiss` · `/undismiss` | Dismiss or restore proposals (`proposal_ids[]`) |
+| `POST /api/days/{date}/conflicts/{id}/ignore` · `/unignore` | Ignore or restore a conflict |
+| `POST /api/days/{date}/approve` · `/reopen` | Day status (approve sends the reviewed `entries_hash`; 409 if stale). Entry commands on approved days return 423 |
 | `POST /api/gaps` · `DELETE /api/gaps/{gap_id}` | Mark or unmark gaps |
 | `POST /api/undo` · `POST /api/redo` | Undo or redo by `correlation_id` |
 | `GET /api/weeks/{isoWeek}` | Week totals |
-| CRUD `/api/clients`, `/api/projects`, `/api/tasks`, `/api/rules` | Catalog and rules; `POST /api/rules/{id}/test?date=` |
+| CRUD `/api/clients`, `/api/projects`, `/api/tasks`, `/api/rules` | Catalog and rules: list, create, get, `PATCH` (absent fields unchanged; a present `external_refs` replaces the map, `{}` clears), `DELETE` (archives; rules are deleted). `POST /api/rules/{id}/test?date=` |
 | `GET /api/live` | Open sessions and current turns |
 | `GET/PUT /api/settings` | Settings |
-| `GET/POST /api/calendars`, `POST /api/calendars/{id}/sync`, `POST /api/calendars/test` | Calendar sources |
-| `GET /api/repos`, `PATCH /api/repos/{id}` | Repos (ignore toggle) |
+| `GET/POST /api/calendars`, `POST /api/calendars/{id}/sync`, `POST /api/calendars/test`, `PATCH`/`DELETE /api/calendars/{id}` | Calendar sources (PATCH renames or replaces `approved_hosts`; DELETE emits `calendar.source_removed`) |
+| `GET /api/repos`, `PATCH /api/repos/{id}` | Repos (ignore toggle, emits `repo.updated`) |
 | `GET /api/integrations/claude`, `POST …/install` · `…/repair` · `…/uninstall` · `…/retention` | §11 |
 | `GET /api/system`, `POST /api/system/update/check` · `…/apply` · `…/rollback` | §12 |
 | `POST /api/system/rebuild` · `POST /api/system/purge` · `POST /api/system/backup` | Rebuild projections, purge blobs per retention, take a backup now |
 | `GET /api/events?after_seq=&limit=` | Audit log viewer |
 | `POST /api/export` | `{from, to, format: csv|json}` → file in `exports/` (approved days only). Durations are exported as stored, with no extra rounding; the grid already governs them |
 | `GET /api/stream` (SSE) | Events: `day.changed {date}`, `live.changed`, `integration.changed`, `update.status`, `toast`; carries `Last-Event-ID` = seq |
+
+**Layout (C4).** `internal/api/register.go` calls one `Register(api, deps)` per slice: `days/` (H: day model, entry commands, gaps, dismiss/ignore, undo/redo), `catalog/` (I: approve/reopen, weeks, catalog, rules, export), `system/` (J: integrations, system, settings, events), `sources/` (K: calendars, repos), `live/` (H0 + D: live and SSE). Shared types are in `apitypes/`. Each slice adds fields only to its own `Deps`. Spec `info.version` is the API contract version (`1`), the docs UI is off (CDN), arrays are never null.
 
 **Rules for the API:**
 - Writes are REST. On an SSE event, the UI calls `invalidateQueries`.
@@ -710,6 +726,7 @@ What `tally install` does:
 ### 10.6 Egress allowlist
 - Every outbound HTTP request goes through `runtime/egress` (contract C6).
 - **Allow rules are per source.** Each calendar source and the update source registers its own host patterns, exact or `*.suffix`.
+- **https only**, except for loopback hosts (127.0.0.0/8, `::1`, `localhost`), on every request and every redirect; a redirect from https to http is refused even on the same host. Refusals are `*egress.BlockedError{Host, Source, Reason}` wrapping `egress.ErrBlocked`.
 - The client's `Transport` and `CheckRedirect` both enforce them, so redirects are checked too. Examples:
   - The GitHub update source needs `github.com`, `api.github.com` and the release-asset CDN hosts (`*.githubusercontent.com`; exact hosts `[verify]` in G).
   - iCloud CalDAV needs `caldav.icloud.com` plus `*.icloud.com` for the per-account `pNN-caldav` hosts returned by discovery.
@@ -877,7 +894,7 @@ tally/
     sources/git/                K
     intervals/                  C
     engine/                     C
-    api/                        C4 stubs → D (server, security, SSE) → H0/H/I/J/K/L (handlers in api/<slice>/)
+    api/                        C4 stubs → D (server, security, SSE) → H0/H/I/J/K/L; register.go + apitypes/ + days/ (H) catalog/ (I) system/ (J) sources/ (K) live/ (H0, D)
     web/                        D    embed.go (`//go:embed all:dist`), dist/.gitkeep, dist/app/ (Vite output)
     runtime/                    C6 signatures → D   paths, lock, daemon.json, auth.token, autostart, EnsureDaemon, sleep detector, logging
     runtime/egress/             C6 signature → D    allowlisted HTTP client (used by F, G, K)
@@ -1338,7 +1355,7 @@ type Exporter interface {
 | `ticket_regex` | `[A-Z][A-Z0-9]+-\d+` | regex |
 | `identity.emails` | `[]`, plus each repo's `git config user.email` | Emails used for git `--author` and calendar RSVP matching |
 | `description_template` | `{repo} · {branch_ticket\|branch} — {top_commit_subjects\|top_paths}` | template |
-| `prompt_retention_days` | 90 | 0 (don't store) – ∞ |
+| `prompt_retention_days` | 90 | 0 (don't store) – N days; `-1` = keep forever. Purges every text blob kind (§5.5) |
 | `calendar_poll` | 10m | 5m–1h |
 | `git_scan` | 15m | 5m–1h |
 | `update.source` | `DefaultSource` baked in at release: GitHub Releases of the publishing repo; `off` in dev and snapshot builds | `github://…`, `https://…`, `file://…`, `off` |
