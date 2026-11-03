@@ -687,7 +687,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Server-sent events: day.changed, live.changed, integration.changed, update.status, toast */
+        /** Server-sent events: day.changed, days.changed, live.changed, integration.changed, update.status, toast */
         get: operations["stream"];
         put?: never;
         post?: never;
@@ -991,7 +991,7 @@ export interface components {
             name: string;
         };
         ClientBody: {
-            billable_default: boolean;
+            billable_default?: boolean;
             code: string;
             external_refs?: {
                 [key: string]: string;
@@ -1114,6 +1114,10 @@ export interface components {
             /** @enum {string} */
             status: "open" | "approved";
         };
+        DaysChangedEvent: {
+            /** Format: date-time */
+            at: string;
+        };
         Entry: {
             billable: boolean;
             date: string;
@@ -1221,12 +1225,15 @@ export interface components {
             to: string;
         };
         ExportResult: {
+            /** @description Approved days an earlier export already covers (unchanged since approval) */
+            already_exported: string[];
             /** @description File path under exports/ */
             artifact: string;
             /** @description Approved days included */
             days: string[];
             entry_ids: string[];
             exporter: string;
+            reused: boolean;
             /** @description Days in range that are not approved */
             skipped: string[];
         };
@@ -1389,7 +1396,7 @@ export interface components {
             name: string;
         };
         ProjectBody: {
-            billable_default: boolean;
+            billable_default?: boolean;
             client_id?: string;
             code: string;
             external_refs?: {
@@ -1530,6 +1537,7 @@ export interface components {
             /** Format: int64 */
             seconds: number;
             shadowed_by: string[];
+            ties: string[];
         };
         RuleThen: {
             billable?: boolean;
@@ -1675,7 +1683,7 @@ export interface components {
             project_id: string;
         };
         TaskBody: {
-            billable_default: boolean;
+            billable_default?: boolean;
             code: string;
             external_refs?: {
                 [key: string]: string;
@@ -4951,6 +4959,17 @@ export interface operations {
                          * @constant
                          */
                         event: "day.changed";
+                        /** @description The event ID. */
+                        id?: number | string;
+                        /** @description The retry time in milliseconds. */
+                        retry?: number;
+                    } | {
+                        data: components["schemas"]["DaysChangedEvent"];
+                        /**
+                         * @description The event name.
+                         * @constant
+                         */
+                        event: "days.changed";
                         /** @description The event ID. */
                         id?: number | string;
                         /** @description The retry time in milliseconds. */
