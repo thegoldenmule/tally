@@ -10,31 +10,51 @@ import (
 )
 
 func TestAddressAllowed(t *testing.T) {
+	pub := AllowRule{Host: "calendar.example.com"}
 	cases := []struct {
+		rule     AllowRule
 		host, ip string
 		want     bool
 	}{
-		{"calendar.example.com", "93.184.216.34", true},
-		{"nas.local", "192.168.1.10", true}, // self-hosted CalDAV on the LAN
-		{"nas.local", "10.0.0.5", true},
-		{"calendar.example.com", "127.0.0.1", false}, // rebinding to the daemon
-		{"calendar.example.com", "::1", false},
-		{"localhost", "127.0.0.1", true},
-		{"127.0.0.1", "127.0.0.1", true},
-		{"metadata.example", "169.254.169.254", false},
-		{"x.example", "fe80::1", false},
-		{"x.example", "0.0.0.0", false},
-		{"x.example", "224.0.0.1", false},
-		{"x.example", "::", false},
+		{pub, "calendar.example.com", "93.184.216.34", true},
+		{pub, "calendar.example.com", "192.168.1.10", false}, // public name pointed at the LAN
+		{pub, "calendar.example.com", "10.0.0.5", false},
+		{pub, "calendar.example.com", "fd12:3456::1", false},
+		{AllowRule{Host: "nas.example.com", AllowPrivate: true}, "nas.example.com", "192.168.1.10", true},
+		{AllowRule{Host: "nas.local"}, "nas.local", "192.168.1.10", true}, // mDNS name
+		{AllowRule{Host: "nas.lan"}, "nas.lan", "172.16.4.2", true},
+		{AllowRule{Host: "192.168.1.10"}, "192.168.1.10", "192.168.1.10", true}, // IP literal
+		{AllowRule{Host: "*.local"}, "nas.local", "10.1.1.1", true},
+		{pub, "calendar.example.com", "127.0.0.1", false}, // rebinding to the daemon
+		{AllowRule{Host: "x.example", AllowPrivate: true}, "x.example", "127.0.0.1", false},
+		{pub, "calendar.example.com", "::1", false},
+		{AllowRule{Host: "localhost"}, "localhost", "127.0.0.1", true},
+		{AllowRule{Host: "127.0.0.1"}, "127.0.0.1", "127.0.0.1", true},
+		{AllowRule{Host: "metadata.example", AllowPrivate: true}, "metadata.example", "169.254.169.254", false},
+		{pub, "x.example", "fe80::1", false},
+		{pub, "x.example", "0.0.0.0", false},
+		{pub, "x.example", "224.0.0.1", false},
+		{pub, "x.example", "::", false},
 	}
 	for _, c := range cases {
-		if got := AddressAllowed(c.host, net.ParseIP(c.ip)); got != c.want {
-			t.Errorf("AddressAllowed(%s, %s) = %v", c.host, c.ip, got)
+		if got := AddressAllowed(c.rule, c.host, net.ParseIP(c.ip)); got != c.want {
+			t.Errorf("AddressAllowed(%+v, %s, %s) = %v", c.rule, c.host, c.ip, got)
 		}
 	}
-	if AddressAllowed("x", nil) {
+	if AddressAllowed(pub, "x", nil) {
 		t.Error("nil IP allowed")
 	}
+}
+
+func TestPrivateAddressNeedsOptIn(t *testing.T) {
+	orig := lookupIPAddr
+	defer func() { lookupIPAddr = orig }()
+	// A public calendar name whose DNS answer points into the LAN.
+	lookupIPAddr = func(context.Context, string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("10.9.9.9")}}, nil
+	}
+	c := New([]AllowRule{{Source: "calendar:2", Host: "cal.example.com"}})
+	blocked(t, func() error { _, err := c.Get("https://cal.example.com/x.ics"); return err }(), ReasonAddressNotAllowed)
 }
 
 func TestDialTimeChecks(t *testing.T) {

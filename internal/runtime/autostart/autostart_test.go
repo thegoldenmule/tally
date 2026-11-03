@@ -95,6 +95,13 @@ func TestLaunchdPlistLint(t *testing.T) {
 	if err != nil || strings.TrimSpace(string(out)) != "false" {
 		t.Fatalf("KeepAlive.SuccessfulExit = %q %v", out, err)
 	}
+	// stdout/stderr go nowhere launchd would grow without bound.
+	for _, k := range []string{"StandardOutPath", "StandardErrorPath"} {
+		out, err = exec.Command(plutil, "-extract", k, "raw", "-o", "-", path).Output()
+		if err != nil || strings.TrimSpace(string(out)) != "/dev/null" {
+			t.Fatalf("%s = %q %v", k, out, err)
+		}
+	}
 }
 
 func TestRenderSystemdUnit(t *testing.T) {

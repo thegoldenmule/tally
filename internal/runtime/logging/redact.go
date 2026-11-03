@@ -1,6 +1,7 @@
 package logging
 
 import (
+	"encoding/json"
 	"log/slog"
 	"net/url"
 	"regexp"
@@ -127,7 +128,53 @@ func Redact(key string, v slog.Value) slog.Value {
 			return slog.StringValue(RedactString(string(x)))
 		case string:
 			return slog.StringValue(RedactString(x))
+		case nil, bool, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
+			return v
+		default:
+			return slog.StringValue(redactComposite(x))
 		}
+	}
+	return v
+}
+
+// redactComposite handles maps, structs and slices: it marshals the value
+// to JSON, redacts the decoded tree (sensitive keys removed, every string
+// scrubbed) and returns the result as a string. Anything that does not
+// marshal is dropped whole.
+func redactComposite(x any) string {
+	b, err := json.Marshal(x)
+	if err != nil {
+		return Redacted
+	}
+	var tree any
+	if err := json.Unmarshal(b, &tree); err != nil {
+		return Redacted
+	}
+	out, err := json.Marshal(redactTree(tree))
+	if err != nil {
+		return Redacted
+	}
+	return string(out)
+}
+
+func redactTree(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, e := range x {
+			if SensitiveKey(k) {
+				x[k] = Redacted
+			} else {
+				x[k] = redactTree(e)
+			}
+		}
+		return x
+	case []any:
+		for i, e := range x {
+			x[i] = redactTree(e)
+		}
+		return x
+	case string:
+		return RedactString(x)
 	}
 	return v
 }

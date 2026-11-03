@@ -13,7 +13,6 @@ import (
 	"tally/internal/runtime/autostart"
 	"tally/internal/runtime/client"
 	"tally/internal/runtime/install"
-	"tally/internal/runtime/lock"
 )
 
 // Env is what the checks inspect. The CLI fills it from the real system;
@@ -126,14 +125,9 @@ func checkLock(_ context.Context, env Env) Result {
 		// (mandatory locks); daemon.json plus a live pid is enough.
 		return Result{Status: OK, Detail: "held by the running daemon"}
 	}
-	held, err := lock.Held(env.Paths.DaemonLock)
-	if err != nil {
-		return Result{Status: Warn, Detail: err.Error()}
-	}
-	if held {
-		return Result{Status: Fail, Detail: "daemon.lock is held but no daemon is registered in daemon.json", Fix: "a daemon may be starting or hung; check the processes named tally"}
-	}
-	return Result{Status: OK, Detail: "free"}
+	// Not probed: taking the lock to test it, even for an instant, can make a
+	// daemon that is starting right now find it held and exit 0.
+	return Result{Status: Skip, Detail: "no daemon registered; the lock is not probed (a probe could make a starting daemon exit)"}
 }
 
 func checkAutostart(_ context.Context, env Env) Result {
