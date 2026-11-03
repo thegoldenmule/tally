@@ -42,11 +42,12 @@ func NewKey(t testing.TB) Key {
 // ldflag takes).
 func (k Key) PublicLine() string { return k.Public.String() }
 
-// Sign returns a pre-hashed minisign signature of msg.
-func (k Key) Sign(msg []byte) []byte {
+// Sign returns a pre-hashed minisign signature of msg with the trusted
+// comment trusted (a release uses "tally <version>").
+func (k Key) Sign(msg []byte, trusted string) []byte {
 	r := minisign.NewReader(bytes.NewReader(msg))
 	_, _ = io.Copy(io.Discard, r)
-	return r.SignWithComments(k.Private, "test release", "signature from test key")
+	return r.SignWithComments(k.Private, trusted, "signature from test key")
 }
 
 // Release describes a release directory to write.
@@ -66,6 +67,12 @@ type Release struct {
 	// TamperChecksums changes checksums.txt after it was signed (bad
 	// signature).
 	TamperChecksums bool
+	// ArchiveVersion names the archive (default: the tag's version), to
+	// build replayed or relabelled releases.
+	ArchiveVersion string
+	// Comment is the signed trusted comment (default "tally <version>",
+	// the tag's version).
+	Comment string
 }
 
 // ArchiveName is the GoReleaser archive name for version, os and arch.
@@ -90,7 +97,14 @@ func Write(t testing.TB, base string, r Release) string {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	name := ArchiveName(r.Tag, r.OS, r.Arch)
+	av := r.ArchiveVersion
+	if av == "" {
+		av = r.Tag
+	}
+	if r.Comment == "" {
+		r.Comment = "tally " + strings.TrimPrefix(r.Tag, "v")
+	}
+	name := ArchiveName(av, r.OS, r.Arch)
 	exe := "tally"
 	if r.OS == "windows" {
 		exe = "tally.exe"
@@ -99,7 +113,7 @@ func Write(t testing.TB, base string, r Release) string {
 	sums := fmt.Sprintf("%x  %s\n", sha256.Sum256(archive), name)
 	write(t, filepath.Join(dir, "checksums.txt"), []byte(sums))
 	if r.Key != nil {
-		write(t, filepath.Join(dir, "checksums.txt.minisig"), r.Key.Sign([]byte(sums)))
+		write(t, filepath.Join(dir, "checksums.txt.minisig"), r.Key.Sign([]byte(sums), r.Comment))
 	}
 	if r.TamperChecksums {
 		write(t, filepath.Join(dir, "checksums.txt"), []byte(sums+fmt.Sprintf("%x  extra.txt\n", sha256.Sum256(nil))))

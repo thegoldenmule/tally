@@ -14,15 +14,17 @@ import (
 
 // Restart strategies (PLAN.md §12.3 step 3).
 //
-// Supervised (macOS launchd, Linux systemd): after [Updater.Apply] the
-// daemon shuts down and exits with [ExitRestart]; the service manager starts
-// the new binary. Every start calls [Startup] first, which counts attempts
-// and rolls back once [MaxAttempts] starts went by without update-ok.
+// Supervised (macOS launchd, Linux systemd; [Supervised] reports it from
+// $TALLY_SUPERVISOR): after [Updater.Apply] the daemon shuts down and exits
+// with [ExitRestart]; the service manager starts the new binary. Every start
+// calls [Startup] first, which counts attempts and rolls back once
+// [MaxAttempts] starts went by without update-ok.
 //
 // Unsupervised (Windows Run key, lazily spawned daemons): after Apply the
 // old daemon shuts its services down and calls [Takeover], which releases
 // the lock, starts the new binary with `daemon --takeover <oldpid>`, and
-// waits for update-ok; on failure it kills the new process and rolls back.
+// waits for update-ok; on failure it kills the new process, takes the lock
+// back and rolls back.
 const (
 	// ExitRestart is the exit code that asks the service manager to start
 	// the daemon again (EX_TEMPFAIL). The launchd plist and systemd unit
@@ -45,9 +47,10 @@ type Decision int
 const (
 	// Run: continue starting.
 	Run Decision = iota
-	// Restart: Startup rolled back; exit with [ExitRestart] so that the
-	// restored binary starts (or, unsupervised, just exit: the next hook
-	// spawns it).
+	// Restart: do not run; exit with [ExitRestart]. Either a rollback
+	// finished (the restored binary should start), or a rollback is in
+	// progress and could not finish (the error says why; the next start
+	// resumes it). Unsupervised, just exit: the next hook spawns the daemon.
 	Restart
 )
 
@@ -68,24 +71,28 @@ type StartupResult struct {
 	// Updated is set on the first start of a new binary: the caller appends
 	// it as system.updated once the store is open (PLAN.md §12.3 step 3).
 	Updated *events.SystemUpdatedV1
-	// Rollback is set when Startup rolled back.
+	// Rollback is set when Startup ran (or resumed) a rollback.
 	Rollback *RollbackResult
 }
 
 // Startup is the update step of the daemon start sequence. Call it after
-// taking the lock and before opening, backing up or migrating the database
-// (PLAN.md §15.3 Phase 3 step 3), in every role: supervised starts and
+// taking the lock and before [CheckSchema] and opening the store (PLAN.md
+// §15.3 Phase 3 step 3), in every role: supervised starts and
 // `daemon --takeover` children alike.
 //
-//   - No switch pending, or this binary is not the switch's target: Run.
-//   - A rollback was requested ([RequestRollback]): roll back, Restart.
-//   - A switch is pending and already had [MaxAttempts] starts without
-//     update-ok: roll back, Restart.
-//   - Otherwise: count this start and Run; the first start also returns
-//     Updated.
-//
-// If the rollback itself fails, Startup returns the error with Decision Run:
-// the daemon should log it and keep running the binary it has.
+//   - A staged state (Apply was interrupted) is kept if this binary is its
+//     target and dropped otherwise.
+//   - A rollback in progress is resumed, whatever version runs. It never
+//     returns Run while one is unfinished: Restart, with the error if it
+//     could not finish.
+//   - A rollback was requested ([RequestRollback]), or a switch is pending
+//     and already had [MaxAttempts] starts without update-ok: roll back and
+//     Restart. If the rollback cannot even start (no bin/tally.prev, or the
+//     database is too new for a binary-only rollback), nothing was touched:
+//     Run with the error, and the request is cleared.
+//   - A pending switch to this binary: count this start and Run; the first
+//     start also returns Updated.
+//   - Otherwise Run.
 func Startup(ctx context.Context, o StartupOptions) (StartupResult, error) {
 	if o.MaxAttempts <= 0 {
 		o.MaxAttempts = MaxAttempts
@@ -93,34 +100,64 @@ func Startup(ctx context.Context, o StartupOptions) (StartupResult, error) {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	st, err := ReadState(o.Paths.UpdateState)
+	p := o.Paths
+	st, err := ReadState(p.UpdateState)
 	if err != nil {
 		return StartupResult{State: st}, err
 	}
 	res := StartupResult{State: st}
-	rollback := func() (StartupResult, error) {
-		rr, err := Rollback(ctx, RollbackOptions{Paths: o.Paths, Now: o.Now})
-		if err != nil {
-			return res, fmt.Errorf("update: rollback at startup: %w", err)
+
+	if st.Staged {
+		if sameVersion(st.To, o.CurrentVersion) {
+			st.Staged = false // the rename happened before the interruption
+		} else {
+			st = State{SkipVersions: st.SkipVersions} // it did not: forget it
 		}
-		res.Decision, res.Rollback = Restart, &rr
-		res.State, err = ReadState(o.Paths.UpdateState)
+		if err := WriteState(p.UpdateState, st); err != nil {
+			return res, err
+		}
+		res.State = st
+	}
+
+	rollback := func(clearRequest bool) (StartupResult, error) {
+		rr, err := Rollback(ctx, RollbackOptions{Paths: p, Now: o.Now})
+		res.Rollback = &rr
+		cur, rerr := ReadState(p.UpdateState)
+		if rerr != nil {
+			return res, errors.Join(err, rerr)
+		}
+		res.State = cur
+		switch {
+		case err == nil && cur.Rollback != nil && cur.Rollback.DBOnly:
+			res.Decision = Run
+		case err == nil, cur.RollbackInProgress():
+			res.Decision = Restart
+		default: // could not start: nothing touched
+			res.Decision = Run
+			if clearRequest && cur.RollbackRequested {
+				cur.RollbackRequested = false
+				res.State = cur
+				err = errors.Join(err, WriteState(p.UpdateState, cur))
+			}
+		}
+		if err != nil {
+			err = fmt.Errorf("update: rollback at startup: %w", err)
+		}
 		return res, err
 	}
+
 	switch {
-	case st.RollbackRequested && !st.RolledBack:
-		return rollback()
+	case st.RollbackInProgress():
+		return rollback(false)
 	case st.RollbackRequested:
-		st.RollbackRequested = false
-		res.State = st
-		return res, WriteState(o.Paths.UpdateState, st)
+		return rollback(true)
 	case !st.Pending() || !sameVersion(st.To, o.CurrentVersion):
 		return res, nil
 	case st.Attempts >= o.MaxAttempts:
-		return rollback()
+		return rollback(false)
 	}
 	st.Attempts++
-	if err := WriteState(o.Paths.UpdateState, st); err != nil {
+	if err := WriteState(p.UpdateState, st); err != nil {
 		return res, err
 	}
 	res.State = st
@@ -154,9 +191,35 @@ func WatchHealth(ctx context.Context, statePath, version string, after time.Dura
 	return MarkOK(statePath, version, time.Now())
 }
 
-// ErrTakeoverFailed is returned by [Takeover] when the new binary did not
-// write update-ok in time; the update has been rolled back.
+// ErrTakeoverFailed matches every [*TakeoverError].
 var ErrTakeoverFailed = errors.New("update: takeover failed")
+
+// TakeoverError reports a failed [Takeover].
+type TakeoverError struct {
+	Cause error
+	// Relocked: Takeover holds daemon.lock again (through ReacquireLock).
+	// The old daemon may restart its services and keep running.
+	Relocked bool
+	// RolledBack: the rollback finished; bin/tally is the old binary again.
+	RolledBack bool
+	// Deferred: the rollback could not run now and was requested for the
+	// next start instead ([RequestRollback]).
+	Deferred bool
+}
+
+func (e *TakeoverError) Error() string {
+	s := "update: takeover failed: " + e.Cause.Error()
+	switch {
+	case e.RolledBack:
+		s += " (rolled back)"
+	case e.Deferred:
+		s += " (rollback deferred to the next start)"
+	}
+	return s
+}
+
+// Unwrap returns the cause.
+func (e *TakeoverError) Unwrap() []error { return []error{ErrTakeoverFailed, e.Cause} }
 
 // TakeoverOptions configures [Takeover].
 type TakeoverOptions struct {
@@ -164,29 +227,29 @@ type TakeoverOptions struct {
 	// ReleaseLock releases daemon.lock (required). The old daemon must have
 	// stopped its services and closed the database before calling Takeover.
 	ReleaseLock func() error
+	// ReacquireLock tries once to take daemon.lock back (required); false
+	// means someone else holds it. Takeover retries it for LockTimeout
+	// before touching the database.
+	ReacquireLock func() (bool, error)
 	// Spawn starts the new binary and returns its pid; default
-	// runtime.SpawnDetached.
+	// runtime.SpawnDetached. Takeover must be the child's parent (it waits
+	// for it); a spawner that reaps the child itself turns a failure into
+	// a deferred rollback, because the pid cannot be trusted any more.
 	Spawn func(runtime.SpawnOptions) (int, error)
 	// Env is the new process's environment; default
 	// runtime.ChildEnv(os.Environ()).
 	Env []string
-	// Timeout defaults to [TakeoverTimeout]; Poll (state file polling) to 250 ms.
-	Timeout, Poll time.Duration
+	// Timeout defaults to [TakeoverTimeout]; Poll (state file polling) to
+	// 250 ms; LockTimeout to 10 s; KillWait (how long a killed child may
+	// take to exit) to 10 s.
+	Timeout, Poll, LockTimeout, KillWait time.Duration
 	// Now is the clock (default time.Now).
 	Now func() time.Time
 }
 
-// Takeover is the unsupervised restart (PLAN.md §12.3 step 3): it releases
-// the lock, spawns `<data>/bin/tally daemon --data-dir <data> --takeover
-// <pid>` and waits up to Timeout for update-ok. It returns nil on success;
-// the old process should then exit 0. If the new process exits or the
-// timeout passes without update-ok, it kills the new process, rolls back
-// ([Rollback]) and returns an error wrapping [ErrTakeoverFailed] (joined
-// with any rollback error). The old process may then take the lock again
-// and keep running: the binary on disk is its own again.
-func Takeover(ctx context.Context, o TakeoverOptions) error {
-	if o.ReleaseLock == nil {
-		return errors.New("update: Takeover needs ReleaseLock")
+func (o *TakeoverOptions) defaults() error {
+	if o.ReleaseLock == nil || o.ReacquireLock == nil {
+		return errors.New("update: Takeover needs ReleaseLock and ReacquireLock")
 	}
 	if o.Spawn == nil {
 		o.Spawn = runtime.SpawnDetached
@@ -200,34 +263,73 @@ func Takeover(ctx context.Context, o TakeoverOptions) error {
 	if o.Poll <= 0 {
 		o.Poll = 250 * time.Millisecond
 	}
+	if o.LockTimeout <= 0 {
+		o.LockTimeout = 10 * time.Second
+	}
+	if o.KillWait <= 0 {
+		o.KillWait = 10 * time.Second
+	}
 	if o.Now == nil {
 		o.Now = time.Now
+	}
+	return nil
+}
+
+// Takeover is the unsupervised restart (PLAN.md §12.3 step 3). The caller
+// holds daemon.lock and has stopped its services and closed the database.
+//
+// With a pending switch it releases the lock, spawns `<data>/bin/tally
+// daemon --data-dir <data> --takeover <pid>` and waits up to Timeout for
+// update-ok. It returns nil on success; the old process should then exit 0.
+// If the new process exits or the timeout passes without update-ok, it kills
+// the new process, waits until it is gone, takes the lock back
+// (ReacquireLock, retried for LockTimeout) and rolls back. If the child
+// cannot be proven gone or the lock is held by someone else, it requests
+// the rollback for the next start instead of touching the database. Either
+// way it returns a [*TakeoverError]. If ctx ends first, Takeover returns
+// ctx's error and leaves the new process running: a cancelled wait is not a
+// failed update (the attempts counter still guards it).
+//
+// With a rollback requested ([Service.Rollback]) it rolls back in place,
+// still holding the lock, then releases it, spawns the restored binary and
+// returns nil.
+func Takeover(ctx context.Context, o TakeoverOptions) error {
+	if err := o.defaults(); err != nil {
+		return err
 	}
 	st, err := ReadState(o.Paths.UpdateState)
 	if err != nil {
 		return err
 	}
+	if st.RollbackRequested || st.RollbackInProgress() {
+		if _, err := Rollback(ctx, RollbackOptions{Paths: o.Paths, Now: o.Now}); err != nil {
+			return &TakeoverError{Cause: err, Relocked: true}
+		}
+		if err := o.ReleaseLock(); err != nil {
+			return fmt.Errorf("update: release lock: %w", err)
+		}
+		if _, err := o.spawn(); err != nil {
+			return &TakeoverError{Cause: err, RolledBack: true}
+		}
+		return nil
+	}
 	if !st.Pending() {
-		return errors.New("update: Takeover without a pending update")
+		return errors.New("update: Takeover without a pending update or rollback request")
 	}
 	if err := o.ReleaseLock(); err != nil {
 		return fmt.Errorf("update: release lock: %w", err)
 	}
-	pid, err := o.Spawn(runtime.SpawnOptions{
-		Exe:  o.Paths.Bin,
-		Args: []string{"daemon", "--data-dir", o.Paths.DataDir, "--takeover", strconv.Itoa(os.Getpid())},
-		Dir:  o.Paths.DataDir,
-		Env:  o.Env,
-	})
+	pid, err := o.spawn()
 	if err != nil {
-		return rollbackAfter(ctx, o, nil, nil, fmt.Errorf("spawn %s: %w", o.Paths.Bin, err))
+		return o.fail(ctx, nil, nil, true, fmt.Errorf("spawn %s: %w", o.Paths.Bin, err))
 	}
 	proc, err := os.FindProcess(pid)
 	if err != nil {
-		return rollbackAfter(ctx, o, nil, nil, fmt.Errorf("find new process %d: %w", pid, err))
+		// Only Windows fails here, and only when the process is gone.
+		return o.fail(ctx, nil, nil, true, fmt.Errorf("new process %d is gone: %w", pid, err))
 	}
 	// Wait only works for our own child. If it fails (the spawner reaped
-	// it), Takeover falls back to polling until the timeout.
+	// it), the pid can no longer be trusted: no kill, deferred rollback.
 	waited := make(chan struct{})
 	var waitOK bool
 	go func() {
@@ -235,7 +337,8 @@ func Takeover(ctx context.Context, o TakeoverOptions) error {
 		waitOK = err == nil
 		close(waited)
 	}()
-	exited := waited // set to nil once Wait has failed
+	exited := (<-chan struct{})(waited)
+	trusted := true
 
 	deadline := time.NewTimer(o.Timeout)
 	defer deadline.Stop()
@@ -248,21 +351,24 @@ func Takeover(ctx context.Context, o TakeoverOptions) error {
 	for {
 		select {
 		case <-ctx.Done():
-			return rollbackAfter(ctx, o, proc, waited, ctx.Err())
+			if ok() {
+				return nil
+			}
+			return ctx.Err()
 		case <-exited:
 			if !waitOK {
-				exited = nil
+				exited, trusted = nil, false
 				continue
 			}
 			if ok() {
 				return nil
 			}
-			return rollbackAfter(ctx, o, nil, nil, fmt.Errorf("new process %d exited before update-ok", pid))
+			return o.fail(ctx, nil, nil, true, fmt.Errorf("new process %d exited before update-ok", pid))
 		case <-deadline.C:
 			if ok() {
 				return nil
 			}
-			return rollbackAfter(ctx, o, proc, waited, fmt.Errorf("no update-ok from process %d within %s", pid, o.Timeout))
+			return o.fail(ctx, proc, waited, trusted, fmt.Errorf("no update-ok from process %d within %s", pid, o.Timeout))
 		case <-tick.C:
 			if ok() {
 				return nil
@@ -271,18 +377,49 @@ func Takeover(ctx context.Context, o TakeoverOptions) error {
 	}
 }
 
-// rollbackAfter kills proc (if any), waits for it to be gone (waited closes
-// when its Wait returns), rolls back and returns the takeover error.
-func rollbackAfter(ctx context.Context, o TakeoverOptions, proc *os.Process, waited <-chan struct{}, cause error) error {
+func (o *TakeoverOptions) spawn() (int, error) {
+	return o.Spawn(runtime.SpawnOptions{
+		Exe:  o.Paths.Bin,
+		Args: []string{"daemon", "--data-dir", o.Paths.DataDir, "--takeover", strconv.Itoa(os.Getpid())},
+		Dir:  o.Paths.DataDir,
+		Env:  o.Env,
+	})
+}
+
+// fail ends a failed takeover: kill proc (if it is still running and its
+// pid is trusted), make sure it is gone, take the lock back and roll back,
+// or defer the rollback when any of that is not possible.
+func (o *TakeoverOptions) fail(ctx context.Context, proc *os.Process, waited <-chan struct{}, trusted bool, cause error) error {
+	ctx = context.WithoutCancel(ctx)
+	deferRollback := func(why error) error {
+		err := RequestRollback(o.Paths.UpdateState)
+		return &TakeoverError{Cause: errors.Join(cause, why, err), Deferred: err == nil}
+	}
 	if proc != nil {
+		if !trusted {
+			return deferRollback(errors.New("the new process cannot be identified safely, so it was not killed"))
+		}
 		_ = proc.Kill()
-		// The killed process must be gone before its binary and database
-		// are swapped (Windows keeps them locked until it exits).
-		select {
-		case <-waited:
-		case <-time.After(10 * time.Second):
+		if !waitGone(waited, o.KillWait) {
+			return deferRollback(errors.New("the killed process did not exit"))
 		}
 	}
-	_, rerr := Rollback(context.WithoutCancel(ctx), RollbackOptions{Paths: o.Paths, Now: o.Now})
-	return errors.Join(fmt.Errorf("%w: %w", ErrTakeoverFailed, cause), rerr)
+	ok, err := retryLock(o.ReacquireLock, o.LockTimeout, 100*time.Millisecond)
+	if err != nil || !ok {
+		return deferRollback(errors.Join(errors.New("daemon.lock is held by another process"), err))
+	}
+	if _, err := Rollback(ctx, RollbackOptions{Paths: o.Paths, Now: o.Now}); err != nil {
+		return &TakeoverError{Cause: errors.Join(cause, err), Relocked: true}
+	}
+	return &TakeoverError{Cause: cause, Relocked: true, RolledBack: true}
+}
+
+// waitGone waits for the Wait goroutine to report the exit.
+func waitGone(waited <-chan struct{}, d time.Duration) bool {
+	select {
+	case <-waited:
+		return true
+	case <-time.After(d):
+		return false
+	}
 }

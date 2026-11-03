@@ -44,7 +44,7 @@ func TestStartupCountsAttemptsThenRollsBack(t *testing.T) {
 		t.Fatal("failed binary not kept")
 	}
 	st := mustState(t, p)
-	if !st.RolledBack || st.SkipVersion != "1.1.0" || st.Pending() {
+	if !st.RolledBack || !st.Skipped("1.1.0") || st.Pending() {
 		t.Fatalf("%+v", st)
 	}
 	// The restored binary starts normally.
@@ -84,12 +84,16 @@ func TestStartupCases(t *testing.T) {
 	if err != nil || res.Decision != Restart || string(readFile(t, p.Bin)) != "old" {
 		t.Fatal(res, err)
 	}
-	// A stale request after a rollback is cleared.
+	// A request that cannot be honoured (no tally.prev any more) touches
+	// nothing: the daemon runs, reports the error, and the request is cleared.
 	if err := RequestRollback(p.UpdateState); err != nil {
 		t.Fatal(err)
 	}
-	if res, err := Startup(ctx, StartupOptions{Paths: p, CurrentVersion: "1.0.0"}); err != nil || res.Decision != Run || res.State.RollbackRequested {
+	if res, err := Startup(ctx, StartupOptions{Paths: p, CurrentVersion: "1.0.0"}); !errors.Is(err, ErrNoPrevious) || res.Decision != Run || res.State.RollbackRequested {
 		t.Fatal(res, err)
+	}
+	if mustState(t, p).RollbackRequested {
+		t.Fatal("request not cleared")
 	}
 	// A rollback that cannot happen (no tally.prev) reports the error and runs.
 	if err := WriteState(p.UpdateState, State{From: "1.0.0", To: "1.1.0", Attempts: MaxAttempts}); err != nil {

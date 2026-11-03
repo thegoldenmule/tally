@@ -66,8 +66,12 @@ var updateRollbackCmd = &cobra.Command{
 		if !updateRollbackDBOnly {
 			fmt.Fprintf(out, "Rolled back from %s to %s.\n", orUnknown(res.From), orUnknown(res.To))
 		}
-		if r := res.Restore; r != nil {
-			fmt.Fprintf(out, "Restored %s; re-appended %d newer events (saved in %s).\n", r.Backup, r.Reappended, orUnknown(r.Export.EventsPath))
+		if res.Backup != "" {
+			saved := "(nothing to save)"
+			if res.Export != nil {
+				saved = res.Export.EventsPath
+			}
+			fmt.Fprintf(out, "Restored %s; re-appended %d newer events (saved in %s).\n", res.Backup, res.Reappended, saved)
 		}
 		return nil
 	},

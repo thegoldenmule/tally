@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	goruntime "runtime"
 	"time"
 
@@ -50,8 +51,9 @@ type Options struct {
 
 // Updater checks for, verifies and applies releases with go-selfupdate.
 type Updater struct {
-	o  Options
-	up *selfupdate.Updater
+	o   Options
+	up  *selfupdate.Updater
+	val *Validator
 }
 
 // New returns an Updater.
@@ -81,18 +83,64 @@ func New(o Options) (*Updater, error) {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
+	beta := o.Channel == model.ChannelBeta
+	val := &Validator{Keys: o.Keys}
 	up, err := selfupdate.NewUpdater(selfupdate.Config{
-		Source:      o.Source,
-		Validator:   &Validator{Keys: o.Keys},
+		Source:      channelSource{o.Source},
+		Validator:   val,
+		Filters:     []string{assetFilter(o.OS, o.Arch, beta)},
 		OS:          o.OS,
 		Arch:        o.Arch,
-		Prerelease:  o.Channel == model.ChannelBeta,
+		Prerelease:  beta,
 		OldSavePath: o.Paths.BinPrev,
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &Updater{o: o, up: up}, nil
+	return &Updater{o: o, up: up, val: val}, nil
+}
+
+// assetFilter matches only archives named tally_<version>_<os>_<arch> with
+// a .tar.gz or .zip extension; on the stable channel the version must not
+// have a semver pre-release part. (go-selfupdate lower-cases names first.)
+func assetFilter(goos, goarch string, beta bool) string {
+	pre := ""
+	if beta {
+		pre = `(-[0-9a-z.-]+)?`
+	}
+	return `^tally_[0-9]+\.[0-9]+\.[0-9]+` + pre + `(\+[0-9a-z.-]+)?_` +
+		regexp.QuoteMeta(goos) + `_` + regexp.QuoteMeta(goarch) + `\.(tar\.gz|zip)$`
+}
+
+// channelSource marks every release whose tag has a semver pre-release part
+// (v1.2.0-beta.1) as a pre-release, whatever the source says, so the stable
+// channel never installs one (go-selfupdate skips pre-releases unless
+// Prerelease is set).
+type channelSource struct{ Source }
+
+func (c channelSource) ListReleases(ctx context.Context, repo selfupdate.Repository) ([]selfupdate.SourceRelease, error) {
+	rels, err := c.Source.ListReleases(ctx, repo)
+	for i, r := range rels {
+		if v, ok := parseVersion(semverPart(r.GetTagName())); ok && len(v.pre) > 0 && !r.GetPrerelease() {
+			rels[i] = preRelease{r}
+		}
+	}
+	return rels, err
+}
+
+type preRelease struct{ selfupdate.SourceRelease }
+
+func (preRelease) GetPrerelease() bool { return true }
+
+// semverPart drops anything before the first digit of a tag ("v1.2.0" ->
+// "1.2.0"), as go-selfupdate does.
+func semverPart(tag string) string {
+	for i, r := range tag {
+		if r >= '0' && r <= '9' {
+			return tag[i:]
+		}
+	}
+	return tag
 }
 
 // Release describes the newest release found by a check.
@@ -115,18 +163,20 @@ type CheckResult struct {
 	// Latest is nil when the source has no release for this platform and
 	// channel.
 	Latest *Release `json:"latest"`
-	// Available: Latest is newer than Current and not the rolled-back
+	// Available: Latest is newer than Current and not a rolled-back
 	// version.
 	Available bool `json:"available"`
-	// Skipped: Latest is the version that was rolled back
-	// (State.SkipVersion), so it is not offered again.
+	// Skipped: Latest was rolled back before (State.SkipVersions), so it is
+	// not offered again.
 	Skipped   bool      `json:"skipped,omitempty"`
 	CheckedAt time.Time `json:"checked_at"`
 }
 
 // Check reads release metadata only (PLAN.md §12.1): it lists releases and
-// picks the newest one with an asset for this platform. A newest release
-// that is not signed fails the check with [ErrUnsigned].
+// picks the newest one with a correctly named archive for this platform and
+// channel. A newest release that is not signed fails the check with
+// [ErrUnsigned]; one whose archive does not carry its tag's version fails
+// with [ErrWrongAsset].
 func (u *Updater) Check(ctx context.Context) (CheckResult, error) {
 	res := CheckResult{Current: u.o.CurrentVersion, CheckedAt: u.o.Now().UTC()}
 	rel, found, err := u.up.DetectLatest(ctx, u.o.Source.Repository())
@@ -140,31 +190,62 @@ func (u *Updater) Check(ctx context.Context) (CheckResult, error) {
 		Version: rel.Version(), Name: rel.Name, Notes: rel.ReleaseNotes, URL: rel.URL,
 		PublishedAt: rel.PublishedAt, Prerelease: rel.Prerelease, AssetName: rel.AssetName, rel: rel,
 	}
+	if want := ArchiveName(rel.Version(), u.o.OS, u.o.Arch); rel.AssetName != want {
+		return res, fmt.Errorf("%w: release %s has %q, want %q", ErrWrongAsset, rel.Version(), rel.AssetName, want)
+	}
 	st, err := ReadState(u.o.Paths.UpdateState)
 	if err != nil {
 		return res, err
 	}
 	newer := isNewer(rel.Version(), u.o.CurrentVersion)
-	res.Skipped = newer && st.SkipVersion != "" && sameVersion(st.SkipVersion, rel.Version())
+	res.Skipped = newer && st.Skipped(rel.Version())
 	res.Available = newer && !res.Skipped
 	return res, nil
 }
 
 // ApplyOptions tunes [Updater.Apply].
 type ApplyOptions struct {
-	// IgnoreSkip installs the rolled-back version anyway (explicit user
-	// action such as `tally update --from-file`).
+	// IgnoreSkip installs a rolled-back version anyway (only for the
+	// explicit `tally update --from-file`).
 	IgnoreSkip bool
 }
 
 // Apply downloads, verifies and installs the newest release (PLAN.md §12.3
-// steps 1–2): the minisign signature over checksums.txt is checked first
-// (before the archive is downloaded), then go-selfupdate downloads the
-// archive, validates the whole chain again with [Validator] and replaces
-// Paths.Bin by rename, keeping the old binary as Paths.BinPrev. Finally it
-// writes update-state.json {from, to, attempts: 0, started_at}. The caller
-// then restarts the daemon ([ExitRestart] or [Takeover]).
+// steps 1-2). It holds update.lock throughout and refuses with [ErrBusy]
+// while a switch is pending (no update-ok yet), staged, or being rolled
+// back. Order:
+//
+//  1. Check; the release must be newer than the running version
+//     ([ErrDowngrade]) and not a rolled-back one.
+//  2. Preflight: the signature over checksums.txt, its trusted comment
+//     "tally <version>" and the archive name, before the archive is
+//     downloaded.
+//  3. update-state.json is written as staged, with the database schema
+//     version (FromSchema).
+//  4. go-selfupdate downloads the archive, validates the whole chain again
+//     ([Validator], bound to the version) and replaces Paths.Bin by rename,
+//     keeping the old binary as Paths.BinPrev.
+//  5. The state becomes {from, to, attempts: 0, started_at}.
+//
+// The caller then restarts the daemon ([ExitRestart] or [Takeover]).
 func (u *Updater) Apply(ctx context.Context, ao ApplyOptions) (State, error) {
+	unlock, err := lockUpdate(u.o.Paths)
+	if err != nil {
+		return State{}, err
+	}
+	defer unlock()
+	prev, err := ReadState(u.o.Paths.UpdateState)
+	if err != nil {
+		return State{}, err
+	}
+	switch {
+	case prev.Pending():
+		return State{}, fmt.Errorf("%w: the switch to %s waits for update-ok (restart the daemon first)", ErrBusy, prev.To)
+	case prev.Staged:
+		return State{}, fmt.Errorf("%w: an interrupted update to %s is staged (restart the daemon first)", ErrBusy, prev.To)
+	case prev.RollbackRequested, prev.RollbackInProgress():
+		return State{}, fmt.Errorf("%w: a rollback is pending (restart the daemon first)", ErrBusy)
+	}
 	res, err := u.Check(ctx)
 	if err != nil {
 		return State{}, err
@@ -178,24 +259,43 @@ func (u *Updater) Apply(ctx context.Context, ao ApplyOptions) (State, error) {
 		return State{}, fmt.Errorf("%w: %s was rolled back; install it explicitly with --from-file", ErrNoUpdate, res.Latest.Version)
 	}
 	rel := res.Latest.rel
+	u.val.Expect(rel.Version(), u.o.OS, u.o.Arch)
 	if err := u.preflight(ctx, rel); err != nil {
 		return State{}, err
 	}
 	if st, err := os.Lstat(u.o.Paths.Bin); err != nil || !st.Mode().IsRegular() {
 		return State{}, fmt.Errorf("%w: %s", ErrNotInstalled, u.o.Paths.Bin)
 	}
+	schema, err := dbSchemaVersion(ctx, u.o.Paths.DB)
+	if err != nil {
+		return State{}, err
+	}
+	st := State{
+		From: u.o.CurrentVersion, To: rel.Version(), StartedAt: u.o.Now().UTC(),
+		FromSchema: schema, Staged: true, SkipVersions: prev.SkipVersions,
+	}
+	hadState := exists(u.o.Paths.UpdateState)
+	if err := WriteState(u.o.Paths.UpdateState, st); err != nil {
+		return State{}, err
+	}
 	if err := u.up.UpdateTo(ctx, rel, u.o.Paths.Bin); err != nil {
+		// Nothing was renamed: put the previous state back.
+		werr := WriteState(u.o.Paths.UpdateState, prev)
+		if !hadState {
+			werr = os.Remove(u.o.Paths.UpdateState)
+		}
+		if werr != nil {
+			err = errors.Join(err, werr)
+		}
 		return State{}, fmt.Errorf("update: install %s: %w", rel.Version(), mapDetectErr(err))
 	}
-	st := State{From: u.o.CurrentVersion, To: rel.Version(), StartedAt: u.o.Now().UTC()}
-	if err := WriteState(u.o.Paths.UpdateState, st); err != nil {
-		return st, err
-	}
-	return st, nil
+	st.Staged = false
+	return st, WriteState(u.o.Paths.UpdateState, st)
 }
 
-// preflight verifies the signature over checksums.txt before the archive is
-// downloaded. rel.ValidationChain is [checksums.txt, checksums.txt.minisig].
+// preflight verifies the signature over checksums.txt, its version-bound
+// trusted comment and the archive name before the archive is downloaded.
+// rel.ValidationChain is [checksums.txt, checksums.txt.minisig].
 func (u *Updater) preflight(ctx context.Context, rel *selfupdate.Release) error {
 	var sums, sig []byte
 	for _, v := range rel.ValidationChain {
@@ -221,20 +321,25 @@ func (u *Updater) preflight(ctx context.Context, rel *selfupdate.Release) error 
 	if sums == nil || sig == nil {
 		return ErrUnsigned
 	}
-	return VerifySignature(u.o.Keys, sums, sig)
+	if want := ArchiveName(rel.Version(), u.o.OS, u.o.Arch); rel.AssetName != want {
+		return fmt.Errorf("%w: %q, want %q", ErrWrongAsset, rel.AssetName, want)
+	}
+	return VerifyReleaseSignature(u.o.Keys, rel.Version(), sums, sig)
 }
 
 // ApplyFile installs a local release archive (`tally update --from-file`,
 // PLAN.md §12.3 step 7). checksums.txt and checksums.txt.minisig must sit
 // next to the archive; verification is the same as for downloads. The
 // version comes from the archive name (tally_<version>_<os>_<arch>.<ext>)
-// and must be newer than the running one. o.Source is ignored.
+// and must be newer than the running one; the signed trusted comment must
+// name the same version. o.Source and o.Channel are ignored (an explicit
+// file may be a pre-release).
 func ApplyFile(ctx context.Context, o Options, archive string) (State, error) {
 	src, err := newArchiveSource(archive)
 	if err != nil {
 		return State{}, err
 	}
-	o.Source = src
+	o.Source, o.Channel = src, model.ChannelBeta
 	u, err := New(o)
 	if err != nil {
 		return State{}, err
