@@ -42,6 +42,7 @@ import (
 	"tally/internal/app/daymodel"
 	"tally/internal/app/projectors"
 	"tally/internal/claudeplugin"
+	daycmd "tally/internal/commands/day"
 	"tally/internal/events"
 	"tally/internal/model"
 	"tally/internal/projections"
@@ -313,7 +314,7 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 	return &app.Wiring{
 		Services: services,
 		Deps: api.Deps{
-			Days:   days.Deps{Model: builder},
+			Days:   days.Deps{Model: builder, Commands: &daycmd.Service{Store: d, UpdateSource: source, Now: now}},
 			Live:   live.Deps{Hub: hub, Live: func(ctx context.Context) (model.LiveModel, error) { return builder.Live(ctx, d) }},
 			System: system.Deps{Updates: updates{dm.Updates}},
 		},
