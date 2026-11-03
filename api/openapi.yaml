@@ -581,6 +581,23 @@ components:
         - entries_hash
         - correlation_id
       type: object
+    DeleteEntriesBody:
+      additionalProperties: false
+      properties:
+        entry_ids:
+          items:
+            type: string
+          minItems: 1
+          type: array
+        expected_versions:
+          additionalProperties:
+            format: int64
+            type: integer
+          type: object
+      required:
+        - entry_ids
+        - expected_versions
+      type: object
     Entry:
       additionalProperties: false
       properties:
@@ -1124,12 +1141,18 @@ components:
           format: int64
           type: integer
         project_id:
-          type: string
+          description: "Absent: unchanged; null: clear"
+          type:
+            - string
+            - "null"
         start:
           format: date-time
           type: string
         task_id:
-          type: string
+          description: "Absent: unchanged; null: clear"
+          type:
+            - string
+            - "null"
       type: object
     PluginErrorDetail:
       additionalProperties: false
@@ -3123,6 +3146,61 @@ paths:
                 $ref: "#/components/schemas/ErrorModel"
           description: Internal Server Error
       summary: Create an entry
+      tags:
+        - days
+  /api/entries/delete:
+    post:
+      operationId: deleteEntries
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeleteEntriesBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommandResult"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "423":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Locked
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Delete several entries (one correlation id, one undo step)
       tags:
         - days
   /api/entries/merge:
