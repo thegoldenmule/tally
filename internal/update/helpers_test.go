@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -76,34 +77,62 @@ func mustState(t *testing.T, p runtime.Paths) State {
 
 // --- stub daemon binaries ---
 
-var stubs sync.Map // "version/mode" -> path or error
+// stubVersions are the stub daemon builds: the installed version and the
+// update. Behaviour is chosen per run by stubEnv, not per build.
+var stubVersions = []string{"1.0.0", "1.1.0"}
 
-// stubBinary builds testdata/stubdaemon with the given version and mode
-// once per test run and returns its content.
-func stubBinary(t *testing.T, version, mode string) []byte {
+var (
+	stubOnce  sync.Once
+	stubPaths map[string]string
+	stubErr   error
+	stubDir   string
+)
+
+// buildStubs builds testdata/stubdaemon once per version, concurrently.
+func buildStubs() {
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		stubErr = err
+		return
+	}
+	stubPaths = map[string]string{}
+	errs := make([]error, len(stubVersions))
+	var wg sync.WaitGroup
+	for i, v := range stubVersions {
+		out := filepath.Join(stubDir, "stub-"+v+exeSuffix())
+		stubPaths[v] = out
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cmd := exec.Command(goBin, "build", "-o", out, "-ldflags", "-X main.version="+v, "./testdata/stubdaemon")
+			cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+			if b, err := cmd.CombinedOutput(); err != nil {
+				errs[i] = fmt.Errorf("build stub %s: %v\n%s", v, err, b)
+			}
+		}()
+	}
+	wg.Wait()
+	stubErr = errors.Join(errs...)
+}
+
+// stubBinary returns the content of the stub daemon built as version.
+func stubBinary(t *testing.T, version string) []byte {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("builds stub binaries")
 	}
-	key := version + "/" + mode
-	if v, ok := stubs.Load(key); ok {
-		return readFile(t, v.(string))
+	stubOnce.Do(buildStubs)
+	if stubErr != nil {
+		t.Fatal(stubErr)
 	}
-	goBin, err := exec.LookPath("go")
-	if err != nil {
-		t.Skip("go tool not found")
-	}
-	out := filepath.Join(stubDir, fmt.Sprintf("stub-%s-%s%s", version, mode, exeSuffix()))
-	cmd := exec.Command(goBin, "build", "-o", out, "-ldflags", fmt.Sprintf("-X main.version=%s -X main.mode=%s", version, mode), "./testdata/stubdaemon")
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if b, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build stub: %v\n%s", err, b)
-	}
-	stubs.Store(key, out)
-	return readFile(t, out)
+	return readFile(t, stubPaths[version])
 }
 
-var stubDir string
+// stubEnv is the environment of stub processes: newMode is the behaviour of
+// 1.1.0 (ok, crash or hang); 1.0.0 is always ok. Health is marked quickly.
+func stubEnv(newMode string) []string {
+	return append(os.Environ(), "STUB_MODE_1_1_0="+newMode, "STUB_HEALTH_AFTER=10ms")
+}
 
 func TestMain(m *testing.M) {
 	d, err := os.MkdirTemp("", "tally-update-stubs-")
@@ -116,19 +145,20 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// runDaemon runs bin/tally daemon once (as a service manager would) and
-// returns its exit code.
-func runDaemon(t *testing.T, p runtime.Paths) int {
+// runDaemon runs bin/tally daemon once (as a service manager would) with env
+// and returns its exit code.
+func runDaemon(t *testing.T, p runtime.Paths, env []string) int {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, p.Bin, "daemon", "--data-dir", p.DataDir)
-	cmd.Env = os.Environ()
+	cmd.Env = env
 	err := cmd.Run()
 	if err == nil {
 		return 0
 	}
-	if ee, ok := err.(*exec.ExitError); ok {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
 		return ee.ExitCode()
 	}
 	t.Fatalf("run daemon: %v", err)

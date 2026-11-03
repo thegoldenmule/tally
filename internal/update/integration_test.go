@@ -23,15 +23,15 @@ import (
 // release in a file:// source, and drive the whole update: apply, restart
 // (supervised and takeover), update-ok and rollback.
 
-// installRelease installs stub 1.0.0 (ok) and publishes newMode 1.1.0 in a
-// signed file:// release, then applies it.
-func installRelease(t *testing.T, newMode string) runtime.Paths {
+// installRelease installs stub 1.0.0 and publishes stub 1.1.0 in a signed
+// file:// release, then applies it. How 1.1.0 behaves is up to stubEnv.
+func installRelease(t *testing.T) runtime.Paths {
 	t.Helper()
 	k := updatetest.NewKey(t)
 	rels := t.TempDir()
-	updatetest.Write(t, rels, updatetest.Release{Tag: "v1.1.0", Binary: stubBinary(t, "1.1.0", newMode), Key: &k})
+	updatetest.Write(t, rels, updatetest.Release{Tag: "v1.1.0", Binary: stubBinary(t, "1.1.0"), Key: &k})
 	p := newPaths(t)
-	writeFile(t, p.Bin, stubBinary(t, "1.0.0", "ok"))
+	writeFile(t, p.Bin, stubBinary(t, "1.0.0"))
 	u := fileUpdater(t, Options{Paths: p, CurrentVersion: "1.0.0", Keys: keys(k)}, rels)
 	if _, err := u.Apply(context.Background(), ApplyOptions{}); err != nil {
 		t.Fatal(err)
@@ -51,8 +51,9 @@ func stubLog(t *testing.T, p runtime.Paths) string {
 }
 
 func TestIntegrationSupervisedHealthyUpdate(t *testing.T) {
-	p := installRelease(t, "ok")
-	if code := runDaemon(t, p); code != 0 {
+	t.Parallel()
+	p := installRelease(t)
+	if code := runDaemon(t, p, stubEnv("ok")); code != 0 {
 		t.Fatalf("exit %d\n%s", code, stubLog(t, p))
 	}
 	st := mustState(t, p)
@@ -69,7 +70,8 @@ func TestIntegrationSupervisedHealthyUpdate(t *testing.T) {
 // The database is restored from the pre-migrate backup and the events
 // written after it survive.
 func TestIntegrationSupervisedCrashRollsBack(t *testing.T) {
-	p := installRelease(t, "crash")
+	t.Parallel()
+	p := installRelease(t)
 	newDB(t, p.DB, 4)
 	// The first start of 1.1.0 backed up and migrated, then wrote events.
 	backup := filepath.Join(p.Backups, "pre-migrate-1-2.db")
@@ -82,7 +84,7 @@ func TestIntegrationSupervisedCrashRollsBack(t *testing.T) {
 
 	var codes []int
 	for i := 0; i < 8; i++ { // the service manager
-		code := runDaemon(t, p)
+		code := runDaemon(t, p, stubEnv("crash"))
 		codes = append(codes, code)
 		if code == 0 {
 			break
@@ -136,6 +138,7 @@ func spawnChild(t *testing.T) func(runtime.SpawnOptions) (int, error) {
 }
 
 func TestIntegrationTakeover(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		mode    string
 		timeout time.Duration
@@ -144,11 +147,12 @@ func TestIntegrationTakeover(t *testing.T) {
 	}{
 		{"ok", 30 * time.Second, true, ""},
 		{"crash", 30 * time.Second, false, "exited before update-ok"},
-		{"hang", 2 * time.Second, false, "no update-ok"},
+		{"hang", 300 * time.Millisecond, false, "no update-ok"},
 	}
 	for _, c := range cases {
 		t.Run(c.mode, func(t *testing.T) {
-			p := installRelease(t, c.mode)
+			t.Parallel()
+			p := installRelease(t)
 			released := 0
 			var args []string
 			spawn := spawnChild(t)
@@ -159,8 +163,9 @@ func TestIntegrationTakeover(t *testing.T) {
 					args = o.Args
 					return spawn(o)
 				},
+				Env:     stubEnv(c.mode),
 				Timeout: c.timeout,
-				Poll:    20 * time.Millisecond,
+				Poll:    10 * time.Millisecond,
 			})
 			if released != 1 {
 				t.Fatalf("lock released %d times", released)
@@ -192,17 +197,19 @@ func TestIntegrationTakeover(t *testing.T) {
 }
 
 func TestIntegrationRefusesUnsignedAndMismatched(t *testing.T) {
+	t.Parallel()
 	k := updatetest.NewKey(t)
 	for name, rel := range map[string]updatetest.Release{
 		"unsigned":   {},
 		"mismatched": {Key: &k, TamperArchive: true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			rels := t.TempDir()
-			rel.Tag, rel.Binary = "v1.1.0", stubBinary(t, "1.1.0", "ok")
+			rel.Tag, rel.Binary = "v1.1.0", stubBinary(t, "1.1.0")
 			updatetest.Write(t, rels, rel)
 			p := newPaths(t)
-			writeFile(t, p.Bin, stubBinary(t, "1.0.0", "ok"))
+			writeFile(t, p.Bin, stubBinary(t, "1.0.0"))
 			u := fileUpdater(t, Options{Paths: p, CurrentVersion: "1.0.0", Keys: keys(k)}, rels)
 			if _, err := u.Apply(context.Background(), ApplyOptions{}); !errors.Is(err, ErrVerification) {
 				t.Fatalf("got %v", err)
@@ -210,7 +217,7 @@ func TestIntegrationRefusesUnsignedAndMismatched(t *testing.T) {
 			if v := binVersion(t, p.Bin); v != "1.0.0" {
 				t.Fatal(v)
 			}
-			if code := runDaemon(t, p); code != 0 {
+			if code := runDaemon(t, p, stubEnv("ok")); code != 0 {
 				t.Fatalf("installed binary no longer starts: %d", code)
 			}
 		})
