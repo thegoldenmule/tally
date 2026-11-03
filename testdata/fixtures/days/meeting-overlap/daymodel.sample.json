@@ -26,7 +26,12 @@
         "my_rsvp": "accepted",
         "transparency": "opaque",
         "counted": true,
-        "project_id": "prj-internal",
+        "key": {
+          "project_id": "prj-internal",
+          "task_id": "tsk-internal-standup",
+          "billable": false
+        },
+        "rule_id": "01M6E5JJQ0MVBNBZG1TTJC64FD",
         "meeting_url": "https://meet.example.com/standup-7f3a"
       },
       {
@@ -40,6 +45,9 @@
         "my_rsvp": "declined",
         "transparency": "opaque",
         "counted": false,
+        "key": {
+          "billable": false
+        },
         "meeting_url": "https://meet.example.com/arch-sync-91c2"
       },
       {
@@ -53,6 +61,9 @@
         "my_rsvp": "tentative",
         "transparency": "opaque",
         "counted": true,
+        "key": {
+          "billable": false
+        },
         "meeting_url": "https://meet.example.com/one-on-one-4d8e"
       },
       {
@@ -65,7 +76,10 @@
         "status": "confirmed",
         "my_rsvp": "accepted",
         "transparency": "transparent",
-        "counted": false
+        "counted": false,
+        "key": {
+          "billable": false
+        }
       }
     ],
     "claude": [
@@ -82,7 +96,13 @@
             "end": "2026-11-02T15:23:00Z",
             "branch": "feature/ABC-123",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR408M8XFDJ32NBHJNQB"
           },
           {
             "kind": "attention",
@@ -90,7 +110,13 @@
             "start": "2026-11-02T15:03:00Z",
             "end": "2026-11-02T15:23:00Z",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR408M8XFDJ32NBHJNQB"
           },
           {
             "kind": "turn",
@@ -100,7 +126,13 @@
             "end": "2026-11-02T15:55:00Z",
             "branch": "feature/ABC-123",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR408M8XFDJ32NBHJNQB"
           },
           {
             "kind": "turn",
@@ -110,7 +142,13 @@
             "end": "2026-11-02T16:51:00Z",
             "branch": "feature/ABC-123",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR408M8XFDJ32NBHJNQB"
           },
           {
             "kind": "attention",
@@ -118,7 +156,13 @@
             "start": "2026-11-02T16:18:00Z",
             "end": "2026-11-02T16:51:00Z",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR408M8XFDJ32NBHJNQB"
           },
           {
             "kind": "turn",
@@ -128,7 +172,13 @@
             "end": "2026-11-02T19:43:00Z",
             "branch": "feature/ABC-123",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR408M8XFDJ32NBHJNQB"
           },
           {
             "kind": "attention",
@@ -136,7 +186,13 @@
             "start": "2026-11-02T19:13:00Z",
             "end": "2026-11-02T19:43:00Z",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR408M8XFDJ32NBHJNQB"
           },
           {
             "kind": "turn",
@@ -146,7 +202,13 @@
             "end": "2026-11-02T20:33:00Z",
             "branch": "feature/ABC-123",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR408M8XFDJ32NBHJNQB"
           },
           {
             "kind": "attention",
@@ -154,7 +216,13 @@
             "start": "2026-11-02T20:03:00Z",
             "end": "2026-11-02T20:33:00Z",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR408M8XFDJ32NBHJNQB"
           }
         ]
       }
@@ -358,6 +426,36 @@
       "occurrence_keys": [
         "standup-7f3a@example.com/2026-11-02T15:30:00Z"
       ],
+      "candidates": [
+        {
+          "key": {
+            "project_id": "prj-internal",
+            "task_id": "tsk-internal-standup",
+            "billable": false
+          },
+          "rule_id": "01M6E5JJQ0MVBNBZG1TTJC64FD",
+          "source": "meeting",
+          "refs": [
+            "standup-7f3a@example.com/2026-11-02T15:30:00Z"
+          ],
+          "seconds": 1800,
+          "label": "Team standup"
+        },
+        {
+          "key": {
+            "project_id": "prj-acme-api",
+            "task_id": "tsk-acme-api-dev",
+            "billable": true
+          },
+          "rule_id": "01M6E5GR408M8XFDJ32NBHJNQB",
+          "source": "turn",
+          "refs": [
+            "bd8ec9a1-f803-45ed-bd7c-9ec7081ab44d/3fa41206-b3aa-4227-9b96-b06dcbaed239"
+          ],
+          "seconds": 1800,
+          "label": "acme-api"
+        }
+      ],
       "detail": "Prompted Claude during a meeting"
     },
     {
@@ -373,9 +471,12 @@
       "occurrence_keys": [
         "one-on-one-4d8e@example.com/2026-11-02T21:00:00Z"
       ],
+      "candidates": [],
       "detail": "No rule maps this meeting to a project"
     }
   ],
+  "dismissed_proposal_ids": [],
+  "ignored_conflict_ids": [],
   "totals": {
     "entry_seconds": 3600,
     "proposed_seconds": 9900,

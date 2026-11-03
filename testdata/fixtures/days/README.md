@@ -45,6 +45,12 @@ result from the same records; differences are a bug in one or the other and go t
 All times are the records' `received_at` (the hook stamps it; Claude Code sends no timestamp). Records are
 processed in `(received_at, id)` order.
 
+The projection records **facts only**. It never closes a turn by inference: `ended_at` comes only from a
+matching `Stop`/`StopFailure`. The engine owns the single turn-close rule (PLAN.md §6.1 step 1, `model.Turn`
+godoc): matching Stop/StopFailure → the session's next `prompt` interaction → its next `session_end` →
+its next `idle_prompt` − 60 s → `last_heartbeat_at` + 1 min, always capped at `max_unattended_turn`. That is
+why `interactions` must include every `session_end` and `idle_prompt`.
+
 - **Turn:** one per `UserPromptSubmit`, keyed by `(session_id, prompt_id)`.
   - `prompt_at` = the prompt's `received_at`.
   - `ended_at` / `end_kind` = the first later `Stop` (`"stop"`) or `StopFailure` (`"stop_failure"`) in the
@@ -62,8 +68,10 @@ processed in `(received_at, id)` order.
   - `source` = `"hook"`.
 - **Interactions**, in time order: `prompt` for every `UserPromptSubmit`; `session_start` (`detail` =
   `source`) for `SessionStart`; `session_end` (`detail` = `reason`) for `SessionEnd`; `idle_prompt` and
-  `permission_prompt` for the matching `Notification`. Each carries `session_id`, `at`, `cwd` and `repo_id`
-  (when in git).
+  `permission_prompt` for the matching `Notification`. Each carries `session_id`, `at`, `cwd`, `repo_id`
+  (when in git) and `prompt_id` (when the hook payload has one).
+- `dismissed_proposal_ids` and `ignored_conflict_ids` are `[]` (no `proposal.dismissed` / `conflict.ignored`
+  events in these scenarios).
 - **Repos:** one per distinct `git.repo_root`: `id = RepoIDForRoot(root)`, `name` = last path element,
   `remote_url` = `https://example.com/acme/<name>.git`, `user_email` = `me@example.com` (what
   `repo.discovered` would carry), `first_seen`/`last_seen` = first/last record in that repo, `ignored: false`.
@@ -76,7 +84,8 @@ fixture payload, with `session_id`, `transcript_path`, `scratchpad_dir`, `prompt
 `tool_input` paths, `prompt`, `last_assistant_message` and `cwd` overridden for the scenario, and is then
 redacted exactly as PLAN.md §4.3 step 3 describes (free text into `text`, `tool_response` replaced by
 `{"_present": true, "_bytes": n}` where `n` is the byte length of the compact JSON value,
-non-allowlisted `tool_input` keys listed in `_dropped`). `env` is the allowlisted part of the C0 env
+non-allowlisted `tool_input` keys listed in `_dropped`, `session_crons` and `background_tasks` reduced to
+`{"_count": n}`, `permission_suggestions` dropped). `env` is the allowlisted part of the C0 env
 fixture for that mode (`interactive` or print). `git` is what the hook's HEAD walk would report: acme-api
 is on `feature/ABC-123`, acme-web on `main`. IDs are ULIDs whose time part equals `received_at`.
 

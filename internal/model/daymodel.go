@@ -102,7 +102,26 @@ type Conflict struct {
 	ProposalIDs    []string     `json:"proposal_ids"`
 	SessionIDs     []string     `json:"session_ids"`
 	OccurrenceKeys []string     `json:"occurrence_keys"`
-	Detail         string       `json:"detail,omitempty"`
+	// Candidates are the keys competing for the conflict's time, so the
+	// conflicts drawer can offer "give the time to A / B" and "split evenly".
+	// Empty for kinds with nothing to choose between (needs_project,
+	// unattended_cap); an overlap of user entries lists them in EntryIDs.
+	Candidates []ConflictCandidate `json:"candidates"`
+	Detail     string              `json:"detail,omitempty"`
+}
+
+// ConflictCandidate is one key competing in a conflict.
+type ConflictCandidate struct {
+	Key ProjectKey `json:"key"`
+	// RuleID is the rule that mapped Key, if any.
+	RuleID string `json:"rule_id,omitempty"`
+	// Source says where the claim comes from.
+	Source EvidenceKind `json:"source" enum:"turn,meeting,commit"`
+	// Refs are the evidence refs behind this candidate (Evidence.Ref format).
+	Refs []string `json:"refs"`
+	// Seconds is the candidate's coverage inside the conflict range.
+	Seconds int64  `json:"seconds"`
+	Label   string `json:"label,omitempty"`
 }
 
 // MeetingBlock is a meeting in the Calendar lane.
@@ -117,9 +136,12 @@ type MeetingBlock struct {
 	MyRSVP        RSVP          `json:"my_rsvp" enum:"accepted,tentative,declined,needs_action,none"`
 	Transparency  Transparency  `json:"transparency" enum:"opaque,transparent"`
 	// Counted is true when the occurrence qualifies as busy time (PLAN.md §6.1 step 4).
-	Counted    bool   `json:"counted"`
-	ProjectID  string `json:"project_id,omitempty"`
-	MeetingURL string `json:"meeting_url,omitempty"`
+	Counted bool `json:"counted"`
+	// Key is the project mapping a rule gives the meeting (empty ProjectID:
+	// unmapped), so dropping the block on the timesheet creates a mapped entry.
+	Key        ProjectKey `json:"key"`
+	RuleID     string     `json:"rule_id,omitempty"`
+	MeetingURL string     `json:"meeting_url,omitempty"`
 }
 
 // ActivityBlockKind distinguishes raw turns from bridged attention.
@@ -145,6 +167,11 @@ type ActivityBlock struct {
 	Capped bool `json:"capped"`
 	// Weight is the split_even coverage share (1 otherwise).
 	Weight float64 `json:"weight"`
+	// Key is the block's project mapping from rules (PLAN.md §6.4), so
+	// dropping it on the timesheet creates an entry with that project. An
+	// empty ProjectID means needs_project.
+	Key    ProjectKey `json:"key"`
+	RuleID string     `json:"rule_id,omitempty"`
 }
 
 // ActivityLane is the Claude sub-lane for one attribution key: a repo id, or
@@ -216,6 +243,11 @@ type DayModel struct {
 	GapMarks  []GapMark  `json:"gap_marks"`
 	Gaps      []Gap      `json:"gaps"`
 	Conflicts []Conflict `json:"conflicts"`
-	Totals    Totals     `json:"totals"`
-	Settings  Settings   `json:"settings" doc:"Settings snapshot the day was computed with"`
+	// DismissedProposalIDs and IgnoredConflictIDs echo Inputs: the engine
+	// leaves those proposals out of Proposals (their time stays a gap) and
+	// those conflicts out of Conflicts. The UI uses them for "undismiss".
+	DismissedProposalIDs []string `json:"dismissed_proposal_ids"`
+	IgnoredConflictIDs   []string `json:"ignored_conflict_ids"`
+	Totals               Totals   `json:"totals"`
+	Settings             Settings `json:"settings" doc:"Settings snapshot the day was computed with"`
 }

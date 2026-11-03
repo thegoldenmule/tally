@@ -42,6 +42,32 @@ func TestLocalDate(t *testing.T) {
 	}
 }
 
+// TestStartWhenMidnightIsSkipped covers zones whose DST jump happens at
+// local midnight: the day starts at the transition, not 23:00 the day before.
+func TestStartWhenMidnightIsSkipped(t *testing.T) {
+	cases := []struct{ tz, date, start, next string }{
+		{"America/Santiago", "2026-09-06", "2026-09-06T04:00:00Z", "2026-09-07T03:00:00Z"},
+		{"America/Santiago", "2026-09-05", "2026-09-05T04:00:00Z", "2026-09-06T04:00:00Z"},
+		{"America/Chicago", "2026-03-08", "2026-03-08T06:00:00Z", "2026-03-09T05:00:00Z"},
+		{"America/Chicago", "2026-11-01", "2026-11-01T05:00:00Z", "2026-11-02T06:00:00Z"},
+		{"Australia/Lord_Howe", "2026-10-04", "2026-10-03T13:30:00Z", "2026-10-04T13:00:00Z"},
+	}
+	for _, c := range cases {
+		loc, err := time.LoadLocation(c.tz)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := MustParseLocalDate(c.date)
+		got, next := d.Start(loc).UTC().Format(time.RFC3339), d.AddDays(1).Start(loc).UTC().Format(time.RFC3339)
+		if got != c.start || next != c.next {
+			t.Errorf("%s %s: [%s, %s), want [%s, %s)", c.tz, c.date, got, next, c.start, c.next)
+		}
+		if DateOf(d.Start(loc)) != d {
+			t.Errorf("%s %s: start is on %s", c.tz, c.date, DateOf(d.Start(loc)))
+		}
+	}
+}
+
 func TestISOWeek(t *testing.T) {
 	w, err := ParseISOWeek("2026-W45")
 	if err != nil {

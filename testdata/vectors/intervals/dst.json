@@ -270,6 +270,70 @@
         "2026-04-04T15:30:00Z",
         "2026-04-04T16:30:00Z"
       ]
+    },
+    {
+      "name": "Santiago day without a midnight starts at the transition",
+      "op": "day_bounds",
+      "args": {
+        "date": "2026-09-06",
+        "tz": "America/Santiago"
+      },
+      "want": [
+        "2026-09-06T04:00:00Z",
+        "2026-09-07T03:00:00Z"
+      ]
+    },
+    {
+      "name": "Santiago previous day ends at the transition",
+      "op": "day_bounds",
+      "args": {
+        "date": "2026-09-05",
+        "tz": "America/Santiago"
+      },
+      "want": [
+        "2026-09-05T04:00:00Z",
+        "2026-09-06T04:00:00Z"
+      ]
+    },
+    {
+      "name": "Santiago hourly grid around the skipped midnight",
+      "op": "grid",
+      "args": {
+        "tz": "America/Santiago",
+        "grid_minutes": 60,
+        "window": [
+          "2026-09-06T02:00:00Z",
+          "2026-09-06T07:00:00Z"
+        ]
+      },
+      "want": [
+        "2026-09-06T02:00:00Z",
+        "2026-09-06T03:00:00Z",
+        "2026-09-06T04:00:00Z",
+        "2026-09-06T05:00:00Z",
+        "2026-09-06T06:00:00Z"
+      ]
+    },
+    {
+      "name": "Santiago split_days cuts at the transition, not 03:00Z",
+      "op": "split_days",
+      "args": {
+        "interval": [
+          "2026-09-06T02:00:00Z",
+          "2026-09-06T06:00:00Z"
+        ],
+        "tz": "America/Santiago"
+      },
+      "want": [
+        [
+          "2026-09-06T02:00:00Z",
+          "2026-09-06T04:00:00Z"
+        ],
+        [
+          "2026-09-06T04:00:00Z",
+          "2026-09-06T06:00:00Z"
+        ]
+      ]
     }
   ]
 }

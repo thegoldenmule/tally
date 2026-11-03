@@ -12,8 +12,8 @@ type Interval struct {
 type TurnEndKind string
 
 // TurnEndKind values. An interrupted turn (Esc) emits no hook at all (C0), so
-// its EndKind is TurnEndNone and the engine falls back to the next prompt or
-// the last heartbeat (PLAN.md §6.1 step 1).
+// its EndKind is TurnEndNone and the engine applies the fallback order of
+// [Turn] (PLAN.md §6.1 step 1).
 const (
 	TurnEndStop        TurnEndKind = "stop"
 	TurnEndStopFailure TurnEndKind = "stop_failure"
@@ -34,6 +34,18 @@ type TurnSegment struct {
 
 // Turn is one human prompt and the work that followed, as built by the turns
 // projection (PLAN.md §5.4) from claude.hook events (and transcript backfill).
+//
+// The projection records facts only; it never closes a turn by inference.
+// The engine owns the single turn-close rule (PLAN.md §6.1 step 1): turn_end
+// is the first of
+//  1. EndedAt (the Stop/StopFailure with the same prompt_id);
+//  2. the session's next prompt Interaction after PromptAt;
+//  3. the session's next session_end Interaction after PromptAt;
+//  4. the session's next idle_prompt Interaction after PromptAt, minus 60 s
+//     (Claude sends it 60 s after the turn went idle);
+//  5. LastHeartbeatAt + 1 min;
+//
+// and the engaged end is always capped at PromptAt + max_unattended_turn.
 type Turn struct {
 	SessionID string `json:"session_id"`
 	// PromptID is the hook prompt_id of the UserPromptSubmit that started the turn.
@@ -80,8 +92,11 @@ type Interaction struct {
 	Kind      InteractionKind `json:"kind" enum:"prompt,session_start,session_end,idle_prompt,permission_prompt"`
 	// Detail is the SessionStart source or SessionEnd reason.
 	Detail string `json:"detail,omitempty"`
-	Cwd    string `json:"cwd,omitempty"`
-	RepoID string `json:"repo_id,omitempty"`
+	// PromptID is the hook prompt_id carried by the event, when present
+	// (absent on SessionStart before the first input).
+	PromptID string `json:"prompt_id,omitempty"`
+	Cwd      string `json:"cwd,omitempty"`
+	RepoID   string `json:"repo_id,omitempty"`
 }
 
 // MeetingStatus is the iCalendar STATUS of an occurrence.
@@ -166,6 +181,14 @@ type Inputs struct {
 	Rules        []Rule               `json:"rules"`
 	Catalog      Catalog              `json:"catalog"`
 	Repos        []Repo               `json:"repos"`
+	// DismissedProposalIDs (proposal.dismissed minus proposal.undismissed on
+	// the day stream) are left out of the DayModel's proposals; their time
+	// becomes a gap. Ids are deterministic, so a dismissal stops matching when
+	// the proposal's range or key changes.
+	DismissedProposalIDs []string `json:"dismissed_proposal_ids"`
+	// IgnoredConflictIDs (conflict.ignored minus conflict.unignored) are left
+	// out of the DayModel's conflicts.
+	IgnoredConflictIDs []string `json:"ignored_conflict_ids"`
 	// Day status, carried through to the DayModel.
 	Status      DayStatus  `json:"status" enum:"open,approved"`
 	ApprovedAt  *time.Time `json:"approved_at,omitempty"`

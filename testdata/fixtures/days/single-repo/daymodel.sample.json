@@ -27,7 +27,13 @@
             "start": "2026-11-02T15:00:00Z",
             "end": "2026-11-02T15:34:00Z",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR40CDQX7WJ3E2WJC4WP"
           },
           {
             "kind": "turn",
@@ -37,7 +43,13 @@
             "end": "2026-11-02T15:09:20.903Z",
             "branch": "feature/ABC-123",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR40CDQX7WJ3E2WJC4WP"
           },
           {
             "kind": "turn",
@@ -47,7 +59,13 @@
             "end": "2026-11-02T15:34:30.002Z",
             "branch": "feature/ABC-123",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR40CDQX7WJ3E2WJC4WP"
           },
           {
             "kind": "turn",
@@ -57,7 +75,13 @@
             "end": "2026-11-02T16:48:00.333Z",
             "branch": "feature/ABC-123",
             "capped": true,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR40CDQX7WJ3E2WJC4WP"
           },
           {
             "kind": "attention",
@@ -65,7 +89,13 @@
             "start": "2026-11-02T16:13:00Z",
             "end": "2026-11-02T17:12:00Z",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR40CDQX7WJ3E2WJC4WP"
           },
           {
             "kind": "turn",
@@ -75,7 +105,13 @@
             "end": "2026-11-02T17:12:00.007Z",
             "branch": "feature/ABC-123",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR40CDQX7WJ3E2WJC4WP"
           },
           {
             "kind": "attention",
@@ -83,7 +119,13 @@
             "start": "2026-11-02T19:29:00Z",
             "end": "2026-11-02T19:55:00Z",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR40CDQX7WJ3E2WJC4WP"
           },
           {
             "kind": "turn",
@@ -93,7 +135,13 @@
             "end": "2026-11-02T19:41:47.066Z",
             "branch": "feature/ABC-123",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR40CDQX7WJ3E2WJC4WP"
           },
           {
             "kind": "turn",
@@ -103,7 +151,13 @@
             "end": "2026-11-02T19:55:15.031Z",
             "branch": "feature/ABC-123",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR40CDQX7WJ3E2WJC4WP"
           }
         ]
       }
@@ -255,9 +309,12 @@
         "e88b7591-31db-4e32-98dc-b35f94c662cd"
       ],
       "occurrence_keys": [],
+      "candidates": [],
       "detail": "Turn capped at max_unattended_turn"
     }
   ],
+  "dismissed_proposal_ids": [],
+  "ignored_conflict_ids": [],
   "totals": {
     "entry_seconds": 0,
     "proposed_seconds": 7200,
