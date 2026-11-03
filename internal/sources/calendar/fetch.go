@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -36,10 +37,17 @@ type Fetcher interface {
 
 // scrub removes the request URL from net/http errors: for ICS sources the URL
 // is a secret and must not reach logs, events or the UI.
+//
+// It also removes the path from *fs.PathError: for ics_file sources the file
+// path is the secret.
 func scrub(err error) error {
 	var ue *url.Error
 	if errors.As(err, &ue) {
 		return fmt.Errorf("%s request failed: %w", strings.ToLower(ue.Op), ue.Err)
+	}
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return fmt.Errorf("%s failed: %w", pe.Op, pe.Err)
 	}
 	return err
 }
@@ -153,14 +161,14 @@ type FileFetcher struct{ Path string }
 func (f FileFetcher) Fetch(_ context.Context, _ Window) (Feed, error) {
 	st, err := os.Stat(f.Path)
 	if err != nil {
-		return Feed{}, err
+		return Feed{}, scrub(err)
 	}
 	if st.Size() > maxICSBytes {
 		return Feed{}, errors.New("calendar: the ICS file is too large")
 	}
 	b, err := os.ReadFile(f.Path)
 	if err != nil {
-		return Feed{}, err
+		return Feed{}, scrub(err)
 	}
 	return Feed{Docs: [][]byte{b}}, nil
 }

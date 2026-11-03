@@ -14,6 +14,7 @@ import (
 
 	"tally/internal/events"
 	"tally/internal/projections"
+	"tally/internal/store"
 	"tally/internal/store/db"
 )
 
@@ -110,7 +111,9 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 	return nil
 }
 
-func ts(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+// ts stores instants in the fixed-width layout shared by the whole database, so
+// string comparison orders them correctly.
+func ts(t time.Time) string { return t.UTC().Format(store.TimeLayout) }
 
 func b2i(b bool) int64 {
 	if b {

@@ -55,7 +55,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	e := &testEnv{t: t, h: h, app: &harnessAppender{h: h}, secret: NewSecretStore(t.TempDir()), now: fixtureNow}
 	e.mgr = &Manager{Appender: e.app, Secrets: e.secret}
 	e.poller = NewPoller(Config{
-		Appender: e.app, Repo: NewRepo(h.DB), Secrets: e.secret,
+		Appender: e.app, Repo: NewRepo(h.DB), SyncState: NewSyncStateStore(h.DB), Secrets: e.secret,
 		Emails:   func() []string { return []string{"me@example.com"} },
 		Location: func() *time.Location { return time.UTC },
 		Now:      func() time.Time { return e.now },

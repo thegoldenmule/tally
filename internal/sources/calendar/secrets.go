@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/zalando/go-keyring"
 )
@@ -33,9 +35,26 @@ const (
 type SecretStore struct {
 	dir string
 
-	mu       sync.Mutex
-	fileOnly bool // the keyring failed once; stay on the file
+	mu sync.Mutex
 }
+
+// fallbackOS is the OS the "no keyring backend" classification uses; tests set it.
+var fallbackOS = runtime.GOOS
+
+// noBackend reports whether err means there is no usable keyring backend, the
+// only case in which secrets may go to the plaintext file. Only headless Linux
+// (no Secret Service / D-Bus) is eligible: on macOS and Windows a keyring error
+// (locked keychain, denied access) is a real failure, and writing secrets to a
+// plaintext file instead would be a silent downgrade. Not-found, oversize and
+// malformed-entry errors never qualify.
+func noBackend(err error) bool {
+	if err == nil || errors.Is(err, keyring.ErrNotFound) || errors.Is(err, keyring.ErrSetDataTooBig) || errors.Is(err, errMalformed) {
+		return false
+	}
+	return errors.Is(err, keyring.ErrUnsupportedPlatform) || fallbackOS == "linux"
+}
+
+var errMalformed = errors.New("calendar: malformed keyring entry")
 
 // NewSecretStore returns a store whose fallback file lives in dataDir.
 func NewSecretStore(dataDir string) *SecretStore { return &SecretStore{dir: dataDir} }
@@ -45,35 +64,35 @@ func SecretRef(sourceID string) string { return "calendar/" + sourceID }
 
 func (s *SecretStore) path() string { return filepath.Join(s.dir, SecretsFileName) }
 
-// Set stores value under ref.
+// Set stores value under ref. It uses the file only when no keyring backend
+// is available (see noBackend); every other keyring error is returned.
 func (s *SecretStore) Set(ref, value string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.fileOnly {
-		err := keyringSet(ref, value)
-		if err == nil {
-			// A value written earlier to the file must not shadow the new one.
-			return s.fileDelete(ref)
-		}
-		s.fileOnly = true
+	err := keyringSet(ref, value)
+	switch {
+	case err == nil:
+		// A value written earlier to the file must not shadow the new one.
+		return s.fileDelete(ref)
+	case noBackend(err):
+		return s.fileSet(ref, value)
 	}
-	return s.fileSet(ref, value)
+	return fmt.Errorf("calendar: keyring: %w", err)
 }
 
-// Get returns the value stored under ref, or [ErrSecretNotFound].
+// Get returns the value stored under ref, or [ErrSecretNotFound]. A keyring
+// failure other than "no backend" is returned and is not sticky.
 func (s *SecretStore) Get(ref string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.fileOnly {
-		v, err := keyringGet(ref)
-		switch {
-		case err == nil:
-			return v, nil
-		case !errors.Is(err, keyring.ErrNotFound):
-			s.fileOnly = true
-		}
+	v, err := keyringGet(ref)
+	switch {
+	case err == nil:
+		return v, nil
+	case errors.Is(err, keyring.ErrNotFound), noBackend(err):
+		return s.fileGet(ref)
 	}
-	return s.fileGet(ref)
+	return "", fmt.Errorf("calendar: keyring: %w", err)
 }
 
 // Delete removes ref from the keyring and the fallback file. Deleting an
@@ -81,12 +100,11 @@ func (s *SecretStore) Get(ref string) (string, error) {
 func (s *SecretStore) Delete(ref string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.fileOnly {
-		if err := keyringDelete(ref); err != nil && !errors.Is(err, keyring.ErrNotFound) {
-			s.fileOnly = true
-		}
+	kerr := keyringDelete(ref)
+	if kerr != nil && (errors.Is(kerr, keyring.ErrNotFound) || noBackend(kerr)) {
+		kerr = nil
 	}
-	return s.fileDelete(ref)
+	return errors.Join(kerr, s.fileDelete(ref))
 }
 
 // Warning is non-empty when secrets are stored in the plain 0600 file instead
@@ -94,9 +112,6 @@ func (s *SecretStore) Delete(ref string) error {
 func (s *SecretStore) Warning() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.fileOnly {
-		return fileWarning(s.path())
-	}
 	return SecretsWarning(s.dir)
 }
 
@@ -129,11 +144,15 @@ func keyringSet(ref, value string) error {
 		return nil
 	}
 	n := 0
-	for off := 0; off < len(value); off += chunkSize {
+	for off := 0; off < len(value); {
 		end := min(off+chunkSize, len(value))
+		for end < len(value) && !utf8.RuneStart(value[end]) {
+			end-- // never split a multi-byte rune across chunks
+		}
 		if err := keyring.Set(keyringService, chunkKey(ref, n), value[off:end]); err != nil {
 			return err
 		}
+		off = end
 		n++
 	}
 	if err := keyring.Set(keyringService, ref, "n:"+strconv.Itoa(n)); err != nil {
@@ -173,11 +192,11 @@ func keyringGet(ref string) (string, error) {
 	}
 	rest, ok := strings.CutPrefix(head, "n:")
 	if !ok {
-		return "", fmt.Errorf("calendar: keyring entry %q is malformed", ref)
+		return "", fmt.Errorf("%w: %q", errMalformed, ref)
 	}
 	n, err := strconv.Atoi(rest)
 	if err != nil {
-		return "", fmt.Errorf("calendar: keyring entry %q is malformed", ref)
+		return "", fmt.Errorf("%w: %q", errMalformed, ref)
 	}
 	var b strings.Builder
 	for i := 0; i < n; i++ {

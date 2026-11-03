@@ -277,7 +277,8 @@ type UpsertCalendarSourceParams struct {
 }
 
 // WP F: calendar projection and sync-state queries (PLAN.md section 5.4).
-// Times are RFC3339Nano UTC text, so string comparison orders them.
+// Times are stored with store.TimeLayout (fixed 9-digit fraction, UTC), so
+// string comparison orders them.
 func (q *Queries) UpsertCalendarSource(ctx context.Context, arg UpsertCalendarSourceParams) error {
 	_, err := q.db.ExecContext(ctx, upsertCalendarSource,
 		arg.ID,

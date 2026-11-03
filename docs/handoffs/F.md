@@ -21,7 +21,8 @@ Package `internal/sources/calendar` (plus `projector/`) implements PLAN.md §7.3
 - **Secrets** (`SecretStore`): go-keyring, values split into 1800-byte chunks, headless fallback `<data>/secrets.json` (0600, atomic write). Warning for doctor/the Sources page: `(*SecretStore).Warning()` or, without a store, `calendar.SecretsWarning(dataDir)`.
 - **Poller** (`Poller`, an `app.Service` named `calendar-poller`): interval from `Config.Interval` (calendar_poll), `SyncAll`, `SyncSource(id)` (the "sync now" button), `Refresh()` (after add/update), file watching.
 - **Manager** (`Manager.Add/Update/Remove`): stores the secret and appends `calendar.source_added/updated/removed`. K's API handlers can call it.
-- **Projection** (`projector`, name `calendar`, schema version 1): `calendar_sources`, `calendar_events`. `calendar_sync_state` (last_sync_at, last_error) is poller bookkeeping that is not event-derived and not cleared by a rebuild. `Repo` (`NewRepo(db.DBTX)`) lists sources with sync status and event counts for the Sources page.
+- **Projection** (`projector`, name `calendar`, schema version 1): `calendar_sources`, `calendar_events`. `calendar_sync_state` (last_sync_at, last_error) is poller bookkeeping that is not event-derived and not cleared by a rebuild. `Repo` (`NewRepo(db.DBTX)`, read-only, read pool) lists sources with sync status and event counts for the Sources page; `SyncStateStore` (`NewSyncStateStore(db.DBTX)`, writer connection) records sync outcomes.
+- Instants in the calendar tables use `store.TimeLayout` (fixed 9-digit fraction, UTC), so string order is time order.
 
 ## 2. Files changed
 
@@ -51,6 +52,26 @@ Package `internal/sources/calendar` (plus `projector/`) implements PLAN.md §7.3
 - `RANGE=THISANDFUTURE` overrides and RDATE periods are not supported (an RDATE period keeps only its start).
 - All-day events use the configured local zone's midnight, converted to UTC, so changing the timezone setting shifts them until the next sync changes their hash.
 
+## 4b. Review fixes (revision 2)
+
+1. Directory watches are reference-counted: a directory is removed from fsnotify only when no `ics_file` source needs it.
+2. Timeouts: each sync runs under `Config.SyncTimeout` (default 60 s, body read included), the default HTTP client has the same `Timeout`, and fetchers of removed sources are dropped.
+3. Secrets fall back to the plaintext file only for "no keyring backend" (Linux without Secret Service, or `ErrUnsupportedPlatform`). Other keyring errors (macOS/Windows failures, malformed entries) are returned, and nothing is sticky.
+4. Stored times use `store.TimeLayout`; boundary test added.
+5. `Repo` is read-only; sync state goes through `SyncStateStore`.
+6. Sub-daily rules (HOURLY, MINUTELY, SECONDLY) expand through the rrule-go iterator, capped at 5000 in-window instances and 500000 iterations per rule.
+7. The change-tag request resolves against the discovered CalDAV endpoint.
+8. Keyring chunks are cut on rune boundaries.
+10. `*fs.PathError` is scrubbed like `*url.Error` (the file path is a secret).
+12. fsnotify path matching is case-insensitive on Windows and macOS.
+13. `internal/genzones` documents that it is a dev-time generator outside the egress rule.
+
+## 4c. Known limitations (documented, no code change)
+
+- An unmatched custom VTIMEZONE that has DST becomes `FixedZone(standard offset)`, so summer times from such a zone are off by the DST delta. An unknown TZID without a VTIMEZONE falls back to the configured local zone.
+- Floating times and all-day dates depend on the configured `Location`; their occurrence keys (all-day: date; floating: UTC instant) change if the timezone setting changes, which shows up as remove plus add after the next sync.
+- A rule so old that the iteration cap is reached before the window (for example SECONDLY from years ago) yields no instances in the window, which the diff treats as removals for that event.
+
 ## 5. [verify] items
 
 - Resolved: Windows TZID mapping (generated table, tested with Eastern/Pacific/W. Europe from Outlook-style files); CalDAV against an httptest server (discovery through the redirect, basic auth, calendar-query window, ctag skip, cache expiry).
@@ -63,6 +84,6 @@ Package `internal/sources/calendar` (plus `projector/`) implements PLAN.md §7.3
 
 ## 7. Suggested follow-ups
 
-- Phase 3 wiring: register `projector.New()` in the projection registry, construct `Poller` with `Repo` over the read pool, `SecretStore` over `<data>/`, `Emails`/`Interval`/`Location` closures over settings, and add `app.Registry` entry `calendar-poller`. D/J: call `calendar.SecretsWarning(dataDir)` in `doctor` and the Sources page.
+- Phase 3 wiring: register `projector.New()` in the projection registry, construct `Poller` with `Repo: NewRepo(readPool)` and `SyncState: NewSyncStateStore(writerConn)` (the second one writes `calendar_sync_state`, so it must not use the read pool), `SecretStore` over `<data>/`, `Emails`/`Interval`/`Location` closures over settings, and add `app.Registry` entry `calendar-poller`. D/J: call `calendar.SecretsWarning(dataDir)` in `doctor` and the Sources page.
 - K: the sources API can use `Manager` and `NewRepo(...).Sources` (they return `model.CalendarSource` data with `SecretRef`); `Poller.SyncSource(id)` is the "test/sync" action; approving a redirect host is a `Manager.Update` with the host added to `ApprovedHosts`.
 - Persist the last ICS body if restart-time unconditional fetches turn out to matter.

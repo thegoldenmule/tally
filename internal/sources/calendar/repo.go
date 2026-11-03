@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"tally/internal/model"
+	"tally/internal/store"
 	"tally/internal/store/db"
 )
 
@@ -27,30 +28,47 @@ type Known struct {
 	Hash  string
 }
 
-// Repo reads the calendar projection and keeps the poller's sync bookkeeping
-// (calendar_sync_state, which a projection rebuild does not clear).
+// Repo reads the calendar projection. It is read-only: back it with the read
+// pool.
 type Repo interface {
 	// Sources lists the configured sources with their sync status.
 	Sources(ctx context.Context) ([]Source, error)
 	// Known lists the occurrences the projection holds for a source.
 	Known(ctx context.Context, sourceID string) ([]Known, error)
-	// SaveSyncState records the outcome of a sync. last_sync_at only moves on
-	// success (errMsg == ""); a failure keeps the previous success time.
+}
+
+// SyncStateStore records the outcome of each sync (calendar_sync_state, which
+// a projection rebuild does not clear). It writes, so back it with the writer
+// connection, not the read pool.
+type SyncStateStore interface {
+	// SaveSyncState records a sync. last_sync_at only moves on success
+	// (errMsg == ""); a failure keeps the previous success time.
 	SaveSyncState(ctx context.Context, sourceID string, at time.Time, errMsg string) error
 }
 
 type sqlRepo struct{ q *db.Queries }
 
-// NewRepo returns a [Repo] over the application database (a *sql.DB, or a
-// transaction inside a Commander function).
+// NewRepo returns a read-only [Repo] over a read handle (a *sql.DB from the
+// read pool, or a transaction).
 func NewRepo(d db.DBTX) Repo { return sqlRepo{db.New(d)} }
 
+type sqlSyncState struct{ q *db.Queries }
+
+// NewSyncStateStore returns a [SyncStateStore] over the writer connection.
+func NewSyncStateStore(w db.DBTX) SyncStateStore { return sqlSyncState{db.New(w)} }
+
+// parseTime reads a stored instant ([store.TimeLayout]).
 func parseTime(s string) time.Time {
-	t, _ := time.Parse(time.RFC3339Nano, s)
+	t, err := time.Parse(store.TimeLayout, s)
+	if err != nil {
+		t, _ = time.Parse(time.RFC3339Nano, s)
+	}
 	return t
 }
 
-func formatTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+// formatTime writes an instant in the fixed-width UTC layout the rest of the
+// database uses, so string order equals time order.
+func formatTime(t time.Time) string { return t.UTC().Format(store.TimeLayout) }
 
 func (r sqlRepo) Sources(ctx context.Context) ([]Source, error) {
 	rows, err := r.q.ListCalendarSources(ctx)
@@ -94,7 +112,7 @@ func (r sqlRepo) Known(ctx context.Context, sourceID string) ([]Known, error) {
 	return out, nil
 }
 
-func (r sqlRepo) SaveSyncState(ctx context.Context, sourceID string, at time.Time, errMsg string) error {
+func (r sqlSyncState) SaveSyncState(ctx context.Context, sourceID string, at time.Time, errMsg string) error {
 	var last sql.NullString
 	if errMsg == "" {
 		last = sql.NullString{String: formatTime(at), Valid: true}
