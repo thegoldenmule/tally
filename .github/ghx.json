@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "components": {
+    "docs": {
+      "description": "Plan, CCRs, handoff reports, user docs",
+      "paths": ["docs/**", "README.md", "CLAUDE.md"]
+    },
+    "build": {
+      "description": "Go module, Taskfile, sqlc config, lint config (orchestrator-owned)",
+      "paths": ["go.mod", "go.sum", "Taskfile.yml", "sqlc.yaml", ".gitignore", "LICENSE"],
+      "minRisk": "low"
+    },
+    "ci": {
+      "description": "GitHub Actions workflows and ghx config",
+      "paths": [".github/**"],
+      "aliases": ["workflows"]
+    },
+    "cli": {
+      "description": "Cobra root and command files (each owned by the WP implementing it)",
+      "paths": ["main.go", "cmd/**"]
+    },
+    "contracts": {
+      "description": "Cross-track contracts C1-C6: events, spool record, model, shared vectors (orchestrator-owned)",
+      "paths": ["internal/events/**", "internal/spool/record.go", "internal/model/**", "testdata/vectors/**"],
+      "minRisk": "medium",
+      "aliases": ["events", "model"]
+    },
+    "hook": {
+      "description": "WP A: tally hook fast path and spool writer",
+      "paths": ["internal/hook/**", "internal/spool/**"],
+      "minRisk": "medium",
+      "aliases": ["capture", "spool"]
+    },
+    "claudeplugin": {
+      "description": "WP A: generated Claude plugin marketplace, CLI wrapper, status",
+      "paths": ["internal/claudeplugin/**"],
+      "aliases": ["plugin"]
+    },
+    "store": {
+      "description": "WP B: SQLite event store, migrations, sqlc queries",
+      "paths": ["internal/store/**"],
+      "minRisk": "medium"
+    },
+    "projections": {
+      "description": "WP B: projection framework and core projectors",
+      "paths": ["internal/projections/**"]
+    },
+    "ingest": {
+      "description": "WP B/K: spool ingester and transcript backfill",
+      "paths": ["internal/sources/claude/**"],
+      "aliases": ["backfill"]
+    },
+    "engine": {
+      "description": "WP C: interval algebra and inference engine",
+      "paths": ["internal/intervals/**", "internal/engine/**", "testdata/fixtures/days/**"],
+      "aliases": ["intervals"]
+    },
+    "runtime": {
+      "description": "WP D: paths, lock, daemon.json, autostart, egress, app services, embedded web",
+      "paths": ["internal/runtime/**", "internal/app/**", "internal/web/**"],
+      "minRisk": "medium",
+      "aliases": ["daemon", "egress"]
+    },
+    "api": {
+      "description": "HTTP API (huma), security middleware, generated OpenAPI spec",
+      "paths": ["internal/api/**", "api/**"]
+    },
+    "ui": {
+      "description": "WP E and slices: React SPA, timeline editor",
+      "paths": ["ui/**"]
+    },
+    "calendar": {
+      "description": "WP F: ICS/CalDAV sources, recurrence, time zones, keyring",
+      "paths": ["internal/sources/calendar/**"]
+    },
+    "git-source": {
+      "description": "WP K: git commit scanner",
+      "paths": ["internal/sources/git/**"],
+      "aliases": ["gitscan"]
+    },
+    "update": {
+      "description": "WP G: self-update, minisign verification, rollback, release config",
+      "paths": ["internal/update/**", ".goreleaser.yaml", "release/**"],
+      "minRisk": "medium",
+      "aliases": ["release"]
+    },
+    "export": {
+      "description": "WP I: exporter interface, CSV and JSON exporters",
+      "paths": ["internal/export/**"]
+    },
+    "fixtures": {
+      "description": "C0 hook payload fixtures and other test data",
+      "paths": ["testdata/fixtures/hooks/**", "testdata/db/**"],
+      "aliases": ["testdata"]
+    }
+  },
+  "title": {
+    "scopeRequired": false
+  },
+  "merge": {
+    "method": "merge"
+  },
+  "ci": {
+    "expected": [],
+    "keySteps": [],
+    "ignore": []
+  }
+}
