@@ -196,6 +196,10 @@ No new questions.
   - **Why:** CI on `ed17c3f` (run 41716600361) was green on all 5 checks, but `internal/hook` still took 42 s on Windows (20 s on ubuntu) while its test bodies took about 1.5 s. The cost is the build: `-trimpath` changes the build IDs, so the build cannot reuse the archives `go test ./...` already compiled.
   - **Change:** both test builds (hook `TestMain` and claudeplugin `buildTally`) now omit it.
   - **Bench on that run:** ubuntu p95 3.42 ms (3.28 ms/op); windows p95 29.61 ms (24.8 ms/op), budgets 30 and 60 ms.
+- **Final CI** (run 41718084011 at `4081447`, rebased onto `origin/main` at `eabe928` after PR #11): **green on all checks**, about 2 min wall time.
+  - `internal/hook` under `go test` dropped from 42.0 s to **3.5 s on Windows** and from 20.4 s to **1.4 s on ubuntu**; `internal/claudeplugin` takes 0.8 / 0.2 s.
+  - **bench:hook on windows:** p95 29.35 ms, 24.4 ms/op (budget 60 ms). The step takes 25.6 s, almost all of it the 900 timed execs.
+  - **bench:hook on ubuntu:** p95 5.60 ms, 5.47 ms/op (budget 30 ms).
 - **Results:** locally `internal/hook` takes 1.0–1.5 s under `task check`. `task check` is green and `task bench:hook` passes (macOS p95 4.80 ms, 4.31 ms/op).
 
 **Revision 2 CI** (PR #6, run 41709663126 at `42a7772`): **green** on `check (ubuntu-latest)` and `check (windows-latest)`.
