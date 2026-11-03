@@ -192,11 +192,11 @@
         "workflow": "CI"
       },
       {
-        "name": "go test (ubuntu-latest)",
+        "name": "check (ubuntu-latest)",
         "workflow": "CI"
       },
       {
-        "name": "go test (windows-latest)",
+        "name": "check (windows-latest)",
         "workflow": "CI"
       },
       {

@@ -67,8 +67,11 @@ jobs:
       - name: End-to-end tests
         run: task e2e
 
+  # The Go tests and hook benchmark per OS. The display name stays
+  # `check (<os>)` from the old single-job layout so the required checks in
+  # .github/ghx.json (and any branch already open against them) keep matching.
   go-test:
-    name: go test (${{ matrix.os }})
+    name: check (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
