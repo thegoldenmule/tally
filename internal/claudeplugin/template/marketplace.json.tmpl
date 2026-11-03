@@ -1,0 +1,8 @@
+{
+  "name": {{json .Marketplace}},
+  "owner": {"name": "tally"},
+  "description": {{json .Description}},
+  "plugins": [
+    {"name": {{json .Plugin}}, "source": {{json (printf "./plugins/%s" .Plugin)}}, "description": {{json .Description}}}
+  ]
+}
