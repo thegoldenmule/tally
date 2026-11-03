@@ -21,18 +21,32 @@ THE SOFTWARE.
 */
 package cmd
 
-import "github.com/spf13/cobra"
+import (
+	"io"
 
-// hookCmd represents the hook command
+	"github.com/spf13/cobra"
+
+	"tally/internal/hook"
+)
+
+// hookCmd is the hook fast path that Claude Code execs on every hook event
+// (PLAN.md §4.3). It parses its own arguments (DisableFlagParsing), so an
+// unknown flag from a newer hooks.json can never make cobra print an error
+// or exit non-zero, and it overrides any root PersistentPreRun so no CLI
+// warning is ever written to stdout or stderr.
 var hookCmd = &cobra.Command{
-	Use:   "hook",
-	Short: "Record a Claude Code hook event (fast path; always exits 0, never prints)",
+	Use:                "hook",
+	Short:              "Record a Claude Code hook event (fast path; always exits 0, never prints)",
+	DisableFlagParsing: true,
+	PersistentPreRun:   func(*cobra.Command, []string) {},
+	PersistentPostRun:  func(*cobra.Command, []string) {},
 	Run: func(cmd *cobra.Command, args []string) {
-		// The hook fast path lands in the hook work package. It must never write to stdout.
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		hook.Main(args, rootCmd.Version)
 	},
 }
 
 func init() {
 	rootCmd.AddCommand(hookCmd)
-
 }

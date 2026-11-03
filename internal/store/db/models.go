@@ -48,6 +48,37 @@ type CalendarSyncState struct {
 	LastError  string
 }
 
+type ClaudeIntegration struct {
+	ID                    int64
+	Health                string
+	CliFound              int64
+	CliVersion            string
+	Installed             int64
+	Enabled               int64
+	FolderVersion         string
+	StatusRenderedVersion string
+	ErrorsJson            string
+	PolicyBlockersJson    string
+	StatusChangedAt       sql.NullString
+	RenderedVersion       string
+	RenderedPath          string
+	RenderedAt            sql.NullString
+	InstalledVersion      string
+	InstalledScope        string
+	InstalledCliVersion   string
+	InstalledAt           sql.NullString
+	UninstalledAt         sql.NullString
+}
+
+type ClaudePluginSession struct {
+	SessionID     string
+	PluginVersion string
+	HookVersion   string
+	FirstSeen     string
+	LastSeen      string
+	Ended         int64
+}
+
 type Client struct {
 	ID               string
 	Version          int64

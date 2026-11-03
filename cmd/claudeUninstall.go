@@ -21,18 +21,33 @@ THE SOFTWARE.
 */
 package cmd
 
-import "github.com/spf13/cobra"
+import (
+	"fmt"
 
-// claudeUninstallCmd represents the claudeUninstall command
+	"github.com/spf13/cobra"
+
+	"tally/internal/claudeplugin"
+)
+
+// claudeUninstallCmd removes the plugin, then the marketplace, then tally's
+// plugin cache in the Claude config directory (PLAN.md §11.2).
 var claudeUninstallCmd = &cobra.Command{
 	Use:   "uninstall",
 	Short: "Uninstall the Claude plugin",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return errNotImplemented(cmd)
+		m, err := claudeManager()
+		if err != nil {
+			return err
+		}
+		if err := m.Uninstall(cmd.Context()); err != nil {
+			return explainNoCLI(cmd, claudeplugin.ManualUninstallCommands(), err)
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "Uninstalled %s and removed the %s marketplace. Claude Code may leave empty keys in its settings.json.\n",
+			claudeplugin.PluginID, claudeplugin.MarketplaceName)
+		return nil
 	},
 }
 
 func init() {
 	claudeCmd.AddCommand(claudeUninstallCmd)
-
 }
