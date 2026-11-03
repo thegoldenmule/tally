@@ -631,6 +631,47 @@ components:
         - entries_hash
         - correlation_id
       type: object
+    DoctorReport:
+      additionalProperties: false
+      properties:
+        generated_at:
+          format: date-time
+          type: string
+        ok:
+          type: boolean
+        results:
+          items:
+            $ref: "#/components/schemas/DoctorResult"
+          type: array
+        version:
+          type: string
+      required:
+        - generated_at
+        - version
+        - ok
+        - results
+      type: object
+    DoctorResult:
+      additionalProperties: false
+      properties:
+        detail:
+          type: string
+        fix:
+          type: string
+        name:
+          type: string
+        status:
+          enum:
+            - ok
+            - warn
+            - fail
+            - skip
+          type: string
+      required:
+        - name
+        - status
+        - detail
+      type: object
     Entry:
       additionalProperties: false
       properties:
@@ -1497,42 +1538,6 @@ components:
       properties:
         ignored:
           type: boolean
-      type: object
-    Report:
-      additionalProperties: false
-      properties:
-        generated_at:
-          format: date-time
-          type: string
-        ok:
-          type: boolean
-        results:
-          items:
-            $ref: "#/components/schemas/Result"
-          type: array
-        version:
-          type: string
-      required:
-        - generated_at
-        - version
-        - ok
-        - results
-      type: object
-    Result:
-      additionalProperties: false
-      properties:
-        detail:
-          type: string
-        fix:
-          type: string
-        name:
-          type: string
-        status:
-          type: string
-      required:
-        - name
-        - status
-        - detail
       type: object
     RetentionBody:
       additionalProperties: false
@@ -4734,7 +4739,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Report"
+                $ref: "#/components/schemas/DoctorReport"
           description: OK
         default:
           content:

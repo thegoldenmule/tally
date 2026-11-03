@@ -19,7 +19,6 @@ import (
 	"tally/internal/model"
 	"tally/internal/projections/settings"
 	"tally/internal/runtime"
-	"tally/internal/runtime/doctor"
 	"tally/internal/store"
 )
 
@@ -52,8 +51,8 @@ func newEnv(t *testing.T) *env {
 		Plugin: fake, Store: db, Paths: p, Build: system.Build{Version: "1.2.3", Commit: "abc", Date: "today"},
 		StartedAt: time.Date(2026, 11, 3, 8, 0, 0, 0, time.UTC),
 		Settings:  func(ctx context.Context) (model.Settings, error) { return settings.Load(ctx, db.ReadDB(), "off") },
-		Doctor: func(context.Context) (doctor.Report, error) {
-			return doctor.Report{Version: "1.2.3", OK: true}, nil
+		Doctor: func(context.Context) (system.DoctorReport, error) {
+			return system.DoctorReport{Version: "1.2.3", OK: true}, nil
 		},
 	})
 	return &env{api: api, db: db, paths: p, fake: fake}

@@ -46,7 +46,6 @@ import (
 	"tally/internal/model"
 	"tally/internal/projections"
 	"tally/internal/runtime"
-	"tally/internal/runtime/doctor"
 	"tally/internal/runtime/sleep"
 	"tally/internal/sources/calendar"
 	"tally/internal/sources/claude"
@@ -89,7 +88,7 @@ type Options struct {
 	// Doctor runs `tally doctor`'s checks for GET /api/system/doctor. The
 	// checks live in internal/app/doctorchecks, which imports this package,
 	// so cmd/daemon.go supplies it. Nil leaves the endpoint a 501.
-	Doctor func(ctx context.Context, p runtime.Paths, version string) (doctor.Report, error)
+	Doctor func(ctx context.Context, p runtime.Paths, version string) (system.DoctorReport, error)
 }
 
 // Daemon holds the wired components, for tests and diagnostics.
@@ -317,9 +316,9 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 		o.OnWired(dm)
 	}
 
-	var doctorFn func(context.Context) (doctor.Report, error)
+	var doctorFn func(context.Context) (system.DoctorReport, error)
 	if o.Doctor != nil {
-		doctorFn = func(ctx context.Context) (doctor.Report, error) { return o.Doctor(ctx, p, env.Version) }
+		doctorFn = func(ctx context.Context) (system.DoctorReport, error) { return o.Doctor(ctx, p, env.Version) }
 	}
 
 	return &app.Wiring{
@@ -402,7 +401,9 @@ func restartStrategy(p runtime.Paths, log *slog.Logger) func(ctx context.Context
 			log.Info("update: exiting for the service manager to restart", "code", update.ExitRestart)
 			return false, &app.ExitCodeError{Code: update.ExitRestart}
 		}
-		err := update.Takeover(ctx, update.TakeoverOptions{Paths: p, ReleaseLock: lc.Release, ReacquireLock: lc.Reacquire, Timeout: e2eTakeoverTimeout})
+		err := update.Takeover(ctx, update.TakeoverOptions{Paths: p, ReleaseLock: lc.Release, ReacquireLock: lc.Reacquire, Timeout: e2eTakeoverTimeout,
+			// A takeover daemon keeps CLAUDE_CONFIG_DIR (only hooks strip it).
+			Env: runtime.DaemonEnv(os.Environ())})
 		var te *update.TakeoverError
 		switch {
 		case err == nil:
