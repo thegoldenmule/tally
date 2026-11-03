@@ -30,9 +30,13 @@ import (
 	"testing"
 	"time"
 
+	"aead.dev/minisign"
+
 	"tally/internal/api"
+	"tally/internal/api/apitypes"
 	"tally/internal/api/days"
 	"tally/internal/api/live"
+	"tally/internal/api/system"
 	"tally/internal/app"
 	"tally/internal/app/daymodel"
 	"tally/internal/app/projectors"
@@ -40,10 +44,13 @@ import (
 	"tally/internal/events"
 	"tally/internal/model"
 	"tally/internal/projections"
+	"tally/internal/runtime"
 	"tally/internal/runtime/sleep"
 	"tally/internal/sources/calendar"
 	"tally/internal/sources/claude"
 	"tally/internal/store"
+	"tally/internal/store/migrations"
+	"tally/internal/update"
 )
 
 // Options configure the composition root.
@@ -70,6 +77,11 @@ type Options struct {
 	Now func() time.Time
 	// OnWired, when set, receives the wired components (tests).
 	OnWired func(*Daemon)
+	// UpdateKeys replace the trusted release keys (tests; nil means
+	// update.TrustedPublicKeys).
+	UpdateKeys []minisign.PublicKey
+	// HealthyAfter overrides update.HealthyAfter (tests).
+	HealthyAfter time.Duration
 }
 
 // Daemon holds the wired components, for tests and diagnostics.
@@ -81,6 +93,7 @@ type Daemon struct {
 	Plugin   claudeplugin.Manager
 	Ingester *claude.Ingester
 	Poller   *calendar.Poller
+	Updates  *update.Service
 }
 
 // InvokedExe returns the running binary as invoked (os.Args[0]), made
@@ -118,9 +131,30 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 	}
 	source := o.UpdateSource
 	if source == "" {
-		source = model.UpdateSourceOff
+		source = update.DefaultSource
 	}
 	p := env.Paths
+
+	// Update step (PLAN.md §12.3, G.md §9): resolve a staged switch, resume
+	// or run a rollback, count this start. Never run on while a rollback is
+	// unfinished: exit 75 and let the next start resume it.
+	up, uerr := update.Startup(ctx, update.StartupOptions{Paths: p, CurrentVersion: env.Version, Now: now})
+	if up.Decision == update.Restart {
+		log.Warn("update: restart after startup step", "err", uerr)
+		return nil, &app.ExitCodeError{Code: update.ExitRestart, Err: uerr}
+	}
+	if uerr != nil {
+		log.Warn("update: startup step", "err", uerr)
+	}
+	// Downgrade guard: a schema newer than this binary means a newer tally
+	// migrated the database; it names the backup to restore.
+	if err := update.CheckSchema(ctx, p.DB, p.Backups, migrations.FS); err != nil {
+		if errors.Is(err, store.ErrSchemaNewer) {
+			log.Error("database schema is newer than this binary; not starting (exit 0)", "err", err)
+			return nil, err
+		}
+		return nil, fmt.Errorf("check schema: %w", err)
+	}
 
 	hub := live.NewHub(0)
 	builder := &daymodel.Builder{UpdateSource: source, Now: now}
@@ -159,14 +193,21 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 	}()
 	if mig := d.Migration(); mig.From != mig.To {
 		log.Info("schema migrated", "from", mig.From, "to", mig.To, "backup", mig.Backup)
+		// store.Open appended system.migrated and system.backup_created.
+		if mig.Backup != "" {
+			if err := update.RecordPreMigrateBackup(p.UpdateState, mig.Backup); err != nil {
+				log.Warn("update: record pre-migrate backup", "err", err)
+			}
+		}
 	}
 
-	// [WP G hook point] update-state.json: update.Startup counts this start
-	// attempt and decides on a rollback before anything else runs. Wire it
-	// here once internal/update is merged (PLAN.md §12.3).
-
-	if _, err := d.Append(ctx, []events.Draft{mustDraft(events.SystemStream, events.SystemDaemonStartedV1{Version: env.Version},
-		events.Meta{OccurredAt: now().UTC(), Source: events.SourceSystem, Actor: events.ActorDaemon})}); err != nil {
+	meta := events.Meta{OccurredAt: now().UTC(), Source: events.SourceSystem, Actor: events.ActorDaemon}
+	started := []events.Draft{}
+	if up.Updated != nil {
+		started = append(started, mustDraft(events.SystemStream, *up.Updated, meta))
+	}
+	started = append(started, mustDraft(events.SystemStream, events.SystemDaemonStartedV1{Version: env.Version}, meta))
+	if _, err := d.Append(ctx, started); err != nil {
 		return nil, fmt.Errorf("append system.daemon_started: %w", err)
 	}
 
@@ -219,6 +260,14 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 	}
 
 	dm := &Daemon{Store: d, Hub: hub, Builder: builder, Bridge: bridge, Plugin: plugin}
+	dm.Updates = update.NewService(update.ServiceOptions{
+		Paths: p, Version: env.Version, Logger: log, Now: now, Keys: o.UpdateKeys, HealthyAfter: o.HealthyAfter,
+		Settings: func() model.UpdateSettings { c, cancel := bg(); defer cancel(); return settingsNow(c).Update },
+		Healthy:  func(ctx context.Context) error { return d.ReadDB().PingContext(ctx) },
+		OnStatus: func(st apitypes.UpdateStatus) { _ = hub.Publish(0, st) },
+		// Apply and rollback end in a restart: shut down, then OnRestart.
+		Restart: func(context.Context) error { env.Restart(); return nil },
+	})
 	services := app.NewRegistry()
 	if !o.SkipServices {
 		dm.Ingester = claude.New(claude.Options{Store: d, Spool: p.Spool, Logger: log,
@@ -246,7 +295,7 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 			&store.RetentionService{Blobs: d, Logger: log,
 				Days: func(ctx context.Context) int { return settingsNow(ctx).PromptRetentionDays }},
 			&claudeplugin.StatusService{Manager: plugin},
-			// [WP G hook point] the update checker (update.Service) joins here.
+			dm.Updates,
 		} {
 			if err := services.Add(svc); err != nil {
 				return nil, err
@@ -260,13 +309,14 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 	return &app.Wiring{
 		Services: services,
 		Deps: api.Deps{
-			Days: days.Deps{Model: builder},
-			Live: live.Deps{Hub: hub, Live: func(ctx context.Context) (model.LiveModel, error) { return builder.Live(ctx, d) }},
+			Days:   days.Deps{Model: builder},
+			Live:   live.Deps{Hub: hub, Live: func(ctx context.Context) (model.LiveModel, error) { return builder.Live(ctx, d) }},
+			System: system.Deps{Updates: updates{dm.Updates}},
 		},
 		PreferredPort: s.Server.PreferredPort,
-		// [WP G hook point] Ready: mark update-ok after 30 s of health
-		// (update.WatchHealth) and finish a takeover (PLAN.md §12.3).
-		Ready:       nil,
+		// update-ok after 30 s of health is written by the update service
+		// (update.WatchHealth in its loop).
+		OnRestart:   restartStrategy(p, log),
 		Close:       closeAll,
 		Diagnostics: dm.diagnostics,
 	}, nil
@@ -310,4 +360,61 @@ func (dm *Daemon) diagnostics(context.Context) any {
 		out.Skipped = append(out.Skipped, Skip{Projector: k.Projector, Type: k.Type, Count: n})
 	}
 	return out
+}
+
+// restartStrategy is what the daemon does after an update was applied or a
+// rollback requested (G.md §9): under launchd or systemd (TALLY_SUPERVISOR)
+// exit 75 and let the service manager start the new binary; otherwise hand
+// over with update.Takeover (release the lock, spawn bin/tally daemon
+// --takeover, wait for update-ok). A takeover that failed but took the lock
+// back keeps this process running: compose and serve again (Startup then
+// sees what the takeover left: a rollback done or requested).
+func restartStrategy(p runtime.Paths, log *slog.Logger) func(ctx context.Context, lc app.LockControl) (bool, error) {
+	return func(ctx context.Context, lc app.LockControl) (bool, error) {
+		if update.Supervised() {
+			log.Info("update: exiting for the service manager to restart", "code", update.ExitRestart)
+			return false, &app.ExitCodeError{Code: update.ExitRestart}
+		}
+		err := update.Takeover(ctx, update.TakeoverOptions{Paths: p, ReleaseLock: lc.Release, ReacquireLock: lc.Reacquire})
+		var te *update.TakeoverError
+		switch {
+		case err == nil:
+			log.Info("update: the new daemon took over")
+			return false, nil
+		case errors.As(err, &te) && te.Relocked:
+			log.Warn("update: takeover failed; continuing", "err", err, "rolled_back", te.RolledBack, "deferred", te.Deferred)
+			return true, nil
+		}
+		log.Error("update: takeover failed", "err", err)
+		return false, err
+	}
+}
+
+// updates adapts update.Service to the API's system.Updater: a disabled
+// source is not an error, and busy, nothing-to-apply and no-previous are
+// system.ErrUpdateConflict (409).
+type updates struct{ s *update.Service }
+
+func (u updates) Status() apitypes.UpdateStatus { return u.s.Status() }
+
+func (u updates) Check(ctx context.Context) (apitypes.UpdateStatus, error) {
+	return mapUpdateErr(u.s.Check(ctx))
+}
+
+func (u updates) Apply(ctx context.Context) (apitypes.UpdateStatus, error) {
+	return mapUpdateErr(u.s.Apply(ctx))
+}
+
+func (u updates) Rollback(ctx context.Context) (apitypes.UpdateStatus, error) {
+	return mapUpdateErr(u.s.Rollback(ctx))
+}
+
+func mapUpdateErr(st apitypes.UpdateStatus, err error) (apitypes.UpdateStatus, error) {
+	switch {
+	case err == nil, errors.Is(err, update.ErrDisabled):
+		return st, nil
+	case errors.Is(err, update.ErrBusy), errors.Is(err, update.ErrNoPrevious), errors.Is(err, update.ErrNoUpdate):
+		return st, fmt.Errorf("%w: %w", system.ErrUpdateConflict, err)
+	}
+	return st, err
 }

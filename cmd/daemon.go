@@ -5,13 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
 	goruntime "runtime"
 	"strconv"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -33,7 +33,12 @@ var (
 	daemonDev      bool
 	daemonVitePort int
 	daemonDataDir  string
+	daemonTakeover int
 )
+
+// takeoverLockWait is how long `tally daemon --takeover` retries the lock
+// while the old daemon lets go of it (G.md §9).
+const takeoverLockWait = 10 * time.Second
 
 // daemonCmd runs the long-lived daemon in the foreground; service managers
 // and the hook's lazy spawn run exactly this.
@@ -61,12 +66,24 @@ var daemonCmd = &cobra.Command{
 		defer stop()
 		// --port and TALLY_PORT win; otherwise settings server.preferred_port.
 		fromSettings := !cmd.Flags().Changed("port") && os.Getenv("TALLY_PORT") == ""
+		var lockWait time.Duration
+		if daemonTakeover > 0 {
+			lockWait = takeoverLockWait
+		}
 		err = app.RunDaemon(ctx, app.DaemonOptions{
 			Paths: p, Version: rootCmd.Version, Port: port, PortFromSettings: fromSettings,
-			Dev: daemonDev, VitePort: vite, Out: cmd.OutOrStdout(),
+			Dev: daemonDev, VitePort: vite, Out: cmd.OutOrStdout(), LockWait: lockWait,
 			Compose: compose.Options{}.Wire,
 		})
+		var exit *app.ExitCodeError
 		switch {
+		case errors.As(err, &exit):
+			// After an update or rollback under launchd/systemd: exit 75 so
+			// the service manager starts the (new or restored) binary.
+			if exit.Err != nil {
+				fmt.Fprintln(cmd.ErrOrStderr(), "tally:", exit.Err)
+			}
+			os.Exit(exit.Code)
 		case errors.Is(err, app.ErrAlreadyRunning):
 			return nil // exit 0: "do not restart" (PLAN.md §10.2)
 		case errors.Is(err, store.ErrSchemaNewer):
@@ -74,7 +91,6 @@ var daemonCmd = &cobra.Command{
 			// downgrade). Exit 0 so the service manager does not restart us in
 			// a loop; `tally doctor` reports it.
 			fmt.Fprintf(cmd.OutOrStdout(), "tally: %v; install a newer tally (run `tally doctor`)\n", err)
-			slog.Error("database schema is newer than this binary; not starting", "err", err)
 			return nil
 		}
 		return err
@@ -86,6 +102,8 @@ func init() {
 	daemonCmd.Flags().IntVar(&daemonPort, "port", runtime.DefaultPort, "preferred port on 127.0.0.1 (env TALLY_PORT); a random port is used only if it is in use")
 	daemonCmd.Flags().BoolVar(&daemonDev, "dev", false, "development mode: trust the Vite dev server origin http://localhost:<vite-port>")
 	daemonCmd.Flags().IntVar(&daemonVitePort, "vite-port", server.DefaultVitePort, "Vite dev server port for --dev (env VITE_PORT)")
+	daemonCmd.Flags().IntVar(&daemonTakeover, "takeover", 0, "internal (self-update): take over from the daemon with this pid; retry the lock for 10 s")
+	_ = daemonCmd.Flags().MarkHidden("takeover")
 	addDataDirFlag(daemonCmd, &daemonDataDir)
 }
 

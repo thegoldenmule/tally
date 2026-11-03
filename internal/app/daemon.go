@@ -61,6 +61,10 @@ type DaemonOptions struct {
 	// server.preferred_port) the preferred port instead of Port; the CLI sets
 	// it when neither --port nor TALLY_PORT is given.
 	PortFromSettings bool
+	// LockWait retries daemon.lock for this long when another process holds
+	// it, instead of returning ErrAlreadyRunning at once (`tally daemon
+	// --takeover`: the parent releases the lock while the child starts).
+	LockWait time.Duration
 }
 
 // ComposeEnv is what [DaemonOptions.Compose] gets from the daemon.
@@ -68,6 +72,9 @@ type ComposeEnv struct {
 	Paths   runtime.Paths
 	Version string
 	Logger  *slog.Logger
+	// Restart asks the daemon to shut down and run Wiring.OnRestart (the
+	// update service's restart callback). It returns at once.
+	Restart func()
 }
 
 // Wiring is the composition root's result (PLAN.md §15.3 Phase 3 step 3).
@@ -78,8 +85,14 @@ type Wiring struct {
 	Deps api.Deps
 	// PreferredPort is settings server.preferred_port (see PortFromSettings).
 	PreferredPort int
-	// Ready runs after daemon.json is written, after DaemonOptions.Ready.
-	Ready func(runtime.DaemonInfo)
+	// Ready runs after daemon.json is written, after DaemonOptions.Ready;
+	// ctx ends when the daemon starts shutting down (update health watch).
+	Ready func(ctx context.Context, info runtime.DaemonInfo)
+	// OnRestart runs after a ComposeEnv.Restart request has shut the
+	// daemon down, with daemon.lock still held. It returns rerun = true to
+	// compose and serve again in this process; otherwise RunDaemon returns
+	// its error (for example an exit-code error the CLI maps to exit 75).
+	OnRestart func(ctx context.Context, lc LockControl) (rerun bool, err error)
 	// Close runs during shutdown after the services stopped and before the
 	// lock is released (it closes the store); it shares the shutdown deadline.
 	Close func(ctx context.Context) error
@@ -132,7 +145,7 @@ func RunDaemon(ctx context.Context, o DaemonOptions) (err error) {
 		defer stopCrash()
 	}
 
-	lk, err := lock.TryAcquire(o.Paths.DaemonLock)
+	lk, err := acquire(ctx, o.Paths.DaemonLock, o.LockWait)
 	if err != nil {
 		if errors.Is(err, lock.ErrHeld) {
 			if info, rerr := runtime.ReadDaemonInfo(o.Paths); rerr == nil {
@@ -143,7 +156,11 @@ func RunDaemon(ctx context.Context, o DaemonOptions) (err error) {
 		}
 		return err
 	}
-	defer lk.Release() // last: after everything below has shut down
+	defer func() { // last: after everything below has shut down
+		if lk != nil {
+			_ = lk.Release()
+		}
+	}()
 
 	token, err := runtime.LoadOrCreateToken(o.Paths)
 	if err != nil {
@@ -154,11 +171,66 @@ func RunDaemon(ctx context.Context, o DaemonOptions) (err error) {
 		return err
 	}
 
+	restartCh := make(chan struct{}, 1)
+	requestRestart := func() {
+		select {
+		case restartCh <- struct{}{}:
+		default: // one is already pending
+		}
+	}
+	lc := LockControl{
+		Release: func() error {
+			if lk == nil {
+				return nil
+			}
+			e := lk.Release()
+			lk = nil
+			return e
+		},
+		Reacquire: func() (bool, error) {
+			if lk != nil {
+				return true, nil
+			}
+			l, e := lock.TryAcquire(o.Paths.DaemonLock)
+			if errors.Is(e, lock.ErrHeld) {
+				return false, nil
+			}
+			if e != nil {
+				return false, e
+			}
+			lk = l
+			return true, nil
+		},
+	}
+	for {
+		rerun, rerr := runOnce(ctx, o, log, token, sessionKey, requestRestart, restartCh, lc)
+		if !rerun || rerr != nil {
+			return rerr
+		}
+		log.Info("daemon restarting in place")
+	}
+}
+
+// LockControl lets [Wiring.OnRestart] give daemon.lock away and take it
+// back (the unsupervised update takeover, PLAN.md §12.3).
+type LockControl struct {
+	// Release releases daemon.lock (idempotent).
+	Release func() error
+	// Reacquire tries once to take daemon.lock again; false means another
+	// process holds it.
+	Reacquire func() (bool, error)
+}
+
+// runOnce composes, serves until a stop, a signal or a restart request,
+// and shuts down. rerun is true when Wiring.OnRestart asked to compose and
+// serve again in this process (with the lock held).
+func runOnce(ctx context.Context, o DaemonOptions, log *slog.Logger, token, sessionKey string,
+	requestRestart func(), restartCh chan struct{}, lc LockControl) (rerun bool, err error) {
 	var w Wiring
 	if o.Compose != nil {
-		wp, cerr := o.Compose(ctx, ComposeEnv{Paths: o.Paths, Version: o.Version, Logger: log})
+		wp, cerr := o.Compose(ctx, ComposeEnv{Paths: o.Paths, Version: o.Version, Logger: log, Restart: requestRestart})
 		if cerr != nil {
-			return cerr
+			return false, cerr
 		}
 		w = *wp
 		if w.Services != nil {
@@ -166,7 +238,7 @@ func RunDaemon(ctx context.Context, o DaemonOptions) (err error) {
 				if w.Close != nil {
 					withDeadline(func(c context.Context) { _ = w.Close(c) })
 				}
-				return errors.New("app: both DaemonOptions.Services and Wiring.Services are set")
+				return false, errors.New("app: both DaemonOptions.Services and Wiring.Services are set")
 			}
 			o.Services = w.Services
 		}
@@ -187,7 +259,7 @@ func RunDaemon(ctx context.Context, o DaemonOptions) (err error) {
 
 	if serr := o.Services.StartAll(ctx); serr != nil {
 		withDeadline(closeWiring)
-		return errors.Join(serr, err)
+		return false, errors.Join(serr, err)
 	}
 	stopServices := func(sctx context.Context) {
 		if serr := o.Services.StopAll(sctx); serr != nil {
@@ -200,7 +272,7 @@ func RunDaemon(ctx context.Context, o DaemonOptions) (err error) {
 	ln, lerr := server.Listen(o.Port)
 	if lerr != nil {
 		withDeadline(stopServices)
-		return errors.Join(fmt.Errorf("listen on 127.0.0.1:%d: %w", o.Port, lerr), err)
+		return false, errors.Join(fmt.Errorf("listen on 127.0.0.1:%d: %w", o.Port, lerr), err)
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
 	if o.Port != 0 && port != o.Port {
@@ -219,7 +291,7 @@ func RunDaemon(ctx context.Context, o DaemonOptions) (err error) {
 	if serr != nil {
 		ln.Close()
 		withDeadline(stopServices)
-		return errors.Join(serr, err)
+		return false, errors.Join(serr, err)
 	}
 	hs := srv.HTTPServer()
 	serveErr := make(chan error, 1)
@@ -241,30 +313,60 @@ func RunDaemon(ctx context.Context, o DaemonOptions) (err error) {
 	}
 	if werr := runtime.WriteDaemonInfo(o.Paths, info); werr != nil {
 		shutdown("cannot write daemon.json")
-		return errors.Join(werr, err)
+		return false, errors.Join(werr, err)
 	}
 	log.Info("daemon started", "pid", info.PID, "port", port, "version", o.Version, "dev", o.Dev)
 	fmt.Fprintf(o.Out, "tally listening on http://127.0.0.1:%d\n", port)
 	if o.Ready != nil {
 		o.Ready(info)
 	}
+	readyCtx, cancelReady := context.WithCancel(ctx)
+	defer cancelReady()
 	if w.Ready != nil {
-		w.Ready(info)
+		w.Ready(readyCtx, info)
 	}
 
 	select {
 	case <-ctx.Done():
+		cancelReady()
 		shutdown("signal")
 	case <-stop:
+		cancelReady()
 		shutdown("stop request")
 	case herr := <-serveErr:
+		cancelReady()
 		shutdown("http server failed")
 		if !errors.Is(herr, http.ErrServerClosed) {
 			log.Error("http server failed", "err", herr)
-			return errors.Join(herr, err)
+			return false, errors.Join(herr, err)
+		}
+	case <-restartCh:
+		cancelReady()
+		shutdown("restart request")
+		if w.OnRestart == nil {
+			return false, err
+		}
+		again, rerr := w.OnRestart(ctx, lc)
+		return again, errors.Join(err, rerr)
+	}
+	return false, err
+}
+
+// acquire takes the lock, retrying for up to wait while another process
+// holds it (a takeover child waits for its parent to let go).
+func acquire(ctx context.Context, path string, wait time.Duration) (*lock.Lock, error) {
+	deadline := time.Now().Add(wait)
+	for {
+		lk, err := lock.TryAcquire(path)
+		if !errors.Is(err, lock.ErrHeld) || !time.Now().Before(deadline) {
+			return lk, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	return err
 }
 
 // withDeadline runs fn with a fresh shutdown deadline (early-failure paths).
