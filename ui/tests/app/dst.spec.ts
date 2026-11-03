@@ -21,7 +21,7 @@ test.describe('browser in Asia/Tokyo, day in America/Chicago', () => {
     await page.mouse.move(await xAt(page, '2026-11-01T06:57:00Z'), y, { steps: 12 })
     await page.mouse.up()
     await expectServerEntry(page, '2026-11-01T06:00:00Z', '2026-11-01T07:00:00Z', '2026-11-01')
-    await expect(page.locator('[data-kind="entry"]')).toHaveAttribute('aria-label', /1:00–1:00, 1 h/)
+    await expect(page.locator('[data-kind="entry"]')).toHaveAttribute('aria-label', /1:00 CDT–1:00 CST, 1 h/)
   })
 
   test('spring forward: a 23-hour day has no 2:00 line', async ({ page }) => {

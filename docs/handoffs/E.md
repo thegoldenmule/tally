@@ -5,6 +5,7 @@
 | Branch | `wp/E` (from `origin/main` at `ac90229`) |
 | Owned paths | `ui/**` except the generated `ui/src/api/schema.d.ts` (not touched) |
 | Local OS | macOS (Darwin 25.3.0 arm64), Node 25.5, pnpm 11.1.3 |
+| Revision | 2: review fixes applied (§8) |
 
 ## 1. Summary
 
@@ -40,7 +41,7 @@
   - **Conflicts** get an outline, a hatch and an icon. The now-line updates every 30 s.
 - **Selection panel:**
   - project and task pickers, description, billable switch;
-  - start and end `<input type="time">` fields in the day's zone (WCAG 2.5.7), with validation;
+  - typed start and end fields in the day's zone (WCAG 2.5.7), with 24:00 and repeated-hour support (§8) and validation;
   - an evidence list (overlapping lanes for entries; `evidence[]` for suggestions);
   - "Remember this", which `POST`s `/api/rules` with a `repo` match from turn evidence or a `calendar_title_regex` match from a meeting;
   - a multi-select summary and a day summary with a read-only conflicts list.
@@ -155,3 +156,31 @@
   - the server should treat `delta_seconds` in `POST /api/entries/shift` as one grid step for keyboard shifts; the UI sends `grid × 60`;
   - consider coalescing rapid arrow-key shifts into one command, to keep the undo stack shorter.
 - **L:** plug into `DayViewSlots` (`renderGapPopover`, `conflictsDrawer`, `reviewFilter`). The day route already parses `?review=1`.
+
+## 8. Review fixes (revision 2)
+
+An independent review of PR #10 found 9 problems, all in the editing layer. Each fix now has tests; before this revision none of these paths had any.
+
+| # | Finding | Fix | Tests |
+|---|---|---|---|
+| 1 HIGH | Undo/redo read the correlation id when the key was pressed. A double Ctrl+Z sent the same cid twice. A Ctrl+Z during an in-flight edit undid the wrong command. | Undo and redo now run in the day's queue, behind every earlier command. They pop the step inside the queued task, after predecessors have recorded theirs. The step moves to the other stack optimistically before the request goes out. If the server refuses, `settleStep` puts it back. Only a 404 (unknown correlation id) forgets it. | `commands.test.ts`: two quick undos; undo during an in-flight edit; 404 forgets but 409 restores. `robustness.spec.ts`: two quick Ctrl+Z, then two redos. |
+| 2 MED | An un-awaited refetch could overwrite the cache with stale versions. | `cancelQueries` runs on the day before every `setQueryData`. The day is refetched once, when its queue drains. Chained versions come from `knownVersions` (the maximum returned so far), not from the cache. | `commands.test.ts`: no invalidation until the queue drains, exactly one invalidation, at least 3 cancels, final cache at version 4. |
+| 3 MED | `expected_version` was read at send time, so a change made on the server was silently overwritten. | The version is captured when the gesture starts: pointerdown, Enter-grab, or queue time for single-key commands. It is passed as `base`. If a queued command already touches the same entry, this one chains on the version that command returns instead. | `commands.test.ts`: a server change after the gesture started gives a 409; two moves queued with stale captures both succeed by chaining. Browser-mode test: the drag passes `{id: 1}`. |
+| 4 MED | `remove()` kept going after a 409 or 423 (partial apply, N toasts, N undo steps). | One queued command runs the deletes in order, stops at the first failure, shows one toast and records **one undo step** holding every correlation id it produced. Undo replays the ids in reverse; redo replays them forward. | `commands.test.ts`: one step reverts all three; a failure stops at the second delete with one toast. `robustness.spec.ts`: Delete on two selected entries, then one Ctrl+Z. |
+| 5 MED | Esc only cancelled a drag when focus was inside the tracks. | A window-level capture `keydown` listener is installed while a press is active. Cancelling releases pointer capture. | `robustness.spec.ts`: focus on a header button, drag, Esc. Nothing is committed and the pointer is not captured. |
+| 6 LOW | A 423 did not refetch the day. | A 423 now invalidates the day, so the locked status shows. | `commands.test.ts`. |
+| 7 LOW | An SSE stream the browser closed for good was never reopened. | A stream in the CLOSED state is reopened with exponential backoff (1 s doubling to 30 s), reset on `open`. A stream the browser is still retrying itself is left alone. Nothing reopens once no one is subscribed. | `sse.test.ts` (fake timers). |
+| 8 LOW | The time inputs could not express 24:00 or the second occurrence of a repeated hour. | Typed `HH:MM` fields replace the native time inputs. End accepts and displays `24:00` (end of day). On a fall-back day an ambiguous time gets a zone picker (`CDT` / `CST`). A time skipped by spring forward is rejected with a message. Block labels in a repeated hour carry the zone abbreviation (`1:00 CDT–1:00 CST`). | `time.test.ts`; `robustness.spec.ts` covers 24:00, the second 1:30 on 2026-11-01, and 2:30 rejected on 2026-03-08. |
+| 9 LOW | Blocks were not clipped to the view window, and drags were not clamped to the day. | Tracks use `overflow-x: clip`. Move, resize, create, drop and keyboard steps are clamped to the day's bounds (`SnapContext.bounds`, `clampMove`). | `reducers.test.ts` (clamping); `robustness.spec.ts` drags past the right edge in 24 h zoom and the entry ends at 24:00. |
+
+**Contract note for WP H.** The API has no batched delete, and the client cannot supply a correlation id, so a multi-delete is N server correlations grouped into one client-side undo step. If one of the per-id undos fails partway, the undone part stays on the redo stack and the rest goes back on the undo stack. A batched `DELETE` (or `entry_ids` on a single command with one correlation id) would make it atomic.
+
+**Answers from the orchestrator, recorded here:**
+- `task_id: ""` stays for now; WP H settles it.
+- "Remember this" priorities are fine; WP I owns rule defaults.
+- Approve, reopen and export stay in the day header, and I's slice supplies the handlers.
+- The orchestrator adds `playwright install chromium` to `task setup` at integration.
+
+**Revision 2 commands (macOS):**
+- `task check`: exit 0, with **150** Vitest tests (including 6 browser-mode) and oxlint at 0 errors.
+- `task e2e`: **35 passed**.

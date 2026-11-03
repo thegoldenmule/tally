@@ -2,12 +2,13 @@
 import { QueryClient } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { dayQueryKey } from '@/api/queryKeys'
-import { handleStreamEvent, subscribeStream, type StreamMessage } from './sse'
+import { RECONNECT_MAX_MS, RECONNECT_MIN_MS, handleStreamEvent, subscribeStream, type StreamMessage } from './sse'
 
 class FakeEventSource {
   static instances: FakeEventSource[] = []
   listeners = new Map<string, ((e: { data?: string }) => void)[]>()
   closed = false
+  readyState = 1
   url: string
   constructor(url: string) {
     this.url = url
@@ -51,6 +52,42 @@ describe('subscribeStream', () => {
     expect(es.closed).toBe(true)
     subscribeStream(() => {})()
     expect(FakeEventSource.instances).toHaveLength(2)
+  })
+})
+
+describe('reconnect', () => {
+  it('reopens a stream the browser closed for good, with exponential backoff', () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('EventSource', FakeEventSource)
+    const got: StreamMessage[] = []
+    const off = subscribeStream((m) => got.push(m))
+    const close = (es: FakeEventSource) => {
+      es.readyState = 2
+      es.emit('error')
+    }
+    close(FakeEventSource.instances[0])
+    expect(FakeEventSource.instances[0].closed).toBe(true)
+    vi.advanceTimersByTime(RECONNECT_MIN_MS - 1)
+    expect(FakeEventSource.instances).toHaveLength(1)
+    vi.advanceTimersByTime(1)
+    expect(FakeEventSource.instances).toHaveLength(2)
+    close(FakeEventSource.instances[1])
+    vi.advanceTimersByTime(RECONNECT_MIN_MS * 2 - 1)
+    expect(FakeEventSource.instances).toHaveLength(2) // backoff doubled
+    vi.advanceTimersByTime(1)
+    expect(FakeEventSource.instances).toHaveLength(3)
+    FakeEventSource.instances[2].emit('open')
+    expect(got.at(-1)).toEqual({ name: 'reconnect' })
+    // A transient error the browser retries itself (readyState CONNECTING) does not reopen.
+    FakeEventSource.instances[2].readyState = 0
+    FakeEventSource.instances[2].emit('error')
+    vi.advanceTimersByTime(RECONNECT_MAX_MS)
+    expect(FakeEventSource.instances).toHaveLength(3)
+    off()
+    close(FakeEventSource.instances[2])
+    vi.advanceTimersByTime(RECONNECT_MAX_MS)
+    expect(FakeEventSource.instances).toHaveLength(3) // nobody listening: stays closed
+    vi.useRealTimers()
   })
 })
 

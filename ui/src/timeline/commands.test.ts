@@ -1,0 +1,240 @@
+// The command queue against the in-memory mock backend: undo/redo ordering, expected-version
+// capture and chaining, cache/refetch races, multi-delete as one undo step, and 409/423 handling.
+import { QueryClient } from '@tanstack/react-query'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { dayQueryKey } from '@/api/queryKeys'
+import type { DayModel } from '@/api/types'
+import { MockDb, type MockReply } from '@/mocks/db'
+import { parseInstant } from '@/lib/intervals'
+import { createDayCommands, resetCommandState } from './commands'
+import { emptyUndo, undoStore } from './undoStack'
+
+type Init = { params?: { path?: Record<string, string>; query?: Record<string, number> }; body?: never }
+
+const h = vi.hoisted(() => ({
+  db: null as unknown as import('@/mocks/db').MockDb,
+  hold: false,
+  gates: [] as (() => void)[],
+  calls: [] as { method: string; path: string; init?: unknown }[],
+  toasts: [] as { message: string; level: string }[],
+}))
+
+vi.mock('@react-aria/live-announcer', () => ({ announce: vi.fn() }))
+vi.mock('@/lib/toast', () => ({ toast: (message: string, level = 'info') => h.toasts.push({ message, level }) }))
+vi.mock('@/api/client', () => {
+  async function reply(r: MockReply) {
+    if (h.hold) await new Promise<void>((res) => h.gates.push(res))
+    const ok = r.status < 400
+    return { data: ok ? r.body : undefined, error: ok ? undefined : r.body, response: new Response(null, { status: r.status }) }
+  }
+  const route = (method: string, path: string, init: Init = {}) => {
+    h.calls.push({ method, path, init })
+    const db = h.db
+    const id = init.params?.path?.id ?? ''
+    const date = init.params?.path?.date ?? ''
+    // The router is untyped on purpose: it forwards whatever the client sent to MockDb.
+    // oxlint-disable-next-line typescript/no-explicit-any
+    const b = (init.body ?? {}) as any
+    switch (`${method} ${path}`) {
+      case 'POST /api/entries':
+        return reply(db.createEntry(b))
+      case 'PATCH /api/entries/{id}':
+        return reply(db.patchEntry(id, b))
+      case 'DELETE /api/entries/{id}':
+        return reply(db.deleteEntry(id, init.params?.query?.expected_version))
+      case 'POST /api/entries/{id}/split':
+        return reply(db.splitEntry(id, b['at'], b['expected_version']))
+      case 'POST /api/entries/merge':
+        return reply(db.mergeEntries(b['entry_ids'], b['expected_versions']))
+      case 'POST /api/entries/shift':
+        return reply(db.shiftEntries(b['entry_ids'], b['delta_seconds'], b['expected_versions']))
+      case 'POST /api/entries/snap':
+        return reply(db.snapEntries(b['entry_ids'], b['grid_minutes'], b['expected_versions']))
+      case 'POST /api/days/{date}/accept':
+        return reply(db.accept(date, b))
+      case 'POST /api/days/{date}/dismiss':
+        return reply(db.dismiss(date, b['proposal_ids']))
+      case 'POST /api/undo':
+        return reply(db.undo(b['correlation_id']))
+      case 'POST /api/redo':
+        return reply(db.redo(b['correlation_id']))
+    }
+    throw new Error(`unrouted ${method} ${path}`)
+  }
+  return {
+    api: {
+      POST: (p: string, i?: Init) => route('POST', p, i),
+      PATCH: (p: string, i?: Init) => route('PATCH', p, i),
+      DELETE: (p: string, i?: Init) => route('DELETE', p, i),
+    },
+  }
+})
+
+const D = '2026-11-02'
+const E = '01M6F4DGR04RE2FNA6Z78Y6YCF'
+const HOUR = 3600_000
+let qc: QueryClient
+
+function seed() {
+  qc.setQueryData(dayQueryKey(D), h.db.getDay(D))
+}
+
+function server(id = E) {
+  return h.db.getDay(D).entries.find((e) => e.id === id)
+}
+
+/** Releases held requests until `p` settles. */
+async function drain<T>(p: Promise<T>): Promise<T> {
+  let done = false
+  void p.finally(() => (done = true))
+  for (let i = 0; i < 200 && !done; i++) {
+    await new Promise((r) => setTimeout(r, 0))
+    h.gates.shift()?.()
+  }
+  return p
+}
+
+const calls = (path: string) => h.calls.filter((c) => c.path === path)
+const cidsSent = (path: string) => calls(path).map((c) => (c.init as { body: { correlation_id: string } }).body.correlation_id)
+
+beforeEach(() => {
+  h.db = new MockDb()
+  h.hold = false
+  h.gates = []
+  h.calls = []
+  h.toasts = []
+  qc = new QueryClient()
+  resetCommandState()
+  undoStore.set(emptyUndo)
+  seed()
+})
+
+describe('undo and redo', () => {
+  it('two quick undos undo two different steps, newest first; redo replays them', async () => {
+    const c = createDayCommands(qc, D)
+    await c.move([E], HOUR, 'moved')
+    await c.move([E], HOUR, 'moved')
+    const [s1, s2] = undoStore.get().undo
+    await Promise.all([c.undo(), c.undo()]) // the second is queued behind the first
+    expect(cidsSent('/api/undo')).toEqual([s2[0], s1[0]])
+    expect(server()).toMatchObject({ start: '2026-11-02T19:00:00Z', end: '2026-11-02T20:00:00Z' })
+    expect(undoStore.get()).toEqual({ undo: [], redo: [s2, s1] })
+    await c.redo()
+    expect(cidsSent('/api/redo')).toEqual([s1[0]])
+    expect(server()).toMatchObject({ start: '2026-11-02T20:00:00Z' })
+  })
+
+  it('an undo pressed while an edit is in flight undoes that edit', async () => {
+    const c = createDayCommands(qc, D)
+    h.hold = true
+    const edit = c.move([E], HOUR, 'moved')
+    const undo = c.undo()
+    await drain(Promise.all([edit, undo]))
+    expect(cidsSent('/api/undo')).toHaveLength(1)
+    expect(server()).toMatchObject({ start: '2026-11-02T19:00:00Z' })
+    expect(undoStore.get().undo).toEqual([])
+    expect(undoStore.get().redo).toHaveLength(1)
+  })
+
+  it('forgets a step only when the server does not know it (404)', async () => {
+    const c = createDayCommands(qc, D)
+    undoStore.set({ undo: [['unknown-cid']], redo: [] })
+    await c.undo()
+    expect(undoStore.get()).toEqual({ undo: [], redo: [] })
+
+    await c.move([E], HOUR, 'moved')
+    const step = undoStore.get().undo[0]
+    h.db.undo(step[0]) // undone elsewhere: the server now refuses it with 409
+    await c.undo()
+    expect(undoStore.get().undo).toEqual([step]) // put back, not forgotten
+  })
+})
+
+describe('expected versions', () => {
+  it('uses the version seen at gesture start, so a server change in between is a 409', async () => {
+    const c = createDayCommands(qc, D)
+    const seen = server()!.version
+    h.db.bumpVersion(E) // changed elsewhere ...
+    seed() // ... and a refetch brought the new version into the cache before the drop
+    await c.setRange(E, { start: parseInstant('2026-11-02T20:00:00Z'), end: parseInstant('2026-11-02T21:00:00Z') }, 'x', { [E]: seen })
+    expect(server()).toMatchObject({ start: '2026-11-02T19:00:00Z' })
+    expect(h.toasts.map((t) => t.message).join()).toMatch(/changed in another window/)
+  })
+
+  it('chains on a queued predecessor instead of its own stale capture', async () => {
+    const c = createDayCommands(qc, D)
+    h.hold = true
+    const a = c.move([E], HOUR, 'a', { [E]: 1 })
+    const b = c.move([E], HOUR, 'b', { [E]: 1 })
+    await drain(Promise.all([a, b]))
+    expect(server()).toMatchObject({ start: '2026-11-02T21:00:00Z', version: 3 })
+    expect(h.toasts).toEqual([])
+  })
+})
+
+describe('cache and refetch', () => {
+  it('cancels in-flight refetches before merging and refetches only when the queue drains', async () => {
+    const c = createDayCommands(qc, D)
+    const invalidate = vi.spyOn(qc, 'invalidateQueries')
+    const cancel = vi.spyOn(qc, 'cancelQueries')
+    h.hold = true
+    const all = Promise.all([c.move([E], HOUR, '1'), c.move([E], HOUR, '2'), c.move([E], HOUR, '3')])
+    let sawInvalidateEarly = false
+    let done = false
+    void all.finally(() => (done = true))
+    for (let i = 0; i < 200 && !done; i++) {
+      await new Promise((r) => setTimeout(r, 0))
+      if (!done && invalidate.mock.calls.length) sawInvalidateEarly = true
+      h.gates.shift()?.()
+    }
+    await all
+    await new Promise((r) => setTimeout(r, 0))
+    expect(sawInvalidateEarly).toBe(false)
+    expect(invalidate).toHaveBeenCalledTimes(1)
+    expect(cancel.mock.calls.length).toBeGreaterThanOrEqual(3)
+    expect(qc.getQueryData<DayModel>(dayQueryKey(D))!.entries[0]).toMatchObject({ version: 4, start: '2026-11-02T22:00:00Z' })
+  })
+
+  it('invalidates the day after a 423 so the locked status shows', async () => {
+    const c = createDayCommands(qc, D)
+    h.db.approve(D, h.db.getDay(D).entries_hash!)
+    const invalidate = vi.spyOn(qc, 'invalidateQueries')
+    await c.move([E], HOUR, 'moved')
+    expect(invalidate).toHaveBeenCalled()
+    expect(h.toasts.map((t) => t.message).join()).toMatch(/approved/)
+    expect(undoStore.get().undo).toEqual([])
+  })
+})
+
+describe('multi-delete', () => {
+  async function threeEntries(c: ReturnType<typeof createDayCommands>) {
+    const a = (await c.create({ start: parseInstant('2026-11-02T15:00:00Z'), end: parseInstant('2026-11-02T15:30:00Z') }))!
+    const b = (await c.create({ start: parseInstant('2026-11-02T16:00:00Z'), end: parseInstant('2026-11-02T16:30:00Z') }))!
+    undoStore.set(emptyUndo)
+    return [a, b, E]
+  }
+
+  it('is one undo step, and one undo restores every entry', async () => {
+    const c = createDayCommands(qc, D)
+    const ids = await threeEntries(c)
+    await c.remove(ids)
+    expect(h.db.getDay(D).entries).toHaveLength(0)
+    expect(undoStore.get().undo).toHaveLength(1)
+    expect(undoStore.get().undo[0]).toHaveLength(3)
+    await c.undo()
+    expect(h.db.getDay(D).entries).toHaveLength(3)
+    expect(cidsSent('/api/undo')).toHaveLength(3)
+  })
+
+  it('stops at the first failure with one toast and keeps what succeeded undoable', async () => {
+    const c = createDayCommands(qc, D)
+    const [a, b] = await threeEntries(c)
+    h.db.bumpVersion(b) // the second delete will be a 409
+    h.calls = []
+    await c.remove([a, b, E])
+    expect(calls('/api/entries/{id}').filter((x) => x.method === 'DELETE')).toHaveLength(2)
+    expect(h.db.getDay(D).entries.map((e) => e.id).sort()).toEqual([b, E].sort())
+    expect(h.toasts).toHaveLength(1)
+    expect(undoStore.get().undo).toEqual([[expect.any(String)]])
+  })
+})

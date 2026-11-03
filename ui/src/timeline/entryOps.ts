@@ -9,6 +9,22 @@ export interface SnapContext {
   tz: string
   gridMinutes: number
   precise?: boolean
+  /** The day's bounds; gestures never move an edge outside them. */
+  bounds?: Interval
+}
+
+/** Keeps `i` inside `bounds`, shifting it (when it fits) rather than shrinking it. */
+export function clampMove(i: Interval, bounds?: Interval): Interval {
+  if (!bounds) return i
+  const len = i.end - i.start
+  if (len >= bounds.end - bounds.start) return { ...bounds }
+  if (i.start < bounds.start) return { start: bounds.start, end: bounds.start + len }
+  if (i.end > bounds.end) return { start: bounds.end - len, end: bounds.end }
+  return i
+}
+
+function clampT(t: Instant, bounds?: Interval): Instant {
+  return bounds ? Math.min(Math.max(t, bounds.start), bounds.end) : t
 }
 
 /** The grid in effect (1 minute when precise). */
@@ -24,35 +40,36 @@ export function snapNearest(t: Instant, ctx: SnapContext): Instant {
 /** Moves `orig` by `delta` ms with its start snapped; the duration is kept. */
 export function moveInterval(orig: Interval, delta: number, ctx: SnapContext): Interval {
   const start = snapNearest(orig.start + delta, ctx)
-  return { start, end: start + (orig.end - orig.start) }
+  return clampMove({ start, end: start + (orig.end - orig.start) }, ctx.bounds)
 }
 
 /** Moves the start or end edge of `orig` to `t`, snapped, keeping at least one grid step. */
 export function resizeInterval(orig: Interval, edge: 'start' | 'end', t: Instant, ctx: SnapContext): Interval {
   const g = effectiveGrid(ctx)
+  const c = clampT(t, ctx.bounds)
   if (edge === 'end') {
-    const end = Math.max(snapNearest(t, ctx), nextLine(orig.start, ctx.tz, g))
-    return { start: orig.start, end }
+    const end = Math.max(snapNearest(c, ctx), nextLine(orig.start, ctx.tz, g))
+    return { start: orig.start, end: clampT(end, ctx.bounds) }
   }
-  const start = Math.min(snapNearest(t, ctx), prevLine(orig.end, ctx.tz, g))
-  return { start, end: orig.end }
+  const start = Math.min(snapNearest(c, ctx), prevLine(orig.end, ctx.tz, g))
+  return { start: clampT(start, ctx.bounds), end: orig.end }
 }
 
 /** The interval a click-drag from `anchor` to `t` creates: snapped, at least one grid step. */
 export function createInterval(anchor: Instant, t: Instant, ctx: SnapContext): Interval {
   const g = effectiveGrid(ctx)
-  const lo = Math.min(anchor, t)
-  const hi = Math.max(anchor, t)
+  const lo = clampT(Math.min(anchor, t), ctx.bounds)
+  const hi = clampT(Math.max(anchor, t), ctx.bounds)
   const start = snap(lo, ctx.tz, g, 'floor')
   const end = Math.max(snap(hi, ctx.tz, g, 'ceil'), nextLine(start, ctx.tz, g))
-  return { start, end }
+  return clampMove({ start, end }, ctx.bounds)
 }
 
 /** An evidence block's range snapped for a new entry (nearest lines, at least one step). */
 export function snapRange(i: Interval, ctx: SnapContext): Interval {
   const start = snapNearest(i.start, ctx)
   const end = Math.max(snapNearest(i.end, ctx), nextLine(start, ctx.tz, effectiveGrid(ctx)))
-  return { start, end }
+  return clampMove({ start, end }, ctx.bounds)
 }
 
 /** One grid step of keyboard movement: to the next (dir 1) or previous (dir -1) line. */
@@ -64,16 +81,16 @@ export function stepLine(t: Instant, dir: 1 | -1, ctx: SnapContext): Instant {
 /** Keyboard move by one step: the start steps to the adjacent line and the duration is kept. */
 export function stepMove(i: Interval, dir: 1 | -1, ctx: SnapContext): Interval {
   const start = stepLine(i.start, dir, ctx)
-  return { start, end: start + (i.end - i.start) }
+  return clampMove({ start, end: start + (i.end - i.start) }, ctx.bounds)
 }
 
 /** Keyboard resize by one step; never collapses the interval. */
 export function stepResize(i: Interval, edge: 'start' | 'end', dir: 1 | -1, ctx: SnapContext): Interval {
   if (edge === 'end') {
-    const end = stepLine(i.end, dir, ctx)
+    const end = clampT(stepLine(i.end, dir, ctx), ctx.bounds)
     return end > i.start ? { start: i.start, end } : i
   }
-  const start = stepLine(i.start, dir, ctx)
+  const start = clampT(stepLine(i.start, dir, ctx), ctx.bounds)
   return start < i.end ? { start, end: i.end } : i
 }
 

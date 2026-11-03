@@ -10,7 +10,7 @@ import { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-m
 import type { DayModel, Entry, Gap, GridMinutes, Proposal } from '@/api/types'
 import { overlaps, parseInstant, type Instant, type Interval } from '@/lib/intervals'
 import { formatClock, formatDuration, formatRange, zoneAbbrev } from '@/lib/time'
-import type { DayCommands } from './commands'
+import type { BaseVersions, DayCommands } from './commands'
 import { entryInterval, snapRange, splitPoint, stepMove, stepResize, nextEntry, type SnapContext } from './entryOps'
 import { axisLines, packRows, pct, timeAt, viewWindow, type Zoom } from './geometry'
 import { buildLanes, entryIdOf, findBlock, proposalIdOf, type BlockFilter, type Catalog, type TLBlock, type TLLane } from './model'
@@ -55,6 +55,8 @@ interface Grab {
   entryId: string
   orig: Interval
   range: Interval
+  /** The entry's version when it was grabbed (sent as expected_version). */
+  version: number
 }
 
 interface MenuState {
@@ -68,7 +70,10 @@ interface MenuState {
 export function Timeline(props: TimelineProps) {
   const { day, entries, hiddenProposals, catalog, gridMinutes, zoom, now, commands, selection, onSelection, readOnly, filter } = props
   const tz = day.timezone
-  const ctx: SnapContext = useMemo(() => ({ tz, gridMinutes }), [tz, gridMinutes])
+  const ctx: SnapContext = useMemo(
+    () => ({ tz, gridMinutes, bounds: { start: parseInstant(day.start), end: parseInstant(day.end) } }),
+    [tz, gridMinutes, day.start, day.end],
+  )
 
   const allLanes = useMemo(() => buildLanes(day, entries, catalog, hiddenProposals), [day, entries, catalog, hiddenProposals])
   const lanes = useMemo(
@@ -88,6 +93,9 @@ export function Timeline(props: TimelineProps) {
   const [menu, setMenu] = useState<MenuState | null>(null)
   const [gapPopover, setGapPopover] = useState<{ gap: Gap; blockId: string; anchor: { current: HTMLElement | null } } | null>(null)
   const pressRef = useRef<Press | null>(null)
+  /** Entry versions when the current press started (sent as expected_version). */
+  const pressVersions = useRef<BaseVersions>({})
+  const [pressing, setPressing] = useState(false)
   const cursorRef = useRef<Instant | null>(null)
   const tracksRef = useRef<HTMLDivElement>(null)
   const laneRefs = useRef(new Map<string, HTMLDivElement>())
@@ -150,7 +158,7 @@ export function Timeline(props: TimelineProps) {
   )
 
   const runOutcome = useCallback(
-    async (o: Outcome) => {
+    async (o: Outcome, base?: BaseVersions) => {
       switch (o.type) {
         case 'none':
           return
@@ -170,11 +178,11 @@ export function Timeline(props: TimelineProps) {
         case 'move': {
           const ids = o.ids.map((id) => entryIdOf(id) ?? id)
           const lead = o.ranges[o.ids[0]]
-          await commands.move(ids, o.delta, ids.length === 1 ? `Moved to ${formatRange(lead.start, lead.end, tz)}.` : `Moved ${ids.length} entries.`)
+          await commands.move(ids, o.delta, ids.length === 1 ? `Moved to ${formatRange(lead.start, lead.end, tz)}.` : `Moved ${ids.length} entries.`, base)
           return
         }
         case 'resize':
-          await commands.setRange(entryIdOf(o.id) ?? o.id, o.range, `Resized to ${formatRange(o.range.start, o.range.end, tz)}.`)
+          await commands.setRange(entryIdOf(o.id) ?? o.id, o.range, `Resized to ${formatRange(o.range.start, o.range.end, tz)}.`, base)
           return
         case 'create': {
           const id = await commands.create(o.range)
@@ -233,10 +241,15 @@ export function Timeline(props: TimelineProps) {
       const others = edge ? [] : selection.selected.filter((id) => id !== b.id && id.startsWith('entry:') && selected.has(b.id))
       const ids = [b.id, ...others]
       const origins: Record<string, Interval> = {}
+      const versions: Record<string, number> = {}
       for (const id of ids) {
         const en = entryById.get(entryIdOf(id) ?? '')
-        if (en) origins[id] = entryInterval(en)
+        if (en) {
+          origins[id] = entryInterval(en)
+          versions[en.id] = en.version
+        }
       }
+      pressVersions.current = versions
       press = beginPress({ ...base, mode: edge ? (edge === 'start' ? 'resize-start' : 'resize-end') : 'move', blockId: b.id, ids, origins })
     } else if (b && (b.kind === 'meeting' || b.kind === 'turn' || b.kind === 'proposal') && !readOnly && !additive) {
       press = beginPress({ ...base, mode: 'drop', blockId: b.id, ids: [], origins: { [b.id]: { start: b.start, end: b.end } } })
@@ -245,6 +258,7 @@ export function Timeline(props: TimelineProps) {
       press = beginPress({ ...base, mode: create ? 'create' : 'marquee', blockId: b?.id, ids: [], origins: {} })
     }
     pressRef.current = press
+    setPressing(true)
     try {
       tracksRef.current?.setPointerCapture(e.pointerId)
     } catch {
@@ -267,14 +281,46 @@ export function Timeline(props: TimelineProps) {
     if (pv) setPreview(pv)
   }
 
+  /** Ends the current press without committing it (Esc, pointercancel, lost capture). */
+  const cancelPress = useCallback((announceIt: boolean) => {
+    const press = pressRef.current
+    if (!press) return
+    pressRef.current = null
+    setPressing(false)
+    setPreview(null)
+    const el = tracksRef.current
+    try {
+      if (el?.hasPointerCapture(press.pointerId)) el.releasePointerCapture(press.pointerId)
+    } catch {
+      // The pointer is already gone.
+    }
+    if (announceIt) announce('Drag cancelled.', 'polite')
+  }, [])
+
+  // Esc cancels a drag wherever focus is: pointerdown keeps focus where it was, often outside
+  // the timeline.
+  useEffect(() => {
+    if (!pressing) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      cancelPress(true)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [pressing, cancelPress])
+
   const finishPointer = (e: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
     const press = pressRef.current
     if (!press || press.pointerId !== e.pointerId) return
-    pressRef.current = null
-    setPreview(null)
-    if (tracksRef.current?.hasPointerCapture(e.pointerId)) tracksRef.current.releasePointerCapture(e.pointerId)
-    if (cancelled) return
-    void runOutcome(endPress(press, sample(e), ctx))
+    if (cancelled) {
+      cancelPress(false)
+      return
+    }
+    const base = pressVersions.current
+    cancelPress(false)
+    void runOutcome(endPress(press, sample(e), ctx), base)
   }
 
   const onContextMenu = (e: React.MouseEvent) => {
@@ -384,7 +430,7 @@ export function Timeline(props: TimelineProps) {
           const g = grab
           setGrab(null)
           if (g.range.start !== g.orig.start || g.range.end !== g.orig.end) {
-            void commands.setRange(g.entryId, g.range, `Saved ${formatRange(g.range.start, g.range.end, tz)}.`)
+            void commands.setRange(g.entryId, g.range, `Saved ${formatRange(g.range.start, g.range.end, tz)}.`, { [g.entryId]: g.version })
           } else announce('Dropped; no change.', 'polite')
           return true
         }
@@ -454,7 +500,7 @@ export function Timeline(props: TimelineProps) {
           const en = entryById.get(entryIdOf(b.id)!)
           if (!en) return true
           const orig = entryInterval(en)
-          setGrab({ blockId: b.id, entryId: en.id, orig, range: orig })
+          setGrab({ blockId: b.id, entryId: en.id, orig, range: orig, version: en.version })
           announce(
             `Grabbed ${b.title}, ${formatRange(orig.start, orig.end, tz)}. Arrow keys move it, Shift+arrows resize the end, Alt+arrows resize the start. Enter saves, Escape cancels.`,
             'polite',
@@ -530,9 +576,7 @@ export function Timeline(props: TimelineProps) {
   const { keyboardProps } = useKeyboard({
     onKeyDown: (e) => {
       if (pressRef.current && e.key === 'Escape') {
-        pressRef.current = null
-        setPreview(null)
-        announce('Drag cancelled.', 'polite')
+        cancelPress(true)
         return
       }
       const target = e.target as HTMLElement
@@ -642,7 +686,7 @@ export function Timeline(props: TimelineProps) {
         </div>
         <div
           ref={tracksRef}
-          className="relative touch-none"
+          className="relative touch-none overflow-x-clip"
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={(e) => finishPointer(e, false)}
