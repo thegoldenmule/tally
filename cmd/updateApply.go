@@ -21,18 +21,48 @@ THE SOFTWARE.
 */
 package cmd
 
-import "github.com/spf13/cobra"
+import (
+	"os"
 
-// updateApplyCmd represents the updateApply command
+	"github.com/spf13/cobra"
+
+	"tally/internal/update"
+)
+
+// updateApplyCmd downloads, verifies and installs the newest release.
 var updateApplyCmd = &cobra.Command{
 	Use:   "apply",
 	Short: "Apply an available update",
+	Long: "Download the newest release, verify its minisign signature and SHA-256, and replace\n" +
+		"<data>/bin/tally by rename (the old binary is kept as bin/tally.prev).",
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return errNotImplemented(cmd)
+		u, p, err := newUpdater()
+		if err != nil {
+			return err
+		}
+		if exe, err := os.Executable(); err == nil && !sameFile(exe, p.Bin) {
+			cmd.PrintErrf("note: this command runs from %s, not the installed %s\n", exe, p.Bin)
+		}
+		st, err := u.Apply(cmd.Context(), update.ApplyOptions{})
+		if err != nil {
+			return err
+		}
+		printApplied(cmd, st)
+		return nil
 	},
+}
+
+// sameFile reports whether a and b name the same existing file.
+func sameFile(a, b string) bool {
+	sa, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	sb, err := os.Stat(b)
+	return err == nil && os.SameFile(sa, sb)
 }
 
 func init() {
 	updateCmd.AddCommand(updateApplyCmd)
-
 }
