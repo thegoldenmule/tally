@@ -184,4 +184,7 @@ No new questions.
 - **`TestRealClaude` and `TestClaudeValidateStrict`:** pass, with an empty `CLAUDE_CONFIG_DIR`. Afterwards `~/.claude` has no `tally-local` entries, no tally cache and no `settings.json.tally-backup*`.
 - **`task bench:hook`:** pass. ALL n=800: p50 4.67 ms, p95 5.08 ms, p99 5.38 ms, max 5.82 ms; the benchmark gives 4.75 ms/op.
 
-CI results for revision 2 are in the PR.
+**Revision 2 CI** (PR #6, run 41709663126 at `42a7772`): **green** on `check (ubuntu-latest)` and `check (windows-latest)`.
+- **bench:hook on ubuntu:** ALL n=800, p50 4.25 ms, p95 4.59 ms, p99 4.94 ms, max 7.21 ms (budget 30 ms); benchmark 4.32 ms/op.
+- **bench:hook on windows:** ALL n=800, p50 26.37 ms, p95 31.43 ms, p99 36.29 ms, max 41.71 ms (budget 60 ms); benchmark 27.7 ms/op.
+- **Why Windows moved:** in revision 1 the Windows p95 was 21.75 ms. This run was on a slower runner: the whole job took 32 min against 15 before. The hook's init clock was 5.66 ms, so the extra time is process start, not hook code.
