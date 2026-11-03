@@ -10,8 +10,19 @@
 //     localhost), which tests and local servers use over plain http. A
 //     redirect from https to http is refused even on the same host.
 //
-// Refusals are [*BlockedError] values that wrap [ErrBlocked]. WP D owns this
-// package and may harden it (for example dial-time checks), but must keep the API.
+// The underlying transport hardens this at dial time (dial.go):
+//   - environment proxies (HTTP_PROXY, HTTPS_PROXY) are ignored, so nothing
+//     reaches a host that no rule names;
+//   - the dialed host is checked against the rules again, and the address it
+//     resolves to must be acceptable: never unspecified, link-local
+//     (169.254.0.0/16 includes cloud metadata endpoints) or multicast, and
+//     loopback only when the host itself is a loopback name or literal (so an
+//     allowed public name cannot be rebound to tally's own daemon). Private
+//     LAN addresses stay allowed for self-hosted CalDAV servers;
+//   - the connection goes to the vetted IP, not to a second DNS answer;
+//   - TLS 1.2 is the minimum.
+//
+// Refusals are [*BlockedError] values that wrap [ErrBlocked].
 package egress
 
 import (
@@ -60,6 +71,10 @@ const (
 	ReasonDowngrade Reason = "https_downgrade"
 	// ReasonTooManyRedirects: more than 10 redirects.
 	ReasonTooManyRedirects Reason = "too_many_redirects"
+	// ReasonAddressNotAllowed: the host resolved to an address egress never
+	// dials (link-local, unspecified, multicast, or loopback for a
+	// non-loopback name). Added by the dial-time hardening.
+	ReasonAddressNotAllowed Reason = "address_not_allowed"
 )
 
 // BlockedError describes a refused request.
@@ -86,12 +101,13 @@ func (e *BlockedError) Unwrap() error { return ErrBlocked }
 var UserAgent = "tally"
 
 // New returns a client that only talks to hosts matched by rules, over https
-// (http only for loopback). It uses http.DefaultTransport underneath and
-// sends no identifying headers beyond User-Agent. The rules slice is copied.
+// (http only for loopback). Underneath is a dedicated transport with the
+// dial-time checks (no environment proxy; see the package doc); it sends no
+// identifying headers beyond User-Agent. The rules slice is copied.
 func New(rules []AllowRule) *http.Client {
 	rs := append([]AllowRule(nil), rules...)
 	return &http.Client{
-		Transport: &transport{rules: rs, next: http.DefaultTransport},
+		Transport: &transport{rules: rs, next: baseTransport(rs)},
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
 				return &BlockedError{Host: req.URL.Hostname(), Source: sourceOf(rs, req.URL.Hostname()), Reason: ReasonTooManyRedirects}
