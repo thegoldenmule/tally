@@ -199,6 +199,10 @@ The branch was rebased onto `origin/main` at `0ff8daf` (PR #5). `go.mod` and `go
 
 **Multi-user limitation (L1).** Browsers do not scope cookies by port, so `tally_session` is also sent to any other server on `127.0.0.1`, including one run by another local user. That user could replay it against this daemon until it expires or is rotated. They still cannot get `auth.token` (0600, and the cookie is an HMAC keyed by `session.key`, so it reveals nothing about the token), and the cookie cannot mint codes, rotate keys or stop the daemon (those endpoints are bearer only). On a shared machine, run `tally open --sign-out-all` if in doubt. A real fix needs per-user isolation that loopback TCP cannot give; a Unix socket or named pipe for the UI is a Phase 6 idea.
 
+**Event-driven waits.** `live.Hub.WaitSubscribers(ctx, n)` blocks on subscriber-set changes, and the hub and server tests use it. The spawn test waits for the detached child to exit, and the real-ticker test waits for a tick. The only sleeps left in my tests are in the foreign-process helper children.
+
+**BLOCKED on CCR D-1** (`docs/ccr/D-1.md`). E's `ui/tests/daemon/smoke.spec.ts` (merged in #10) expects the app at `/` with no sign-in, so it fails against #9's authentication. The CCR has a ~6-line sign-in patch, verified locally (35 e2e tests pass with it applied). Until it lands, the `ui` job stays red on that one test.
+
 **Commands (revision 2):**
 - `task check` on macOS: green.
 - `GOOS=windows|linux go vet ./...` and `staticcheck ./...`: clean.
