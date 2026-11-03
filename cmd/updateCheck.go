@@ -21,18 +21,60 @@ THE SOFTWARE.
 */
 package cmd
 
-import "github.com/spf13/cobra"
+import (
+	"encoding/json"
+	"fmt"
+	"time"
 
-// updateCheckCmd represents the updateCheck command
+	"github.com/spf13/cobra"
+)
+
+var updateCheckJSON bool
+
+// updateCheckCmd reads release metadata from the update source.
 var updateCheckCmd = &cobra.Command{
 	Use:   "check",
 	Short: "Check for an update",
+	Long:  "Check the update source for a newer release. Only release metadata is read.",
+	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return errNotImplemented(cmd)
+		u, _, err := newUpdater()
+		if err != nil {
+			return err
+		}
+		res, err := u.Check(cmd.Context())
+		if err != nil {
+			return err
+		}
+		out := cmd.OutOrStdout()
+		if updateCheckJSON {
+			e := json.NewEncoder(out)
+			e.SetIndent("", "  ")
+			return e.Encode(res)
+		}
+		fmt.Fprintf(out, "current  %s\n", res.Current)
+		switch {
+		case res.Latest == nil:
+			fmt.Fprintln(out, "latest   (no release for this platform and channel)")
+			return nil
+		case res.Latest.PublishedAt.IsZero():
+			fmt.Fprintf(out, "latest   %s\n", res.Latest.Version)
+		default:
+			fmt.Fprintf(out, "latest   %s (published %s)\n", res.Latest.Version, res.Latest.PublishedAt.Format(time.DateOnly))
+		}
+		switch {
+		case res.Available:
+			fmt.Fprintln(out, "status   update available: run `tally update apply`")
+		case res.Skipped:
+			fmt.Fprintln(out, "status   skipped (this version was rolled back)")
+		default:
+			fmt.Fprintln(out, "status   up to date")
+		}
+		return nil
 	},
 }
 
 func init() {
 	updateCmd.AddCommand(updateCheckCmd)
-
+	updateCheckCmd.Flags().BoolVar(&updateCheckJSON, "json", false, "print the result as JSON")
 }
