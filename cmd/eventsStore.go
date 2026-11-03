@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	goruntime "runtime"
 
 	"github.com/gofrs/flock"
 
@@ -35,13 +34,6 @@ func resolveDataDir(flag string) (dir string, err error) {
 		}
 	}()
 	return runtime.ResolveDataDir("")
-}
-
-func exeSuffix() string {
-	if goruntime.GOOS == "windows" {
-		return ".exe"
-	}
-	return ""
 }
 
 // dataPaths resolves the data directory layout.
