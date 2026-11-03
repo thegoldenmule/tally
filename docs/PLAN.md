@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Name** | `tally`: binary `tally` (`tally.exe` on Windows), data directory `tally`, Claude plugin `tally@tally-local` |
-| **Updated** | 2026-11-03 (CI: no hosted macOS runners) |
-| **Status** | Ready for Phase 0 |
+| **Updated** | 2026-11-03 (CI: no hosted macOS runners; C0 findings applied) |
+| **Status** | Phase 0 and C0 done; ready for Phase 1 contracts |
 | **Scope** | Everything except the Bizinta integration, which gets a seam (§18) and nothing more |
 | **Audience** | Implementing agents and their orchestrator |
 
@@ -45,7 +45,7 @@
   Both are enforced in code by an egress allowlist (§10.6).
 - **No telemetry.** The UI loads nothing from a CDN.
 - **The hook never blocks or alters Claude.**
-  - It is always async where Claude Code allows it.
+  - It is async on every event except `SessionStart` and `SessionEnd`. Those two are sync, and the hook must finish in well under 1.5 s (C0: async is allowed there, but an async hook still running when the process exits can be killed).
   - It always exits 0.
   - It never writes to stdout. On `SessionStart` and `UserPromptSubmit`, stdout is injected into Claude's context.
 - **Append-only event store.** Every state change is an event. Projections can be rebuilt from events at any time.
@@ -154,15 +154,15 @@ The hooks ship as a Claude Code plugin in a local-directory marketplace that the
 
 | Event | Mode | Why |
 |---|---|---|
-| `SessionStart` | sync, `timeout: 5` | Session opened, resumed, cleared, compacted or forked. Lazily starts the daemon if it is down. Only `command` and `mcp_tool` hooks are allowed here. Whether async is allowed is `[verify]`, so keep it sync and fast |
+| `SessionStart` | sync, `timeout: 5` | Session opened, resumed, cleared, compacted or forked. Lazily starts the daemon if it is down. Only `command` and `mcp_tool` hooks are allowed here. Async is allowed (C0), but sync keeps the record ahead of the first prompt and guarantees the daemon spawn is not killed by a fast exit. `timeout` is honoured: a slow hook delays the first prompt by up to 5 s |
 | `UserPromptSubmit` | async | **The human-presence signal.** Starts a turn |
-| `Stop`, `StopFailure` | async | Ends a turn |
+| `Stop`, `StopFailure` | async | Ends a turn. **An interrupted turn (Esc) emits nothing**: the turns projection closes an open turn at the next `UserPromptSubmit`, `SessionEnd` or `idle_prompt`. `StopFailure` replaces `Stop` (`error` is an enum) |
 | `PostToolUse`, `PostToolUseFailure` | async, matcher `*` | Heartbeat inside a turn. Also gives file paths for attribution |
-| `SubagentStart`, `SubagentStop` | async | Subagent work belongs to the parent turn |
-| `Notification` | async | `permission_prompt` and `idle_prompt` show Claude waiting on the human. Used for away detection in v1.1 |
-| `CwdChanged` | async | Repo switch inside a session |
+| `SubagentStart`, `SubagentStop` | async | Subagent work belongs to the parent turn. Internal agents (compaction, the title generator) send only `SubagentStop`, with `agent_type: ""`. Ignore those for attribution |
+| `Notification` | async | `permission_prompt` (about 6 s after a dialog opens) and `idle_prompt` (60 s after a turn with no keypress, `messageIdleNotifThresholdMs`) show Claude waiting on the human. Used for away detection in v1.1 |
+| `CwdChanged` | async | **Does not fire for plugin hooks** unless the user has a settings-level CwdChanged/FileChanged hook (C0). Registered for the future only. Repo switches come from the `cwd` on every event |
 | `PreCompact`, `PostCompact` | async | Diagnostics only |
-| `SessionEnd` | sync, `timeout: 5` | The default budget is 1.5 s. A sync hook makes sure the record is written before the process exits |
+| `SessionEnd` | sync (no `timeout`) | The budget is 1.5 s. A plugin hook's `timeout` does **not** raise it; only a settings-level SessionEnd hook timeout or `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` does. The hook must finish in < 1.5 s, which makes sure the record is written before the process exits. Reasons: `clear \| resume \| logout \| prompt_input_exit \| other` |
 
 `PreToolUse` is **not** registered. A turn already spans from `UserPromptSubmit` to `Stop`, so long tool runs are covered. Leaving it out removes any chance of blocking a tool. HTTP hooks are **not** used: they cannot be async, and a down daemon would delay turns.
 
@@ -183,13 +183,27 @@ Example of the generated output (do not hand-maintain; §11 renders it):
 }
 ```
 
-### 4.2 What Claude Code sends (verified common fields)
+### 4.2 What Claude Code sends (verified in C0, Claude Code 2.1.317)
 
-Every event includes `session_id`, `prompt_id` (absent before the first prompt), `transcript_path`, `cwd`, `permission_mode`, `hook_event_name`, and sometimes `scratchpad_dir` and `effort`. Tool events add `tool_name`, `tool_input` and `tool_use_id`. Subagent events add `agent_id` and `agent_type`. `SessionStart` adds `source` (`startup|resume|clear|compact|fork`) and optionally `model`, `agent_type` and `seconds_since_last_response`. `Stop` adds `last_assistant_message`.
+Every event has `session_id`, `transcript_path`, `cwd` (the shell's current cwd, which follows `cd`) and `hook_event_name`.
+- `prompt_id` (UUID) is absent until the first input. It changes with every input, including slash commands that emit no `UserPromptSubmit`.
+- `permission_mode` appears only on prompt, tool, `Stop` and `SubagentStop` events.
+- `effort` is `{level}` on tool-context events. `scratchpad_dir` appears only in interactive sessions.
+- Tool events add `tool_name`, `tool_input` and `tool_use_id`.
+  - `PostToolUse` adds `tool_response` and `duration_ms`.
+  - `PostToolUseFailure` adds `error`, `is_interrupt` and `duration_ms`, with no `tool_response`.
+- Subagent events add `agent_id` and `agent_type`; `SubagentStop` adds `agent_transcript_path`.
+- `SessionStart` adds `source` (`startup|resume|clear|compact|fork`), plus `model?`. Resume and fork add `seconds_since_last_response`, `context_tokens`, `prompt_cache_likely_expired` and `estimated_cache_write_usd`. `/clear` and fork start a **new `session_id`**.
+- `SessionEnd` adds `reason`.
+- `UserPromptSubmit` adds `prompt`. A `source` field is declared but not emitted yet.
+- `Stop` adds `last_assistant_message`, `stop_hook_active`, `background_tasks` and `session_crons`.
+- `StopFailure` adds `error` (enum), `error_details?` and `last_assistant_message`.
+- `Notification` adds `notification_type`, `message` and `title?`.
+- `CwdChanged` adds `old_cwd` and `new_cwd`.
+- `PreCompact` and `PostCompact` add `trigger` (`manual|auto`), plus `custom_instructions` or `compact_summary`.
+- Fixtures: `testdata/fixtures/hooks/`.
 
 **No timestamp is included, so the hook stamps one.** The git branch is not included either, so the hook derives it (§4.3).
-
-`[verify]` in C0: the `SessionEnd` reason field name, `UserPromptSubmit` `prompt`, the `PostToolUse` response field name, the `Notification` type field, and the `StopFailure` and `CwdChanged` payloads.
 
 ### 4.3 The `tally hook` fast path
 
@@ -198,13 +212,13 @@ Package `internal/hook`. It must not import the store, API, calendar or UI packa
 1. If `TALLY_CHILD=1` is set (recursion guard for future `claude -p` use), exit 0.
 2. Read stdin, up to 4 MB. Discard anything beyond.
 3. Parse the JSON and **redact for size and privacy**:
-   - Keep all top-level fields except `tool_input`, `tool_response` and `last_assistant_message`.
-   - From `tool_input` keep only these keys: `file_path`, `path`, `notebook_path`, `pattern`, `glob`, `command` (truncated to 2 KB), `description`, `url`, `query`, `subagent_type`, `skill`. Record the names of dropped keys in `_dropped`.
-   - Replace `tool_response` with `{ "_present": true, "_bytes": n }`.
-   - Truncate `last_assistant_message` to 2 KB and `prompt` to 16 KB.
-   - Move the three free-text fields (`prompt`, `tool_input.command`, `last_assistant_message`) into a separate `text` object in the spool record. The daemon stores each one as its own blob, and the rest of the record never contains free text. That way retention purges (§5.5) really remove them.
+   - Keep all top-level fields (including `old_cwd` and `new_cwd`) except `tool_input`, `tool_response`, `last_assistant_message`, `error`, `compact_summary` and `custom_instructions`.
+   - From `tool_input` keep only these keys: `file_path`, `path`, `notebook_path`, `pattern`, `glob`, `command` (truncated to 2 KB), `description`, `url`, `query`, `subagent_type`, `skill`. Record the names of dropped keys in `_dropped`. `tool_input.description` is model-written free text: keep it, but truncate it to 512 B.
+   - Replace `tool_response` with `{ "_present": true, "_bytes": n }`. If `PostToolBatch` is ever registered, drop `tool_calls[].tool_response` the same way.
+   - Truncate `last_assistant_message` (on `Stop`, `SubagentStop` and `StopFailure`), `error` and `custom_instructions` to 2 KB, `compact_summary` (a summary of the whole conversation) to 16 KB, and `prompt` to 16 KB.
+   - Move the free-text fields (`prompt`, `tool_input.command`, `last_assistant_message`, `error` from `PostToolUseFailure` (it contains command output), `compact_summary` and `custom_instructions`) into a separate `text` object in the spool record. The daemon stores each one as its own blob, and the rest of the record never contains free text. That way retention purges (§5.5) really remove them.
 4. **Git enrichment without spawning git.** Walk up from `cwd`, at most 64 levels, to find `.git`. It may be a directory, or a file containing `gitdir: …` (worktrees and submodules). Read `HEAD`: `ref: refs/heads/<branch>` gives the branch; anything else is detached. Record `repo_root`, `branch` and `detached`.
-5. Build the spool record (§4.4). Write it to `spool/tmp/<ulid>.json`, then rename it to `spool/incoming/<ulid>.json`. The rename is atomic on all three OSes within one volume. There is no fsync.
+5. Build the spool record (§4.4). Write it to `spool/tmp/<ulid>.json`, then rename it to `spool/incoming/<ulid>.json`. The rename is atomic on all three OSes within one volume. There is no fsync. The `env` object records only an allowlist: `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_SESSION_ATTENDED`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_PID`, `CLAUDE_PROJECT_DIR`, `CLAUDE_PLUGIN_ROOT`, `CLAUDE_CONFIG_DIR`, `CLAUDE_EFFORT`, `AI_AGENT`, `CLAUDE_CODE_REMOTE`, `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST`. **Never** record `CLAUDE_CODE_MESSAGING_TOKEN`.
 6. On `SessionStart` only: read `daemon.json` and check whether the pid is alive. If not, start the daemon and do not wait (`runtime.EnsureDaemon`, contract C6):
    - **If an autostart service is installed**, ask the service manager: `launchctl kickstart gui/<uid>/<label>` on macOS, `systemctl --user start tally` on Linux. Then it stays supervised.
    - **Otherwise spawn `tally daemon --data-dir <data>` detached:**
@@ -227,14 +241,16 @@ Package `internal/hook`. It must not import the store, API, calendar or UI packa
   "hook_version": "0.3.0",
   "plugin_version": "0.3.0",
   "os": "darwin", "pid": 12345, "ppid": 12001,
-  "env": { "CLAUDE_CODE_REMOTE": "", "CLAUDE_PROJECT_DIR": "/Users/me/src/acme-api",
-           "CLAUDE_CODE_CHILD_SESSION": "1", "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST": "" },
+  "env": { "CLAUDE_CODE_ENTRYPOINT": "cli", "CLAUDE_CODE_SESSION_ATTENDED": "1",
+           "CLAUDE_PROJECT_DIR": "/Users/me/src/acme-api", "CLAUDE_CODE_REMOTE": "" },
   "git": { "repo_root": "/Users/me/src/acme-api", "branch": "feature/ABC-123", "detached": false },
   "payload": { "...": "Claude's stdin JSON, redacted per §4.3, with free text removed; unknown fields are kept verbatim" },
   "text": { "prompt": "…", "command": "…", "last_assistant_message": "…" }
 }
 ```
 Unknown payload fields are kept on purpose, so new Claude Code fields are captured without a release.
+
+`CLAUDE_CODE_SESSION_ATTENDED=0` means a headless session (`-p`/SDK). The engine can use it to discount unattended sessions. `CLAUDE_CODE_CHILD_SESSION` is `1` on every hook and carries no signal, so it is not recorded.
 
 ### 4.5 Coverage gaps and how the plan handles them
 
@@ -244,6 +260,9 @@ Unknown payload fields are kept on purpose, so new Claude Code fields are captur
 | Managed policy blocks user hooks (`allowManagedHooksOnly`, `disableAllHooks`, `strictPluginOnlyCustomization`) | The Integrations page detects and explains it. Backfill still works |
 | Cloud sessions, desktop-app WSL sessions | Out of scope; documented in the UI |
 | Brief window during a Windows self-update when the exe is being renamed | Rare lost events; backfill reconciles them |
+| Interrupted turns emit no `Stop` | Close the turn at the next prompt or `SessionEnd`, or after the idle cap |
+| `CwdChanged` does not fire for plugins | Derive repos from the per-event `cwd` |
+| Marketplace folder missing or mid-rename | The plugin errors with `cache-miss` and no hooks run. `doctor` shows the `errors` from `plugin list` |
 
 ---
 
@@ -470,7 +489,12 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
 
 ### 7.2 Transcript backfill
 - **Source:** `~/.claude/projects/<encoded-cwd>/<session-id>.jsonl`, plus `<session-id>/subagents/*.jsonl`. **Learn the real root from `transcript_path` in hook payloads**, because `CLAUDE_CONFIG_DIR` may relocate it and the daemon's environment may differ from the user's shell. Fall back to `~/.claude/projects`.
-- **Format is internal and changes between versions; parse defensively.** Observed fields per line: `timestamp` (ISO UTC), `type` (`user|assistant|…`), `sessionId`, `cwd`, `gitBranch`, `uuid`, `parentUuid`, `isSidechain`, `entrypoint`, `version`. Unknown lines are skipped and counted.
+- **Format is internal and changes between versions; parse defensively.** Observed fields per line: `timestamp` (ISO UTC), `type` (`user|assistant|…`), `sessionId`, `cwd`, `gitBranch`, `uuid`, `parentUuid`, `isSidechain`, `entrypoint`, `version`, `promptId` (joins the hook `prompt_id`; prefer it over the ±2 s tolerance below), `promptSource`, `turnOrigin`, `permissionMode`. Unknown lines are skipped and counted.
+  - Human prompts are `type=user` with `promptSource: "typed"` / `turnOrigin: "human"`, while headless ones are `"sdk"`. Slash commands produce `user` lines with no `promptSource`.
+  - Skip the non-message line types (`attachment`, `system`, `api-request*`, `cost-state`, `last-prompt`, `tools-used`, `atis-latch`, `queue-operation`, `mode`, `permission-mode`, `file-history-snapshot`, `ai-title`).
+  - Never ingest `session-owner` (account/org UUIDs) or `api-request*` bodies.
+  - The transcript directory is keyed by the session's *start* cwd. Each line's `cwd` follows `cd`.
+  - Subagent files sit next to `agent-<id>.meta.json`.
 - **Algorithm:**
   - Per file, store the byte offset (`backfill_offsets` table). If the file got shorter, treat it as truncated and rescan.
   - Turn `user` records with human text into synthetic `UserPromptSubmit`-equivalent interactions, and later `assistant` records into heartbeats.
@@ -706,18 +730,20 @@ The template is embedded in the binary (`internal/claudeplugin/template/`, Go `t
 ```
 <data>/claude-marketplace/
   .claude-plugin/marketplace.json   {"name":"tally-local","owner":{"name":"tally"},
+                                     "description":"Local time-tracking capture (generated; do not edit)",
                                      "plugins":[{"name":"tally","source":"./plugins/tally"}]}
   plugins/tally/.claude-plugin/plugin.json   {"name":"tally","version":"<daemon version>",
-                                              "description":"Local time-tracking capture (generated; do not edit)"}
+                                              "description":"Local time-tracking capture (generated; do not edit)",
+                                              "author":{"name":"tally"}}
   plugins/tally/hooks/hooks.json             (§4.1, absolute binary path + --data-dir + --plugin-version)
   plugins/tally/README.md
 ```
 - `claude plugin init` makes a skills-directory plugin, **not** a marketplace plugin, so it is not used.
 - The rendered output is validated with `claude plugin validate <dir> --strict` in tests. That test is skipped when the `claude` CLI is absent.
-- According to the docs, a relative-path plugin in a local marketplace **loads in place**, so a re-render takes effect at the next Claude session start (or `/reload-plugins`) with no reinstall. **C0 verifies this.**
-- If C0 finds the plugin is copied into `~/.claude/plugins/cache/…` instead, every re-render (after each update) must be followed by:
-  `claude plugin marketplace update tally-local` and `claude plugin update tally@tally-local -s user -y --json`.
-- Either way, the "observed" signal in §11.3 shows the truth.
+- C0 (2.1.317): relative-path plugins in a directory marketplace **load in place**. Install copies the plugin into `~/.claude/plugins/cache/<mkt>/<plugin>/<version>/`, but sessions load the folder (`CLAUDE_PLUGIN_ROOT` = folder). A re-render, including a version bump, takes effect at the next session start with no CLI call. There is no fallback: if the folder is missing at session start, the plugin fails with `cache-miss` and no hooks run, so render without ever removing the live folder.
+- Optionally run `claude plugin update tally@tally-local -s user -y --json` after a version bump, only so that `plugin list` shows the new `version`.
+- `author` in plugin.json and a top-level `description` in marketplace.json are both required for `validate --strict`. `--strict` does not catch unknown hook keys, so the render test also schema-checks `hooks.json` itself.
+- The "observed" signal in §11.3 shows the truth.
 
 ### 11.2 Install, upgrade, uninstall
 ```bash
@@ -732,11 +758,12 @@ claude plugin marketplace remove tally-local --scope user
 ```
 - **Discovery:** look for `claude` on `PATH` (`claude.exe` on Windows) and capture `claude --version`.
 - **Fallback when the CLI is missing:** the UI shows the exact commands to run, and the user can click "Re-check".
-- **Ownership:** the daemon never edits `~/.claude/settings.json` for plugin installs. It always goes through the CLI. The only direct edit is the opt-in retention change in §7.2.
+- **Ownership:** the daemon never edits `~/.claude/settings.json` for plugin installs. It always goes through the CLI. The only direct edit is the opt-in retention change in §7.2. (`marketplace add` and `install` write `extraKnownMarketplaces` and `enabledPlugins` into `~/.claude/settings.json` themselves, "declared in user settings". That is consistent with this rule, because the CLI does it.)
+- **Uninstall residue (C0):** uninstall leaves empty `{}` keys in settings and the cache directories. The Uninstall action tells the user that the cache directories remain, or tally may delete `~/.claude/plugins/cache/tally-local/` itself.
 
 ### 11.3 Version tracking (three independent signals)
 1. **Rendered:** the plugin version on disk equals the daemon version (`integration.claude_plugin_rendered`).
-2. **Installed:** `claude plugin list --json` reports the version, enabled flag and errors. It is checked at startup, every 30 minutes and on demand.
+2. **Installed:** `claude plugin list --json` reports the version, enabled flag and errors. It is checked at startup, every 30 minutes and on demand. "Installed" means `folderVersion` (the version actually loaded) and `readFromFolder` (it must equal `<data>/claude-marketplace/plugins/tally`). `version` is only the last install or update. Health is degraded when `errors` or `errorDetails` are present.
 3. **Observed:** every spool record carries `hook_version` and `plugin_version`. Per session, the latest observed `plugin_version` shows which sessions still run an older plugin. They pick up the new one when they next start.
 
 ### 11.4 Integrations page and `tally claude status --json`
@@ -744,7 +771,9 @@ claude plugin marketplace remove tally-local --scope user
 {
   "claude_cli": {"found": true, "path": "/opt/homebrew/bin/claude", "version": "2.1.290"},
   "marketplace_registered": true,
-  "plugin": {"installed": true, "enabled": true, "scope": "user", "version": "0.3.0", "errors": []},
+  "plugin": {"installed": true, "enabled": true, "scope": "user", "version": "0.3.0",
+             "folder_version": "0.3.0", "read_from_folder": "/Users/me/Library/Application Support/tally/claude-marketplace/plugins/tally",
+             "errors": [], "errorDetails": []},
   "rendered_version": "0.3.0", "daemon_version": "0.3.0",
   "last_event": {"at": "2026-11-02T21:40:11Z", "plugin_version": "0.3.0", "session_id": "…"},
   "stale_sessions": [{"session_id": "…", "plugin_version": "0.2.4", "last_seen": "…"}],
@@ -753,6 +782,7 @@ claude plugin marketplace remove tally-local --scope user
   "health": "ok | degraded | broken", "advice": ["…"]
 }
 ```
+- `errors` items are strings; `errorDetails` items are objects such as `{type: "marketplace-load-failed", marketplace}`.
 - **Policy checks (read-only):** the managed settings files for each OS (Appendix A.1) and user settings, for `allowManagedHooksOnly`, `disableAllHooks`, `strictPluginOnlyCustomization`, `strictKnownMarketplaces`, `blockedMarketplaces`, and `enabledPlugins["tally@tally-local"] == false`.
 - **Actions:** Install, Repair (re-render, re-add the marketplace, reinstall, enable), Uninstall, and Set transcript retention.
 
@@ -1028,7 +1058,7 @@ flowchart TD
   - Render a throwaway dev plugin whose catch-all hook (every event in §4.1, matcher `*`) appends raw stdin plus a timestamp to a file.
   - Run real sessions: `claude --plugin-dir <dir>` interactively, and `claude -p "…"` in a temp git repo. Exercise tools, a subagent, `/clear`, `/compact`, a permission prompt, a cwd change and exit.
   - Commit anonymized payloads to `testdata/fixtures/hooks/`.
-  - Resolve every `[verify]` in §4.2 and §11.1 (load-in-place vs cache) and record the answers in `docs/handoffs/C0.md`.
+  - Resolve every `[verify]` in §4.2 and §11.1 (load-in-place vs cache; resolved) and record the answers in `docs/handoffs/C0.md`.
   - If Claude Code is unavailable in the agent's environment, stop and ask the user to run the provided script.
 - **C1:** `internal/spool`: record type, constants, JSON example, validator.
 - **C2:** `internal/events`: envelope, registry, every v1 payload type from §5.3, the upcaster mechanism, and docs generated from the registry (`tally events types`).
@@ -1070,7 +1100,7 @@ flowchart TD
    2. Back up the DB if migrations are pending, then migrate.
    3. Check `update-state.json`.
    4. Register projectors.
-   5. Re-render the plugin (`claudeplugin.Manager.Render`), plus the cache update if C0 found plugins are cached.
+   5. Re-render the plugin (`claudeplugin.Manager.Render`), (no CLI call needed: C0 found plugins load in place, §11.1).
    6. Start the services: spool ingester, calendar poller, sleep detector, daily backup scheduler, update checker, plugin status checker. Backfill and the git scanner join in Phase 4 K.
    7. Start the HTTP server.
    8. Write `daemon.json`.
@@ -1168,6 +1198,7 @@ After each phase, launch the verifier agent with: "Review main at <sha> against 
 | API | huma contract tests; 409 path; security middleware |
 | UI | Vitest for the interval mirror (same vectors) and reducers; Vitest browser mode for pointer logic; Playwright E2E for drag/resize/create/drop, keyboard editing, DST via `timezoneId` and `page.clock`; accessibility checks (labels, focus order) |
 | System | Install/update/rollback/uninstall per OS in CI; egress allowlist test; `doctor` snapshot |
+| Capture (real `claude`) | Hooks fire without an Anthropic login, so the A track runs a real-`claude` integration test in CI with `CLAUDE_CONFIG_DIR=$(mktemp -d)` and `claude --plugin-dir <rendered> -p x`. It expects `SessionStart`, `UserPromptSubmit`, `StopFailure` (`authentication_failed`) and `SessionEnd` (`other`). The marketplace install/load-in-place test also needs no login |
 
 **Global DoD for every WP:**
 - `task check` is green.
@@ -1223,16 +1254,17 @@ type Exporter interface {
 - **Hook events (33):** PreToolUse, PostToolUse, PostToolUseFailure, PostToolBatch, UserPromptSubmit, UserPromptExpansion, MessageDisplay, Stop, StopFailure, SubagentStart/Stop, PreCompact/PostCompact, PreModelSwitch/PostModelSwitch, PermissionRequest/Denied, SessionStart/End, Notification, Setup, TeammateIdle, TaskCreated/Completed, Elicitation/Result, ConfigChange, InstructionsLoaded, WorktreeCreate/Remove, CwdChanged, FileChanged, DirectoryAdded.
 - **Command hook fields:** `command`, `args` (exec form, no shell), `async`, `asyncRewake`, `shell` (`bash|powershell`), `onFailure` (`continue|block`), `timeout`. Exec form on Windows needs a real `.exe`.
 - **Defaults and semantics:**
-  - The default timeout is 600 s. SessionEnd's budget is 1.5 s by default and can be raised to 60 s.
+  - The default timeout is 600 s. SessionEnd: budget 1.5 s; raised only by settings/agent SessionEnd hook timeouts or `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` (max 60 s). A plugin hook's `timeout` does not raise it.
+  - CwdChanged/FileChanged: dispatched only when a settings-level hook for either event exists.
   - Exit 2 blocks on blocking events. Any other non-zero exit is a non-blocking error.
   - Async hooks have no enforced timeout, their output is not parsed, and they cannot block.
   - HTTP hooks have no async option and default to `continue` on errors.
 - **Plain stdout is added to Claude's context** on UserPromptSubmit, UserPromptExpansion, SessionStart and PostModelSwitch.
 - **Plugins:**
-  - `plugin.json` requires only `name`. `version` pins cached copies. Local relative-path plugins load in place.
+  - `plugin.json` requires only `name`. `version` pins cached copies. Local relative-path plugins load in place (verified C0).
   - `${CLAUDE_PLUGIN_ROOT}` changes with each version. `${CLAUDE_PLUGIN_DATA}` persists across updates.
   - User scope applies to every project.
-  - `claude plugin list --json` gives `id`, `version`, `scope`, `enabled`, `installPath` and `errors`.
+  - `claude plugin list --json` gives `id`, `version`, `scope`, `enabled`, `installPath` and `errors`, and also `readFromFolder`, `folderVersion`, `installedAt`, `lastUpdated`, `projectEnabled` and `errorDetails` (C0).
   - `claude plugin validate <path> --strict` checks a plugin.
 - **Managed settings paths:**
   - macOS: `/Library/Application Support/ClaudeCode/managed-settings.json`
@@ -1240,7 +1272,7 @@ type Exporter interface {
   - Windows: `C:\Program Files\ClaudeCode\managed-settings.json`
   - Each also has a `managed-settings.d/` directory beside it, plus MDM/registry `com.anthropic.claudecode` / `HKLM\SOFTWARE\Policies\ClaudeCode`.
 - **Transcripts:** `~/.claude/projects/<cwd with non-alphanumerics → '-'>/<session>.jsonl`. The format is internal. Default retention is `cleanupPeriodDays` = 30.
-- **Hook environment:** `CLAUDE_PROJECT_DIR`, `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PLUGIN_DATA`, `CLAUDECODE=1`, `CLAUDE_CODE_CHILD_SESSION=1`, `CLAUDE_CODE_REMOTE` (cloud), `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST`. The git branch is not provided.
+- **Hook environment:** `CLAUDE_PROJECT_DIR`, `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PLUGIN_DATA`, `CLAUDECODE=1`, `CLAUDE_CODE_CHILD_SESSION=1`, `CLAUDE_CODE_REMOTE` (cloud), `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST`, `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_SESSION_ATTENDED`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_PID`, `CLAUDE_EFFORT`, `CLAUDE_ENV_FILE`, `AI_AGENT`, and the messaging socket and token (never record the token). The git branch is not provided.
 - **Headless isolation for future summaries:** `claude --safe-mode -p … --no-session-persistence --tools "" --max-turns 1 --output-format json`, plus our own `TALLY_CHILD=1` guard.
 - Sources: [hooks](https://code.claude.com/docs/en/hooks) · [hooks guide](https://code.claude.com/docs/en/hooks-guide) · [plugin manifest](https://code.claude.com/docs/en/plugins/manifest-reference) · [marketplaces](https://code.claude.com/docs/en/plugins/marketplace-reference) · [plugin CLI](https://code.claude.com/docs/en/plugins/cli-reference) · [settings](https://code.claude.com/docs/en/settings) · [sessions](https://code.claude.com/docs/en/sessions) · [env vars](https://code.claude.com/docs/en/env-vars) · [headless](https://code.claude.com/docs/en/headless)
 
