@@ -1,0 +1,87 @@
+# Release workflow (PLAN.md §12.4, §12.5): a pushed v* tag builds, signs and
+# publishes a GitHub release with GoReleaser.
+#
+# Signing: the MINISIGN_SECRET_KEY Actions secret (the content of a
+# passwordless minisign secret key file, §12.2) is written to a temp file
+# whose path goes to GoReleaser as MINISIGN_KEY_FILE; release/sign signs
+# checksums.txt with it and refuses keys that release/*.pub does not trust.
+# Until the secret exists every step is skipped and the run stays green, so
+# a tag pushed early never publishes an unsigned release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: release
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Repo coordinates for GoReleaser's release section and the baked-in
+      # update source (DefaultSource = github://<owner>/<name>).
+      REPO_OWNER: ${{ github.repository_owner }}
+      REPO_NAME: ${{ github.event.repository.name }}
+      HAS_SIGNING_KEY: ${{ secrets.MINISIGN_SECRET_KEY != '' }}
+    steps:
+      - name: Skip without a signing key
+        if: env.HAS_SIGNING_KEY != 'true'
+        run: echo "::notice title=Release skipped::The MINISIGN_SECRET_KEY secret is not set, so nothing is built or published (PLAN.md §12.5 step 3)."
+
+      - uses: actions/checkout@v4
+        if: env.HAS_SIGNING_KEY == 'true'
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        if: env.HAS_SIGNING_KEY == 'true'
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v4
+        if: env.HAS_SIGNING_KEY == 'true'
+        with:
+          node-version: 22
+
+      - uses: pnpm/action-setup@v4
+        if: env.HAS_SIGNING_KEY == 'true'
+        with:
+          version: 10
+
+      - name: Install task and the pinned tools
+        if: env.HAS_SIGNING_KEY == 'true'
+        run: |
+          go install github.com/go-task/task/v3/cmd/task@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          task setup
+
+      - name: Write the signing key to a temp file
+        if: env.HAS_SIGNING_KEY == 'true'
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+        run: |
+          umask 077
+          key_file="$RUNNER_TEMP/minisign.key"
+          printf '%s\n' "$MINISIGN_SECRET_KEY" > "$key_file"
+          echo "MINISIGN_KEY_FILE=$key_file" >> "$GITHUB_ENV"
+
+      - name: GoReleaser
+        if: env.HAS_SIGNING_KEY == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: goreleaser release --clean
+
+      - name: Remove the signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/minisign.key"
