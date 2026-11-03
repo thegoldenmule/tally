@@ -48,6 +48,45 @@ type CalendarSyncState struct {
 	LastError  string
 }
 
+type Client struct {
+	ID               string
+	Version          int64
+	Code             string
+	Name             string
+	BillableDefault  int64
+	ExternalRefsJson string
+	Archived         int64
+}
+
+type Day struct {
+	Date                 string
+	Version              int64
+	Status               string
+	ApprovedAt           sql.NullString
+	EntriesHash          string
+	ApprovedEntryIdsJson string
+}
+
+type DismissedProposal struct {
+	Date       string
+	ProposalID string
+}
+
+type Entry struct {
+	ID          string
+	Version     int64
+	Date        string
+	StartAt     string
+	EndAt       string
+	ProjectID   string
+	TaskID      string
+	Description string
+	Billable    int64
+	Origin      string
+	ProposalID  string
+	Deleted     int64
+}
+
 type Event struct {
 	Seq           int64
 	ID            string
@@ -64,8 +103,109 @@ type Event struct {
 	Data          string
 }
 
+type GapMark struct {
+	GapID   string
+	Date    string
+	StartAt string
+	EndAt   string
+	Kind    string
+	Deleted int64
+}
+
+type IgnoredConflict struct {
+	Date       string
+	ConflictID string
+}
+
+type Interaction struct {
+	EventID   string
+	SessionID string
+	At        string
+	Kind      string
+	Detail    string
+	PromptID  string
+	Cwd       string
+	RepoID    string
+}
+
+type Project struct {
+	ID               string
+	Version          int64
+	ClientID         string
+	Code             string
+	Name             string
+	BillableDefault  int64
+	ExternalRefsJson string
+	Archived         int64
+}
+
 type ProjectionCheckpoint struct {
 	Name          string
 	LastSeq       int64
 	SchemaVersion int64
+}
+
+type Repo struct {
+	ID        string
+	Root      string
+	RemoteUrl string
+	Name      string
+	UserEmail string
+	FirstSeen string
+	LastSeen  string
+	Ignored   int64
+}
+
+type Rule struct {
+	ID       string
+	Version  int64
+	Priority int64
+	Enabled  int64
+	RuleJson string
+}
+
+type Session struct {
+	SessionID         string
+	StartedAt         string
+	EndedAt           sql.NullString
+	EndReason         string
+	LastSeenAt        string
+	Surface           string
+	Attended          sql.NullInt64
+	FirstCwd          string
+	TranscriptPath    string
+	PluginVersionLast string
+}
+
+type Setting struct {
+	Key   string
+	Value string
+}
+
+type Task struct {
+	ID               string
+	Version          int64
+	ProjectID        string
+	Code             string
+	Name             string
+	BillableDefault  int64
+	ExternalRefsJson string
+	Archived         int64
+}
+
+type Turn struct {
+	SessionID       string
+	PromptID        string
+	StartedAt       string
+	EndedAt         sql.NullString
+	EndKind         string
+	LastHeartbeatAt string
+	RepoID          string
+	Branch          string
+	Attended        int64
+	ToolCount       int64
+	SubagentCount   int64
+	FilePathsJson   string
+	CwdChangesJson  string
+	Source          string
 }
