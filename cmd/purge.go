@@ -57,6 +57,11 @@ var purgeCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		if p, err := dataPaths(purgeDataDir); err == nil {
+			if c := daemonFor(contextOf(cmd), p); c != nil { // the daemon holds the lock: ask it
+				return purgeViaDaemon(cmd, longClient(c), kinds, purgeBefore)
+			}
+		}
 		d, err := openStoreRW(cmd.Context(), purgeDataDir)
 		if err != nil {
 			return err

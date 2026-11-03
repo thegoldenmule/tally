@@ -47,6 +47,16 @@ var updateRollbackCmd = &cobra.Command{
 		"when a binary refuses to start because the database schema is newer than it supports.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if !updateRollbackDBOnly {
+			if c := updateDaemon(cmd); c != nil { // the daemon runs: it rolls back and restarts itself
+				st, err := updateAction(cmd, c, "rollback")
+				if err != nil {
+					return err
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "Rolling back from %s; the daemon restarts itself to finish it.\n", st.CurrentVersion)
+				return nil
+			}
+		}
 		p, err := updatePaths()
 		if err != nil {
 			return err

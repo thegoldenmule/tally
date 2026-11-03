@@ -35,6 +35,14 @@ var claudeInstallCmd = &cobra.Command{
 	Use:   "install",
 	Short: "Install the Claude plugin",
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if c := claudeDaemon(cmd); c != nil { // the daemon runs: it owns the plugin lifecycle
+			if _, err := claudeAction(cmd, c, "install"); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "Installed %s (scope %s).\nNew Claude Code sessions record activity; running sessions pick it up when they restart.\n",
+				claudeplugin.PluginID, claudeplugin.Scope)
+			return nil
+		}
 		m, err := claudeManager()
 		if err != nil {
 			return err
