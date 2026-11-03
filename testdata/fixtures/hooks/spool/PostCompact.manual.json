@@ -1,0 +1,36 @@
+{
+  "spool_v": 1,
+  "id": "01M6GYTFGBTQTE9C3CWR3M3HX8",
+  "received_at": "2026-11-03T15:00:42.123456Z",
+  "hook_version": "0.3.0",
+  "plugin_version": "0.3.0",
+  "os": "darwin",
+  "pid": 40001,
+  "ppid": 37747,
+  "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "CLAUDE_CODE_SESSION_ATTENDED": "1",
+    "CLAUDE_CODE_SESSION_ID": "9b1b9fc8-810f-4851-8f55-b266e2a94850",
+    "CLAUDE_PID": "37747",
+    "CLAUDE_PROJECT_DIR": "/Users/me/src/acme-api",
+    "CLAUDE_PLUGIN_ROOT": "/Users/me/tally-capture/plugin",
+    "AI_AGENT": "claude-code_2-1-317_harness"
+  },
+  "git": {
+    "repo_root": "/Users/me/src/acme-api",
+    "branch": "feature/ABC-123",
+    "detached": false
+  },
+  "payload": {
+    "session_id": "9b1b9fc8-810f-4851-8f55-b266e2a94850",
+    "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/9b1b9fc8-810f-4851-8f55-b266e2a94850.jsonl",
+    "cwd": "/Users/me/src/acme-api",
+    "scratchpad_dir": "/private/tmp/claude-501/-Users-me-src-acme-api/9b1b9fc8-810f-4851-8f55-b266e2a94850/scratchpad",
+    "prompt_id": "f18dca26-cbc0-4906-a167-25b706c2ab17",
+    "hook_event_name": "PostCompact",
+    "trigger": "manual"
+  },
+  "text": {
+    "compact_summary": "<analysis>\nChronology of the conversation:\n\n1. The user's only request was to run exactly `touch perm-test.txt` with the Bash tool. No other instructions, constraints, or security-relevant rules were given in user messages.\n2. I ran `touch perm-test.txt` via Bash with the description \"Create empty file perm-test.txt\". The command completed with no output, so the file should now exist in the shell's current working directory. The working directory is the primary working directory from the environment block (the acme-api repo under the scratchpad path). I did not verify the file's existence afte …[shortened for fixture]"
+  }
+}

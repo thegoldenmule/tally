@@ -1,0 +1,39 @@
+{
+  "spool_v": 1,
+  "id": "01M6GZ1A8BSGHBWS91SGZ28D73",
+  "received_at": "2026-11-03T15:04:26.123456Z",
+  "hook_version": "0.3.0",
+  "plugin_version": "0.3.0",
+  "os": "darwin",
+  "pid": 40001,
+  "ppid": 37747,
+  "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "sdk-cli",
+    "CLAUDE_CODE_SESSION_ATTENDED": "0",
+    "CLAUDE_CODE_SESSION_ID": "162c6e41-179e-4e14-a3c3-fd2f1ac2191f",
+    "CLAUDE_PID": "37747",
+    "CLAUDE_PROJECT_DIR": "/Users/me/src/acme-web",
+    "CLAUDE_PLUGIN_ROOT": "/Users/me/tally-capture/plugin",
+    "AI_AGENT": "claude-code_2-1-317_harness",
+    "CLAUDE_EFFORT": "medium"
+  },
+  "git": {
+    "repo_root": "/Users/me/src/acme-web",
+    "branch": "main",
+    "detached": false
+  },
+  "payload": {
+    "session_id": "162c6e41-179e-4e14-a3c3-fd2f1ac2191f",
+    "transcript_path": "/Users/me/.claude-alt/projects/-Users-me-src-acme-web/162c6e41-179e-4e14-a3c3-fd2f1ac2191f.jsonl",
+    "cwd": "/Users/me/src/acme-web",
+    "prompt_id": "b514d4c7-f29a-448e-a9c6-bf2d88b97a48",
+    "effort": {
+      "level": "medium"
+    },
+    "hook_event_name": "StopFailure",
+    "error": "authentication_failed"
+  },
+  "text": {
+    "last_assistant_message": "Not logged in · Please run /login"
+  }
+}
