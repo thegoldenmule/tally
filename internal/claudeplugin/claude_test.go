@@ -127,8 +127,12 @@ func keys(m map[string]*spool.Record) []string {
 // TestRealClaude drives the real claude CLI with an empty config dir (no
 // login needed, C0): the rendered plugin via --plugin-dir, then the full
 // marketplace install, load-in-place status, a session through the
-// installed plugin, and uninstall. Skipped without `claude` or with -short.
+// installed plugin, and uninstall. It makes real network calls, so it runs
+// only with TALLY_REAL_CLAUDE=1 (and `claude` on PATH, and not with -short).
 func TestRealClaude(t *testing.T) {
+	if os.Getenv("TALLY_REAL_CLAUDE") != "1" {
+		t.Skip("set TALLY_REAL_CLAUDE=1 to run the real claude CLI test (makes network calls)")
+	}
 	claude := claudeCLI(t)
 	if testing.Short() {
 		t.Skip("-short")
