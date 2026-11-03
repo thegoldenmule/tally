@@ -1,11 +1,12 @@
-// Shared helpers for the timeline E2E tests (Vite dev server + MSW serving the C5 fixtures).
+// Shared helpers for the timeline E2E tests (Vite dev server + MSW serving the C5 fixtures; the
+// tests pin the illustrative sample of meeting-overlap, whose ids they name).
 import { expect, type Locator, type Page } from '@playwright/test'
 
 /** The fixture day of every C5 scenario. */
 export const FIXTURE_DATE = '2026-11-02'
 
 /** Opens a day with a fresh mock backend. */
-export async function openDay(page: Page, date = FIXTURE_DATE, scenario = 'meeting-overlap'): Promise<void> {
+export async function openDay(page: Page, date = FIXTURE_DATE, scenario = 'sample:meeting-overlap'): Promise<void> {
   await page.goto(`/?scenario=${scenario}#/day/${date}`)
   await expect(page.getByTestId('timeline')).toBeVisible()
 }

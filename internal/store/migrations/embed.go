@@ -15,9 +15,16 @@
 //     offsets after multi-byte characters.
 package migrations
 
-import "embed"
+import (
+	"embed"
+	"io/fs"
+)
 
-// FS holds every *.sql migration at its root.
-//
 //go:embed *.sql
-var FS embed.FS
+var embedded embed.FS
+
+// FS holds every *.sql migration at its root. It is the embedded files,
+// except in binaries built with the tally_e2e tag (the Phase 3 real-update
+// test), where e2e.go adds one probe migration so a newer test build has a
+// newer schema.
+var FS fs.FS = embedded
