@@ -194,8 +194,13 @@ func TestStdinCap(t *testing.T) {
 }
 
 func TestNoDataDir(t *testing.T) {
-	if _, err := Run(Options{Stdin: bytes.NewReader(stopPayload(t)), LookupEnv: envFrom(nil), FindGit: noGit}); err == nil {
+	payload := stopPayload(t)
+	t.Chdir(t.TempDir())
+	if _, err := Run(Options{Stdin: bytes.NewReader(payload), LookupEnv: envFrom(nil), FindGit: noGit}); err == nil {
 		t.Fatal("expected an error without a data dir")
+	}
+	if entries, _ := os.ReadDir("."); len(entries) != 0 {
+		t.Errorf("wrote relative to the working directory: %v", entries)
 	}
 }
 
