@@ -20,6 +20,7 @@
 package compose
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -210,6 +211,9 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 	if _, err := d.Append(ctx, started); err != nil {
 		return nil, fmt.Errorf("append system.daemon_started: %w", err)
 	}
+	if e2eAfterStarted != nil {
+		e2eAfterStarted(env.Version)
+	}
 
 	s, err := builder.Settings(ctx)
 	if err != nil {
@@ -261,7 +265,7 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 
 	dm := &Daemon{Store: d, Hub: hub, Builder: builder, Bridge: bridge, Plugin: plugin}
 	dm.Updates = update.NewService(update.ServiceOptions{
-		Paths: p, Version: env.Version, Logger: log, Now: now, Keys: o.UpdateKeys, HealthyAfter: o.HealthyAfter,
+		Paths: p, Version: env.Version, Logger: log, Now: now, Keys: o.UpdateKeys, HealthyAfter: cmp.Or(o.HealthyAfter, e2eHealthyAfter),
 		Settings: func() model.UpdateSettings { c, cancel := bg(); defer cancel(); return settingsNow(c).Update },
 		Healthy:  func(ctx context.Context) error { return d.ReadDB().PingContext(ctx) },
 		OnStatus: func(st apitypes.UpdateStatus) { _ = hub.Publish(0, st) },
@@ -322,6 +326,13 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 	}, nil
 }
 
+// Hooks set only in binaries built with the tally_e2e tag (e2e.go).
+var (
+	e2eHealthyAfter    time.Duration
+	e2eTakeoverTimeout time.Duration
+	e2eAfterStarted    func(version string)
+)
+
 func mustDraft(stream string, data any, m events.Meta) events.Draft {
 	d, err := events.NewDraft(stream, data, m)
 	if err != nil {
@@ -375,7 +386,7 @@ func restartStrategy(p runtime.Paths, log *slog.Logger) func(ctx context.Context
 			log.Info("update: exiting for the service manager to restart", "code", update.ExitRestart)
 			return false, &app.ExitCodeError{Code: update.ExitRestart}
 		}
-		err := update.Takeover(ctx, update.TakeoverOptions{Paths: p, ReleaseLock: lc.Release, ReacquireLock: lc.Reacquire})
+		err := update.Takeover(ctx, update.TakeoverOptions{Paths: p, ReleaseLock: lc.Release, ReacquireLock: lc.Reacquire, Timeout: e2eTakeoverTimeout})
 		var te *update.TakeoverError
 		switch {
 		case err == nil:

@@ -56,7 +56,7 @@ test('every button and link has an accessible name', async ({ page }) => {
 })
 
 test('focus order: navigation, header controls, then the timeline lanes, then the panel', async ({ page }) => {
-  await page.goto('/?scenario=meeting-overlap#/day/2026-11-02')
+  await page.goto('/?scenario=sample:meeting-overlap#/day/2026-11-02')
   await expect(page.getByTestId('timeline')).toBeVisible()
   const order: string[] = []
   await page.locator('body').focus()

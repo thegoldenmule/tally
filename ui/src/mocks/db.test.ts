@@ -3,23 +3,36 @@
 import { describe, expect, it } from 'vitest'
 import type { CommandResult, Entry } from '@/api/types'
 import { MockDb } from './db'
-import { scenarios } from './fixtures'
+import { SAMPLE_SCENARIO, scenarios } from './fixtures'
 
 const D = '2026-11-02'
 const E = '01M6F4DGR04RE2FNA6Z78Y6YCF'
 
 describe('fixtures', () => {
   it('load every C5 scenario with its catalog', () => {
+    // 18 goldens (expected.json) plus the 3 illustrative samples.
+    expect(Object.keys(scenarios).length).toBeGreaterThanOrEqual(21)
     for (const s of Object.values(scenarios)) {
-      expect(s.day.date).toBe(D)
+      expect(s.day.date).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+      expect(s.day.inputs_hash).toBeTruthy()
       expect(s.catalog.projects.length).toBeGreaterThan(0)
+    }
+    expect(scenarios['meeting-overlap'].day.date).toBe(D)
+    expect(scenarios['sample:meeting-overlap'].day.date).toBe(D)
+  })
+
+  it('serves every golden through the mock db', () => {
+    for (const name of Object.keys(scenarios)) {
+      const db = new MockDb(name)
+      const day = db.getDay(scenarios[name].day.date)
+      expect(day.date).toBe(scenarios[name].day.date)
     }
   })
 })
 
 describe('MockDb', () => {
   it('serves the fixture day and synthesizes other days with DST-correct bounds', () => {
-    const db = new MockDb()
+    const db = new MockDb(SAMPLE_SCENARIO)
     const day = db.getDay(D)
     expect(day.entries).toHaveLength(1)
     expect(day.proposals.map((p) => p.id)).toEqual(['p-1', 'p-2', 'p-3', 'p-4', 'p-5'])
@@ -30,7 +43,7 @@ describe('MockDb', () => {
   })
 
   it('checks expected versions and bumps them', () => {
-    const db = new MockDb()
+    const db = new MockDb(SAMPLE_SCENARIO)
     expect(db.patchEntry(E, { start: '2026-11-02T19:15:00Z', end: '2026-11-02T20:15:00Z', expected_version: 2 }).status).toBe(409)
     const ok = db.patchEntry(E, { start: '2026-11-02T19:15:00Z', end: '2026-11-02T20:15:00Z', expected_version: 1 })
     expect(ok.status).toBe(200)
@@ -39,7 +52,7 @@ describe('MockDb', () => {
   })
 
   it('hides proposals that entries cover and recomputes gaps and totals', () => {
-    const db = new MockDb()
+    const db = new MockDb(SAMPLE_SCENARIO)
     db.patchEntry(E, { start: '2026-11-02T20:00:00Z', end: '2026-11-02T21:00:00Z', expected_version: 1 })
     const day = db.getDay(D)
     expect(day.proposals.map((p) => p.id)).not.toContain('p-4')
@@ -48,7 +61,7 @@ describe('MockDb', () => {
   })
 
   it('undoes and redoes a split by correlation id', () => {
-    const db = new MockDb()
+    const db = new MockDb(SAMPLE_SCENARIO)
     const r = db.splitEntry(E, '2026-11-02T19:30:00Z', 1)
     expect(r.status).toBe(200)
     const cid = (r.body as CommandResult).correlation_id
@@ -63,7 +76,7 @@ describe('MockDb', () => {
   })
 
   it('accepts proposals (stale inputs_hash is 409), dismisses them and locks approved days', () => {
-    const db = new MockDb()
+    const db = new MockDb(SAMPLE_SCENARIO)
     expect(db.accept(D, { proposal_ids: ['p-1'], inputs_hash: 'stale' }).status).toBe(409)
     const a = db.accept(D, { proposal_ids: ['p-1'], inputs_hash: db.getDay(D).inputs_hash })
     expect(a.status).toBe(200)
@@ -78,7 +91,7 @@ describe('MockDb', () => {
   })
 
   it('merges, shifts and snaps several entries', () => {
-    const db = new MockDb()
+    const db = new MockDb(SAMPLE_SCENARIO)
     const c = db.createEntry({ start: '2026-11-02T20:07:00Z', end: '2026-11-02T20:31:00Z' })
     expect(c.status).toBe(201)
     const id = (c.body as CommandResult).entries[0].id
