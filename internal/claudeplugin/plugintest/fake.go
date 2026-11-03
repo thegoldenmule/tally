@@ -137,7 +137,7 @@ func (f *Fake) Status(context.Context) (claudeplugin.Status, error) {
 		DaemonVersion:         f.Version,
 		StaleSessions:         []claudeplugin.StaleSession{},
 		PolicyBlockers:        []claudeplugin.PolicyBlocker{},
-		Plugin:                claudeplugin.PluginInfo{Errors: []string{}, ErrorDetails: []claudeplugin.ErrorDetail{}},
+		Plugin:                claudeplugin.PluginInfo{Errors: []string{}, ErrorDetails: []claudeplugin.PluginErrorDetail{}},
 		Transcripts:           claudeplugin.TranscriptInfo{CleanupPeriodDays: 30},
 		Advice:                []string{},
 	}
@@ -150,7 +150,7 @@ func (f *Fake) Status(context.Context) (claudeplugin.Status, error) {
 	switch {
 	case f.installed && f.rendered == f.Version:
 		s.Plugin = claudeplugin.PluginInfo{Installed: true, Enabled: true, Scope: "user", Version: f.rendered,
-			FolderVersion: f.rendered, ReadFromFolder: f.Path + "/plugins/tally", Errors: []string{}, ErrorDetails: []claudeplugin.ErrorDetail{}}
+			FolderVersion: f.rendered, ReadFromFolder: f.Path + "/plugins/tally", Errors: []string{}, ErrorDetails: []claudeplugin.PluginErrorDetail{}}
 		s.Health = claudeplugin.HealthOK
 	case f.installed:
 		s.Plugin.Installed, s.Plugin.Enabled, s.Plugin.FolderVersion = true, true, f.rendered
