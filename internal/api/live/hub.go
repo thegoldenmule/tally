@@ -36,6 +36,31 @@ type Hub struct {
 	ringSize  int
 	last      int64
 	heartbeat time.Duration
+	// changed is closed (and replaced) whenever the subscriber set changes.
+	changed chan struct{}
+}
+
+func (h *Hub) notifyLocked() {
+	close(h.changed)
+	h.changed = make(chan struct{})
+}
+
+// WaitSubscribers blocks until exactly n subscribers are connected or ctx
+// ends (tests and diagnostics; no polling).
+func (h *Hub) WaitSubscribers(ctx context.Context, n int) error {
+	for {
+		h.mu.Lock()
+		count, changed := len(h.subs), h.changed
+		h.mu.Unlock()
+		if count == n {
+			return nil
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return fmt.Errorf("live: %d subscribers, want %d: %w", count, n, ctx.Err())
+		}
+	}
 }
 
 type subscriber struct {
@@ -55,7 +80,7 @@ func NewHub(replay int) *Hub {
 	if replay <= 0 {
 		replay = DefaultReplay
 	}
-	return &Hub{subs: map[*subscriber]struct{}{}, ringSize: replay, heartbeat: DefaultHeartbeat}
+	return &Hub{subs: map[*subscriber]struct{}{}, ringSize: replay, heartbeat: DefaultHeartbeat, changed: make(chan struct{})}
 }
 
 var streamTypes = func() map[reflect.Type]bool {
@@ -95,6 +120,7 @@ func (h *Hub) Publish(seq int64, data any) error {
 			// Too slow: drop it; it reconnects with Last-Event-ID.
 			delete(h.subs, s)
 			close(s.ch)
+			h.notifyLocked()
 		}
 	}
 	return nil
@@ -115,12 +141,14 @@ func (h *Hub) Subscribe(lastSeq int64) (replay []Event, ch <-chan Event, cancel 
 	}
 	s := &subscriber{ch: make(chan Event, subscriberBuffer)}
 	h.subs[s] = struct{}{}
+	h.notifyLocked()
 	return replay, s.ch, func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		if _, ok := h.subs[s]; ok {
 			delete(h.subs, s)
 			close(s.ch)
+			h.notifyLocked()
 		}
 	}
 }

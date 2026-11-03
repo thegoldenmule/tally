@@ -422,16 +422,25 @@ func TestSpawnDetached(t *testing.T) {
 		Args []string `json:"args"`
 		Pgrp int      `json:"pgrp"`
 	}
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		b, err := os.ReadFile(out)
-		if err == nil && json.Unmarshal(b, &rec) == nil {
-			break
+	// The detached child is still ours to wait for (no polling): it writes its
+	// report and exits.
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan error, 1)
+	go func() { _, err := proc.Wait(); waited <- err }()
+	select {
+	case err := <-waited:
+		if err != nil {
+			t.Fatalf("wait for child: %v", err)
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("child did not report")
-		}
-		time.Sleep(20 * time.Millisecond)
+	case <-time.After(30 * time.Second):
+		t.Fatal("child did not exit")
+	}
+	b, err := os.ReadFile(out)
+	if err != nil || json.Unmarshal(b, &rec) != nil {
+		t.Fatalf("child report: %v %q", err, b)
 	}
 	if rec.PID != pid {
 		t.Fatalf("pid %d, child says %d", pid, rec.PID)

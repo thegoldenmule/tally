@@ -382,8 +382,8 @@ func TestEndToEndOverTCP(t *testing.T) {
 	if resp.StatusCode != 200 || resp.Header.Get("X-Frame-Options") != "DENY" {
 		t.Fatalf("stream %d %v", resp.StatusCode, resp.Header)
 	}
-	for s.Hub().Subscribers() == 0 {
-		time.Sleep(5 * time.Millisecond)
+	if err := s.Hub().WaitSubscribers(ctx, 1); err != nil {
+		t.Fatal(err)
 	}
 	_ = s.Hub().Publish(3, apitypes.DayChangedEvent{Date: model.MustParseLocalDate("2026-11-03")})
 	br := bufio.NewReader(resp.Body)
