@@ -29,7 +29,12 @@
             "end": "2026-11-02T15:38:05Z",
             "branch": "main",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-web",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR406AXX04W01RRSKARJ"
           },
           {
             "kind": "attention",
@@ -37,7 +42,12 @@
             "start": "2026-11-02T15:11:00Z",
             "end": "2026-11-02T15:26:00Z",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-web",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR406AXX04W01RRSKARJ"
           },
           {
             "kind": "turn",
@@ -47,7 +57,12 @@
             "end": "2026-11-02T16:28:00Z",
             "branch": "main",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-web",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR406AXX04W01RRSKARJ"
           },
           {
             "kind": "attention",
@@ -55,7 +70,12 @@
             "start": "2026-11-02T15:53:00Z",
             "end": "2026-11-02T16:31:00Z",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-web",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR406AXX04W01RRSKARJ"
           },
           {
             "kind": "turn",
@@ -65,7 +85,12 @@
             "end": "2026-11-02T16:53:00Z",
             "branch": "main",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-web",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR406AXX04W01RRSKARJ"
           },
           {
             "kind": "attention",
@@ -73,7 +98,12 @@
             "start": "2026-11-02T16:36:00Z",
             "end": "2026-11-02T16:53:00Z",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-web",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR406AXX04W01RRSKARJ"
           },
           {
             "kind": "attention",
@@ -81,7 +111,12 @@
             "start": "2026-11-02T16:58:00Z",
             "end": "2026-11-02T17:04:00Z",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-web",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR406AXX04W01RRSKARJ"
           },
           {
             "kind": "turn",
@@ -91,7 +126,12 @@
             "end": "2026-11-02T17:04:20Z",
             "branch": "main",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-web",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR406AXX04W01RRSKARJ"
           }
         ]
       },
@@ -108,7 +148,12 @@
             "end": "2026-11-02T15:23:00.001Z",
             "branch": "feature/ABC-123",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR40WZYA4JHWCX0VXJ33"
           },
           {
             "kind": "attention",
@@ -116,7 +161,12 @@
             "start": "2026-11-02T14:59:00Z",
             "end": "2026-11-02T15:11:00Z",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR40WZYA4JHWCX0VXJ33"
           },
           {
             "kind": "turn",
@@ -126,7 +176,12 @@
             "end": "2026-11-02T15:53:00Z",
             "branch": "feature/ABC-123",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR40WZYA4JHWCX0VXJ33"
           },
           {
             "kind": "attention",
@@ -134,7 +189,12 @@
             "start": "2026-11-02T15:26:00Z",
             "end": "2026-11-02T15:53:00Z",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR40WZYA4JHWCX0VXJ33"
           },
           {
             "kind": "turn",
@@ -144,7 +204,12 @@
             "end": "2026-11-02T16:43:00Z",
             "branch": "feature/ABC-123",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR40WZYA4JHWCX0VXJ33"
           },
           {
             "kind": "attention",
@@ -152,7 +217,12 @@
             "start": "2026-11-02T16:31:00Z",
             "end": "2026-11-02T16:36:00Z",
             "capped": false,
-            "weight": 1
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "billable": true
+            },
+            "rule_id": "01M6E5GR40WZYA4JHWCX0VXJ33"
           }
         ]
       }
@@ -297,6 +367,8 @@
     }
   ],
   "conflicts": [],
+  "dismissed_proposal_ids": [],
+  "ignored_conflict_ids": [],
   "totals": {
     "entry_seconds": 0,
     "proposed_seconds": 7200,

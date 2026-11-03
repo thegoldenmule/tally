@@ -162,6 +162,7 @@
     {
       "session_id": "e88b7591-31db-4e32-98dc-b35f94c662cd",
       "at": "2026-11-02T15:02:10.087Z",
+      "prompt_id": "0c6bdf0d-7796-468d-9bd2-1b6aec89b7a6",
       "kind": "prompt",
       "cwd": "/Users/me/src/acme-api",
       "repo_id": "d3bcb7a418f29e5d"
@@ -169,6 +170,7 @@
     {
       "session_id": "e88b7591-31db-4e32-98dc-b35f94c662cd",
       "at": "2026-11-02T15:12:00.25Z",
+      "prompt_id": "907d3433-4316-4723-826a-e9bb5c0f9006",
       "kind": "prompt",
       "cwd": "/Users/me/src/acme-api",
       "repo_id": "d3bcb7a418f29e5d"
@@ -176,6 +178,7 @@
     {
       "session_id": "e88b7591-31db-4e32-98dc-b35f94c662cd",
       "at": "2026-11-02T15:32:30.004Z",
+      "prompt_id": "907d3433-4316-4723-826a-e9bb5c0f9006",
       "kind": "idle_prompt",
       "cwd": "/Users/me/src/acme-api/internal",
       "repo_id": "d3bcb7a418f29e5d"
@@ -183,6 +186,7 @@
     {
       "session_id": "e88b7591-31db-4e32-98dc-b35f94c662cd",
       "at": "2026-11-02T16:15:00.333Z",
+      "prompt_id": "db51dbea-653e-4f8a-a20f-493f039ef96b",
       "kind": "prompt",
       "cwd": "/Users/me/src/acme-api/internal",
       "repo_id": "d3bcb7a418f29e5d"
@@ -190,6 +194,7 @@
     {
       "session_id": "e88b7591-31db-4e32-98dc-b35f94c662cd",
       "at": "2026-11-02T16:58:00.12Z",
+      "prompt_id": "c5f16e37-089f-4ae1-b369-b6f03457b104",
       "kind": "prompt",
       "cwd": "/Users/me/src/acme-api/internal",
       "repo_id": "d3bcb7a418f29e5d"
@@ -197,6 +202,7 @@
     {
       "session_id": "e88b7591-31db-4e32-98dc-b35f94c662cd",
       "at": "2026-11-02T17:15:30.6Z",
+      "prompt_id": "c5f16e37-089f-4ae1-b369-b6f03457b104",
       "kind": "session_end",
       "detail": "prompt_input_exit",
       "cwd": "/Users/me/src/acme-api/internal",
@@ -213,6 +219,7 @@
     {
       "session_id": "377eaf84-5b64-4c02-bd0e-e60701a30b5f",
       "at": "2026-11-02T19:31:05.712Z",
+      "prompt_id": "bbc8f16f-3b7a-4e26-bb3b-e9a61899eaaf",
       "kind": "prompt",
       "cwd": "/Users/me/src/acme-api",
       "repo_id": "d3bcb7a418f29e5d"
@@ -220,6 +227,7 @@
     {
       "session_id": "377eaf84-5b64-4c02-bd0e-e60701a30b5f",
       "at": "2026-11-02T19:44:00.9Z",
+      "prompt_id": "9c83925f-72c7-4272-8a7a-48d0fd01e01b",
       "kind": "prompt",
       "cwd": "/Users/me/src/acme-api",
       "repo_id": "d3bcb7a418f29e5d"
@@ -227,6 +235,7 @@
     {
       "session_id": "377eaf84-5b64-4c02-bd0e-e60701a30b5f",
       "at": "2026-11-02T20:05:00Z",
+      "prompt_id": "9c83925f-72c7-4272-8a7a-48d0fd01e01b",
       "kind": "session_end",
       "detail": "prompt_input_exit",
       "cwd": "/Users/me/src/acme-api",
@@ -359,5 +368,7 @@
       "ignored": false
     }
   ],
+  "dismissed_proposal_ids": [],
+  "ignored_conflict_ids": [],
   "status": "open"
 }

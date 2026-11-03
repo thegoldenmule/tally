@@ -49,7 +49,7 @@ Each `*.json` file is one JSON object:
   exception is `split`/`split_days`, whose pieces touch by design.
 - **Duration:** a Go-style duration string made of one or more `<integer><unit>` parts with units `h`,
   `m`, `s`, for example `"10m"`, `"1h30m"`, `"0s"`. Go: `time.ParseDuration`.
-- **Time zone (`tz`):** an IANA name (`America/Chicago`, `Asia/Kolkata`, `Australia/Lord_Howe`, `UTC`).
+- **Time zone (`tz`):** an IANA name (`America/Chicago`, `America/Santiago`, `Asia/Kolkata`, `Australia/Lord_Howe`, `UTC`).
   TS runners use `@date-fns/tz` (`TZDate`); Go runners use `time.LoadLocation`.
 - **Date:** `"YYYY-MM-DD"`, a local calendar day (`model.LocalDate`).
 
@@ -78,7 +78,8 @@ A **grid line** is a local wall-clock time whose minutes since local midnight ar
 
 - A wall time that does not exist (inside a spring-forward gap) yields **no** line.
 - A wall time that occurs twice (inside a fall-back overlap) yields **two** lines, one per occurrence.
-- The **start of each local day** (the first instant whose local date is that day) is always a line,
+- The **start of each local day** (the first instant whose local date is that day; in `America/Santiago` on
+  2026-09-06 that is 01:00, because the DST jump skips midnight) is always a line,
   even in a zone where 00:00 itself is skipped. None of the current vectors exercise that last rule.
 
 So on America/Chicago 2026-03-08 the hourly lines are 00:00 CST, 01:00 CST, 03:00 CDT, …; on

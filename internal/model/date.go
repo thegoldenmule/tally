@@ -51,11 +51,31 @@ func (d LocalDate) String() string {
 	return fmt.Sprintf("%04d-%02d-%02d", d.Year, d.Month, d.Day)
 }
 
-// Start returns local midnight at the start of d in loc. On a DST day the
-// local day is 23 or 25 hours long, so callers must compute the end as
-// d.AddDays(1).Start(loc), never Start + 24h (PLAN.md §6.3).
+// Start returns the first instant whose local date in loc is d. That is
+// local midnight, except in zones whose DST jump skips midnight (America/
+// Santiago 2026-09-06, Havana, Asunción), where the day starts at the
+// transition (01:00); time.Date would return 23:00 of the previous day. On a
+// DST day the local day is 23 or 25 hours long, so callers must compute the
+// end as d.AddDays(1).Start(loc), never Start + 24h (PLAN.md §6.3).
 func (d LocalDate) Start(loc *time.Location) time.Time {
-	return time.Date(d.Year, d.Month, d.Day, 0, 0, 0, 0, loc)
+	t := time.Date(d.Year, d.Month, d.Day, 0, 0, 0, 0, loc)
+	if DateOf(t) == d && DateOf(t.Add(-time.Second)) != d {
+		return t // the common case: midnight exists and is the first instant of d
+	}
+	// Binary search over Unix seconds for the first instant whose local date
+	// is >= d. Local dates only move forward across a transition, so the
+	// predicate is monotonic within this window.
+	lo, hi := t.Add(-36*time.Hour).Unix(), t.Add(36*time.Hour).Unix()
+	atOrAfter := func(s int64) bool { return !DateOf(time.Unix(s, 0).In(loc)).Before(d) }
+	for lo < hi {
+		mid := lo + (hi-lo)/2
+		if atOrAfter(mid) {
+			hi = mid
+		} else {
+			lo = mid + 1
+		}
+	}
+	return time.Unix(lo, 0).In(loc)
 }
 
 // AddDays returns the date n days after d (n may be negative).

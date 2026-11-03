@@ -37,8 +37,12 @@
     "hook_event_name": "SubagentStop",
     "stop_hook_active": false,
     "agent_transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/e88b7591-31db-4e32-98dc-b35f94c662cd/subagents/agent-ab4605d865ef397cd.jsonl",
-    "background_tasks": [],
-    "session_crons": []
+    "background_tasks": {
+      "_count": 0
+    },
+    "session_crons": {
+      "_count": 0
+    }
   },
   "text": {
     "last_assistant_message": "name the session"

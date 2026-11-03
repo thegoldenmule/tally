@@ -34,8 +34,12 @@
     },
     "hook_event_name": "Stop",
     "stop_hook_active": false,
-    "background_tasks": [],
-    "session_crons": []
+    "background_tasks": {
+      "_count": 0
+    },
+    "session_crons": {
+      "_count": 0
+    }
   },
   "text": {
     "last_assistant_message": "Release note added."

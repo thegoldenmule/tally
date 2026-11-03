@@ -132,6 +132,7 @@
     {
       "session_id": "bd8ec9a1-f803-45ed-bd7c-9ec7081ab44d",
       "at": "2026-11-02T15:05:00.222Z",
+      "prompt_id": "f25dc993-90f2-4b82-be91-532917857e08",
       "kind": "prompt",
       "cwd": "/Users/me/src/acme-api",
       "repo_id": "d3bcb7a418f29e5d"
@@ -139,6 +140,7 @@
     {
       "session_id": "bd8ec9a1-f803-45ed-bd7c-9ec7081ab44d",
       "at": "2026-11-02T15:40:00.018Z",
+      "prompt_id": "3fa41206-b3aa-4227-9b96-b06dcbaed239",
       "kind": "prompt",
       "cwd": "/Users/me/src/acme-api",
       "repo_id": "d3bcb7a418f29e5d"
@@ -146,6 +148,7 @@
     {
       "session_id": "bd8ec9a1-f803-45ed-bd7c-9ec7081ab44d",
       "at": "2026-11-02T16:20:00.6Z",
+      "prompt_id": "17f6ae56-7c1f-4504-ac94-734dce0b7db6",
       "kind": "prompt",
       "cwd": "/Users/me/src/acme-api",
       "repo_id": "d3bcb7a418f29e5d"
@@ -153,6 +156,7 @@
     {
       "session_id": "bd8ec9a1-f803-45ed-bd7c-9ec7081ab44d",
       "at": "2026-11-02T16:50:00Z",
+      "prompt_id": "17f6ae56-7c1f-4504-ac94-734dce0b7db6",
       "kind": "session_end",
       "detail": "prompt_input_exit",
       "cwd": "/Users/me/src/acme-api",
@@ -169,6 +173,7 @@
     {
       "session_id": "0a2d5b2e-6074-4316-acdb-576e2ec55385",
       "at": "2026-11-02T19:15:00.041Z",
+      "prompt_id": "93e17355-276c-4681-8011-69f6f5765210",
       "kind": "prompt",
       "cwd": "/Users/me/src/acme-api",
       "repo_id": "d3bcb7a418f29e5d"
@@ -176,6 +181,7 @@
     {
       "session_id": "0a2d5b2e-6074-4316-acdb-576e2ec55385",
       "at": "2026-11-02T20:05:00.077Z",
+      "prompt_id": "ca2585f4-8762-4bfa-8683-06746b98d7e4",
       "kind": "prompt",
       "cwd": "/Users/me/src/acme-api",
       "repo_id": "d3bcb7a418f29e5d"
@@ -183,6 +189,7 @@
     {
       "session_id": "0a2d5b2e-6074-4316-acdb-576e2ec55385",
       "at": "2026-11-02T20:35:00Z",
+      "prompt_id": "ca2585f4-8762-4bfa-8683-06746b98d7e4",
       "kind": "session_end",
       "detail": "prompt_input_exit",
       "cwd": "/Users/me/src/acme-api",
@@ -400,5 +407,7 @@
       "ignored": false
     }
   ],
+  "dismissed_proposal_ids": [],
+  "ignored_conflict_ids": [],
   "status": "open"
 }
