@@ -27,7 +27,6 @@ import (
 
 	"tally/internal/app/compose"
 	"tally/internal/claudeplugin"
-	"tally/internal/model"
 	"tally/internal/projections/settings"
 	"tally/internal/runtime"
 	"tally/internal/runtime/client"
@@ -35,6 +34,7 @@ import (
 	"tally/internal/sources/calendar"
 	"tally/internal/store"
 	"tally/internal/store/migrations"
+	"tally/internal/update"
 )
 
 // PluginManager builds the Claude plugin manager the claude_plugin check
@@ -129,7 +129,7 @@ func checkSettings(ctx context.Context, env doctor.Env) doctor.Result {
 		return doctor.Result{Status: doctor.Skip, Detail: "no database"}
 	}
 	defer d.Close()
-	_, ignored, err := settings.LoadReport(ctx, d.ReadDB(), model.UpdateSourceOff)
+	_, ignored, err := settings.LoadReport(ctx, d.ReadDB(), update.DefaultSource)
 	if err != nil {
 		return doctor.Result{Status: doctor.Fail, Detail: err.Error()}
 	}
