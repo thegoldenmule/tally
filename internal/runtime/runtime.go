@@ -1,15 +1,23 @@
 // Package runtime holds the daemon runtime contract (C6, PLAN.md §10): the
-// data-directory layout, daemon discovery, and starting the daemon from the
-// hook. WP D implements the bodies.
+// data-directory layout, daemon discovery, the auth token, and starting the
+// daemon from the hook.
 //
 // `tally hook` calls [EnsureDaemon] on SessionStart, so this package must stay
-// cheap to import: standard library plus golang.org/x/sys only. Put autostart
-// (kardianos/service, registry) and lock code in subpackages.
+// cheap to import: standard library plus golang.org/x/sys only (a test
+// enforces this with `go list -deps`). Autostart (kardianos/service, the
+// registry), the lock (gofrs/flock), logging, the sleep detector and the
+// installer live in subpackages.
 package runtime
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"testing"
 	"time"
 )
 
@@ -71,9 +79,29 @@ func NewPaths(dataDir, exeSuffix string) Paths {
 }
 
 // ResolveDataDir returns the data directory: flag if non-empty, else
-// $TALLY_DATA_DIR, else xdg.DataHome/tally. (WP D.)
+// $TALLY_DATA_DIR, else xdg.DataHome/tally. The result is absolute and
+// cleaned. It does not create the directory (see [EnsureDirs]).
+//
+// xdg.DataHome is computed here with the rules of github.com/adrg/xdg (a
+// test checks that they agree) rather than by importing it, because its
+// package init reads files and this package is on the hook's path.
 func ResolveDataDir(flag string) (string, error) {
-	panic("not implemented")
+	dir := flag
+	if dir == "" {
+		dir = os.Getenv(EnvDataDir)
+	}
+	if dir == "" {
+		home, err := dataHome()
+		if err != nil {
+			return "", err
+		}
+		dir = filepath.Join(home, "tally")
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", fmt.Errorf("runtime: data dir %q: %w", dir, err)
+	}
+	return abs, nil
 }
 
 // DaemonInfo is the content of daemon.json, written temp-then-rename with
@@ -89,9 +117,25 @@ type DaemonInfo struct {
 var ErrNoDaemon = errors.New("runtime: daemon is not running")
 
 // ReadDaemonInfo reads daemon.json and checks that its pid is alive; it
-// returns [ErrNoDaemon] otherwise. (WP D.)
+// returns [ErrNoDaemon] otherwise. A daemon.json that exists but cannot be
+// parsed is reported as a wrapped [ErrNoDaemon]. When the file is valid but
+// the pid is dead, the stale info is returned together with ErrNoDaemon.
 func ReadDaemonInfo(p Paths) (DaemonInfo, error) {
-	panic("not implemented")
+	b, err := os.ReadFile(p.DaemonJSON)
+	if errors.Is(err, fs.ErrNotExist) {
+		return DaemonInfo{}, ErrNoDaemon
+	}
+	if err != nil {
+		return DaemonInfo{}, fmt.Errorf("runtime: read daemon.json: %w", err)
+	}
+	var info DaemonInfo
+	if err := json.Unmarshal(b, &info); err != nil || info.PID <= 0 || info.Port <= 0 {
+		return DaemonInfo{}, fmt.Errorf("%w (daemon.json is invalid)", ErrNoDaemon)
+	}
+	if !ProcessAlive(info.PID) {
+		return info, ErrNoDaemon
+	}
+	return info, nil
 }
 
 // EnsureDaemon starts the daemon if it is not running and returns without
@@ -99,10 +143,25 @@ func ReadDaemonInfo(p Paths) (DaemonInfo, error) {
 // it asks the service manager (launchctl kickstart / systemctl --user start);
 // otherwise it calls [SpawnDetached] with `tally daemon --data-dir <data>`.
 // It must finish well under the hook budget and never write to stdout or
-// stderr. (WP D.)
+// stderr.
+//
+// A service-manager request that fails (for example a plist that exists but
+// is not loaded) falls back to spawning. A second daemon started by a race
+// between two hooks finds the lock held and exits 0 (PLAN.md §10.2).
+//
+// Inside `go test` it returns [ErrEnsureInTest] without doing anything: the
+// running executable is then a test binary, and asking the real service
+// manager or spawning it would be wrong. Hook tests should assert the call,
+// not its effect.
 func EnsureDaemon(p Paths) error {
-	panic("not implemented")
+	if testing.Testing() {
+		return ErrEnsureInTest
+	}
+	return defaultEnsurer().ensure(p)
 }
+
+// ErrEnsureInTest is returned by [EnsureDaemon] inside `go test`.
+var ErrEnsureInTest = errors.New("runtime: EnsureDaemon does nothing inside tests")
 
 // SpawnOptions describes a detached child process.
 type SpawnOptions struct {
@@ -119,9 +178,26 @@ type SpawnOptions struct {
 // SpawnDetached starts a process that outlives the caller and returns its
 // pid: Setsid on Unix; DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP |
 // CREATE_NO_WINDOW on Windows; stdin, stdout and stderr on the null device.
-// (WP D.)
+// The child is not waited for. A nil Env gives the child an empty
+// environment (never an implicit copy of the caller's).
 func SpawnDetached(o SpawnOptions) (int, error) {
-	panic("not implemented")
+	if !filepath.IsAbs(o.Exe) {
+		return 0, fmt.Errorf("runtime: spawn: executable %q is not absolute", o.Exe)
+	}
+	cmd := exec.Command(o.Exe, o.Args...)
+	cmd.Dir = o.Dir
+	cmd.Env = o.Env
+	if cmd.Env == nil {
+		cmd.Env = []string{}
+	}
+	// Nil Stdin/Stdout/Stderr are connected to the null device by os/exec.
+	cmd.SysProcAttr = detachedAttr()
+	if err := cmd.Start(); err != nil {
+		return 0, fmt.Errorf("runtime: spawn %s: %w", filepath.Base(o.Exe), err)
+	}
+	pid := cmd.Process.Pid
+	_ = cmd.Process.Release()
+	return pid, nil
 }
 
 // ChildEnv returns environ without CLAUDECODE, every CLAUDE_* variable and
