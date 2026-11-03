@@ -33,7 +33,9 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"tally/internal/app/compose"
 	"tally/internal/claudeplugin"
+	"tally/internal/events"
 	"tally/internal/runtime"
 	"tally/internal/runtime/autostart"
 	"tally/internal/runtime/install"
@@ -48,9 +50,17 @@ var (
 	installNoOpen   bool
 )
 
-// newPluginManager returns the Claude plugin manager for a data directory.
-// WP A implements the real one; Phase 3 wires it in here.
-var newPluginManager = func(runtime.Paths) claudeplugin.Manager { return install.UnavailablePlugin{} }
+// newPluginManager returns the Claude plugin manager for a data directory:
+// WP A's CLI manager. It emits no events (the CLI holds no store); the
+// daemon's own manager re-renders and records status when it starts. The
+// hooks run <data>/bin/tally once install has copied it there.
+var newPluginManager = func(p runtime.Paths) claudeplugin.Manager {
+	m, err := claudeplugin.New(claudeplugin.Config{DataDir: p.DataDir, Version: rootCmd.Version, Exe: compose.InvokedExe(), Actor: events.ActorCLI})
+	if err != nil {
+		return install.UnavailablePlugin{}
+	}
+	return m
+}
 
 // installCmd copies the binary into the data directory, puts it on PATH,
 // registers autostart, starts the daemon and sets up the Claude plugin.
