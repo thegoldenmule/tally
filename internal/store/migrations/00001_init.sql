@@ -36,13 +36,17 @@ BEGIN
 END;
 -- +goose StatementEnd
 
--- Deletable payloads (prompts, commands); events reference them by hash.
+-- Deletable payloads (prompts, commands, ...). Events reference them by a
+-- random ULID blob id, never by a content hash, so a purge leaves nothing in
+-- the append-only log that could identify the text. No dedupe.
+-- created_at is the referencing event's occurred_at; retention purges by it.
 CREATE TABLE blobs (
-  hash       TEXT PRIMARY KEY,
+  id         TEXT PRIMARY KEY,
   kind       TEXT NOT NULL,
   bytes      BLOB NOT NULL,
   created_at TEXT NOT NULL
 );
+CREATE INDEX blobs_kind_created ON blobs(kind, created_at);
 
 CREATE TABLE projection_checkpoints (
   name           TEXT PRIMARY KEY,

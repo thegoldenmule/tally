@@ -1,6 +1,6 @@
 // Package store is the append-only SQLite event store (contracts C3 and C6,
 // PLAN.md §5). This file is the contract every track codes against: the
-// [Appender], [Reader] and [Blobs] interfaces, their errors, blob hashing,
+// [Appender], [Reader], [Blobs] and [Commander] interfaces, their errors,
 // the connection string and the migration runner. WP B implements the real
 // store; storetest.NewMemory is an in-memory fake with the same semantics.
 //
@@ -10,9 +10,7 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -23,6 +21,7 @@ import (
 	"github.com/pressly/goose/v3"
 
 	"tally/internal/events"
+	"tally/internal/store/db"
 )
 
 // Appender appends events.
@@ -68,6 +67,7 @@ const (
 	BlobCommand              BlobKind = "command"
 	BlobLastAssistantMessage BlobKind = "last_assistant_message"
 	BlobError                BlobKind = "error"
+	BlobErrorDetails         BlobKind = "error_details"
 	BlobCompactSummary       BlobKind = "compact_summary"
 	BlobCustomInstructions   BlobKind = "custom_instructions"
 	// BlobHookPayload is the redacted spool payload (no free text); it is not
@@ -75,22 +75,66 @@ const (
 	BlobHookPayload BlobKind = "hook_payload"
 )
 
-// Blob is a stored, deletable payload referenced from event data by hash.
+// TextBlobKinds are every free-text kind (one per spool text field). The
+// prompt_retention_days setting purges all of them (PLAN.md §5.5).
+var TextBlobKinds = []BlobKind{
+	BlobPrompt, BlobCommand, BlobLastAssistantMessage, BlobError, BlobErrorDetails,
+	BlobCompactSummary, BlobCustomInstructions,
+}
+
+// Blob is a stored, deletable payload referenced from event data by its id.
 type Blob struct {
-	Hash      string
-	Kind      BlobKind
-	Bytes     []byte
+	// ID is a random ULID. Blobs are never content-addressed: a hash of a
+	// prompt in the append-only log would outlive the purge of the prompt.
+	ID   string
+	Kind BlobKind
+	// Bytes is the payload.
+	Bytes []byte
+	// CreatedAt is the occurred_at of the event that references the blob;
+	// retention purges by it.
 	CreatedAt time.Time
 }
 
-// Blobs stores content-addressed blobs (PLAN.md §5.5).
+// Blobs stores deletable payloads (PLAN.md §5.5).
 type Blobs interface {
-	// PutBlob stores data under [BlobHash](data) and returns the hash.
-	// Storing the same content twice is a no-op.
-	PutBlob(ctx context.Context, kind BlobKind, data []byte) (string, error)
+	// PutBlob stores data and returns a new random blob id. There is no
+	// dedupe: the same text stored twice gets two ids. createdAt must be the
+	// referencing event's occurred_at. Prefer Tx.PutBlob inside a Command so
+	// the blob commits with its event.
+	PutBlob(ctx context.Context, kind BlobKind, data []byte, createdAt time.Time) (string, error)
 	// GetBlob returns the blob or [ErrNotFound] (never stored, or purged).
-	// Projections must tolerate purged blobs.
-	GetBlob(ctx context.Context, hash string) (Blob, error)
+	// Projections and the UI must tolerate purged blobs.
+	GetBlob(ctx context.Context, id string) (Blob, error)
+	// PurgeBlobs deletes blobs of kind with CreatedAt before the cutoff and
+	// returns how many it deleted.
+	PurgeBlobs(ctx context.Context, kind BlobKind, before time.Time) (int64, error)
+}
+
+// Tx is what a [Commander] function sees inside the write transaction.
+type Tx interface {
+	// Reader reads events as of the transaction (nothing else can write
+	// until it ends, because the transaction is IMMEDIATE).
+	Reader
+	// PutBlob stages a blob; it is committed only if the command commits.
+	PutBlob(ctx context.Context, kind BlobKind, data []byte, createdAt time.Time) (string, error)
+	// DB is the transaction itself, for reading projection tables with sqlc
+	// (db.New(tx.DB())). Command functions must only read through it; writes
+	// happen through the returned drafts and the projectors. storetest.Memory
+	// returns nil unless its SQL field is set.
+	DB() db.DBTX
+}
+
+// Commander runs a command atomically: read projections, decide, append.
+type Commander interface {
+	// Command runs fn inside one IMMEDIATE write transaction, then appends the
+	// drafts fn returns (with [Appender.Append] semantics), applies the
+	// projectors and commits. Because no other writer can interleave, checks
+	// fn makes against projections (the 423 approved-day lock, approve's
+	// entries_hash, expected versions) hold at commit time. If fn returns an
+	// error, nothing is written (staged blobs included) and that error is
+	// returned unchanged, so handlers can map their own sentinels to HTTP
+	// statuses. Returning no drafts commits only the staged blobs.
+	Command(ctx context.Context, fn func(ctx context.Context, tx Tx) ([]events.Draft, error)) ([]events.Envelope, error)
 }
 
 // Store is the full store contract.
@@ -98,6 +142,7 @@ type Store interface {
 	Appender
 	Reader
 	Blobs
+	Commander
 }
 
 // Errors.
@@ -156,12 +201,6 @@ func ValidateDraft(d events.Draft) error {
 		return fmt.Errorf("%w: expected version %d", ErrInvalidDraft, d.ExpectedVersion)
 	}
 	return nil
-}
-
-// BlobHash is the content address of a blob: lowercase hex SHA-256.
-func BlobHash(data []byte) string {
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
 }
 
 // TimeLayout is how instants are stored in TEXT columns (RFC 3339 with

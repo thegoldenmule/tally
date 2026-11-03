@@ -11,16 +11,16 @@ import (
 )
 
 const getBlob = `-- name: GetBlob :one
-SELECT hash, kind, bytes, created_at
+SELECT id, kind, bytes, created_at
 FROM blobs
-WHERE hash = ?1
+WHERE id = ?1
 `
 
-func (q *Queries) GetBlob(ctx context.Context, hash string) (Blob, error) {
-	row := q.db.QueryRowContext(ctx, getBlob, hash)
+func (q *Queries) GetBlob(ctx context.Context, id string) (Blob, error) {
+	row := q.db.QueryRowContext(ctx, getBlob, id)
 	var i Blob
 	err := row.Scan(
-		&i.Hash,
+		&i.ID,
 		&i.Kind,
 		&i.Bytes,
 		&i.CreatedAt,
@@ -92,7 +92,8 @@ type InsertEventParams struct {
 // StreamVersion and MaxSeq return 0 for an empty stream / table.
 // ReadStream returns events with stream_version > from_version in order;
 // ReadAfterSeq is the global read for projections, SSE and /api/events.
-// PutBlob is content-addressed: putting the same hash twice is a no-op.
+// Blobs are keyed by a random ULID id (no dedupe); PurgeBlobs deletes one
+// kind older than a cutoff (created_at = the referencing event's occurred_at).
 func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, insertEvent,
 		arg.ID,
@@ -125,14 +126,31 @@ func (q *Queries) MaxSeq(ctx context.Context) (int64, error) {
 	return seq, err
 }
 
+const purgeBlobs = `-- name: PurgeBlobs :execrows
+DELETE FROM blobs
+WHERE kind = ?1 AND created_at < ?2
+`
+
+type PurgeBlobsParams struct {
+	Kind   string
+	Before string
+}
+
+func (q *Queries) PurgeBlobs(ctx context.Context, arg PurgeBlobsParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, purgeBlobs, arg.Kind, arg.Before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const putBlob = `-- name: PutBlob :exec
-INSERT INTO blobs (hash, kind, bytes, created_at)
+INSERT INTO blobs (id, kind, bytes, created_at)
 VALUES (?1, ?2, ?3, ?4)
-ON CONFLICT (hash) DO NOTHING
 `
 
 type PutBlobParams struct {
-	Hash      string
+	ID        string
 	Kind      string
 	Bytes     []byte
 	CreatedAt string
@@ -140,7 +158,7 @@ type PutBlobParams struct {
 
 func (q *Queries) PutBlob(ctx context.Context, arg PutBlobParams) error {
 	_, err := q.db.ExecContext(ctx, putBlob,
-		arg.Hash,
+		arg.ID,
 		arg.Kind,
 		arg.Bytes,
 		arg.CreatedAt,

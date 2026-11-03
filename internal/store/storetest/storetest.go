@@ -1,7 +1,7 @@
 // Package storetest provides test doubles for the store contract (C6):
-// [NewMemory], an in-memory [store.Store] with the documented Append
-// semantics, and [OpenSQLite], a migrated in-memory SQLite database for tests
-// that need real SQL (projectors, queries).
+// [NewMemory], an in-memory [store.Store] with the documented Append and
+// Command semantics, and [OpenSQLite], a migrated in-memory SQLite database
+// for tests that need real SQL (projectors, queries).
 package storetest
 
 import (
@@ -21,16 +21,22 @@ import (
 
 	"tally/internal/events"
 	"tally/internal/store"
+	"tally/internal/store/db"
 	"tally/internal/store/migrations"
 )
 
-// Memory is an in-memory [store.Store]. It is safe for concurrent use. It
-// runs no projectors.
+// Memory is an in-memory [store.Store]. It is safe for concurrent use;
+// Command holds the store's lock for its whole run, like an IMMEDIATE
+// transaction. It runs no projectors.
 type Memory struct {
 	// Now is the clock used for RecordedAt (default: time.Now().UTC()).
 	Now func() time.Time
-	// NewID mints ids for drafts without one (default: ulid.Make()).
+	// NewID mints event and blob ids (default: ulid.Make()).
 	NewID func() string
+	// SQL, when set (for example to an [OpenSQLite] database whose projection
+	// tables the test seeded), makes Command open a transaction on it and
+	// expose it as Tx.DB(); the transaction commits when the command does.
+	SQL *sql.DB
 
 	mu       sync.Mutex
 	log      []events.Envelope
@@ -59,6 +65,10 @@ func (m *Memory) Append(ctx context.Context, drafts []events.Draft) ([]events.En
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.appendLocked(drafts)
+}
+
+func (m *Memory) appendLocked(drafts []events.Draft) ([]events.Envelope, error) {
 	now := m.Now().UTC()
 	out := make([]events.Envelope, 0, len(drafts))
 	var staged []events.Envelope
@@ -120,23 +130,98 @@ func (m *Memory) Append(ctx context.Context, drafts []events.Draft) ([]events.En
 	return out, nil
 }
 
+// Command implements [store.Commander].
+func (m *Memory) Command(ctx context.Context, fn func(context.Context, store.Tx) ([]events.Draft, error)) ([]events.Envelope, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tx := &memTx{m: m, staged: map[string]store.Blob{}}
+	if m.SQL != nil {
+		sqlTx, err := m.SQL.BeginTx(ctx, nil)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = sqlTx.Rollback() }()
+		tx.sql = sqlTx
+	}
+	drafts, err := fn(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	envs, err := m.appendLocked(drafts)
+	if err != nil {
+		return nil, err
+	}
+	if tx.sql != nil {
+		if err := tx.sql.Commit(); err != nil {
+			return nil, err
+		}
+	}
+	for id, b := range tx.staged {
+		m.blobs[id] = b
+	}
+	return envs, nil
+}
+
+// memTx is the [store.Tx] of a Memory command; m.mu is held by Command.
+type memTx struct {
+	m      *Memory
+	staged map[string]store.Blob
+	sql    *sql.Tx
+}
+
+func (t *memTx) ReadStream(_ context.Context, stream string, after int64) ([]events.Envelope, error) {
+	return t.m.readStreamLocked(stream, after), nil
+}
+func (t *memTx) ReadAfter(_ context.Context, after int64, limit int) ([]events.Envelope, error) {
+	return t.m.readAfterLocked(after, limit), nil
+}
+func (t *memTx) StreamVersion(_ context.Context, stream string) (int64, error) {
+	return t.m.versions[stream], nil
+}
+func (t *memTx) EventByID(_ context.Context, id string) (events.Envelope, error) {
+	return t.m.eventByIDLocked(id)
+}
+func (t *memTx) MaxSeq(context.Context) (int64, error) { return int64(len(t.m.log)), nil }
+func (t *memTx) PutBlob(_ context.Context, kind store.BlobKind, data []byte, createdAt time.Time) (string, error) {
+	b := t.m.newBlob(kind, data, createdAt)
+	t.staged[b.ID] = b
+	return b.ID, nil
+}
+func (t *memTx) DB() db.DBTX {
+	if t.sql == nil {
+		return nil
+	}
+	return t.sql
+}
+
 // ReadStream implements [store.Reader].
 func (m *Memory) ReadStream(_ context.Context, stream string, afterVersion int64) ([]events.Envelope, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.readStreamLocked(stream, afterVersion), nil
+}
+
+func (m *Memory) readStreamLocked(stream string, afterVersion int64) []events.Envelope {
 	out := []events.Envelope{}
 	for _, e := range m.log {
 		if e.Stream == stream && e.StreamVersion > afterVersion {
 			out = append(out, e)
 		}
 	}
-	return out, nil
+	return out
 }
 
 // ReadAfter implements [store.Reader].
 func (m *Memory) ReadAfter(_ context.Context, afterSeq int64, limit int) ([]events.Envelope, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.readAfterLocked(afterSeq, limit), nil
+}
+
+func (m *Memory) readAfterLocked(afterSeq int64, limit int) []events.Envelope {
 	out := []events.Envelope{}
 	for _, e := range m.log {
 		if limit > 0 && len(out) >= limit {
@@ -146,7 +231,7 @@ func (m *Memory) ReadAfter(_ context.Context, afterSeq int64, limit int) ([]even
 			out = append(out, e)
 		}
 	}
-	return out, nil
+	return out
 }
 
 // StreamVersion implements [store.Reader].
@@ -160,6 +245,10 @@ func (m *Memory) StreamVersion(_ context.Context, stream string) (int64, error) 
 func (m *Memory) EventByID(_ context.Context, id string) (events.Envelope, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.eventByIDLocked(id)
+}
+
+func (m *Memory) eventByIDLocked(id string) (events.Envelope, error) {
 	i, ok := m.byID[id]
 	if !ok {
 		return events.Envelope{}, fmt.Errorf("%w: event %s", store.ErrNotFound, id)
@@ -174,34 +263,43 @@ func (m *Memory) MaxSeq(context.Context) (int64, error) {
 	return int64(len(m.log)), nil
 }
 
+func (m *Memory) newBlob(kind store.BlobKind, data []byte, createdAt time.Time) store.Blob {
+	return store.Blob{ID: m.NewID(), Kind: kind, Bytes: slices.Clone(data), CreatedAt: createdAt.UTC()}
+}
+
 // PutBlob implements [store.Blobs].
-func (m *Memory) PutBlob(_ context.Context, kind store.BlobKind, data []byte) (string, error) {
-	h := store.BlobHash(data)
+func (m *Memory) PutBlob(_ context.Context, kind store.BlobKind, data []byte, createdAt time.Time) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.blobs[h]; !ok {
-		m.blobs[h] = store.Blob{Hash: h, Kind: kind, Bytes: slices.Clone(data), CreatedAt: m.Now().UTC()}
-	}
-	return h, nil
+	b := m.newBlob(kind, data, createdAt)
+	m.blobs[b.ID] = b
+	return b.ID, nil
 }
 
 // GetBlob implements [store.Blobs].
-func (m *Memory) GetBlob(_ context.Context, hash string) (store.Blob, error) {
+func (m *Memory) GetBlob(_ context.Context, id string) (store.Blob, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	b, ok := m.blobs[hash]
+	b, ok := m.blobs[id]
 	if !ok {
-		return store.Blob{}, fmt.Errorf("%w: blob %s", store.ErrNotFound, hash)
+		return store.Blob{}, fmt.Errorf("%w: blob %s", store.ErrNotFound, id)
 	}
 	b.Bytes = slices.Clone(b.Bytes)
 	return b, nil
 }
 
-// DeleteBlob removes a blob, simulating a retention purge.
-func (m *Memory) DeleteBlob(hash string) {
+// PurgeBlobs implements [store.Blobs].
+func (m *Memory) PurgeBlobs(_ context.Context, kind store.BlobKind, before time.Time) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	delete(m.blobs, hash)
+	var n int64
+	for id, b := range m.blobs {
+		if b.Kind == kind && b.CreatedAt.Before(before) {
+			delete(m.blobs, id)
+			n++
+		}
+	}
+	return n, nil
 }
 
 var memCounter atomic.Int64
@@ -219,14 +317,14 @@ func OpenSQLite(t testing.TB) *sql.DB {
 func OpenSQLiteWith(t testing.TB, fsys fs.FS) *sql.DB {
 	t.Helper()
 	dsn := fmt.Sprintf("file:storetest%d?mode=memory&cache=private&_pragma=foreign_keys(1)&_txlock=immediate", memCounter.Add(1))
-	db, err := sql.Open("sqlite", dsn)
+	conn, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
-	if _, _, err := store.Migrate(context.Background(), db, fsys); err != nil {
+	conn.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = conn.Close() })
+	if _, _, err := store.Migrate(context.Background(), conn, fsys); err != nil {
 		t.Fatal(err)
 	}
-	return db
+	return conn
 }
