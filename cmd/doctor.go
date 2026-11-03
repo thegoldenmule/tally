@@ -21,18 +21,73 @@ THE SOFTWARE.
 */
 package cmd
 
-import "github.com/spf13/cobra"
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os/exec"
+	goruntime "runtime"
+	"time"
 
-// doctorCmd represents the doctor command
+	"github.com/spf13/cobra"
+
+	"tally/internal/runtime/doctor"
+)
+
+var (
+	doctorDataDir string
+	doctorJSON    bool
+	doctorBundle  string
+)
+
+// errDoctorFailed makes `tally doctor` exit non-zero when a check fails.
+var errDoctorFailed = errors.New("doctor found failures")
+
+// doctorCmd runs the diagnostics. Other work packages add checks through
+// doctor.Register (see internal/runtime/doctor).
 var doctorCmd = &cobra.Command{
 	Use:   "doctor",
 	Short: "Diagnose the installation",
+	Long: "Diagnose the installation: data directory, auth token, daemon, lock, autostart,\n" +
+		"installed binary and PATH, spool backlog, logs, clock and time zone (more checks\n" +
+		"arrive with the store, Claude plugin, calendar and update work).\n" +
+		"--bundle writes a local zip with the report and logs; nothing is uploaded.",
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return errNotImplemented(cmd)
+		p, err := resolvePaths(doctorDataDir)
+		if err != nil {
+			return err
+		}
+		_, all := autostartManagers()
+		env := doctor.Env{Paths: p, Version: rootCmd.Version, Exe: currentExe(), GOOS: goruntime.GOOS,
+			LookPath: exec.LookPath, Autostart: all, Now: time.Now}
+		r := doctor.Run(contextOf(cmd), env, doctor.Checks())
+		w := cmd.OutOrStdout()
+		if doctorJSON {
+			enc := json.NewEncoder(w)
+			enc.SetIndent("", "  ")
+			if err := enc.Encode(r); err != nil {
+				return err
+			}
+		} else {
+			r.Print(w)
+		}
+		if doctorBundle != "" {
+			if err := doctor.WriteBundle(doctorBundle, r, env); err != nil {
+				return fmt.Errorf("write bundle: %w", err)
+			}
+			fmt.Fprintln(cmd.ErrOrStderr(), "Wrote", doctorBundle, "(local only; share it yourself if you want help)")
+		}
+		if !r.OK {
+			return errDoctorFailed
+		}
+		return nil
 	},
 }
 
 func init() {
 	rootCmd.AddCommand(doctorCmd)
-
+	addDataDirFlag(doctorCmd, &doctorDataDir)
+	doctorCmd.Flags().BoolVar(&doctorJSON, "json", false, "print the report as JSON")
+	doctorCmd.Flags().StringVar(&doctorBundle, "bundle", "", "also write a zip with the report and logs to this path")
 }

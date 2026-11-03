@@ -21,18 +21,46 @@ THE SOFTWARE.
 */
 package cmd
 
-import "github.com/spf13/cobra"
+import (
+	"fmt"
 
-// startCmd represents the start command
+	"github.com/spf13/cobra"
+
+	"tally/internal/runtime/install"
+)
+
+var startDataDir string
+
+// startCmd starts the daemon in the background (through the service manager
+// when autostart is registered) and waits until it answers.
 var startCmd = &cobra.Command{
 	Use:   "start",
 	Short: "Start the daemon",
+	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return errNotImplemented(cmd)
+		p, err := resolvePaths(startDataDir)
+		if err != nil {
+			return err
+		}
+		warnNotInstalled(cmd.ErrOrStderr(), p)
+		if install.IsRunning(p) {
+			url, err := install.WaitReady(contextOf(cmd), p)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), "tally is already running at", url)
+			return nil
+		}
+		url, err := startDaemon(contextOf(cmd), p)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(cmd.OutOrStdout(), "tally is running at", url)
+		return nil
 	},
 }
 
 func init() {
 	rootCmd.AddCommand(startCmd)
-
+	addDataDirFlag(startCmd, &startDataDir)
 }
