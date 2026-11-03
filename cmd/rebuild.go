@@ -21,18 +21,47 @@ THE SOFTWARE.
 */
 package cmd
 
-import "github.com/spf13/cobra"
+import (
+	"fmt"
+	"strings"
 
-// rebuildCmd represents the rebuild command
+	"github.com/spf13/cobra"
+)
+
+var (
+	rebuildDataDir     string
+	rebuildProjections []string
+)
+
+// rebuildCmd rebuilds projections from the event log (PLAN.md §5.4).
 var rebuildCmd = &cobra.Command{
 	Use:   "rebuild",
 	Short: "Rebuild projections from events",
+	Long: "Delete the rows of every projection (or only those named with --projection) and replay the\n" +
+		"whole event log into them in one transaction. Run it with the daemon stopped; while the daemon\n" +
+		"runs, use POST /api/system/rebuild instead.",
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return errNotImplemented(cmd)
+		d, err := openStoreRW(cmd.Context(), rebuildDataDir)
+		if err != nil {
+			return err
+		}
+		defer d.Close()
+		done, err := d.Rebuild(cmd.Context(), rebuildProjections...)
+		if err != nil {
+			return err
+		}
+		n, err := d.MaxSeq(cmd.Context())
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "rebuilt %s from %d events\n", strings.Join(done, ", "), n)
+		return nil
 	},
 }
 
 func init() {
 	rootCmd.AddCommand(rebuildCmd)
-
+	rebuildCmd.Flags().StringVar(&rebuildDataDir, "data-dir", "", "data directory (default: $TALLY_DATA_DIR or the platform data dir)")
+	rebuildCmd.Flags().StringSliceVar(&rebuildProjections, "projection", nil, "projection to rebuild (repeatable; default all)")
 }

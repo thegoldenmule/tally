@@ -23,16 +23,19 @@ package cmd
 
 import "github.com/spf13/cobra"
 
-// eventsCmd represents the events command
+var eventsDataDir string
+
+// eventsCmd groups the event-log inspection commands.
 var eventsCmd = &cobra.Command{
 	Use:   "events",
 	Short: "Inspect the event log",
+	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return errNotImplemented(cmd)
+		return cmd.Help()
 	},
 }
 
 func init() {
 	rootCmd.AddCommand(eventsCmd)
-
+	eventsCmd.PersistentFlags().StringVar(&eventsDataDir, "data-dir", "", "data directory (default: $TALLY_DATA_DIR or the platform data dir)")
 }

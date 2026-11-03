@@ -399,6 +399,7 @@ Engine proposals are **not stored**. They are computed on demand (§6) and cache
   - Daily `VACUUM INTO backups/daily-YYYY-MM-DD.db`, keeping 7.
   - `backups/pre-migrate-<schema_from>-<schema_to>.db` **whenever migrations are pending at startup**, however the binary got there (self-update, manual copy, reinstall).
   - All local.
+  - Backups are full copies, so daily and pre-migrate backups keep purged text until they are pruned (`backups.daily_keep` daily, the newest 3 pre-migrate).
 - `tally export-events --format jsonl` gives a portable dump.
 
 ---
