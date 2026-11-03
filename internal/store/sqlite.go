@@ -52,6 +52,25 @@ type Options struct {
 // ErrReadOnly is returned by writes on a store opened with [OpenReadOnly].
 var ErrReadOnly = errors.New("store: opened read-only")
 
+// ErrSchemaNewer matches every [*SchemaNewerError] with errors.Is.
+var ErrSchemaNewer = errors.New("store: database schema is newer than this binary")
+
+// SchemaNewerError is returned by [Open] when the database was migrated by
+// a newer binary (its goose version is above every migration this binary
+// embeds). Open stops before touching projections; WP G's downgrade guard
+// uses it.
+type SchemaNewerError struct {
+	DB     int64 // the database's schema version
+	Binary int64 // the newest migration this binary has
+}
+
+func (e *SchemaNewerError) Error() string {
+	return fmt.Sprintf("store: database schema version %d is newer than this binary's %d", e.DB, e.Binary)
+}
+
+// Is makes errors.Is(err, ErrSchemaNewer) true.
+func (e *SchemaNewerError) Is(target error) bool { return target == ErrSchemaNewer }
+
 // MigrationResult describes what [Open] did to the schema.
 type MigrationResult struct {
 	// From and To are the goose versions before and after.
@@ -106,6 +125,7 @@ func Open(ctx context.Context, path string, opts Options) (*DB, error) {
 	if opts.Projections == nil {
 		opts.Projections = projections.NewRegistry()
 	}
+	opts.Projections.Freeze()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("store: %w", err)
 	}
@@ -173,13 +193,19 @@ func (d *DB) migrate(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("store: schema version: %w", err)
 	}
+	if cur > target {
+		return &SchemaNewerError{DB: cur, Binary: target}
+	}
 	backup := ""
 	if cur > 0 && cur < target && d.opts.BackupDir != "" {
-		backup = uniquePath(filepath.Join(d.opts.BackupDir, fmt.Sprintf("pre-migrate-%d-%d.db", cur, target)))
+		backup = uniquePath(filepath.Join(d.opts.BackupDir, fmt.Sprintf("%s%d-%d.db", preMigratePrefix, cur, target)))
 		if err := d.Backup(ctx, backup); err != nil {
 			return fmt.Errorf("store: pre-migrate backup: %w", err)
 		}
 		d.opts.Logger.Info("store: pre-migrate backup", "path", backup, "from", cur, "to", target)
+		if err := PrunePreMigrateBackups(d.opts.BackupDir, PreMigrateKeep); err != nil {
+			d.opts.Logger.Warn("store: prune pre-migrate backups", "err", err)
+		}
 	}
 	from, to, err := Migrate(ctx, d.w, d.opts.Migrations)
 	if err != nil {
@@ -399,10 +425,7 @@ func (d *DB) appendTx(ctx context.Context, tx *sql.Tx, q *db.Queries, drafts []e
 			return nil, nil, fmt.Errorf("store: insert %s: %w", env.Type, err)
 		}
 		env.Seq = seq
-		if _, known := events.Default.Latest(env.Type); !known {
-			skipped[projections.SkipKey{Projector: projections.UnknownTypeProjector, Type: env.Type}]++
-		}
-		if err := d.opts.Projections.Apply(ctx, tx, env, skipped); err != nil {
+		if err := projections.ApplyEvent(ctx, tx, d.opts.Projections, env, skipped); err != nil {
 			return nil, nil, err
 		}
 		out = append(out, env)
@@ -455,9 +478,20 @@ func (d *DB) Backup(ctx context.Context, dest string) error {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 		return fmt.Errorf("store: backup: %w", err)
 	}
+	// Create the file first so it is 0600 from the start (backups hold
+	// prompts); VACUUM INTO accepts an existing empty file.
+	f, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("store: backup: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("store: backup: %w", err)
+	}
 	if _, err := d.w.ExecContext(ctx, "VACUUM INTO ?", dest); err != nil {
+		_ = os.Remove(dest)
 		return fmt.Errorf("store: backup to %s: %w", dest, err)
 	}
+	_ = os.Chmod(dest, 0o600)
 	return nil
 }
 

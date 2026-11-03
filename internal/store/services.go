@@ -187,6 +187,56 @@ func PruneDailyBackups(dir string, keep int) error {
 	return errors.Join(errs...)
 }
 
+// Pre-migrate backups: pre-migrate-<from>-<to>.db, of which [Open] keeps
+// the newest PreMigrateKeep.
+const (
+	preMigratePrefix = "pre-migrate-"
+	// PreMigrateKeep is how many pre-migrate backups are kept.
+	PreMigrateKeep = 3
+)
+
+// PrunePreMigrateBackups deletes pre-migrate-*.db files in dir beyond the
+// newest keep (by modification time, then name).
+func PrunePreMigrateBackups(dir string, keep int) error {
+	ents, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("store: prune backups: %w", err)
+	}
+	type file struct {
+		name string
+		mod  time.Time
+	}
+	var files []file
+	for _, e := range ents {
+		n := e.Name()
+		if e.IsDir() || !strings.HasPrefix(n, preMigratePrefix) || !strings.HasSuffix(n, ".db") {
+			continue
+		}
+		fi, err := e.Info()
+		if err != nil {
+			continue
+		}
+		files = append(files, file{n, fi.ModTime()})
+	}
+	slices.SortFunc(files, func(a, b file) int {
+		if c := a.mod.Compare(b.mod); c != 0 {
+			return c
+		}
+		return strings.Compare(a.name, b.name)
+	})
+	var errs []error
+	for len(files) > keep {
+		if err := os.Remove(filepath.Join(dir, files[0].name)); err != nil {
+			errs = append(errs, err)
+		}
+		files = files[1:]
+	}
+	return errors.Join(errs...)
+}
+
 // RetentionService purges free-text blobs older than prompt_retention_days
 // (PLAN.md §5.5, Appendix B): every kind in [TextBlobKinds], by created_at
 // (the referencing event's occurred_at). Days < 0 keeps everything; 0
