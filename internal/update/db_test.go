@@ -13,30 +13,54 @@ import (
 	"testing/fstest"
 	"time"
 
+	"tally/internal/runtime"
 	"tally/internal/store"
 	"tally/internal/store/migrations"
 )
 
-func TestRestoreBackupKeepsNewerEvents(t *testing.T) {
-	p := newPaths(t)
-	newDB(t, p.DB, 5)
-	backup := filepath.Join(p.Backups, "pre-migrate-1-2.db")
-	vacuumInto(t, p.DB, backup)
-	addEvents(t, p.DB, "new-1", "new-2", "new-3")
-	before := dbEvents(t, p.DB)
-
-	now := time.Date(2026, 11, 3, 15, 4, 5, 0, time.UTC)
-	res, err := RestoreBackup(context.Background(), p.DB, backup, p.Backups, now)
+// dbOnly restores backup into p with a database-only rollback.
+func dbOnly(t *testing.T, p runtime.Paths, backup string, now time.Time) RollbackResult {
+	t.Helper()
+	res, err := Rollback(context.Background(), RollbackOptions{Paths: p, Backup: backup, DBOnly: true, Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Export.Events != 3 || res.Export.Blobs != 1 || res.Reappended != 3 || res.Export.AfterSeq != 5 {
-		t.Fatalf("%+v", res)
+	return res
+}
+
+func purgeBlob(t *testing.T, path, id string) {
+	t.Helper()
+	d, err := openDB(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if res.Export.EventsPath != filepath.Join(p.Backups, "rollback-20261103T150405Z.jsonl") {
-		t.Fatal(res.Export.EventsPath)
+	defer d.Close()
+	if _, err := d.Exec(`DELETE FROM blobs WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
 	}
-	if lines := strings.Count(string(readFile(t, res.Export.EventsPath)), "\n"); lines != 3 {
+}
+
+func TestRestoreKeepsNewerEventsAndPurges(t *testing.T) {
+	p := newPaths(t)
+	newDB(t, p.DB, 5)
+	addEvents(t, p.DB, "old-blob-owner") // blob "blob-old-blob-owner" is in the backup
+	backup := filepath.Join(p.Backups, "pre-migrate-1-2.db")
+	vacuumInto(t, p.DB, backup)
+	addEvents(t, p.DB, "new-1", "new-2", "new-3")
+	// L10: retention purged the old prompt text after the backup was taken.
+	purgeBlob(t, p.DB, "blob-old-blob-owner")
+	before := dbEvents(t, p.DB)
+
+	now := time.Date(2026, 11, 3, 15, 4, 5, 0, time.UTC)
+	res := dbOnly(t, p, backup, now)
+	ex := res.Export
+	if ex == nil || ex.Events != 3 || ex.Blobs != 1 || ex.Purged != 1 || res.Reappended != 3 || ex.AfterSeq != 6 {
+		t.Fatalf("%+v %+v", res, ex)
+	}
+	if ex.EventsPath != filepath.Join(p.Backups, "rollback-20261103T150405Z.jsonl") {
+		t.Fatal(ex.EventsPath)
+	}
+	if lines := strings.Count(string(readFile(t, ex.EventsPath)), "\n"); lines != 3 {
 		t.Fatalf("export has %d lines", lines)
 	}
 	if _, err := os.Stat(res.FailedDB); err != nil {
@@ -52,11 +76,14 @@ func TestRestoreBackupKeepsNewerEvents(t *testing.T) {
 		}
 	}
 	if !hasBlob(t, p.DB, "blob-new-1") {
-		t.Fatal("blob lost")
+		t.Fatal("new blob lost")
+	}
+	if hasBlob(t, p.DB, "blob-old-blob-owner") {
+		t.Fatal("purged prompt text came back with the backup")
 	}
 
 	// Re-appending is idempotent (same ids).
-	n, err := Reappend(context.Background(), p.DB, res.Export)
+	n, err := Reappend(context.Background(), p.DB, ex)
 	if err != nil || n != 0 {
 		t.Fatalf("second re-append: %d %v", n, err)
 	}
@@ -65,18 +92,38 @@ func TestRestoreBackupKeepsNewerEvents(t *testing.T) {
 	}
 }
 
+// L8: events are exported by id, so a backup that is not a prefix of the
+// database (here: it has an event the database lacks, at a seq the
+// database reused) loses nothing.
+func TestRestoreExportsByID(t *testing.T) {
+	p := newPaths(t)
+	newDB(t, p.DB, 2)
+	backup := filepath.Join(p.Backups, "manual.db")
+	vacuumInto(t, p.DB, backup)
+	addEvents(t, backup, "only-in-backup")
+	addEvents(t, p.DB, "only-in-db")
+	res := dbOnly(t, p, backup, time.Now())
+	if res.Export.Events != 1 {
+		t.Fatalf("%+v", res.Export)
+	}
+	var ids []string
+	for _, e := range dbEvents(t, p.DB) {
+		ids = append(ids, e.ID)
+	}
+	if strings.Join(ids, ",") != "old-01,old-02,only-in-backup,only-in-db" {
+		t.Fatal(ids)
+	}
+}
+
 // A current database that does not open is moved aside, not exported.
-func TestRestoreBackupUnreadableDB(t *testing.T) {
+func TestRestoreUnreadableDB(t *testing.T) {
 	p := newPaths(t)
 	newDB(t, p.DB, 2)
 	backup := filepath.Join(p.Backups, "pre-migrate-1-2.db")
 	vacuumInto(t, p.DB, backup)
 	writeFile(t, p.DB, []byte("this is not a database"))
-	res, err := RestoreBackup(context.Background(), p.DB, backup, p.Backups, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.Export.EventsPath != "" || res.FailedDB == "" || len(dbEvents(t, p.DB)) != 2 {
+	res := dbOnly(t, p, backup, time.Now())
+	if res.Export != nil || res.FailedDB == "" || len(dbEvents(t, p.DB)) != 2 {
 		t.Fatalf("%+v", res)
 	}
 	if string(readFile(t, res.FailedDB)) != "this is not a database" {
@@ -146,8 +193,19 @@ func TestDowngradeGuard(t *testing.T) {
 	if tooNew.Binary != bin || tooNew.DB != 99999999999999 || tooNew.Backup != backup {
 		t.Fatalf("%+v", tooNew)
 	}
-	if !strings.Contains(err.Error(), "--db-only --backup") {
+	if !strings.Contains(err.Error(), "--db-only --backup") || !errors.Is(err, store.ErrSchemaNewer) {
 		t.Fatal(err)
+	}
+
+	// L8: a database-only restore of a backup that is itself too new for
+	// this binary is refused before anything is touched.
+	tooNewBackup := filepath.Join(p.Backups, "too-new.db")
+	vacuumInto(t, p.DB, tooNewBackup)
+	if _, err := Rollback(ctx, RollbackOptions{Paths: p, Backup: tooNewBackup, DBOnly: true}); !errors.Is(err, store.ErrSchemaNewer) {
+		t.Fatalf("too-new backup: %v", err)
+	}
+	if st := mustState(t, p); st.Rollback != nil {
+		t.Fatalf("a refused restore recorded progress: %+v", st.Rollback)
 	}
 
 	// The offered recovery restores the backup and keeps the newer event.

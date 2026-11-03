@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	goruntime "runtime"
 	"testing"
 	"time"
@@ -49,7 +50,7 @@ func TestApplyFromFileSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := State{From: "1.0.0", To: "1.1.0", StartedAt: now}
-	if st != want || mustState(t, p) != want {
+	if !reflect.DeepEqual(st, want) || !reflect.DeepEqual(mustState(t, p), want) {
 		t.Fatalf("state %+v / %+v, want %+v", st, mustState(t, p), want)
 	}
 	if string(readFile(t, p.Bin)) != "v1.1.0 binary" || string(readFile(t, p.BinPrev)) != "v1.0.0 binary" {
@@ -61,6 +62,14 @@ func TestApplyFromFileSource(t *testing.T) {
 	}
 	if goruntime.GOOS != "windows" && info.Mode().Perm()&0o100 == 0 {
 		t.Fatalf("new binary not executable: %v", info.Mode())
+	}
+
+	// A second apply is refused until the switch has its update-ok (M5).
+	if _, err := u.Apply(context.Background(), ApplyOptions{}); !errors.Is(err, ErrBusy) {
+		t.Fatalf("apply while pending: %v", err)
+	}
+	if _, err := MarkOK(p.UpdateState, "1.1.0", now); err != nil {
+		t.Fatal(err)
 	}
 
 	// Now running 1.1.0: nothing newer.
@@ -126,7 +135,7 @@ func TestChannelsAndSkip(t *testing.T) {
 	}
 
 	// A rolled-back version is not offered again.
-	if err := WriteState(p.UpdateState, State{From: "1.0.0", To: "1.1.0", RolledBack: true, SkipVersion: "1.1.0"}); err != nil {
+	if err := WriteState(p.UpdateState, State{From: "1.0.0", To: "1.1.0", RolledBack: true, SkipVersions: []string{"1.1.0"}}); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, p.Bin, []byte("cur"))
@@ -195,6 +204,9 @@ func TestApplyFile(t *testing.T) {
 	}
 	if st.To != "1.3.0" || string(readFile(t, p.Bin)) != "from file" {
 		t.Fatalf("%+v", st)
+	}
+	if _, err := MarkOK(p.UpdateState, "1.3.0", time.Now()); err != nil {
+		t.Fatal(err)
 	}
 
 	// Still verified: unsigned and mismatched archives are refused.

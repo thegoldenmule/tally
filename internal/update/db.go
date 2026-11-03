@@ -17,22 +17,22 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oklog/ulid/v2"
 	"github.com/pressly/goose/v3"
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 
 	"tally/internal/events"
 	"tally/internal/store"
 	"tally/internal/store/db"
+	"tally/internal/store/migrations"
 )
 
 // This file works on the database at the level of the core tables of
 // contract C3 (events, blobs) with the generated core queries. It runs while
 // no daemon has the database open, possibly under a binary whose
 // projections do not match the schema, so it never runs projectors:
-// re-appended events get new seqs above every projection checkpoint, and the
-// projection framework catches them up at the next daemon start (projectors
-// skip unknown types, PLAN.md §5.2).
+// re-appended events get new seqs above every projection checkpoint, and
+// store.Open catches the projections up at the next daemon start
+// (projectors skip unknown types, PLAN.md §5.2).
 
 // openDB opens the database file at path for writing (store.DSN pragmas).
 func openDB(ctx context.Context, path string) (*sql.DB, error) {
@@ -69,7 +69,7 @@ func openReadOnly(ctx context.Context, path string) (*sql.DB, error) {
 	return d, nil
 }
 
-// maxSeqOf returns MAX(seq) of the database file at path.
+// maxSeqOf returns MAX(seq) of the backup file at path.
 func maxSeqOf(ctx context.Context, path string) (int64, error) {
 	d, err := openReadOnly(ctx, path)
 	if err != nil {
@@ -87,24 +87,34 @@ type BlobLine struct {
 	CreatedAt string `json:"created_at"`
 }
 
-// Export is the result of [ExportNewer].
+// Export is what [ExportNewer] saved from the database being replaced.
 type Export struct {
-	// EventsPath is the JSON-lines file of events.Envelope values.
-	EventsPath string
+	// EventsPath is the JSON-lines file of events.Envelope values: every
+	// event the backup does not have (by id), in seq order.
+	EventsPath string `json:"events_path"`
 	// BlobsPath holds the blobs the backup does not have ([BlobLine] lines).
-	BlobsPath string
-	Events    int
-	Blobs     int
-	// AfterSeq is the backup's maximum seq; every exported event is newer.
-	AfterSeq int64
+	BlobsPath string `json:"blobs_path"`
+	// PurgedPath lists (one JSON string per line) the ids of blobs that are
+	// in the backup but were purged since; they are deleted again after the
+	// restore, so purged text does not come back.
+	PurgedPath string `json:"purged_path"`
+	Events     int    `json:"events"`
+	Blobs      int    `json:"blobs"`
+	Purged     int    `json:"purged"`
+	// AfterSeq is the backup's maximum seq (informational).
+	AfterSeq int64 `json:"after_seq"`
 }
 
-// ExportNewer writes every event of the database at dbPath with seq greater
-// than the maximum seq of the backup at backupPath to outPath (JSON lines of
-// events.Envelope, PLAN.md §12.3 step 4.1), and every blob the backup lacks
-// to outPath's ".blobs.jsonl" sibling, so no prompt text is lost either.
+// ExportNewer saves what the backup at backupPath lacks from the database at
+// dbPath (PLAN.md §12.3 step 4.1): every event whose id is not in the
+// backup, to outPath as JSON lines of events.Envelope in seq order; every
+// blob whose id is not in the backup, to the ".blobs.jsonl" sibling; and the
+// ids of backup blobs that were purged since, to the ".purged.jsonl"
+// sibling. Comparing ids rather than seqs keeps it correct when the backup
+// is not a strict prefix of the database.
 func ExportNewer(ctx context.Context, dbPath, backupPath, outPath string) (Export, error) {
-	ex := Export{EventsPath: outPath, BlobsPath: strings.TrimSuffix(outPath, ".jsonl") + ".blobs.jsonl"}
+	base := strings.TrimSuffix(outPath, ".jsonl")
+	ex := Export{EventsPath: outPath, BlobsPath: base + ".blobs.jsonl", PurgedPath: base + ".purged.jsonl"}
 	after, err := maxSeqOf(ctx, backupPath)
 	if err != nil {
 		return ex, fmt.Errorf("update: read backup %s: %w", backupPath, err)
@@ -118,43 +128,46 @@ func ExportNewer(ctx context.Context, dbPath, backupPath, outPath string) (Expor
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o700); err != nil {
 		return ex, err
 	}
+	conn, err := cur.Conn(ctx)
+	if err != nil {
+		return ex, err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `ATTACH DATABASE ? AS bk`, backupURI(backupPath)); err != nil {
+		return ex, fmt.Errorf("update: attach backup: %w", err)
+	}
+	defer conn.ExecContext(context.WithoutCancel(ctx), `DETACH DATABASE bk`)
 
-	if ex.Events, err = writeJSONL(outPath, func(w *json.Encoder) (int, error) {
-		q := db.New(cur)
-		n, last := 0, after
-		for {
-			rows, err := q.ReadAfterSeq(ctx, db.ReadAfterSeqParams{AfterSeq: last, MaxRows: 1000})
+	if ex.Events, err = writeJSONL(ex.EventsPath, func(w *json.Encoder) (int, error) {
+		rows, err := conn.QueryContext(ctx, `SELECT seq, id, stream, stream_version, type, type_version, occurred_at, recorded_at,
+			source, actor, causation_id, correlation_id, data
+			FROM main.events WHERE id NOT IN (SELECT id FROM bk.events) ORDER BY seq`)
+		if err != nil {
+			return 0, err
+		}
+		defer rows.Close()
+		n := 0
+		for rows.Next() {
+			var r db.Event
+			if err := rows.Scan(&r.Seq, &r.ID, &r.Stream, &r.StreamVersion, &r.Type, &r.TypeVersion, &r.OccurredAt,
+				&r.RecordedAt, &r.Source, &r.Actor, &r.CausationID, &r.CorrelationID, &r.Data); err != nil {
+				return n, err
+			}
+			env, err := store.EnvelopeFromDB(r)
 			if err != nil {
 				return n, err
 			}
-			for _, r := range rows {
-				env, err := envelopeOf(r)
-				if err != nil {
-					return n, err
-				}
-				if err := w.Encode(env); err != nil {
-					return n, err
-				}
-				n, last = n+1, r.Seq
+			if err := w.Encode(env); err != nil {
+				return n, err
 			}
-			if len(rows) < 1000 {
-				return n, nil
-			}
+			n++
 		}
+		return n, rows.Err()
 	}); err != nil {
 		return ex, fmt.Errorf("update: export events: %w", err)
 	}
 
 	if ex.Blobs, err = writeJSONL(ex.BlobsPath, func(w *json.Encoder) (int, error) {
-		conn, err := cur.Conn(ctx)
-		if err != nil {
-			return 0, err
-		}
-		defer conn.Close()
-		if _, err := conn.ExecContext(ctx, `ATTACH DATABASE ? AS bk`, backupURI(backupPath)); err != nil {
-			return 0, err
-		}
-		defer conn.ExecContext(context.WithoutCancel(ctx), `DETACH DATABASE bk`)
 		rows, err := conn.QueryContext(ctx, `SELECT id, kind, bytes, created_at FROM main.blobs WHERE id NOT IN (SELECT id FROM bk.blobs) ORDER BY id`)
 		if err != nil {
 			return 0, err
@@ -174,6 +187,28 @@ func ExportNewer(ctx context.Context, dbPath, backupPath, outPath string) (Expor
 		return n, rows.Err()
 	}); err != nil {
 		return ex, fmt.Errorf("update: export blobs: %w", err)
+	}
+
+	if ex.Purged, err = writeJSONL(ex.PurgedPath, func(w *json.Encoder) (int, error) {
+		rows, err := conn.QueryContext(ctx, `SELECT id FROM bk.blobs WHERE id NOT IN (SELECT id FROM main.blobs) ORDER BY id`)
+		if err != nil {
+			return 0, err
+		}
+		defer rows.Close()
+		n := 0
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return n, err
+			}
+			if err := w.Encode(id); err != nil {
+				return n, err
+			}
+			n++
+		}
+		return n, rows.Err()
+	}); err != nil {
+		return ex, fmt.Errorf("update: export purged blob ids: %w", err)
 	}
 	return ex, nil
 }
@@ -197,32 +232,14 @@ func writeJSONL(path string, fill func(*json.Encoder) (int, error)) (int, error)
 	return n, err
 }
 
-func envelopeOf(r db.Event) (events.Envelope, error) {
-	occ, err := time.Parse(time.RFC3339Nano, r.OccurredAt)
-	if err != nil {
-		return events.Envelope{}, fmt.Errorf("event %s occurred_at: %w", r.ID, err)
-	}
-	rec, err := time.Parse(time.RFC3339Nano, r.RecordedAt)
-	if err != nil {
-		return events.Envelope{}, fmt.Errorf("event %s recorded_at: %w", r.ID, err)
-	}
-	return events.Envelope{
-		Seq: r.Seq, ID: r.ID, Stream: r.Stream, StreamVersion: r.StreamVersion,
-		Type: r.Type, TypeVersion: int(r.TypeVersion), OccurredAt: occ.UTC(), RecordedAt: rec.UTC(),
-		Source: events.Source(r.Source), Actor: events.Actor(r.Actor.String),
-		CausationID: r.CausationID.String, CorrelationID: r.CorrelationID.String,
-		Data: json.RawMessage(r.Data),
-	}, nil
-}
-
-func nullStr(s string) sql.NullString { return sql.NullString{String: s, Valid: s != ""} }
-
-// Reappend appends the events of an export (and its blobs) to the database
-// at dbPath, in their original order and with their original ids: an id
-// that is already present is skipped, so re-running it is harmless. Each
-// event gets the next version of its stream and a new seq. It returns the
-// number of events appended.
-func Reappend(ctx context.Context, dbPath string, ex Export) (int, error) {
+// Reappend applies an export to the database at dbPath in one transaction:
+// the blobs, the events (original order and ids, each with the next version
+// of its stream and a new seq; ids already present are skipped), then the
+// deletion of the purged blob ids. extra drafts (for example the rollback's
+// system.updated, with a fixed id) are appended last, also skipped if their
+// id exists. Running it twice changes nothing. It returns how many export
+// events were appended.
+func Reappend(ctx context.Context, dbPath string, ex *Export, extra ...events.Draft) (int, error) {
 	d, err := openDB(ctx, dbPath)
 	if err != nil {
 		return 0, err
@@ -235,53 +252,86 @@ func Reappend(ctx context.Context, dbPath string, ex Export) (int, error) {
 	defer tx.Rollback()
 	q := db.New(tx)
 
-	if err := readJSONL(ex.BlobsPath, func(dec *json.Decoder) error {
-		var b BlobLine
-		if err := dec.Decode(&b); err != nil {
-			return err
-		}
-		if _, err := q.GetBlob(ctx, b.ID); err == nil {
-			return nil
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		return q.PutBlob(ctx, db.PutBlobParams{ID: b.ID, Kind: b.Kind, Bytes: b.Bytes, CreatedAt: b.CreatedAt})
-	}); err != nil {
-		return 0, fmt.Errorf("update: re-append blobs: %w", err)
-	}
-
 	n := 0
-	if err := readJSONL(ex.EventsPath, func(dec *json.Decoder) error {
-		var e events.Envelope
-		if err := dec.Decode(&e); err != nil {
-			return err
-		}
-		if _, err := q.GetEventByID(ctx, e.ID); err == nil {
-			return nil
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		v, err := q.StreamVersion(ctx, e.Stream)
-		if err != nil {
-			return err
-		}
-		if _, err := q.InsertEvent(ctx, db.InsertEventParams{
-			ID: e.ID, Stream: e.Stream, StreamVersion: v + 1, Type: e.Type, TypeVersion: int64(e.TypeVersion),
-			OccurredAt: e.OccurredAt.UTC().Format(store.TimeLayout), RecordedAt: e.RecordedAt.UTC().Format(store.TimeLayout),
-			Source: string(e.Source), Actor: nullStr(string(e.Actor)),
-			CausationID: nullStr(e.CausationID), CorrelationID: nullStr(e.CorrelationID), Data: string(e.Data),
+	if ex != nil {
+		if err := readJSONL(ex.BlobsPath, func(dec *json.Decoder) error {
+			var b BlobLine
+			if err := dec.Decode(&b); err != nil {
+				return err
+			}
+			if _, err := q.GetBlob(ctx, b.ID); err == nil {
+				return nil
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			return q.PutBlob(ctx, db.PutBlobParams{ID: b.ID, Kind: b.Kind, Bytes: b.Bytes, CreatedAt: b.CreatedAt})
 		}); err != nil {
-			return fmt.Errorf("event %s: %w", e.ID, err)
+			return 0, fmt.Errorf("update: re-append blobs: %w", err)
 		}
-		n++
-		return nil
-	}); err != nil {
-		return 0, fmt.Errorf("update: re-append events: %w", err)
+		if err := readJSONL(ex.EventsPath, func(dec *json.Decoder) error {
+			var e events.Envelope
+			if err := dec.Decode(&e); err != nil {
+				return err
+			}
+			added, err := insertOnce(ctx, q, e)
+			if added {
+				n++
+			}
+			return err
+		}); err != nil {
+			return 0, fmt.Errorf("update: re-append events: %w", err)
+		}
+		if err := readJSONL(ex.PurgedPath, func(dec *json.Decoder) error {
+			var id string
+			if err := dec.Decode(&id); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, `DELETE FROM blobs WHERE id = ?`, id)
+			return err
+		}); err != nil {
+			return 0, fmt.Errorf("update: re-apply blob purges: %w", err)
+		}
+	}
+	for _, dr := range extra {
+		now := time.Now().UTC()
+		if dr.OccurredAt.IsZero() {
+			dr.OccurredAt = now
+		}
+		e := events.Envelope{
+			ID: dr.ID, Stream: dr.Stream, Type: dr.Type, TypeVersion: dr.TypeVersion,
+			OccurredAt: dr.OccurredAt, RecordedAt: now, Source: dr.Source, Actor: dr.Actor,
+			CausationID: dr.CausationID, CorrelationID: dr.CorrelationID, Data: dr.Data,
+		}
+		if _, err := insertOnce(ctx, q, e); err != nil {
+			return 0, fmt.Errorf("update: append %s: %w", dr.Type, err)
+		}
 	}
 	return n, tx.Commit()
 }
 
+// insertOnce inserts e with the next version of its stream unless its id
+// exists.
+func insertOnce(ctx context.Context, q *db.Queries, e events.Envelope) (bool, error) {
+	if _, err := q.GetEventByID(ctx, e.ID); err == nil {
+		return false, nil
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	v, err := q.StreamVersion(ctx, e.Stream)
+	if err != nil {
+		return false, err
+	}
+	e.StreamVersion = v + 1
+	if _, err := q.InsertEvent(ctx, store.InsertParams(e)); err != nil {
+		return false, fmt.Errorf("event %s: %w", e.ID, err)
+	}
+	return true, nil
+}
+
 func readJSONL(path string, each func(*json.Decoder) error) error {
+	if path == "" {
+		return nil
+	}
 	f, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -299,43 +349,14 @@ func readJSONL(path string, each func(*json.Decoder) error) error {
 	return nil
 }
 
-// appendSystemUpdated appends system.updated to the database at dbPath.
-func appendSystemUpdated(ctx context.Context, dbPath string, ev events.SystemUpdatedV1, actor events.Actor, now time.Time) error {
-	d, err := openDB(ctx, dbPath)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	data, err := json.Marshal(ev)
-	if err != nil {
-		return err
-	}
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	q := db.New(tx)
-	v, err := q.StreamVersion(ctx, events.SystemStream)
-	if err != nil {
-		return err
-	}
-	ts := now.UTC().Format(store.TimeLayout)
-	if _, err := q.InsertEvent(ctx, db.InsertEventParams{
-		ID: ulid.Make().String(), Stream: events.SystemStream, StreamVersion: v + 1,
-		Type: events.TypeSystemUpdated, TypeVersion: 1, OccurredAt: ts, RecordedAt: ts,
-		Source: string(events.SourceSystem), Actor: nullStr(string(actor)), Data: string(data),
-	}); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
 // --- backups and the downgrade guard ---
 
-var preMigrateRe = regexp.MustCompile(`^pre-migrate-(\d+)-(\d+)\.db$`)
+// preMigrateRe matches store.Open's pre-migrate backups, including the
+// "-2", "-3" suffixes it adds when the name is taken.
+var preMigrateRe = regexp.MustCompile(`^pre-migrate-(\d+)-(\d+)(?:-\d+)?\.db$`)
 
-// PreMigrateBackup is a backups/pre-migrate-<from>-<to>.db file (PLAN.md §5.5).
+// PreMigrateBackup is a backups/pre-migrate-<from>-<to>[-n].db file
+// (PLAN.md §5.5).
 type PreMigrateBackup struct {
 	Path     string
 	From, To int64
@@ -370,12 +391,14 @@ func PreMigrateBackups(dir string) ([]PreMigrateBackup, error) {
 }
 
 // SchemaTooNewError is the downgrade guard's refusal (PLAN.md §12.3 step
-// 5): the database was migrated by a newer binary.
+// 5): a database (or a backup) was migrated by a newer binary. It matches
+// store.ErrSchemaNewer with errors.Is, like store.Open's
+// *store.SchemaNewerError.
 type SchemaTooNewError struct {
 	DB, Binary int64
-	// Backup is the newest pre-migrate backup taken from this binary's
-	// schema (pre-migrate-<Binary>-*.db), or "" if there is none. Offer
-	// [RestoreBackup] with it.
+	// Backup is the newest pre-migrate backup taken from the binary's
+	// schema (pre-migrate-<Binary>-*.db), or "" if there is none. The
+	// recovery is a database-only rollback ([RollbackOptions.DBOnly]).
 	Backup string
 }
 
@@ -387,23 +410,23 @@ func (e *SchemaTooNewError) Error() string {
 	return msg
 }
 
-// SchemaVersions returns the goose version of the database at dbPath and
-// the highest version in migrations. A missing database is version 0.
-func SchemaVersions(ctx context.Context, dbPath string, migrations fs.FS) (dbVersion, binary int64, err error) {
-	d, err := sql.Open("sqlite", store.DSN(dbPath))
+// Is makes errors.Is(err, store.ErrSchemaNewer) true.
+func (e *SchemaTooNewError) Is(target error) bool { return target == store.ErrSchemaNewer }
+
+// schemaVersion returns the goose version recorded in the database opened
+// with dsn, and the highest version in fsys.
+func schemaVersion(ctx context.Context, dsn string, fsys fs.FS) (dbVersion, binary int64, err error) {
+	d, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return 0, 0, err
 	}
 	defer d.Close()
-	p, err := goose.NewProvider(goose.DialectSQLite3, d, migrations)
+	p, err := goose.NewProvider(goose.DialectSQLite3, d, fsys)
 	if err != nil {
 		return 0, 0, fmt.Errorf("update: migrations: %w", err)
 	}
 	if src := p.ListSources(); len(src) > 0 {
 		binary = src[len(src)-1].Version
-	}
-	if _, err := os.Stat(dbPath); errors.Is(err, fs.ErrNotExist) {
-		return 0, binary, nil
 	}
 	dbVersion, err = p.GetDBVersion(ctx)
 	if err != nil {
@@ -412,8 +435,30 @@ func SchemaVersions(ctx context.Context, dbPath string, migrations fs.FS) (dbVer
 	return dbVersion, binary, nil
 }
 
+// SchemaVersions returns the goose version of the database at dbPath and
+// the highest version in migrations. A missing database is version 0.
+func SchemaVersions(ctx context.Context, dbPath string, migrations fs.FS) (dbVersion, binary int64, err error) {
+	if _, err := os.Stat(dbPath); errors.Is(err, fs.ErrNotExist) {
+		_, binary, err := schemaVersion(ctx, "file::memory:", migrations)
+		if err != nil && binary == 0 {
+			return 0, 0, err
+		}
+		return 0, binary, nil
+	}
+	return schemaVersion(ctx, store.DSN(dbPath), migrations)
+}
+
+// dbSchemaVersion returns the schema version of the database at path (0
+// when there is none yet).
+func dbSchemaVersion(ctx context.Context, path string) (int64, error) {
+	v, _, err := SchemaVersions(ctx, path, migrations.FS)
+	return v, err
+}
+
 // CheckSchema is the downgrade guard (PLAN.md §12.3 step 5). The daemon runs
-// it before migrating and refuses to start on a [*SchemaTooNewError].
+// it before opening the store; on a [*SchemaTooNewError] it logs the error
+// (which names the recovery) and exits 0, so the service manager does not
+// restart it in a loop, and `tally doctor` reports it.
 func CheckSchema(ctx context.Context, dbPath, backupsDir string, migrations fs.FS) error {
 	dbv, bin, err := SchemaVersions(ctx, dbPath, migrations)
 	if err != nil {
@@ -436,75 +481,17 @@ func CheckSchema(ctx context.Context, dbPath, backupsDir string, migrations fs.F
 	return e
 }
 
-// RestoreResult reports a database restore.
-type RestoreResult struct {
-	Backup string
-	// Export is what was saved from the replaced database.
-	Export Export
-	// Reappended is how many exported events were appended to the restored
-	// database (events already present are skipped).
-	Reappended int
-	// FailedDB is where the replaced database was moved.
-	FailedDB string
+// checkBackupSchema refuses a backup that this binary cannot run on.
+func checkBackupSchema(ctx context.Context, backup string) error {
+	v, bin, err := schemaVersion(ctx, backupURI(backup), migrations.FS)
+	if err != nil {
+		return fmt.Errorf("update: backup %s: %w", backup, err)
+	}
+	if v > bin {
+		return &SchemaTooNewError{DB: v, Binary: bin}
+	}
+	return nil
 }
-
-// RestoreBackup replaces the database at dbPath with backup without losing
-// data (PLAN.md §12.3 step 4): it exports the events (and blobs) the backup
-// does not have to backups/rollback-<ts>.jsonl, moves the current database
-// to backups/failed-<ts>.db, copies the backup into place and re-appends the
-// export. No process may have the database open. A missing current database
-// is simply replaced.
-func RestoreBackup(ctx context.Context, dbPath, backup, backupsDir string, now time.Time) (RestoreResult, error) {
-	if _, err := os.Stat(backup); err != nil {
-		return RestoreResult{Backup: backup}, fmt.Errorf("update: backup: %w", err)
-	}
-	// Step 4.1 applies "if the current DB opens": a database that cannot
-	// be read is only moved aside (kept as failed-<ts>.db). Once it opens,
-	// any export error aborts the restore, so nothing is lost.
-	var ex *Export
-	if dbReadable(ctx, dbPath) {
-		e, err := ExportNewer(ctx, dbPath, backup, filepath.Join(backupsDir, "rollback-"+stamp(now)+".jsonl"))
-		if err != nil {
-			return RestoreResult{Backup: backup}, err
-		}
-		ex = &e
-	}
-	return restoreDB(ctx, dbPath, backup, backupsDir, ex, now)
-}
-
-// restoreDB moves the database at dbPath (if any) to
-// backups/failed-<ts>.db, copies backup into place and re-appends ex.
-func restoreDB(ctx context.Context, dbPath, backup, backupsDir string, ex *Export, now time.Time) (RestoreResult, error) {
-	res := RestoreResult{Backup: backup}
-	if ex != nil {
-		res.Export = *ex
-	}
-	if _, err := os.Stat(dbPath); err == nil {
-		res.FailedDB = filepath.Join(backupsDir, "failed-"+stamp(now)+".db")
-		if err := os.MkdirAll(backupsDir, 0o700); err != nil {
-			return res, err
-		}
-		for _, suf := range []string{"", "-wal", "-shm"} {
-			if err := os.Rename(dbPath+suf, res.FailedDB+suf); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return res, fmt.Errorf("update: move current database aside: %w", err)
-			}
-		}
-	}
-	if err := copyFile(backup, dbPath); err != nil {
-		return res, fmt.Errorf("update: restore %s: %w", backup, err)
-	}
-	if ex != nil {
-		n, err := Reappend(ctx, dbPath, *ex)
-		res.Reappended = n
-		if err != nil {
-			return res, err
-		}
-	}
-	return res, nil
-}
-
-// stamp formats a time for file names.
-func stamp(t time.Time) string { return t.UTC().Format("20060102T150405Z") }
 
 // dbReadable reports whether the database at path opens and its events
 // table can be read.
@@ -521,7 +508,41 @@ func dbReadable(ctx context.Context, path string) bool {
 	return err == nil
 }
 
-// copyFile copies src to dst through a temp file and a rename.
+// moveDBAside moves dbPath and its -wal/-shm files to failed. It is
+// idempotent: the main file goes first, so once failed exists the move has
+// started, and leftovers are moved on a rerun.
+func moveDBAside(dbPath, failed string) error {
+	if err := os.MkdirAll(filepath.Dir(failed), 0o700); err != nil {
+		return err
+	}
+	if !exists(failed) && exists(dbPath) {
+		if err := retry(func() error { return os.Rename(dbPath, failed) }); err != nil {
+			return fmt.Errorf("update: move current database aside: %w", err)
+		}
+	}
+	if !exists(failed) {
+		return nil // there was no database
+	}
+	for _, suf := range []string{"-wal", "-shm"} {
+		if exists(dbPath+suf) && !exists(failed+suf) {
+			if err := retry(func() error { return os.Rename(dbPath+suf, failed+suf) }); err != nil {
+				return fmt.Errorf("update: move current database aside: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+func exists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+// stamp formats a time for file names.
+func stamp(t time.Time) string { return t.UTC().Format("20060102T150405Z") }
+
+// copyFile copies src to dst through a temp file and a rename, so dst is
+// either absent, the old file, or the whole copy.
 func copyFile(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {

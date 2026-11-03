@@ -97,7 +97,7 @@ func TestIntegrationSupervisedCrashRollsBack(t *testing.T) {
 		t.Fatalf("bin/tally is %s after rollback", v)
 	}
 	st := mustState(t, p)
-	if !st.RolledBack || st.SkipVersion != "1.1.0" || st.Attempts != MaxAttempts {
+	if !st.RolledBack || !st.Skipped("1.1.0") || st.Attempts != MaxAttempts {
 		t.Fatalf("%+v", st)
 	}
 	got := dbEvents(t, p.DB)
@@ -157,8 +157,9 @@ func TestIntegrationTakeover(t *testing.T) {
 			var args []string
 			spawn := spawnChild(t)
 			err := Takeover(context.Background(), TakeoverOptions{
-				Paths:       p,
-				ReleaseLock: func() error { released++; return nil },
+				Paths:         p,
+				ReleaseLock:   func() error { released++; return nil },
+				ReacquireLock: func() (bool, error) { return true, nil },
 				Spawn: func(o runtime.SpawnOptions) (int, error) {
 					args = o.Args
 					return spawn(o)
@@ -192,7 +193,93 @@ func TestIntegrationTakeover(t *testing.T) {
 			if !st.RolledBack || st.UpdateOK {
 				t.Fatalf("%+v", st)
 			}
+			var te *TakeoverError
+			if !errors.As(err, &te) || !te.Relocked || !te.RolledBack {
+				t.Fatalf("%#v", err)
+			}
 		})
+	}
+}
+
+// takeoverOpts are TakeoverOptions for the stub with newMode.
+func takeoverOpts(t *testing.T, p runtime.Paths, newMode string, relock func() (bool, error)) TakeoverOptions {
+	return TakeoverOptions{
+		Paths:         p,
+		ReleaseLock:   func() error { return nil },
+		ReacquireLock: relock,
+		Spawn:         spawnChild(t),
+		Env:           stubEnv(newMode),
+		Timeout:       30 * time.Second,
+		Poll:          10 * time.Millisecond,
+		LockTimeout:   200 * time.Millisecond,
+	}
+}
+
+// M4: when the lock cannot be taken back after a failed takeover (another
+// daemon has it), the database is not touched; the rollback is requested
+// for the next start instead.
+func TestIntegrationTakeoverLockHeldDefersRollback(t *testing.T) {
+	t.Parallel()
+	p := installRelease(t)
+	err := Takeover(context.Background(), takeoverOpts(t, p, "crash", func() (bool, error) { return false, nil }))
+	var te *TakeoverError
+	if !errors.As(err, &te) || !te.Deferred || te.Relocked || te.RolledBack {
+		t.Fatalf("%#v", err)
+	}
+	st := mustState(t, p)
+	if !st.RollbackRequested || st.RolledBack || st.Rollback != nil {
+		t.Fatalf("%+v", st)
+	}
+	if v := binVersion(t, p.Bin); v != "1.1.0" {
+		t.Fatalf("rolled back without the lock: %s", v)
+	}
+}
+
+// L13: a cancelled takeover is not a failed update: nothing is rolled back.
+func TestIntegrationTakeoverCancelledKeepsUpdate(t *testing.T) {
+	t.Parallel()
+	p := installRelease(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	err := Takeover(ctx, takeoverOpts(t, p, "hang", func() (bool, error) { return true, nil }))
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrTakeoverFailed) {
+		t.Fatalf("got %v", err)
+	}
+	if st := mustState(t, p); st.RolledBack || st.Rollback != nil || !st.Pending() {
+		t.Fatalf("%+v", st)
+	}
+	if v := binVersion(t, p.Bin); v != "1.1.0" {
+		t.Fatal(v)
+	}
+}
+
+// L13: a rollback requested after update-ok on an unsupervised host runs in
+// place and hands over to the restored binary.
+func TestIntegrationTakeoverRunsRequestedRollback(t *testing.T) {
+	t.Parallel()
+	p := installRelease(t)
+	relock := func() (bool, error) { return true, nil }
+	if err := Takeover(context.Background(), takeoverOpts(t, p, "ok", relock)); err != nil {
+		t.Fatalf("update: %v\n%s", err, stubLog(t, p))
+	}
+	if !mustState(t, p).UpdateOK {
+		t.Fatal("no update-ok")
+	}
+	if err := RequestRollback(p.UpdateState); err != nil {
+		t.Fatal(err)
+	}
+	var spawned []string
+	o := takeoverOpts(t, p, "ok", relock)
+	spawn := o.Spawn
+	o.Spawn = func(so runtime.SpawnOptions) (int, error) { spawned = append(spawned, so.Exe); return spawn(so) }
+	if err := Takeover(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	if v := binVersion(t, p.Bin); v != "1.0.0" || len(spawned) != 1 || spawned[0] != p.Bin {
+		t.Fatalf("bin %s, spawned %v", v, spawned)
+	}
+	if st := mustState(t, p); !st.RolledBack || !st.Skipped("1.1.0") || st.RollbackRequested {
+		t.Fatalf("%+v", st)
 	}
 }
 

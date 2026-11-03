@@ -9,6 +9,7 @@ import (
 	goruntime "runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"tally/internal/model"
 	"tally/internal/runtime"
@@ -79,6 +80,13 @@ func TestUpdateCommands(t *testing.T) {
 		t.Fatalf("bin = %q", b)
 	}
 
+	// A second install waits for the first one's update-ok.
+	if _, err := runUpdate(t, "--data-dir", data, "--from-file", archive); !errors.Is(err, update.ErrBusy) {
+		t.Fatalf("install while pending: %v", err)
+	}
+	if _, err := update.MarkOK(p.UpdateState, "1.1.0", time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	out, err = runUpdate(t, "--data-dir", data, "--from-file", archive)
 	if err != nil || !strings.Contains(out, "Installed tally 1.2.0") {
 		t.Fatalf("--from-file: %v\n%s", err, out)

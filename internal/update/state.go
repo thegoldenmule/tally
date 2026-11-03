@@ -21,6 +21,15 @@ type State struct {
 	Attempts int `json:"attempts"`
 	// StartedAt is when the binary was switched.
 	StartedAt time.Time `json:"started_at"`
+	// Staged is written just before the binary is renamed into place and
+	// cleared right after ([Updater.Apply]). A staged state found at start
+	// means Apply was interrupted: [Startup] keeps it if the running binary
+	// is To (the rename happened) and drops it otherwise.
+	Staged bool `json:"staged,omitempty"`
+	// FromSchema is the database schema (goose) version when the switch was
+	// made, i.e. what From runs on. A rollback without a pre-migrate backup
+	// is refused once the database is newer than this.
+	FromSchema int64 `json:"from_schema,omitempty"`
 	// UpdateOK is the "update-ok" mark: To ran healthy for 30 s.
 	UpdateOK bool       `json:"update_ok,omitempty"`
 	OKAt     *time.Time `json:"ok_at,omitempty"`
@@ -30,17 +39,72 @@ type State struct {
 	// RollbackRequested makes the next start roll back (set by an API or CLI
 	// rollback request while the daemon runs).
 	RollbackRequested bool `json:"rollback_requested,omitempty"`
+	// Rollback is the progress of a rollback, recorded before each step so
+	// that a crash at any point resumes at the next start ([Startup]) in
+	// whichever binary runs. Nil when no rollback was started.
+	Rollback *RollbackProgress `json:"rollback,omitempty"`
 	// RolledBack is set after a rollback; From and To keep the versions of
 	// the failed switch.
 	RolledBack   bool       `json:"rolled_back,omitempty"`
 	RolledBackAt *time.Time `json:"rolled_back_at,omitempty"`
-	// SkipVersion is a version that was rolled back; checks do not offer it
-	// again (a newer release, or an explicit --from-file, still can).
-	SkipVersion string `json:"skip_version,omitempty"`
+	// SkipVersions are versions that were rolled back. Checks never offer
+	// them again and Apply refuses them; only an explicit --from-file can
+	// install one. They survive later switches.
+	SkipVersions []string `json:"skip_versions,omitempty"`
+}
+
+// Rollback phases, in order (PLAN.md §12.3 step 4). Each phase names the
+// last step that completed; every step is idempotent.
+const (
+	// PhasePlanned: backup and versions chosen, nothing touched yet.
+	PhasePlanned = "planned"
+	// PhaseExported: newer events, blobs and purged blob ids are saved.
+	PhaseExported = "exported"
+	// PhaseRestored: the pre-migrate database is in place and the export is
+	// re-appended (one transaction, with the system.updated event).
+	PhaseRestored = "restored"
+	// PhaseDone: bin/tally.prev is back in place as bin/tally.
+	PhaseDone = "done"
+)
+
+// RollbackProgress is the crash-safe record of a rollback in progress.
+type RollbackProgress struct {
+	Phase string `json:"phase"`
+	// From is the version rolled back from, To the version restored.
+	From string `json:"from"`
+	To   string `json:"to"`
+	// Backup is the pre-migrate database to restore; "" swaps only the binary.
+	Backup string `json:"backup,omitempty"`
+	// DBOnly restores Backup and keeps the binary.
+	DBOnly bool `json:"db_only,omitempty"`
+	// Export is the saved data of the replaced database (paths and counts).
+	Export *Export `json:"export,omitempty"`
+	// FailedDB is where the replaced database is moved.
+	FailedDB string `json:"failed_db,omitempty"`
+	// EventID is the id of the system.updated event, fixed up front so that
+	// a resumed rollback appends it once.
+	EventID   string    `json:"event_id"`
+	Actor     string    `json:"actor,omitempty"`
+	StartedAt time.Time `json:"started_at"`
 }
 
 // Pending reports whether a switch is waiting for update-ok.
-func (s State) Pending() bool { return s.To != "" && !s.UpdateOK && !s.RolledBack }
+func (s State) Pending() bool {
+	return s.To != "" && !s.Staged && !s.UpdateOK && !s.RolledBack && s.Rollback == nil
+}
+
+// RollbackInProgress reports whether a rollback was started and not finished.
+func (s State) RollbackInProgress() bool { return s.Rollback != nil && s.Rollback.Phase != PhaseDone }
+
+// Skipped reports whether version was rolled back before.
+func (s State) Skipped(version string) bool {
+	for _, v := range s.SkipVersions {
+		if sameVersion(v, version) {
+			return true
+		}
+	}
+	return false
+}
 
 // ReadState reads update-state.json. A missing file is the zero State.
 func ReadState(path string) (State, error) {
