@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -124,7 +125,7 @@ func TestDowngradeGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	backup := filepath.Join(p.Backups, "pre-migrate-1-99999999999999.db")
+	backup := filepath.Join(p.Backups, fmt.Sprintf("pre-migrate-%d-99999999999999.db", bin))
 	vacuumInto(t, p.DB, backup)
 	d, err := sql.Open("sqlite", store.DSN(p.DB))
 	if err != nil {
