@@ -29,6 +29,7 @@
 //	POST /auth/sign-out-all  bearer only: rotate session.key (all browsers signed out)
 //	GET  /control/health   bearer only: pid, version, port
 //	POST /control/stop     bearer only: shut the daemon down (exit 0)
+//	GET  /control/diagnostics  bearer only: in-process counters for `tally doctor`
 package server
 
 import (
@@ -60,6 +61,8 @@ const (
 	PathSignOutAll = "/auth/sign-out-all"
 	PathHealth     = "/control/health"
 	PathStop       = "/control/stop"
+	// PathDiagnostics serves Config.Diagnostics for `tally doctor`.
+	PathDiagnostics = "/control/diagnostics"
 )
 
 // DefaultVitePort is the Vite dev server port when VITE_PORT is unset.
@@ -90,6 +93,9 @@ type Config struct {
 	UI http.Handler
 	// OnStop is called (once, in its own goroutine) by POST /control/stop.
 	OnStop func()
+	// Diagnostics, when set, is served as JSON by GET /control/diagnostics
+	// (bearer only): counters only the daemon process has, for `tally doctor`.
+	Diagnostics func(ctx context.Context) any
 	// Logger receives request errors (default slog.Default()).
 	Logger *slog.Logger
 	// Now is the clock for codes and cookies (default time.Now).
@@ -152,6 +158,7 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("POST "+PathSignOutAll, s.handleSignOutAll)
 	mux.HandleFunc("GET "+PathHealth, s.handleHealth)
 	mux.HandleFunc("POST "+PathStop, s.handleStop)
+	mux.HandleFunc("GET "+PathDiagnostics, s.handleDiagnostics)
 	mux.Handle("/", cfg.UI)
 
 	cop := http.NewCrossOriginProtection()
@@ -215,6 +222,14 @@ func Listen(port int) (net.Listener, error) {
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"pid": os.Getpid(), "version": s.cfg.Version, "port": s.cfg.Port})
+}
+
+func (s *Server) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Diagnostics == nil {
+		writeJSON(w, http.StatusOK, map[string]any{})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.cfg.Diagnostics(r.Context()))
 }
 
 func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {

@@ -1,6 +1,6 @@
 // Package live is the live-tracking and server-sent-events API slice
 // (contract C4; the SSE hub is WP D's, the handlers are wired in Phase 3
-// H0, PLAN.md §9). getLive returns 501 until then.
+// H0, PLAN.md §9). Without dependencies getLive returns 501 (spec generation).
 //
 // GET /api/stream is the single EventSource per tab. Each event's id is the
 // event-store seq, so a reconnect with Last-Event-ID resumes; on any event
@@ -23,6 +23,9 @@ type Deps struct {
 	// Hub is the SSE hub (WP D). Without one, /api/stream sends a single
 	// "not implemented" toast and ends (the Phase 1 stub behaviour).
 	Hub *Hub
+	// Live returns the live view (internal/app/daymodel.Builder.Live). Nil
+	// leaves getLive a 501 stub (spec generation).
+	Live func(ctx context.Context) (model.LiveModel, error)
 }
 
 // StreamEvents maps each SSE event name to its data type (PLAN.md §9).
@@ -56,8 +59,18 @@ type StreamInput struct {
 	LastEventID string `header:"Last-Event-ID" required:"false" doc:"Last seq the client saw"`
 }
 
-func (h *handlers) getLive(context.Context, *struct{}) (*LiveOutput, error) {
-	return nil, apitypes.NotImplemented("getLive")
+func (h *handlers) getLive(ctx context.Context, _ *struct{}) (*LiveOutput, error) {
+	if h.d.Live == nil {
+		return nil, apitypes.NotImplemented("getLive")
+	}
+	m, err := h.d.Live(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if m.Sessions == nil {
+		m.Sessions = []model.LiveSession{}
+	}
+	return &LiveOutput{Body: m}, nil
 }
 
 // stream serves the hub until the client disconnects. Without a hub it is

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -20,9 +21,11 @@ import (
 
 	"tally/internal/api/server"
 	"tally/internal/app"
+	"tally/internal/app/compose"
 	"tally/internal/runtime"
 	"tally/internal/runtime/autostart"
 	"tally/internal/runtime/install"
+	"tally/internal/store"
 )
 
 var (
@@ -56,12 +59,23 @@ var daemonCmd = &cobra.Command{
 		}
 		ctx, stop := signal.NotifyContext(contextOf(cmd), os.Interrupt, syscall.SIGTERM)
 		defer stop()
+		// --port and TALLY_PORT win; otherwise settings server.preferred_port.
+		fromSettings := !cmd.Flags().Changed("port") && os.Getenv("TALLY_PORT") == ""
 		err = app.RunDaemon(ctx, app.DaemonOptions{
-			Paths: p, Version: rootCmd.Version, Port: port, Dev: daemonDev, VitePort: vite,
-			Out: cmd.OutOrStdout(),
+			Paths: p, Version: rootCmd.Version, Port: port, PortFromSettings: fromSettings,
+			Dev: daemonDev, VitePort: vite, Out: cmd.OutOrStdout(),
+			Compose: compose.Options{}.Wire,
 		})
-		if errors.Is(err, app.ErrAlreadyRunning) {
+		switch {
+		case errors.Is(err, app.ErrAlreadyRunning):
 			return nil // exit 0: "do not restart" (PLAN.md §10.2)
+		case errors.Is(err, store.ErrSchemaNewer):
+			// A newer tally migrated this database (a rollback or a manual
+			// downgrade). Exit 0 so the service manager does not restart us in
+			// a loop; `tally doctor` reports it.
+			fmt.Fprintf(cmd.OutOrStdout(), "tally: %v; install a newer tally (run `tally doctor`)\n", err)
+			slog.Error("database schema is newer than this binary; not starting", "err", err)
+			return nil
 		}
 		return err
 	},

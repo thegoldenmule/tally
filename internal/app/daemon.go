@@ -51,6 +51,40 @@ type DaemonOptions struct {
 	UI http.Handler
 	// Ready is called after daemon.json is written (tests, Phase 3 health).
 	Ready func(runtime.DaemonInfo)
+	// Compose, when set, is the composition root (internal/app/compose): it
+	// runs after the lock and the token are in place and returns the store,
+	// services and API dependencies the daemon runs with. Its error is
+	// returned unchanged (the lock is released first), so the caller can
+	// match store.ErrSchemaNewer.
+	Compose func(ctx context.Context, env ComposeEnv) (*Wiring, error)
+	// PortFromSettings makes Wiring.PreferredPort (settings
+	// server.preferred_port) the preferred port instead of Port; the CLI sets
+	// it when neither --port nor TALLY_PORT is given.
+	PortFromSettings bool
+}
+
+// ComposeEnv is what [DaemonOptions.Compose] gets from the daemon.
+type ComposeEnv struct {
+	Paths   runtime.Paths
+	Version string
+	Logger  *slog.Logger
+}
+
+// Wiring is the composition root's result (PLAN.md §15.3 Phase 3 step 3).
+type Wiring struct {
+	// Services replace DaemonOptions.Services (setting both is an error).
+	Services *Registry
+	// Deps replace DaemonOptions.Deps.
+	Deps api.Deps
+	// PreferredPort is settings server.preferred_port (see PortFromSettings).
+	PreferredPort int
+	// Ready runs after daemon.json is written, after DaemonOptions.Ready.
+	Ready func(runtime.DaemonInfo)
+	// Close runs during shutdown after the services stopped and before the
+	// lock is released (it closes the store); it shares the shutdown deadline.
+	Close func(ctx context.Context) error
+	// Diagnostics is served by GET /control/diagnostics for `tally doctor`.
+	Diagnostics func(ctx context.Context) any
 }
 
 // RunDaemon is the daemon's lifecycle skeleton (PLAN.md §10.2, §15.3 Phase 3
@@ -60,17 +94,18 @@ type DaemonOptions struct {
 //     default) and send Go crash output to logs/crash.log;
 //  2. take daemon.lock, or return [ErrAlreadyRunning];
 //  3. load or create auth.token and session.key;
-//  4. (Phase 3: back up and migrate, check update-state.json, register
-//     projectors, re-render the Claude plugin);
-//  5. start o.Services;
+//  4. run o.Compose, the composition root (back up and migrate, check
+//     update-state.json, register projectors, re-render the Claude plugin,
+//     build the services and API dependencies);
+//  5. start the services;
 //  6. bind 127.0.0.1 (preferred port, falling back to a random port only
 //     when it is unavailable) and serve the API and UI;
 //  7. write daemon.json (with this process's identity).
 //
 // Shutdown has one deadline, [ShutdownTimeout], from the moment it starts:
 // remove daemon.json (so nobody discovers a stopping daemon), end SSE
-// streams and shut the HTTP server down, stop the services in reverse, and
-// release the lock last.
+// streams and shut the HTTP server down, stop the services in reverse, run
+// Wiring.Close (the store), and release the lock last.
 func RunDaemon(ctx context.Context, o DaemonOptions) (err error) {
 	if o.Out == nil {
 		o.Out = io.Discard
@@ -119,14 +154,47 @@ func RunDaemon(ctx context.Context, o DaemonOptions) (err error) {
 		return err
 	}
 
-	if err := o.Services.StartAll(ctx); err != nil {
-		return err
+	var w Wiring
+	if o.Compose != nil {
+		wp, cerr := o.Compose(ctx, ComposeEnv{Paths: o.Paths, Version: o.Version, Logger: log})
+		if cerr != nil {
+			return cerr
+		}
+		w = *wp
+		if w.Services != nil {
+			if len(o.Services.Services()) > 0 {
+				if w.Close != nil {
+					withDeadline(func(c context.Context) { _ = w.Close(c) })
+				}
+				return errors.New("app: both DaemonOptions.Services and Wiring.Services are set")
+			}
+			o.Services = w.Services
+		}
+		o.Deps = w.Deps
+		if o.PortFromSettings && w.PreferredPort > 0 {
+			o.Port = w.PreferredPort
+		}
+	}
+	closeWiring := func(sctx context.Context) {
+		if w.Close == nil {
+			return
+		}
+		if cerr := w.Close(sctx); cerr != nil {
+			log.Warn("close", "err", cerr)
+			err = errors.Join(err, cerr)
+		}
+	}
+
+	if serr := o.Services.StartAll(ctx); serr != nil {
+		withDeadline(closeWiring)
+		return errors.Join(serr, err)
 	}
 	stopServices := func(sctx context.Context) {
 		if serr := o.Services.StopAll(sctx); serr != nil {
 			log.Warn("stop services", "err", serr)
 			err = errors.Join(err, serr)
 		}
+		closeWiring(sctx)
 	}
 
 	ln, lerr := server.Listen(o.Port)
@@ -144,7 +212,7 @@ func RunDaemon(ctx context.Context, o DaemonOptions) (err error) {
 	stop := make(chan struct{}, 1)
 	srv, serr := server.New(server.Config{
 		Port: port, Token: token, SessionKey: sessionKey, Version: o.Version, Dev: o.Dev, VitePort: o.VitePort,
-		Deps: o.Deps, UI: o.UI, Logger: log,
+		Deps: o.Deps, UI: o.UI, Logger: log, Diagnostics: w.Diagnostics,
 		OnStop:           func() { stop <- struct{}{} },
 		RotateSessionKey: func() (string, error) { return runtime.RotateSessionKey(o.Paths) },
 	})
@@ -179,6 +247,9 @@ func RunDaemon(ctx context.Context, o DaemonOptions) (err error) {
 	fmt.Fprintf(o.Out, "tally listening on http://127.0.0.1:%d\n", port)
 	if o.Ready != nil {
 		o.Ready(info)
+	}
+	if w.Ready != nil {
+		w.Ready(info)
 	}
 
 	select {
