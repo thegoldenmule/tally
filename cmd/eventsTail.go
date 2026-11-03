@@ -21,18 +21,66 @@ THE SOFTWARE.
 */
 package cmd
 
-import "github.com/spf13/cobra"
+import (
+	"encoding/json"
+	"time"
 
-// eventsTailCmd represents the eventsTail command
+	"github.com/spf13/cobra"
+)
+
+var (
+	eventsTailN        int
+	eventsTailFollow   bool
+	eventsTailInterval time.Duration
+)
+
+// eventsTailCmd prints the newest events as JSON lines and optionally follows the log.
 var eventsTailCmd = &cobra.Command{
 	Use:   "tail",
-	Short: "Follow new events",
+	Short: "Print the newest events (JSON lines); -f follows new ones",
+	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return errNotImplemented(cmd)
+		ctx := cmd.Context()
+		d, err := openStoreRO(ctx, eventsDataDir)
+		if err != nil {
+			return err
+		}
+		defer d.Close()
+		last, err := d.MaxSeq(ctx)
+		if err != nil {
+			return err
+		}
+		last = max(0, last-int64(max(eventsTailN, 0)))
+		enc := json.NewEncoder(cmd.OutOrStdout())
+		for {
+			envs, err := d.ReadAfter(ctx, last, 1000)
+			if err != nil {
+				return err
+			}
+			for _, e := range envs {
+				if err := enc.Encode(e); err != nil {
+					return err
+				}
+				last = e.Seq
+			}
+			if len(envs) == 1000 {
+				continue
+			}
+			if !eventsTailFollow {
+				return nil
+			}
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(eventsTailInterval):
+			}
+		}
 	},
 }
 
 func init() {
 	eventsCmd.AddCommand(eventsTailCmd)
-
+	eventsTailCmd.Flags().IntVarP(&eventsTailN, "lines", "n", 20, "number of past events to print first")
+	eventsTailCmd.Flags().BoolVarP(&eventsTailFollow, "follow", "f", false, "keep printing new events until interrupted")
+	eventsTailCmd.Flags().DurationVar(&eventsTailInterval, "interval", time.Second, "poll interval with --follow")
 }
