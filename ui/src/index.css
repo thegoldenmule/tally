@@ -6,6 +6,13 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+    --color-warning: var(--warning);
+    --color-conflict: var(--conflict);
+    --color-now: var(--now);
+    --color-entry: var(--entry);
+    --color-entry-foreground: var(--entry-foreground);
+    --color-lane: var(--lane);
+    --color-gridline: var(--gridline);
     --font-heading: var(--font-sans);
     --font-sans: 'Geist Variable', sans-serif;
     --color-sidebar-ring: var(--sidebar-ring);
@@ -73,6 +80,20 @@
     --chart-4: oklch(0.371 0 0);
     --chart-5: oklch(0.269 0 0);
     --radius: 0.625rem;
+    --warning: oklch(0.75 0.15 75);
+    --conflict: oklch(0.55 0.22 27);
+    --now: oklch(0.6 0.2 260);
+    --entry: oklch(0.45 0.12 255);
+    --entry-foreground: oklch(0.99 0 0);
+    --lane: oklch(0.985 0 0);
+    --gridline: oklch(0.92 0 0);
+    --hatch: oklch(0.86 0 0);
+    --repo-0: oklch(0.62 0.13 200);
+    --repo-1: oklch(0.62 0.15 145);
+    --repo-2: oklch(0.65 0.15 60);
+    --repo-3: oklch(0.6 0.17 320);
+    --repo-4: oklch(0.6 0.12 280);
+    --repo-5: oklch(0.62 0.14 20);
     --sidebar: oklch(0.985 0 0);
     --sidebar-foreground: oklch(0.145 0 0);
     --sidebar-primary: oklch(0.205 0 0);
@@ -115,9 +136,27 @@
     --sidebar-accent-foreground: oklch(0.985 0 0);
     --sidebar-border: oklch(1 0 0 / 10%);
     --sidebar-ring: oklch(0.556 0 0);
+    --warning: oklch(0.8 0.15 80);
+    --conflict: oklch(0.7 0.19 25);
+    --now: oklch(0.72 0.16 260);
+    --entry: oklch(0.62 0.12 255);
+    --entry-foreground: oklch(0.15 0 0);
+    --lane: oklch(0.18 0 0);
+    --gridline: oklch(1 0 0 / 8%);
+    --hatch: oklch(1 0 0 / 18%);
+    --repo-0: oklch(0.7 0.12 200);
+    --repo-1: oklch(0.72 0.14 145);
+    --repo-2: oklch(0.76 0.13 70);
+    --repo-3: oklch(0.72 0.15 320);
+    --repo-4: oklch(0.72 0.11 280);
+    --repo-5: oklch(0.72 0.13 25);
 }
 
 @layer base {
+  /* Mirrors React Aria's injected pressable rule (see claimPressableStyle in main.tsx). */
+  [data-react-aria-pressable] {
+    touch-action: pan-x pan-y pinch-zoom;
+  }
   * {
     @apply border-border outline-ring/50;
     }
@@ -127,4 +166,21 @@
   html {
     @apply font-sans;
     }
+}
+
+/* Timeline patterns (PLAN.md §8.2). Hatching marks gaps and conflicts; conflicts also get an
+   outline and an icon, so colour is never the only signal. */
+@layer components {
+  .tl-hatch {
+    background-image: repeating-linear-gradient(-45deg, var(--hatch) 0 2px, transparent 2px 7px);
+  }
+  .tl-conflict-hatch {
+    background-image: repeating-linear-gradient(45deg, color-mix(in oklch, var(--conflict) 45%, transparent) 0 2px, transparent 2px 6px);
+  }
+  .tl-repo-0 { --repo: var(--repo-0); }
+  .tl-repo-1 { --repo: var(--repo-1); }
+  .tl-repo-2 { --repo: var(--repo-2); }
+  .tl-repo-3 { --repo: var(--repo-3); }
+  .tl-repo-4 { --repo: var(--repo-4); }
+  .tl-repo-5 { --repo: var(--repo-5); }
 }
