@@ -119,7 +119,7 @@ func Run(o Options) (res Result, err error) {
 		if p := recover(); p != nil {
 			err = fmt.Errorf("hook: panic: %v", p)
 		}
-		if err != nil {
+		if err != nil && o.DataDir != "" { // without a data dir there is nowhere to log
 			logError(paths.HookErrorsLog, errorLine{At: o.Now().UTC(), Event: event, SessionID: session, Error: err.Error()})
 		}
 	}()
