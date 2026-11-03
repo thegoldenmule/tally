@@ -192,7 +192,11 @@ No new questions.
   - Outside bench mode, `TestBinaryNeverPrints` execs one fixture per hook event, plus the hostile cases. All 46 fixtures still run in process (golden test).
   - With `TALLY_HOOK_BENCH=1` it execs all 46, and `bench:hook` now runs `^(TestColdStartBudget|TestBinaryNeverPrints)$` so CI keeps that coverage.
   - `TestErrorLogIsCapped` writes 40 KB lines instead of 4 KB.
-- **Results:** locally `internal/hook` takes 1.0 s under `task check`. `task check` is green and `task bench:hook` passes (macOS p95 4.80 ms, 4.31 ms/op).
+- **No `-trimpath` in the test builds:**
+  - **Why:** CI on `ed17c3f` (run 41716600361) was green on all 5 checks, but `internal/hook` still took 42 s on Windows (20 s on ubuntu) while its test bodies took about 1.5 s. The cost is the build: `-trimpath` changes the build IDs, so the build cannot reuse the archives `go test ./...` already compiled.
+  - **Change:** both test builds (hook `TestMain` and claudeplugin `buildTally`) now omit it.
+  - **Bench on that run:** ubuntu p95 3.42 ms (3.28 ms/op); windows p95 29.61 ms (24.8 ms/op), budgets 30 and 60 ms.
+- **Results:** locally `internal/hook` takes 1.0–1.5 s under `task check`. `task check` is green and `task bench:hook` passes (macOS p95 4.80 ms, 4.31 ms/op).
 
 **Revision 2 CI** (PR #6, run 41709663126 at `42a7772`): **green** on `check (ubuntu-latest)` and `check (windows-latest)`.
 - **bench:hook on ubuntu:** ALL n=800, p50 4.25 ms, p95 4.59 ms, p99 4.94 ms, max 7.21 ms (budget 30 ms); benchmark 4.32 ms/op.
