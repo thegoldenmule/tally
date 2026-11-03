@@ -200,7 +200,17 @@ No new questions.
   - `internal/hook` under `go test` dropped from 42.0 s to **3.5 s on Windows** and from 20.4 s to **1.4 s on ubuntu**; `internal/claudeplugin` takes 0.8 / 0.2 s.
   - **bench:hook on windows:** p95 29.35 ms, 24.4 ms/op (budget 60 ms). The step takes 25.6 s, almost all of it the 900 timed execs.
   - **bench:hook on ubuntu:** p95 5.60 ms, 5.47 ms/op (budget 30 ms).
-- **Results:** locally `internal/hook` takes 1.0–1.5 s under `task check`. `task check` is green and `task bench:hook` passes (macOS p95 4.80 ms, 4.31 ms/op).
+- **Results:** locally `internal/hook` takes 1.0–1.5 s under `task check`.
+
+**Revision 4: rebase onto `origin/main` at `137a730`** (after PR #7, WP B):
+- **`models.go` conflict:** resolved by taking main's side, then `sqlc generate`, `go mod tidy` and `task gen`; the tree is clean afterwards.
+- **`resolveDataDir` clash:** B added `cmd.resolveDataDir` in `cmd/eventsStore.go`, which collided with mine. `tally claude` now calls `claudeDataDirAbs`, which wraps B's function and applies `filepath.Abs`.
+- **CI on `4d2e59b`** (run 41719115740) is **red, but not because of WP A.**
+  - The only failures are `TestIngestDayScenarios/fragmented-cell` and `/rules-config` in B's `internal/sources/claude` (`ingest_test.go:165: repos differ`), on both OSes.
+  - The cause: `repos.List` orders by name (acme-docs before acme-web), but C's `testdata/fixtures/days/{fragmented-cell,rules-config}/inputs.json` lists acme-web first.
+  - **It reproduces on a pristine `git archive origin/main` (137a730)**, so main itself is red. ghx says "main-green" only because main's CI workflow has not run on 137a730 yet.
+  - Every WP A package passes there: `internal/hook` 4.1 s on Windows and 1.1 s on ubuntu, plus `claudeplugin`, `integrationproj` and `spool`.
+  - **Fix (for the orchestrator, B or C):** either sort the expected repos the way `repos.List` does, or make the test compare without regard to order. It is not WP A's to fix. `task check` is green and `task bench:hook` passes (macOS p95 4.80 ms, 4.31 ms/op).
 
 **Revision 2 CI** (PR #6, run 41709663126 at `42a7772`): **green** on `check (ubuntu-latest)` and `check (windows-latest)`.
 - **bench:hook on ubuntu:** ALL n=800, p50 4.25 ms, p95 4.59 ms, p99 4.94 ms, max 7.21 ms (budget 30 ms); benchmark 4.32 ms/op.
