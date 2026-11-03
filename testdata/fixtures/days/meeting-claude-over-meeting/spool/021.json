@@ -1,0 +1,47 @@
+{
+  "spool_v": 1,
+  "id": "01M6EZ8QA0QD9RWHMK7V1FTTTP",
+  "received_at": "2026-11-02T20:30:00Z",
+  "hook_version": "0.3.0",
+  "plugin_version": "0.3.0",
+  "os": "darwin",
+  "pid": 95927,
+  "ppid": 52427,
+  "env": {
+    "AI_AGENT": "claude-code_2-1-317_harness",
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "CLAUDE_CODE_SESSION_ATTENDED": "1",
+    "CLAUDE_CODE_SESSION_ID": "0a2d5b2e-6074-4316-acdb-576e2ec55385",
+    "CLAUDE_EFFORT": "medium",
+    "CLAUDE_PID": "52427",
+    "CLAUDE_PLUGIN_ROOT": "/Users/me/tally-capture/plugin",
+    "CLAUDE_PROJECT_DIR": "/Users/me/src/acme-api"
+  },
+  "git": {
+    "repo_root": "/Users/me/src/acme-api",
+    "branch": "feature/ABC-123",
+    "detached": false
+  },
+  "payload": {
+    "session_id": "0a2d5b2e-6074-4316-acdb-576e2ec55385",
+    "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/0a2d5b2e-6074-4316-acdb-576e2ec55385.jsonl",
+    "cwd": "/Users/me/src/acme-api",
+    "scratchpad_dir": "/private/tmp/claude-501/-Users-me-src-acme-api/0a2d5b2e-6074-4316-acdb-576e2ec55385/scratchpad",
+    "prompt_id": "ca2585f4-8762-4bfa-8683-06746b98d7e4",
+    "permission_mode": "default",
+    "effort": {
+      "level": "medium"
+    },
+    "hook_event_name": "Stop",
+    "stop_hook_active": false,
+    "background_tasks": {
+      "_count": 0
+    },
+    "session_crons": {
+      "_count": 0
+    }
+  },
+  "text": {
+    "last_assistant_message": "Release note added."
+  }
+}

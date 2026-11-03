@@ -1,0 +1,214 @@
+package engine
+
+import (
+	"cmp"
+	"slices"
+	"time"
+
+	"tally/internal/intervals"
+	"tally/internal/model"
+)
+
+// sub is one free piece of a cell (a cell minus entries and gap marks can
+// fall apart into several pieces) with the items that cover it.
+type sub struct {
+	iv      intervals.Interval
+	contrib []contrib
+}
+
+type contrib struct {
+	item  int
+	units int64 // covered nanoseconds × item weight
+}
+
+// keyUnits is one key's coverage in a cell.
+type keyUnits struct {
+	key      int
+	units    int64
+	meeting  bool      // a meeting contributes to this key here
+	earliest time.Time // earliest covered instant of this key's evidence in the cell
+}
+
+// cellInfo is one grid cell of the local day (PLAN.md §6.1 step 7).
+type cellInfo struct {
+	iv      intervals.Interval
+	subs    []sub
+	freeLen time.Duration
+	partial bool
+	keys    []keyUnits // sorted by key index
+	winner  int        // key index, or -1
+	// frag: three or more keys compete in the cell.
+	frag bool
+	// contested: meeting_precedence = conflict and the contested overlap
+	// claims the cell, so it gets no proposal.
+	contested bool
+	ratio     float64 // winner coverage / free length
+}
+
+func (r *run) buildCells() {
+	lines := intervals.DayGridLines(r.day, r.loc, r.grid)
+	r.cells = make([]cellInfo, len(lines))
+	for i, l := range lines {
+		end := r.bounds.End
+		if i+1 < len(lines) {
+			end = lines[i+1]
+		}
+		c := &r.cells[i]
+		c.iv = intervals.New(l, end)
+		c.winner = -1
+		for _, f := range intervals.Subtract([]intervals.Interval{c.iv}, r.blocked) {
+			c.subs = append(c.subs, sub{iv: f})
+			c.freeLen += intervals.Len(f)
+		}
+		c.partial = c.freeLen < intervals.Len(c.iv)
+	}
+
+	// Distribute items over the cells they touch.
+	for idx := range r.items {
+		it := &r.items[idx]
+		ci, _ := slices.BinarySearchFunc(r.cells, it.iv.Start, func(c cellInfo, t time.Time) int {
+			if !c.iv.End.After(t) {
+				return -1
+			}
+			if c.iv.Start.After(t) {
+				return 1
+			}
+			return 0
+		})
+		for ; ci < len(r.cells) && r.cells[ci].iv.Start.Before(it.iv.End); ci++ {
+			c := &r.cells[ci]
+			for s := range c.subs {
+				ov := intervals.Clip(it.iv, c.subs[s].iv)
+				if intervals.Empty(ov) {
+					continue
+				}
+				c.subs[s].contrib = append(c.subs[s].contrib, contrib{item: idx, units: int64(intervals.Len(ov)) * it.w})
+				c.addKey(it.key, int64(intervals.Len(ov))*it.w, it.kind == model.EvidenceMeeting, ov.Start)
+			}
+		}
+	}
+
+	fill := r.s.MinCellFill
+	for i := range r.cells {
+		c := &r.cells[i]
+		if c.freeLen <= 0 {
+			continue
+		}
+		competing := 0
+		for _, k := range c.keys {
+			if k.units > 0 {
+				competing++
+			}
+		}
+		c.frag = competing >= 3
+		if c.partial && float64(c.freeLen) < fill*float64(intervals.Len(c.iv)) {
+			continue // the free part is too small to propose anything
+		}
+		if len(r.contested) > 0 {
+			var contested time.Duration
+			for _, s := range c.subs {
+				contested += intervals.Total(intervals.Intersect([]intervals.Interval{s.iv}, r.contested))
+			}
+			if contested > 0 && float64(contested) >= fill*float64(c.freeLen) {
+				c.contested = true
+				continue
+			}
+		}
+		best := -1
+		for j := range c.keys {
+			if c.keys[j].units > 0 && (best < 0 || r.beats(&c.keys[j], &c.keys[best])) {
+				best = j
+			}
+		}
+		if best < 0 {
+			continue
+		}
+		need := fill * float64(c.freeLen) * float64(fullWeight)
+		if float64(c.keys[best].units) >= need {
+			c.winner = c.keys[best].key
+			c.ratio = float64(c.keys[best].units) / (float64(c.freeLen) * float64(fullWeight))
+		}
+	}
+}
+
+func (c *cellInfo) addKey(key int, units int64, meeting bool, at time.Time) {
+	j, found := slices.BinarySearchFunc(c.keys, key, func(k keyUnits, key int) int { return cmp.Compare(k.key, key) })
+	if !found {
+		c.keys = slices.Insert(c.keys, j, keyUnits{key: key, earliest: at})
+	}
+	k := &c.keys[j]
+	k.units += units
+	k.meeting = k.meeting || meeting
+	if at.Before(k.earliest) {
+		k.earliest = at
+	}
+}
+
+// beats orders cell candidates: most coverage, then a meeting, then the
+// earliest-starting evidence, then the key's text (PLAN.md §6.1 step 7).
+func (r *run) beats(a, b *keyUnits) bool {
+	if a.units != b.units {
+		return a.units > b.units
+	}
+	if a.meeting != b.meeting {
+		return a.meeting
+	}
+	if !a.earliest.Equal(b.earliest) {
+		return a.earliest.Before(b.earliest)
+	}
+	return keyString(r.keys[a.key]) < keyString(r.keys[b.key])
+}
+
+// prop is a proposal under construction (PLAN.md §6.1 step 8).
+type prop struct {
+	id    string
+	iv    intervals.Interval
+	key   int
+	cells []int
+	// units per item index, only the winning key's items.
+	units map[int]int64
+}
+
+// buildProposals merges adjacent winning cell pieces with the same key.
+func (r *run) buildProposals() {
+	var props []*prop
+	var cur *prop
+	// Pieces join the open proposal only when they touch it and share its
+	// key, so an entry or gap mark always ends a proposal.
+	for ci := range r.cells {
+		c := &r.cells[ci]
+		if c.winner < 0 {
+			cur = nil
+			continue
+		}
+		for _, s := range c.subs {
+			if cur == nil || cur.key != c.winner || !cur.iv.End.Equal(s.iv.Start) {
+				cur = &prop{iv: s.iv, key: c.winner, units: map[int]int64{}}
+				props = append(props, cur)
+			} else {
+				cur.iv.End = s.iv.End
+			}
+			if n := len(cur.cells); n == 0 || cur.cells[n-1] != ci {
+				cur.cells = append(cur.cells, ci)
+			}
+			for _, ct := range s.contrib {
+				if r.items[ct.item].key == c.winner {
+					cur.units[ct.item] += ct.units
+				}
+			}
+		}
+	}
+	dismissed := map[string]bool{}
+	for _, id := range r.in.DismissedProposalIDs {
+		dismissed[id] = true
+	}
+	r.props = r.props[:0]
+	for _, p := range props {
+		p.id = ProposalID(r.day, p.iv.Start, p.iv.End, r.keys[p.key])
+		if dismissed[p.id] {
+			r.dismissedRanges = append(r.dismissedRanges, p.iv)
+			continue
+		}
+		r.props = append(r.props, p)
+	}
+}

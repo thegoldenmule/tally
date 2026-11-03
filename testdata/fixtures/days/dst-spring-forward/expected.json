@@ -1,0 +1,223 @@
+{
+  "date": "2026-03-08",
+  "timezone": "America/Chicago",
+  "start": "2026-03-08T06:00:00Z",
+  "end": "2026-03-09T05:00:00Z",
+  "engine_version": 1,
+  "inputs_hash": "49346278e457a85e0de9daa581cf7e2b",
+  "status": "open",
+  "ready_for_review": false,
+  "work_hours": [
+    {
+      "start": "2026-03-08T06:00:00Z",
+      "end": "2026-03-08T09:00:00Z"
+    }
+  ],
+  "lanes": {
+    "calendar": [],
+    "claude": [
+      {
+        "key": "d3bcb7a418f29e5d",
+        "label": "acme-api",
+        "repo_root": "/Users/me/src/acme-api",
+        "blocks": [
+          {
+            "kind": "attention",
+            "session_id": "bdbff4f1-45ac-4b5a-a1f5-346e09328723",
+            "start": "2026-03-08T07:28:00Z",
+            "end": "2026-03-08T08:23:00Z",
+            "branch": "feature/ABC-123",
+            "capped": false,
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M3VNBWG0P64CZVCCMFTND73T"
+          },
+          {
+            "kind": "turn",
+            "session_id": "bdbff4f1-45ac-4b5a-a1f5-346e09328723",
+            "prompt_id": "2635491e-37d2-4d7d-ad9c-ba01df7736eb",
+            "start": "2026-03-08T07:28:00Z",
+            "end": "2026-03-08T07:58:00Z",
+            "branch": "feature/ABC-123",
+            "capped": false,
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M3VNBWG0P64CZVCCMFTND73T"
+          },
+          {
+            "kind": "turn",
+            "session_id": "bdbff4f1-45ac-4b5a-a1f5-346e09328723",
+            "prompt_id": "e709b5c6-0f54-444d-ac64-c770bce1e0ef",
+            "start": "2026-03-08T08:03:00Z",
+            "end": "2026-03-08T08:23:00Z",
+            "branch": "feature/ABC-123",
+            "capped": false,
+            "weight": 1,
+            "key": {
+              "project_id": "prj-acme-api",
+              "task_id": "tsk-acme-api-dev",
+              "billable": true
+            },
+            "rule_id": "01M3VNBWG0P64CZVCCMFTND73T"
+          }
+        ]
+      }
+    ],
+    "commits": [
+      {
+        "repo_id": "d3bcb7a418f29e5d",
+        "sha": "a317b832a923dd0da32139ef74252e9e00000000",
+        "at": "2026-03-08T08:18:00Z",
+        "subject": "ABC-123: skip nonexistent wall times"
+      }
+    ]
+  },
+  "proposals": [
+    {
+      "id": "p-677b0aacd77d3243b0299de2002b0a06",
+      "start": "2026-03-08T07:30:00Z",
+      "end": "2026-03-08T08:30:00Z",
+      "key": {
+        "project_id": "prj-acme-api",
+        "task_id": "tsk-acme-api-dev",
+        "billable": true
+      },
+      "description": "acme-api · ABC-123 — ABC-123: skip nonexistent wall times",
+      "confidence": "high",
+      "evidence": [
+        {
+          "kind": "turn",
+          "ref": "bdbff4f1-45ac-4b5a-a1f5-346e09328723/2635491e-37d2-4d7d-ad9c-ba01df7736eb",
+          "seconds": 1980,
+          "label": "acme-api · feature/ABC-123"
+        },
+        {
+          "kind": "turn",
+          "ref": "bdbff4f1-45ac-4b5a-a1f5-346e09328723/e709b5c6-0f54-444d-ac64-c770bce1e0ef",
+          "seconds": 1200,
+          "label": "acme-api · feature/ABC-123"
+        },
+        {
+          "kind": "commit",
+          "ref": "a317b832a923dd0da32139ef74252e9e00000000",
+          "seconds": 0,
+          "label": "ABC-123: skip nonexistent wall times"
+        }
+      ],
+      "rule_id": "01M3VNBWG0P64CZVCCMFTND73T",
+      "conflict_ids": []
+    }
+  ],
+  "entries": [],
+  "gap_marks": [],
+  "gaps": [
+    {
+      "start": "2026-03-08T06:00:00Z",
+      "end": "2026-03-08T07:30:00Z",
+      "seconds": 5400
+    },
+    {
+      "start": "2026-03-08T08:30:00Z",
+      "end": "2026-03-08T09:00:00Z",
+      "seconds": 1800
+    }
+  ],
+  "conflicts": [],
+  "dismissed_proposal_ids": [],
+  "ignored_conflict_ids": [],
+  "totals": {
+    "entry_seconds": 0,
+    "proposed_seconds": 3600,
+    "gap_seconds": 7200,
+    "marked_seconds": 0,
+    "by_project": [
+      {
+        "project_id": "prj-acme-api",
+        "entry_seconds": 0,
+        "proposed_seconds": 3600,
+        "billable_seconds": 0
+      }
+    ]
+  },
+  "settings": {
+    "grid_minutes": 30,
+    "min_cell_fill": 0.34,
+    "lead_in": "2m",
+    "tail_after_stop": "3m",
+    "idle_threshold": "10m",
+    "max_unattended_turn": "30m",
+    "parallel_attribution": "last_prompt",
+    "meeting_precedence": "meeting_over_claude",
+    "count_tentative": true,
+    "work_hours": {
+      "mon": [
+        {
+          "start": "08:00",
+          "end": "18:00"
+        }
+      ],
+      "tue": [
+        {
+          "start": "08:00",
+          "end": "18:00"
+        }
+      ],
+      "wed": [
+        {
+          "start": "08:00",
+          "end": "18:00"
+        }
+      ],
+      "thu": [
+        {
+          "start": "08:00",
+          "end": "18:00"
+        }
+      ],
+      "fri": [
+        {
+          "start": "08:00",
+          "end": "18:00"
+        }
+      ],
+      "sat": [],
+      "sun": [
+        {
+          "start": "00:00",
+          "end": "04:00"
+        }
+      ]
+    },
+    "timezone": "America/Chicago",
+    "review_time": "17:30",
+    "ticket_regex": "[A-Z][A-Z0-9]+-\\d+",
+    "identity": {
+      "emails": [
+        "me@example.com"
+      ]
+    },
+    "description_template": "{repo} · {branch_ticket|branch} — {top_commit_subjects|top_paths}",
+    "prompt_retention_days": 90,
+    "calendar_poll": "10m",
+    "git_scan": "15m",
+    "update": {
+      "source": "off",
+      "channel": "stable",
+      "check_interval": "24h"
+    },
+    "server": {
+      "preferred_port": 47615
+    },
+    "backups": {
+      "daily_keep": 7
+    }
+  }
+}

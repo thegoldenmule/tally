@@ -1,0 +1,15 @@
+{
+  "name": "partial-cells",
+  "description": "Off-grid entries and a gap mark cut cells: an entry 09:07–09:52 leaves partial cells 09:00–09:07 and 09:52–10:00 (proposal edges on the entry edges); a break 11:20–11:35 leaves 11:15–11:20, which is too small (5 < 0.34 × 15 minutes) and stays a gap; a 5-minute entry 12:05–12:10 inside one cell splits it into two proposal pieces.",
+  "date": "2026-11-03",
+  "timezone": "America/Chicago",
+  "settings": {
+    "identity": {
+      "emails": [
+        "me@example.com"
+      ]
+    },
+    "timezone": "America/Chicago"
+  },
+  "expected": "golden"
+}

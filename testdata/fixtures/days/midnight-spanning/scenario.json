@@ -1,0 +1,15 @@
+{
+  "name": "midnight-spanning",
+  "description": "Tuesday 2026-11-03 (America/Chicago, day = 06:00Z–06:00Z). Work that started at 23:42 the evening before runs past midnight (only 00:00–00:28 belongs to this day), work that starts at 23:20 tonight runs past the end of the day (its proposal ends exactly at midnight), and a mid-morning turn. An entry of the previous day (22:00–24:00 on 11-02) is in the inputs but not in this day's model.",
+  "date": "2026-11-03",
+  "timezone": "America/Chicago",
+  "settings": {
+    "identity": {
+      "emails": [
+        "me@example.com"
+      ]
+    },
+    "timezone": "America/Chicago"
+  },
+  "expected": "golden"
+}

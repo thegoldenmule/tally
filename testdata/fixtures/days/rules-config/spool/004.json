@@ -1,0 +1,42 @@
+{
+  "spool_v": 1,
+  "id": "01M6GZXT80J9BY6SXA5J79QZ42",
+  "received_at": "2026-11-03T15:20:00Z",
+  "hook_version": "0.3.0",
+  "plugin_version": "0.3.0",
+  "os": "darwin",
+  "pid": 40003,
+  "ppid": 34500,
+  "env": {
+    "AI_AGENT": "claude-code_2-1-317_harness",
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "CLAUDE_CODE_SESSION_ATTENDED": "1",
+    "CLAUDE_CODE_SESSION_ID": "27f90b41-b79a-4aa5-aaf4-6eab22891970",
+    "CLAUDE_EFFORT": "medium",
+    "CLAUDE_PID": "34500",
+    "CLAUDE_PLUGIN_ROOT": "/Users/me/tally-capture/plugin",
+    "CLAUDE_PROJECT_DIR": "/Users/me/notes"
+  },
+  "payload": {
+    "background_tasks": {
+      "_count": 0
+    },
+    "cwd": "/Users/me/notes",
+    "effort": {
+      "level": "medium"
+    },
+    "hook_event_name": "Stop",
+    "permission_mode": "default",
+    "prompt_id": "d2a0d1ec-a1e5-4d11-a0f7-faf0d051d3f4",
+    "scratchpad_dir": "/private/tmp/claude-501/-Users-me-notes/27f90b41-b79a-4aa5-aaf4-6eab22891970/scratchpad",
+    "session_crons": {
+      "_count": 0
+    },
+    "session_id": "27f90b41-b79a-4aa5-aaf4-6eab22891970",
+    "stop_hook_active": false,
+    "transcript_path": "/Users/me/.claude/projects/-Users-me-notes/27f90b41-b79a-4aa5-aaf4-6eab22891970.jsonl"
+  },
+  "text": {
+    "last_assistant_message": "Added /healthz and a test; all tests pass."
+  }
+}

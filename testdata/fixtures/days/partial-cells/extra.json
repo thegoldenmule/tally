@@ -1,0 +1,153 @@
+{
+  "meetings": [],
+  "commits": [
+    {
+      "repo_id": "d3bcb7a418f29e5d",
+      "sha": "29638c231602fc45f3e0d5a6828d576a00000000",
+      "author_time": "2026-11-03T16:40:00Z",
+      "committer_time": "2026-11-03T16:40:00Z",
+      "subject": "ABC-123: round invoice totals",
+      "files_changed": [
+        "invoice.go"
+      ],
+      "author_email": "me@example.com"
+    }
+  ],
+  "entries": [
+    {
+      "id": "01M3VNBWG0AE7QPC174SARRR8B",
+      "version": 1,
+      "date": "2026-11-03",
+      "start": "2026-11-03T15:07:00Z",
+      "end": "2026-11-03T15:52:00Z",
+      "project_id": "prj-acme-api",
+      "task_id": "tsk-acme-api-dev",
+      "description": "Customer call about invoices",
+      "billable": true,
+      "origin": "user"
+    },
+    {
+      "id": "01M3VNBWG0S7XY88EA4ZZ6NVWQ",
+      "version": 1,
+      "date": "2026-11-03",
+      "start": "2026-11-03T18:05:00Z",
+      "end": "2026-11-03T18:10:00Z",
+      "project_id": "prj-internal",
+      "description": "Quick sync",
+      "billable": false,
+      "origin": "user"
+    }
+  ],
+  "gap_marks": [
+    {
+      "gap_id": "01M3VNBWG0BZW2V2PTVRVQN8B8",
+      "date": "2026-11-03",
+      "start": "2026-11-03T17:20:00Z",
+      "end": "2026-11-03T17:35:00Z",
+      "kind": "break"
+    }
+  ],
+  "rules": [
+    {
+      "id": "01M3VNBWG0K81R806NVZ67ASNH",
+      "priority": 100,
+      "enabled": true,
+      "match": {
+        "kind": "repo",
+        "value": "d3bcb7a418f29e5d"
+      },
+      "then": {
+        "project_id": "prj-acme-api",
+        "task_id": "tsk-acme-api-dev"
+      }
+    }
+  ],
+  "catalog": {
+    "clients": [
+      {
+        "id": "cli-acme",
+        "code": "ACME",
+        "name": "Acme Corp",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "cli-internal",
+        "code": "INT",
+        "name": "Internal",
+        "billable_default": false,
+        "external_refs": {},
+        "archived": false
+      }
+    ],
+    "projects": [
+      {
+        "id": "prj-acme-api",
+        "client_id": "cli-acme",
+        "code": "ACME-API",
+        "name": "Acme API",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "prj-acme-web",
+        "client_id": "cli-acme",
+        "code": "ACME-WEB",
+        "name": "Acme Web",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "prj-internal",
+        "client_id": "cli-internal",
+        "code": "INT-MTG",
+        "name": "Internal meetings",
+        "billable_default": false,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "prj-acme-docs",
+        "client_id": "cli-acme",
+        "code": "ACME-DOCS",
+        "name": "Acme Docs",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      }
+    ],
+    "tasks": [
+      {
+        "id": "tsk-acme-api-dev",
+        "project_id": "prj-acme-api",
+        "code": "DEV",
+        "name": "Development",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "tsk-internal-standup",
+        "project_id": "prj-internal",
+        "code": "STANDUP",
+        "name": "Stand-ups",
+        "billable_default": false,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "tsk-internal-notes",
+        "project_id": "prj-internal",
+        "code": "NOTES",
+        "name": "Notes and planning",
+        "billable_default": false,
+        "external_refs": {},
+        "archived": false
+      }
+    ]
+  },
+  "suspended": []
+}

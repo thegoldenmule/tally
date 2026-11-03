@@ -1,0 +1,129 @@
+package engine
+
+import (
+	"reflect"
+	"testing"
+	"time"
+
+	"tally/internal/model"
+)
+
+var (
+	timeType = reflect.TypeFor[time.Time]()
+	dateType = reflect.TypeFor[model.LocalDate]()
+)
+
+// fill sets every leaf of v to a non-zero value and gives every slice one
+// element and every pointer and map a value.
+func fill(v reflect.Value, n *int) {
+	*n++
+	switch {
+	case v.Type() == timeType:
+		v.Set(reflect.ValueOf(time.Date(2026, 11, 3, 15, 0, *n, 0, time.UTC)))
+		return
+	case v.Type() == dateType:
+		v.Set(reflect.ValueOf(model.MustParseLocalDate("2026-11-03")))
+		return
+	}
+	switch v.Kind() {
+	case reflect.Struct:
+		for i := 0; i < v.NumField(); i++ {
+			fill(v.Field(i), n)
+		}
+	case reflect.Slice:
+		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
+		fill(v.Index(0), n)
+	case reflect.Pointer:
+		v.Set(reflect.New(v.Type().Elem()))
+		fill(v.Elem(), n)
+	case reflect.Map:
+		v.Set(reflect.MakeMap(v.Type()))
+		v.SetMapIndex(reflect.ValueOf("k"), reflect.ValueOf("v"))
+	case reflect.String:
+		v.SetString("s" + string(rune('a'+*n%26)))
+	case reflect.Int, reflect.Int64:
+		v.SetInt(int64(*n))
+	case reflect.Bool:
+		v.SetBool(true)
+	default:
+		panic("fill: unhandled kind " + v.Kind().String())
+	}
+}
+
+// leaves calls visit with a mutator for every leaf field under v.
+func leaves(v reflect.Value, path string, visit func(path string, mutate func())) {
+	switch {
+	case v.Type() == timeType:
+		visit(path, func() { v.Set(reflect.ValueOf(v.Interface().(time.Time).Add(time.Second))) })
+		return
+	case v.Type() == dateType:
+		visit(path, func() { v.Set(reflect.ValueOf(v.Interface().(model.LocalDate).AddDays(1))) })
+		return
+	}
+	switch v.Kind() {
+	case reflect.Struct:
+		for i := 0; i < v.NumField(); i++ {
+			leaves(v.Field(i), path+"."+v.Type().Field(i).Name, visit)
+		}
+	case reflect.Slice:
+		leaves(v.Index(0), path+"[0]", visit)
+	case reflect.Pointer:
+		visit(path+"(nil)", func() { v.Set(reflect.Zero(v.Type())) })
+		leaves(v.Elem(), path+"*", visit)
+	case reflect.Map:
+		visit(path, func() { v.SetMapIndex(reflect.ValueOf("k2"), reflect.ValueOf("v")) })
+	case reflect.String:
+		visit(path, func() { v.SetString(v.String() + "x") })
+	case reflect.Int, reflect.Int64:
+		visit(path, func() { v.SetInt(v.Int() + 1) })
+	case reflect.Bool:
+		visit(path, func() { v.SetBool(!v.Bool()) })
+	}
+}
+
+// TestHasherCoversInputs mutates every leaf field of model.Inputs, one at a
+// time, and requires InputsHash to change, so a field added to the model
+// can never be left out of the cache key.
+func TestHasherCoversInputs(t *testing.T) {
+	day := model.MustParseLocalDate("2026-11-03")
+	s := model.DefaultSettings(model.UpdateSourceOff)
+	var in model.Inputs
+	n := 0
+	fill(reflect.ValueOf(&in).Elem(), &n)
+	base := InputsHash(day, time.UTC, in, s)
+	count := 0
+	var probe model.Inputs
+	fill(reflect.ValueOf(&probe).Elem(), new(int))
+	leaves(reflect.ValueOf(&probe).Elem(), "Inputs", func(path string, _ func()) {
+		count++
+		var cp model.Inputs
+		fill(reflect.ValueOf(&cp).Elem(), new(int))
+		var target func()
+		leaves(reflect.ValueOf(&cp).Elem(), "Inputs", func(p string, m func()) {
+			if p == path {
+				target = m
+			}
+		})
+		target()
+		if InputsHash(day, time.UTC, cp, s) == base {
+			t.Errorf("changing %s does not change InputsHash", path)
+		}
+	})
+	if count < 100 {
+		t.Fatalf("only %d leaves visited", count)
+	}
+	if InputsHash(day, time.UTC, in, s) != base {
+		t.Fatal("InputsHash is not stable")
+	}
+	if InputsHash(day.AddDays(1), time.UTC, in, s) == base || InputsHash(day, time.Local, in, s) == base && time.Local.String() != "UTC" {
+		t.Error("day and zone must be part of the hash")
+	}
+	s2 := s
+	s2.GridMinutes = 30
+	if InputsHash(day, time.UTC, in, s2) == base {
+		t.Error("settings must be part of the hash")
+	}
+	if dm := Propose(day, time.UTC, in, s); dm.InputsHash != base {
+		t.Errorf("DayModel.InputsHash %s != InputsHash %s", dm.InputsHash, base)
+	}
+}
