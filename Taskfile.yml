@@ -133,9 +133,11 @@ tasks:
         cmd: GOOS={{.ITEM}} go vet ./...
 
   bench:hook:
-    desc: Hook cold-start benchmark (stub until the hook package exists)
+    desc: Hook cold-start gate (exec p95 < 30 ms macOS/Linux, < 60 ms Windows; fails over budget) plus inittrace and a Go benchmark
+    env:
+      TALLY_HOOK_BENCH: '1'
     cmds:
-      - echo "bench:hook is a stub; the hook cold-start benchmark lands with the hook work package"
+      - go test ./internal/hook -run '^TestColdStartBudget$' -bench '^BenchmarkHookColdStart$' -benchtime 100x -count 1 -v
 
   release:snapshot:
     desc: Test packaging with a GoReleaser snapshot build

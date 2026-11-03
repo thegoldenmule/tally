@@ -184,10 +184,16 @@ func TestRenderToAtomic(t *testing.T) {
 			default:
 			}
 			for _, rel := range []string{PluginManifestFile, HooksFile, MarketplaceManifestFile} {
-				if _, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel))); err != nil {
+				// Only "does not exist" counts: on Windows a read can hit a
+				// transient sharing violation while the file is replaced.
+				if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(rel))); os.IsNotExist(err) {
 					missing.Add(1)
 				}
 			}
+			if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(PluginDir))); os.IsNotExist(err) {
+				missing.Add(1)
+			}
+			time.Sleep(100 * time.Microsecond)
 		}
 	}()
 	for i := range 40 {
