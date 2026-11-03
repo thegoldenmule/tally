@@ -32,7 +32,14 @@ func names(t *testing.T, dir string) []string {
 }
 
 func TestDailyBackupAndPrune(t *testing.T) {
-	d := openTemp(t, store.Options{})
+	backedUp := make(chan struct{}, 4)
+	d := openTemp(t, store.Options{OnAppend: func(envs []events.Envelope) {
+		for _, e := range envs {
+			if e.Type == events.TypeSystemBackupCreated {
+				backedUp <- struct{}{}
+			}
+		}
+	}})
 	dir := filepath.Join(t.TempDir(), "backups")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -49,6 +56,7 @@ func TestDailyBackupAndPrune(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	<-backedUp
 	if filepath.Base(path) != "daily-2026-11-03.db" {
 		t.Fatalf("path %q", path)
 	}
@@ -77,12 +85,13 @@ func TestDailyBackupAndPrune(t *testing.T) {
 	if err := b.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for !slices.Contains(names(t, dir), "daily-2026-11-04.db") {
-		if time.Now().After(deadline) {
-			t.Fatal("service did not back up")
-		}
-		time.Sleep(10 * time.Millisecond)
+	select {
+	case <-backedUp:
+	case <-time.After(10 * time.Second):
+		t.Fatal("service did not back up")
+	}
+	if !slices.Contains(names(t, dir), "daily-2026-11-04.db") {
+		t.Fatalf("files %v", names(t, dir))
 	}
 	if err := b.Stop(ctx); err != nil {
 		t.Fatal(err)
