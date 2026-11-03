@@ -41,8 +41,8 @@ func TestReader(t *testing.T) {
 	if err != nil || len(names) != 4 || !slices.IsSorted(names) {
 		t.Fatalf("pending %v %v", names, err)
 	}
-	items, bad := r.Read(append(names, "vanished.json"))
-	if len(items) != 3 || len(bad) != 1 || bad[0].Name != "01ZZZZZZZZZZZZZZZZZZZZZZZZ.json" {
+	items, bad, unreadable := r.Read(append(names, "vanished.json"))
+	if len(items) != 3 || len(bad) != 1 || len(unreadable) != 0 || bad[0].Name != "01ZZZZZZZZZZZZZZZZZZZZZZZZ.json" {
 		t.Fatalf("items %d bad %+v", len(items), bad)
 	}
 	for i := 1; i < len(items); i++ {
