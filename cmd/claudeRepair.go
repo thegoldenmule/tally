@@ -21,18 +21,39 @@ THE SOFTWARE.
 */
 package cmd
 
-import "github.com/spf13/cobra"
+import (
+	"fmt"
 
-// claudeRepairCmd represents the claudeRepair command
+	"github.com/spf13/cobra"
+
+	"tally/internal/claudeplugin"
+)
+
+// claudeRepairCmd re-renders the plugin, re-adds the marketplace,
+// reinstalls when needed and enables the plugin (PLAN.md §11.4).
 var claudeRepairCmd = &cobra.Command{
 	Use:   "repair",
 	Short: "Repair the Claude plugin install",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return errNotImplemented(cmd)
+		m, err := claudeManager()
+		if err != nil {
+			return err
+		}
+		if err := m.Repair(cmd.Context()); err != nil {
+			return explainNoCLI(cmd, claudeplugin.ManualRepairCommands(m.MarketplaceDir()), err)
+		}
+		s, err := m.Status(cmd.Context())
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "Repaired; health is %s.\n", s.Health)
+		for _, a := range s.Advice {
+			fmt.Fprintln(cmd.OutOrStdout(), "  - "+a)
+		}
+		return nil
 	},
 }
 
 func init() {
 	claudeCmd.AddCommand(claudeRepairCmd)
-
 }

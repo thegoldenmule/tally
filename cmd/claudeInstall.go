@@ -21,18 +21,33 @@ THE SOFTWARE.
 */
 package cmd
 
-import "github.com/spf13/cobra"
+import (
+	"fmt"
 
-// claudeInstallCmd represents the claudeInstall command
+	"github.com/spf13/cobra"
+
+	"tally/internal/claudeplugin"
+)
+
+// claudeInstallCmd renders the marketplace and installs the plugin with the
+// claude CLI at user scope (PLAN.md §11.2).
 var claudeInstallCmd = &cobra.Command{
 	Use:   "install",
 	Short: "Install the Claude plugin",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return errNotImplemented(cmd)
+		m, err := claudeManager()
+		if err != nil {
+			return err
+		}
+		if err := m.Install(cmd.Context()); err != nil {
+			return explainNoCLI(cmd, claudeplugin.ManualInstallCommands(m.MarketplaceDir()), err)
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "Installed %s (scope %s) from %s.\nNew Claude Code sessions record activity; running sessions pick it up when they restart.\n",
+			claudeplugin.PluginID, claudeplugin.Scope, m.MarketplaceDir())
+		return nil
 	},
 }
 
 func init() {
 	claudeCmd.AddCommand(claudeInstallCmd)
-
 }
