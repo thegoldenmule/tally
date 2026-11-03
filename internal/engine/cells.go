@@ -26,7 +26,7 @@ type keyUnits struct {
 	key      int
 	units    int64
 	meeting  bool      // a meeting contributes to this key here
-	earliest time.Time // earliest covered instant of this key's evidence in the cell
+	earliest time.Time // earliest start of this key's evidence (item.start) in the cell
 }
 
 // cellInfo is one grid cell of the local day (PLAN.md §6.1 step 7).
@@ -42,7 +42,7 @@ type cellInfo struct {
 	// contested: meeting_precedence = conflict and the contested overlap
 	// claims the cell, so it gets no proposal.
 	contested bool
-	ratio     float64 // winner coverage / free length
+	winUnits  int64 // the winner's coverage (fraction of the cell: winUnits / (freeLen × fullWeight))
 }
 
 func (r *run) buildCells() {
@@ -83,7 +83,7 @@ func (r *run) buildCells() {
 					continue
 				}
 				c.subs[s].contrib = append(c.subs[s].contrib, contrib{item: idx, units: int64(intervals.Len(ov)) * it.w})
-				c.addKey(it.key, int64(intervals.Len(ov))*it.w, it.kind == model.EvidenceMeeting, ov.Start)
+				c.addKey(it.key, int64(intervals.Len(ov))*it.w, it.kind == model.EvidenceMeeting, it.start)
 			}
 		}
 	}
@@ -126,7 +126,7 @@ func (r *run) buildCells() {
 		need := fill * float64(c.freeLen) * float64(fullWeight)
 		if float64(c.keys[best].units) >= need {
 			c.winner = c.keys[best].key
-			c.ratio = float64(c.keys[best].units) / (float64(c.freeLen) * float64(fullWeight))
+			c.winUnits = c.keys[best].units
 		}
 	}
 }
@@ -145,7 +145,8 @@ func (c *cellInfo) addKey(key int, units int64, meeting bool, at time.Time) {
 }
 
 // beats orders cell candidates: most coverage, then a meeting, then the
-// earliest-starting evidence, then the key's text (PLAN.md §6.1 step 7).
+// earliest-starting evidence (where the turn or meeting itself starts, not
+// where it enters the cell), then the key's text (PLAN.md §6.1 step 7).
 func (r *run) beats(a, b *keyUnits) bool {
 	if a.units != b.units {
 		return a.units > b.units
@@ -182,6 +183,13 @@ func (r *run) buildProposals() {
 			continue
 		}
 		for _, s := range c.subs {
+			// A free piece of a winning cell that the winner does not
+			// touch at all (an entry or gap mark split the cell) would be a
+			// proposal without evidence: leave it out.
+			if !slices.ContainsFunc(s.contrib, func(ct contrib) bool { return r.items[ct.item].key == c.winner }) {
+				cur = nil
+				continue
+			}
 			if cur == nil || cur.key != c.winner || !cur.iv.End.Equal(s.iv.Start) {
 				cur = &prop{iv: s.iv, key: c.winner, units: map[int]int64{}}
 				props = append(props, cur)

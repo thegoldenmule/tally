@@ -43,7 +43,9 @@ type TurnSegment struct {
 //   - the session's next prompt Interaction;
 //   - the session's next session_end Interaction;
 //   - the session's next idle_prompt Interaction minus 60 s (Claude sends it
-//     60 s after the turn went idle);
+//     60 s after the turn went idle), counted only when that instant is
+//     after PromptAt and the notification does not carry the prompt_id of
+//     an earlier turn (a stale notification about the previous turn);
 //   - LastHeartbeatAt + 1 min (always present).
 //
 // The engaged end is always capped at PromptAt + max_unattended_turn.

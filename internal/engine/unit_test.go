@@ -36,8 +36,14 @@ func TestTurnCloseRule(t *testing.T) {
 			{Kind: model.InteractionIdlePrompt, At: at("15:10:50")}, {Kind: model.InteractionSessionEnd, At: at("15:20:00")}}, "15:09:50", endIdlePrompt},
 		{"fallbacks before the prompt do not exist", nil, "15:10:00", []model.Interaction{
 			{Kind: model.InteractionSessionEnd, At: at("14:00:00")}, {Kind: model.InteractionIdlePrompt, At: at("14:59:00")}}, "15:11:00", endHeartbeat},
-		{"idle_prompt right after the prompt clamps to the prompt", nil, "15:00:00",
-			[]model.Interaction{{Kind: model.InteractionIdlePrompt, At: at("15:00:30")}}, "15:00:00", endPromptFloor},
+		{"idle_prompt whose idle start is not after the prompt is ignored", nil, "15:00:00",
+			[]model.Interaction{{Kind: model.InteractionIdlePrompt, At: at("15:00:30")}}, "15:01:00", endHeartbeat},
+		{"stale idle_prompt of an earlier turn is ignored", nil, "15:10:00",
+			[]model.Interaction{{Kind: model.InteractionIdlePrompt, At: at("15:01:30"), PromptID: "earlier"}}, "15:11:00", endHeartbeat},
+		{"idle_prompt of this turn counts", nil, "15:10:00",
+			[]model.Interaction{{Kind: model.InteractionIdlePrompt, At: at("15:01:30"), PromptID: "p"}}, "15:00:30", endIdlePrompt},
+		{"idle_prompt with an unknown prompt id counts", nil, "15:10:00",
+			[]model.Interaction{{Kind: model.InteractionIdlePrompt, At: at("15:01:30"), PromptID: "unknown"}}, "15:00:30", endIdlePrompt},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -52,9 +58,10 @@ func TestTurnCloseRule(t *testing.T) {
 				// Another session's interactions never close this turn.
 				inter = append(inter, model.Interaction{SessionID: "other", Kind: x.Kind, At: x.At.Add(-5 * time.Second)})
 			}
-			r := &run{in: canonical(model.Inputs{Turns: []model.Turn{tu}, Interactions: inter})}
+			earlier := model.Turn{SessionID: "s", PromptID: "earlier", PromptAt: at("14:40:00"), LastHeartbeatAt: at("14:41:00")}
+			r := &run{in: canonical(model.Inputs{Turns: []model.Turn{earlier, tu}, Interactions: inter})}
 			r.indexSessions()
-			got, by := r.closeTurn(&r.in.Turns[0])
+			got, by := r.closeTurn(&r.in.Turns[1])
 			if !got.Equal(at(c.want)) || by != c.wantBy {
 				t.Errorf("closeTurn = %v by %s, want %s by %s", got.Format("15:04:05"), by, c.want, c.wantBy)
 			}

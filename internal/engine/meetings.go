@@ -78,6 +78,10 @@ type item struct {
 	m    *mapping
 	att  int // index into run.att for turn items, else -1
 	meet int // index into run.meetings for meeting items, else -1
+	// start is where the evidence itself starts (the turn's own engaged
+	// start, the meeting's start), for the "earliest-starting evidence"
+	// tie-break of step 7.
+	start time.Time
 }
 
 // keyIndex interns a project key.
@@ -123,7 +127,7 @@ func (r *run) buildItems() {
 		buf = intervals.SubtractInto(buf[:0], iv, r.blocked)
 		for _, f := range buf {
 			turnItems = append(turnItems, item{iv: f, kind: model.EvidenceTurn, ref: r.turns[p.turn].ref,
-				key: r.keyIndex(p.m.key), w: a.w, m: p.m, att: i, meet: -1})
+				key: r.keyIndex(p.m.key), w: a.w, m: p.m, att: i, meet: -1, start: r.turns[p.turn].own.Start})
 		}
 	}
 	// Overlapping meetings with the same key count once: the earlier one (in
@@ -140,9 +144,13 @@ func (r *run) buildItems() {
 		buf = intervals.SubtractInto(buf[:0], mi.inDay, cut)
 		for _, f := range buf {
 			meetItems = append(meetItems, item{iv: f, kind: model.EvidenceMeeting, ref: mi.occ.OccurrenceKey,
-				key: r.keyIndex(mi.m.key), w: fullWeight, m: mi.m, att: -1, meet: j})
+				key: r.keyIndex(mi.m.key), w: fullWeight, m: mi.m, att: -1, meet: j, start: mi.occ.Start})
 		}
 	}
+
+	// Subtracting blocked time can reorder pieces, and the claims loop below
+	// stops at the first item starting after the meeting: sort by start.
+	slices.SortStableFunc(turnItems, func(a, b item) int { return a.iv.Start.Compare(b.iv.Start) })
 
 	// Overlap between Claude and each counted meeting, before precedence.
 	r.claims = make([][]*overlapClaim, len(r.meetings))

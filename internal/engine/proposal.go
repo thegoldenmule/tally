@@ -2,6 +2,7 @@ package engine
 
 import (
 	"cmp"
+	"math/big"
 	"path"
 	"regexp"
 	"slices"
@@ -195,17 +196,20 @@ func isDirOfTurn(t *model.Turn, p string) bool {
 //     average cell coverage of at least 0.8, and no (non-ignored) conflicts;
 //   - medium otherwise.
 func (r *run) confidenceOf(p *prop, out model.Proposal, turnUnits, meetUnits int64, low bool) model.Confidence {
-	var ratio float64
+	// Average cell coverage, exactly: Σ winUnits/(freeLen·W) over the cells,
+	// compared with 0.8·n as rationals (a day can sit exactly on 0.8).
+	sum := new(big.Rat)
 	for _, ci := range p.cells {
 		c := &r.cells[ci]
 		low = low || c.frag
-		ratio += c.ratio
+		sum.Add(sum, big.NewRat(c.winUnits, int64(c.freeLen)*fullWeight))
 	}
 	if low || out.Key.ProjectID == "" {
 		return model.ConfidenceLow
 	}
 	oneSource := (turnUnits == 0) != (meetUnits == 0)
-	if oneSource && len(p.cells) > 0 && ratio/float64(len(p.cells)) >= 0.8 && len(out.ConflictIDs) == 0 {
+	highCover := sum.Mul(sum, big.NewRat(5, 1)).Cmp(big.NewRat(4*int64(len(p.cells)), 1)) >= 0 // avg ≥ 4/5
+	if oneSource && len(p.cells) > 0 && highCover && len(out.ConflictIDs) == 0 {
 		return model.ConfidenceHigh
 	}
 	return model.ConfidenceMedium
