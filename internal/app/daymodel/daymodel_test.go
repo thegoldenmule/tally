@@ -128,6 +128,10 @@ func TestScenariosFromProjections(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if got.EntriesHash != daymodel.EntriesHash(got.Entries) {
+				t.Fatalf("entries_hash %q, want the digest of the entries", got.EntriesHash)
+			}
+			got.EntriesHash = "" // set by the builder, not part of the engine output
 			exp := engine.Propose(sc.Date, loc, want, sc.Settings)
 			if g, w := marshal(t, got), marshal(t, exp); !bytes.Equal(g, w) {
 				t.Fatalf("day model differs:\n%s", diff(g, w))
