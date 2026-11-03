@@ -1,0 +1,198 @@
+// Unit tests for the timeline's pure logic: edit maths, selection, pointer machine, undo stack,
+// optimistic overlay and result merging.
+import { describe, expect, it } from 'vitest'
+import type { DayModel, Entry } from '@/api/types'
+import { formatInstant as f, parseInstant as t } from '@/lib/intervals'
+import { mergeResult } from './commands'
+import * as ops from './entryOps'
+import { packRows, viewWindow } from './geometry'
+import { applyOps, hiddenProposals, type PendingOp } from './overlay'
+import { DRAG_THRESHOLD, beginPress, endPress, updatePress } from './pointer'
+import { emptySelection, selectedOf, selectionReducer } from './selection'
+import { emptyUndo, forget, recordCommand, redone, undone } from './undoStack'
+
+const CHI = { tz: 'America/Chicago', gridMinutes: 15 }
+const iv = (a: string, b: string) => ({ start: t(a), end: t(b) })
+const fmt = (i: { start: number; end: number }) => [f(i.start), f(i.end)]
+
+function entry(id: string, start: string, end: string, version = 1): Entry {
+  return { id, version, date: '2026-11-02', start, end, description: '', billable: true, origin: 'user', project_id: 'p' }
+}
+
+describe('entryOps', () => {
+  const e = iv('2026-11-02T19:00:00Z', '2026-11-02T20:00:00Z')
+
+  it('moves with the start snapped and the duration kept', () => {
+    expect(fmt(ops.moveInterval(e, 37 * 60_000, CHI))).toEqual(['2026-11-02T19:30:00Z', '2026-11-02T20:30:00Z'])
+    expect(fmt(ops.moveInterval(e, 37 * 60_000, { ...CHI, precise: true }))).toEqual(['2026-11-02T19:37:00Z', '2026-11-02T20:37:00Z'])
+  })
+
+  it('resizes without collapsing below one grid step', () => {
+    expect(fmt(ops.resizeInterval(e, 'end', t('2026-11-02T19:02:00Z'), CHI))).toEqual(['2026-11-02T19:00:00Z', '2026-11-02T19:15:00Z'])
+    expect(fmt(ops.resizeInterval(e, 'start', t('2026-11-02T21:00:00Z'), CHI))).toEqual(['2026-11-02T19:45:00Z', '2026-11-02T20:00:00Z'])
+    expect(fmt(ops.resizeInterval(e, 'end', t('2026-11-02T20:22:00Z'), CHI))).toEqual(['2026-11-02T19:00:00Z', '2026-11-02T20:15:00Z'])
+  })
+
+  it('creates outward-snapped ranges in either drag direction', () => {
+    expect(fmt(ops.createInterval(t('2026-11-02T22:50:00Z'), t('2026-11-02T22:05:00Z'), CHI))).toEqual(['2026-11-02T22:00:00Z', '2026-11-02T23:00:00Z'])
+    expect(fmt(ops.createInterval(t('2026-11-02T22:05:00Z'), t('2026-11-02T22:05:00Z'), CHI))).toEqual(['2026-11-02T22:00:00Z', '2026-11-02T22:15:00Z'])
+  })
+
+  it('steps by grid lines across the fall-back hour', () => {
+    const hourly = { tz: 'America/Chicago', gridMinutes: 60 }
+    const r = ops.stepMove(iv('2026-11-01T06:00:00Z', '2026-11-01T06:30:00Z'), 1, hourly)
+    expect(fmt(r)).toEqual(['2026-11-01T07:00:00Z', '2026-11-01T07:30:00Z'])
+    expect(fmt(ops.stepResize(r, 'end', -1, hourly))).toEqual(fmt(r)) // would collapse: unchanged
+  })
+
+  it('splits at the cursor, the grid midpoint, or the minute midpoint', () => {
+    expect(f(ops.splitPoint(e, CHI, t('2026-11-02T19:20:00Z'))!)).toBe('2026-11-02T19:15:00Z')
+    expect(f(ops.splitPoint(e, CHI)!)).toBe('2026-11-02T19:30:00Z')
+    expect(f(ops.splitPoint(iv('2026-11-02T19:00:00Z', '2026-11-02T19:10:00Z'), CHI)!)).toBe('2026-11-02T19:05:00Z')
+    expect(ops.splitPoint(iv('2026-11-02T19:00:00Z', '2026-11-02T19:01:00Z'), CHI)).toBeUndefined()
+  })
+
+  it('splits, merges, shifts, snaps and finds the next entry', () => {
+    const a = entry('a', '2026-11-02T19:00:00Z', '2026-11-02T20:00:00Z')
+    const b = entry('b', '2026-11-02T20:30:00Z', '2026-11-02T21:00:00Z')
+    const [l, r] = ops.splitEntry(a, t('2026-11-02T19:30:00Z'), 'tmp')!
+    expect([l.id, l.end, r.id, r.start]).toEqual(['a', '2026-11-02T19:30:00Z', 'tmp', '2026-11-02T19:30:00Z'])
+    expect(ops.mergeEntries(b, a)).toMatchObject({ id: 'a', start: '2026-11-02T19:00:00Z', end: '2026-11-02T21:00:00Z' })
+    expect(ops.nextEntry([b, a], a)?.id).toBe('b')
+    expect(ops.nextEntry([b, a], b)).toBeUndefined()
+    expect(ops.shiftEntries([a, b], new Set(['b']), 15 * 60_000)[1].start).toBe('2026-11-02T20:45:00Z')
+    const off = entry('c', '2026-11-02T19:07:00Z', '2026-11-02T19:52:00Z')
+    expect(ops.snapEntries([off], new Set(['c']), CHI)[0]).toMatchObject({ start: '2026-11-02T19:00:00Z', end: '2026-11-02T19:45:00Z' })
+    expect(fmt(ops.duplicateRange(a))).toEqual(['2026-11-02T20:00:00Z', '2026-11-02T21:00:00Z'])
+  })
+})
+
+describe('selection reducer', () => {
+  it('sets, toggles, adds, prunes, replaces and clears', () => {
+    let s = selectionReducer(emptySelection, { type: 'set', ids: ['entry:a'] })
+    s = selectionReducer(s, { type: 'toggle', id: 'entry:b' })
+    expect(s.selected).toEqual(['entry:a', 'entry:b'])
+    s = selectionReducer(s, { type: 'toggle', id: 'entry:a' })
+    expect(s.selected).toEqual(['entry:b'])
+    s = selectionReducer(s, { type: 'add', ids: ['proposal:p', 'entry:b'] })
+    expect(s.selected).toEqual(['entry:b', 'proposal:p'])
+    expect(selectedOf(s, 'entry:')).toEqual(['b'])
+    s = selectionReducer(s, { type: 'replace', from: 'entry:b', to: 'entry:B' })
+    expect(s.selected).toEqual(['entry:B', 'proposal:p'])
+    const same = selectionReducer(s, { type: 'prune', valid: new Set(['entry:B', 'proposal:p']) })
+    expect(same).toBe(s)
+    s = selectionReducer(s, { type: 'prune', valid: new Set(['proposal:p']) })
+    expect(s.selected).toEqual(['proposal:p'])
+    expect(selectionReducer(s, { type: 'clear' })).toEqual(emptySelection)
+  })
+})
+
+describe('pointer state machine', () => {
+  const origin = iv('2026-11-02T19:00:00Z', '2026-11-02T20:00:00Z')
+  const base = { pointerId: 1, x0: 100, y0: 10, t0: t('2026-11-02T19:30:00Z'), additive: false }
+  const at = (x: number, iso: string, extra: Partial<{ alt: boolean; overTimesheet: boolean; y: number }> = {}) => ({
+    x,
+    y: extra.y ?? 10,
+    t: t(iso),
+    alt: !!extra.alt,
+    overTimesheet: extra.overTimesheet ?? true,
+  })
+
+  it('treats a press without movement as a click', () => {
+    const p = beginPress({ ...base, mode: 'move', blockId: 'entry:a', ids: ['entry:a'], origins: { 'entry:a': origin } })
+    expect(updatePress(p, at(100 + DRAG_THRESHOLD - 1, '2026-11-02T19:31:00Z'), CHI).preview).toBeUndefined()
+    expect(endPress(p, at(101, '2026-11-02T19:31:00Z'), CHI)).toEqual({ type: 'click', blockId: 'entry:a', additive: false, t: t('2026-11-02T19:31:00Z') })
+  })
+
+  it('moves a group by the lead block’s snapped delta; Alt is 1-minute precision', () => {
+    const p = beginPress({
+      ...base,
+      mode: 'move',
+      blockId: 'entry:a',
+      ids: ['entry:a', 'entry:b'],
+      origins: { 'entry:a': origin, 'entry:b': iv('2026-11-02T21:07:00Z', '2026-11-02T21:30:00Z') },
+    })
+    const o = endPress(p, at(160, '2026-11-02T20:08:00Z'), CHI)
+    expect(o).toMatchObject({ type: 'move', delta: 45 * 60_000 })
+    if (o.type !== 'move') throw new Error()
+    expect(fmt(o.ranges['entry:b'])).toEqual(['2026-11-02T21:52:00Z', '2026-11-02T22:15:00Z'])
+    const precise = endPress(p, at(160, '2026-11-02T20:08:00Z', { alt: true }), CHI)
+    expect(precise).toMatchObject({ type: 'move', delta: 38 * 60_000 })
+    expect(endPress(p, at(110, '2026-11-02T19:33:00Z'), CHI)).toEqual({ type: 'none' })
+  })
+
+  it('resizes, creates, marquees and drops', () => {
+    const r = beginPress({ ...base, mode: 'resize-end', blockId: 'entry:a', ids: ['entry:a'], origins: { 'entry:a': origin } })
+    expect(endPress(r, at(200, '2026-11-02T20:20:00Z'), CHI)).toMatchObject({ type: 'resize', range: iv('2026-11-02T19:00:00Z', '2026-11-02T20:15:00Z') })
+    const c = beginPress({ ...base, mode: 'create', ids: [], origins: {} })
+    expect(endPress(c, at(200, '2026-11-02T20:20:00Z'), CHI)).toMatchObject({ type: 'create', range: iv('2026-11-02T19:30:00Z', '2026-11-02T20:30:00Z') })
+    const m = beginPress({ ...base, mode: 'marquee', ids: [], origins: {}, additive: true })
+    expect(endPress(m, at(40, '2026-11-02T19:00:00Z', { y: 80 }), CHI)).toMatchObject({ type: 'marquee', y0: 10, y1: 80, additive: true })
+    const d = beginPress({ ...base, mode: 'drop', blockId: 'meeting:x', ids: [], origins: { 'meeting:x': iv('2026-11-02T15:31:00Z', '2026-11-02T15:58:00Z') } })
+    expect(endPress(d, at(100, '2026-11-02T19:30:00Z', { y: 90 }), CHI)).toMatchObject({ type: 'drop', range: iv('2026-11-02T15:30:00Z', '2026-11-02T16:00:00Z') })
+    expect(endPress(d, at(100, '2026-11-02T19:30:00Z', { y: 90, overTimesheet: false }), CHI)).toEqual({ type: 'none' })
+  })
+})
+
+describe('undo stack', () => {
+  it('records, undoes, redoes and forgets correlation ids', () => {
+    let s = recordCommand(recordCommand(emptyUndo, 'c1'), 'c2')
+    s = undone(s, 'c2')
+    expect(s).toEqual({ undo: ['c1'], redo: ['c2'] })
+    s = redone(s, 'c2')
+    expect(s).toEqual({ undo: ['c1', 'c2'], redo: [] })
+    s = undone(s, 'c2')
+    s = recordCommand(s, 'c3')
+    expect(s).toEqual({ undo: ['c1', 'c3'], redo: [] })
+    expect(forget(s, 'c1')).toEqual({ undo: ['c3'], redo: [] })
+  })
+})
+
+describe('optimistic overlay', () => {
+  it('applies pending ops in order with id resolution and hides consumed proposals', () => {
+    const a = entry('a', '2026-11-02T19:00:00Z', '2026-11-02T20:00:00Z')
+    const pending: PendingOp[] = [
+      { seq: 1, apply: (es) => [...es, entry('tmp-1', '2026-11-02T21:00:00Z', '2026-11-02T21:30:00Z')] },
+      { seq: 2, apply: (es, r) => es.filter((e) => e.id !== r('tmp-1')), hideProposals: ['p-1'] },
+    ]
+    expect(applyOps([a], pending, (id) => id).map((e) => e.id)).toEqual(['a'])
+    expect(applyOps([a], pending, (id) => (id === 'tmp-1' ? 'real' : id)).map((e) => e.id)).toEqual(['a', 'tmp-1'])
+    expect([...hiddenProposals(pending)]).toEqual(['p-1'])
+  })
+
+  it('merges command results into the cached day', () => {
+    const day = { date: '2026-11-02', entries: [entry('a', '2026-11-02T19:00:00Z', '2026-11-02T20:00:00Z'), entry('b', '2026-11-02T15:00:00Z', '2026-11-02T16:00:00Z')] } as DayModel
+    const next = mergeResult(day, {
+      correlation_id: 'c',
+      dates: ['2026-11-02'],
+      deleted_entry_ids: ['b'],
+      entries: [entry('a', '2026-11-02T19:15:00Z', '2026-11-02T20:15:00Z', 2), { ...entry('x', '2026-11-03T15:00:00Z', '2026-11-03T16:00:00Z'), date: '2026-11-03' }],
+      gap_marks: [],
+    })
+    expect(next.entries.map((e) => `${e.id}@${e.version}`)).toEqual(['a@2'])
+  })
+})
+
+describe('geometry', () => {
+  it('packs overlapping blocks into rows per cluster', () => {
+    const rows = packRows([
+      { id: 'a', ...iv('2026-11-02T15:00:00Z', '2026-11-02T16:00:00Z') },
+      { id: 'b', ...iv('2026-11-02T15:30:00Z', '2026-11-02T16:30:00Z') },
+      { id: 'c', ...iv('2026-11-02T16:00:00Z', '2026-11-02T17:00:00Z') },
+      { id: 'd', ...iv('2026-11-02T18:00:00Z', '2026-11-02T19:00:00Z') },
+    ])
+    expect(Object.fromEntries(rows)).toEqual({ a: { row: 0, rows: 2 }, b: { row: 1, rows: 2 }, c: { row: 0, rows: 2 }, d: { row: 0, rows: 1 } })
+  })
+
+  it('pads work hours to whole hours and clips to the day', () => {
+    const day = {
+      start: '2026-11-02T06:00:00Z',
+      end: '2026-11-03T06:00:00Z',
+      timezone: 'America/Chicago',
+      work_hours: [{ start: '2026-11-02T14:00:00Z', end: '2026-11-03T00:00:00Z' }],
+    } as DayModel
+    expect(fmt(viewWindow(day, 'work'))).toEqual(['2026-11-02T13:00:00Z', '2026-11-03T01:00:00Z'])
+    expect(fmt(viewWindow(day, 'work', [iv('2026-11-02T07:10:00Z', '2026-11-02T08:00:00Z')]))).toEqual(['2026-11-02T06:00:00Z', '2026-11-03T01:00:00Z'])
+    expect(fmt(viewWindow(day, 'day'))).toEqual(['2026-11-02T06:00:00Z', '2026-11-03T06:00:00Z'])
+  })
+})

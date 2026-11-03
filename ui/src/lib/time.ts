@@ -1,0 +1,84 @@
+// Display helpers. Every time on the day view is shown in the day's own time zone (DayModel.timezone),
+// never the browser's, so a laptop in another zone still shows the tracked day's wall clock.
+import { TZDate } from '@date-fns/tz'
+import { format, getISOWeek, getISOWeekYear } from 'date-fns'
+// Clock times use intervals.ts wall-clock maths (Intl), which also stays correct under fake
+// clocks; TZDate is used for calendar-date formatting.
+import { addDays, dayStart, localDateOf, parseDate, tzOffset, wallTime, type Instant, type LocalDate } from './intervals'
+
+/** `H:mm` in `tz`, e.g. `9:05`. */
+export function formatClock(t: Instant, tz: string): string {
+  const w = new Date(wallTime(t, tz))
+  return `${w.getUTCHours()}:${String(w.getUTCMinutes()).padStart(2, '0')}`
+}
+
+/** `HH:mm` in `tz`, the value format of `<input type="time">`. */
+export function formatInputTime(t: Instant, tz: string): string {
+  return formatClock(t, tz).padStart(5, '0')
+}
+
+/** `9:00–10:15` in `tz`. */
+export function formatRange(start: Instant, end: Instant, tz: string): string {
+  return `${formatClock(start, tz)}–${formatClock(end, tz)}`
+}
+
+/** The short zone name at `t`, e.g. `CDT`. */
+export function zoneAbbrev(t: Instant, tz: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'short' }).formatToParts(new Date(t))
+  return parts.find((p) => p.type === 'timeZoneName')?.value ?? ''
+}
+
+/** `1 h 15 min`, `45 min`, `0 min`. */
+export function formatDuration(ms: number): string {
+  const totalMin = Math.round(ms / 60000)
+  const h = Math.floor(totalMin / 60)
+  const m = totalMin % 60
+  if (h === 0) return `${m} min`
+  return m === 0 ? `${h} h` : `${h} h ${m} min`
+}
+
+/** Seconds as `1:15` (hours:minutes), for dense totals. */
+export function formatHours(seconds: number): string {
+  const min = Math.round(seconds / 60)
+  return `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}`
+}
+
+/** `Monday, 2 November 2026` for a local date. */
+export function formatLongDate(d: LocalDate): string {
+  const { year, month, day } = parseDate(d)
+  return format(new TZDate(year, month - 1, day, 12, 'UTC'), 'EEEE, d MMMM yyyy')
+}
+
+/**
+ * The instant at which the wall clock in `tz` reads `hhmm` (`HH:MM`, `24:00` allowed) on `date`.
+ * A wall time inside a spring-forward gap maps to the instant after the gap; one inside a
+ * fall-back overlap maps to its first occurrence.
+ */
+export function fromWallClock(date: LocalDate, hhmm: string, tz: string): Instant {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm)
+  if (!m) throw new Error(`time: bad clock ${JSON.stringify(hhmm)}`)
+  const h = Number(m[1])
+  const min = Number(m[2])
+  if (h === 24 && min === 0) return dayStart(addDays(date, 1), tz)
+  const { year, month, day } = parseDate(date)
+  const w = Date.UTC(year, month - 1, day, h, min)
+  // Candidates from the offsets just before and after; prefer the earliest that reads exactly w.
+  const candidates = [w - tzOffset(w - 26 * 3600e3, tz), w - tzOffset(w, tz), w - tzOffset(w + 26 * 3600e3, tz)]
+    .sort((a, b) => a - b)
+  const exact = candidates.find((c) => wallTime(c, tz) === w)
+  if (exact !== undefined) return exact
+  // Inside a gap: the first instant whose wall time is past w.
+  return candidates.find((c) => wallTime(c, tz) > w) ?? candidates[candidates.length - 1]
+}
+
+/** Today's date in the browser's zone (used for `#/` before any day model is loaded). */
+export function todayLocal(now: Instant = Date.now()): LocalDate {
+  return localDateOf(now, Intl.DateTimeFormat().resolvedOptions().timeZone)
+}
+
+/** ISO week `YYYY-Www` of a local date. */
+export function isoWeekOf(d: LocalDate): string {
+  const { year, month, day } = parseDate(d)
+  const t = new Date(year, month - 1, day, 12)
+  return `${getISOWeekYear(t)}-W${String(getISOWeek(t)).padStart(2, '0')}`
+}
