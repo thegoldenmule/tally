@@ -1,0 +1,44 @@
+{
+  "spool_v": 1,
+  "id": "01M6GYT8NKFKJ1G1SEHGTVZ69D",
+  "received_at": "2026-11-03T15:00:35.123456Z",
+  "hook_version": "0.3.0",
+  "plugin_version": "0.3.0",
+  "os": "darwin",
+  "pid": 40001,
+  "ppid": 37747,
+  "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "CLAUDE_CODE_SESSION_ATTENDED": "1",
+    "CLAUDE_CODE_SESSION_ID": "c51c8068-3e58-45ac-a595-8d0a4d20657b",
+    "CLAUDE_PID": "37747",
+    "CLAUDE_PROJECT_DIR": "/Users/me/src/acme-api",
+    "CLAUDE_PLUGIN_ROOT": "/Users/me/tally-capture/plugin",
+    "AI_AGENT": "claude-code_2-1-317_harness",
+    "CLAUDE_EFFORT": "medium"
+  },
+  "git": {
+    "repo_root": "/Users/me/src/acme-api",
+    "branch": "feature/ABC-123",
+    "detached": false
+  },
+  "payload": {
+    "session_id": "c51c8068-3e58-45ac-a595-8d0a4d20657b",
+    "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/c51c8068-3e58-45ac-a595-8d0a4d20657b.jsonl",
+    "cwd": "/Users/me/src/acme-api",
+    "scratchpad_dir": "/private/tmp/claude-501/-Users-me-src-acme-api/c51c8068-3e58-45ac-a595-8d0a4d20657b/scratchpad",
+    "prompt_id": "681f0974-5ff7-4f4d-85d9-86f3b131c1da",
+    "permission_mode": "default",
+    "effort": {
+      "level": "medium"
+    },
+    "hook_event_name": "PermissionRequest",
+    "tool_name": "Bash",
+    "tool_input": {
+      "description": "Create empty file perm-test-2.txt"
+    }
+  },
+  "text": {
+    "command": "touch perm-test-2.txt"
+  }
+}

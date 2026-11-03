@@ -1,0 +1,36 @@
+{
+  "spool_v": 1,
+  "id": "01M6EFH6PWV6RK7570W54HVG8H",
+  "received_at": "2026-11-02T15:55:00.700000Z",
+  "hook_version": "0.3.0",
+  "plugin_version": "0.3.0",
+  "os": "darwin",
+  "pid": 61420,
+  "ppid": 46083,
+  "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "CLAUDE_CODE_SESSION_ATTENDED": "1",
+    "CLAUDE_CODE_SESSION_ID": "ad3c3ba1-322b-4d97-b2b5-dbc3df814753",
+    "CLAUDE_PID": "46083",
+    "CLAUDE_PROJECT_DIR": "/Users/me/src/acme-web",
+    "CLAUDE_PLUGIN_ROOT": "/Users/me/tally-capture/plugin",
+    "AI_AGENT": "claude-code_2-1-317_harness"
+  },
+  "git": {
+    "repo_root": "/Users/me/src/acme-web",
+    "branch": "main",
+    "detached": false
+  },
+  "payload": {
+    "session_id": "ad3c3ba1-322b-4d97-b2b5-dbc3df814753",
+    "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-web/ad3c3ba1-322b-4d97-b2b5-dbc3df814753.jsonl",
+    "cwd": "/Users/me/src/acme-web",
+    "scratchpad_dir": "/private/tmp/claude-501/-Users-me-src-acme-web/ad3c3ba1-322b-4d97-b2b5-dbc3df814753/scratchpad",
+    "prompt_id": "7f0dd061-1664-4d43-b5bd-fa75dcc535dc",
+    "permission_mode": "default",
+    "hook_event_name": "UserPromptSubmit"
+  },
+  "text": {
+    "prompt": "Add a page-size selector"
+  }
+}

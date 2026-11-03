@@ -1,0 +1,139 @@
+{
+  "format": 1,
+  "description": "day_bounds and split_days: local days as UTC intervals",
+  "cases": [
+    {
+      "name": "ordinary day bounds",
+      "op": "day_bounds",
+      "args": {
+        "date": "2026-11-02",
+        "tz": "America/Chicago"
+      },
+      "want": [
+        "2026-11-02T06:00:00Z",
+        "2026-11-03T06:00:00Z"
+      ]
+    },
+    {
+      "name": "UTC day bounds",
+      "op": "day_bounds",
+      "args": {
+        "date": "2026-11-02",
+        "tz": "UTC"
+      },
+      "want": [
+        "2026-11-02T00:00:00Z",
+        "2026-11-03T00:00:00Z"
+      ]
+    },
+    {
+      "name": "half-hour offset day bounds",
+      "op": "day_bounds",
+      "args": {
+        "date": "2026-11-02",
+        "tz": "Asia/Kolkata"
+      },
+      "want": [
+        "2026-11-01T18:30:00Z",
+        "2026-11-02T18:30:00Z"
+      ]
+    },
+    {
+      "name": "interval inside one day not split",
+      "op": "split_days",
+      "args": {
+        "interval": [
+          "2026-11-02T15:00:00Z",
+          "2026-11-02T16:00:00Z"
+        ],
+        "tz": "America/Chicago"
+      },
+      "want": [
+        [
+          "2026-11-02T15:00:00Z",
+          "2026-11-02T16:00:00Z"
+        ]
+      ]
+    },
+    {
+      "name": "interval spanning midnight is split",
+      "op": "split_days",
+      "args": {
+        "interval": [
+          "2026-11-03T05:00:00Z",
+          "2026-11-03T07:00:00Z"
+        ],
+        "tz": "America/Chicago"
+      },
+      "want": [
+        [
+          "2026-11-03T05:00:00Z",
+          "2026-11-03T06:00:00Z"
+        ],
+        [
+          "2026-11-03T06:00:00Z",
+          "2026-11-03T07:00:00Z"
+        ]
+      ]
+    },
+    {
+      "name": "interval ending exactly at midnight not split",
+      "op": "split_days",
+      "args": {
+        "interval": [
+          "2026-11-03T05:00:00Z",
+          "2026-11-03T06:00:00Z"
+        ],
+        "tz": "America/Chicago"
+      },
+      "want": [
+        [
+          "2026-11-03T05:00:00Z",
+          "2026-11-03T06:00:00Z"
+        ]
+      ]
+    },
+    {
+      "name": "interval starting exactly at midnight not split",
+      "op": "split_days",
+      "args": {
+        "interval": [
+          "2026-11-03T06:00:00Z",
+          "2026-11-03T08:00:00Z"
+        ],
+        "tz": "America/Chicago"
+      },
+      "want": [
+        [
+          "2026-11-03T06:00:00Z",
+          "2026-11-03T08:00:00Z"
+        ]
+      ]
+    },
+    {
+      "name": "multi-day interval split at each midnight",
+      "op": "split_days",
+      "args": {
+        "interval": [
+          "2026-11-02T20:00:00Z",
+          "2026-11-04T08:00:00Z"
+        ],
+        "tz": "America/Chicago"
+      },
+      "want": [
+        [
+          "2026-11-02T20:00:00Z",
+          "2026-11-03T06:00:00Z"
+        ],
+        [
+          "2026-11-03T06:00:00Z",
+          "2026-11-04T06:00:00Z"
+        ],
+        [
+          "2026-11-04T06:00:00Z",
+          "2026-11-04T08:00:00Z"
+        ]
+      ]
+    }
+  ]
+}
