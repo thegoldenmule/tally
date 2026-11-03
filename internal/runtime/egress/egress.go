@@ -93,6 +93,7 @@ type BlockedError struct {
 	Reason Reason
 }
 
+// Error describes what was blocked, for which source and why.
 func (e *BlockedError) Error() string {
 	src := ""
 	if e.Source != "" {

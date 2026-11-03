@@ -72,7 +72,10 @@ type ParseError struct {
 	Err  error
 }
 
+// Error names the file and the decode or validation failure.
 func (e *ParseError) Error() string { return fmt.Sprintf("spool: %s: %v", e.Name, e.Err) }
+
+// Unwrap returns the underlying decode or validation error.
 func (e *ParseError) Unwrap() error { return e.Err }
 
 // Read parses the named incoming files. Files that vanished meanwhile are
