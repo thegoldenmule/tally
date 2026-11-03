@@ -21,18 +21,80 @@ THE SOFTWARE.
 */
 package cmd
 
-import "github.com/spf13/cobra"
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
 
-// claudeStatusCmd represents the claudeStatus command
+	"github.com/spf13/cobra"
+
+	"tally/internal/claudeplugin"
+)
+
+var claudeStatusJSON bool
+
+// claudeStatusCmd reports the three version signals, policy blockers and
+// health (PLAN.md §11.3, §11.4). --json prints the Integrations page model.
 var claudeStatusCmd = &cobra.Command{
 	Use:   "status",
 	Short: "Show Claude plugin status",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return errNotImplemented(cmd)
+		m, err := claudeManager()
+		if err != nil {
+			return err
+		}
+		s, err := m.Status(cmd.Context())
+		if err != nil {
+			return err
+		}
+		if claudeStatusJSON {
+			enc := json.NewEncoder(cmd.OutOrStdout())
+			enc.SetIndent("", "  ")
+			enc.SetEscapeHTML(false)
+			return enc.Encode(s)
+		}
+		printClaudeStatus(cmd.OutOrStdout(), s)
+		return nil
 	},
 }
 
 func init() {
 	claudeCmd.AddCommand(claudeStatusCmd)
+	claudeStatusCmd.Flags().BoolVar(&claudeStatusJSON, "json", false, "print the status as JSON")
+}
 
+func printClaudeStatus(w io.Writer, s claudeplugin.Status) {
+	or := func(v, def string) string {
+		if v == "" {
+			return def
+		}
+		return v
+	}
+	fmt.Fprintf(w, "health:      %s\n", s.Health)
+	if s.ClaudeCLI.Found {
+		fmt.Fprintf(w, "claude CLI:  %s (%s)\n", or(s.ClaudeCLI.Version, "unknown version"), s.ClaudeCLI.Path)
+	} else {
+		fmt.Fprintln(w, "claude CLI:  not found on PATH")
+	}
+	fmt.Fprintf(w, "marketplace: registered=%v\n", s.MarketplaceRegistered)
+	p := s.Plugin
+	fmt.Fprintf(w, "plugin:      installed=%v enabled=%v scope=%s version=%s loaded=%s\n", p.Installed, p.Enabled, or(p.Scope, "-"), or(p.Version, "-"), or(p.FolderVersion, "-"))
+	if p.ReadFromFolder != "" {
+		fmt.Fprintf(w, "loaded from: %s\n", p.ReadFromFolder)
+	}
+	if len(p.Errors) > 0 {
+		fmt.Fprintf(w, "errors:      %s\n", strings.Join(p.Errors, "; "))
+	}
+	fmt.Fprintf(w, "rendered:    %s (daemon %s)\n", or(s.RenderedVersion, "missing"), s.DaemonVersion)
+	if s.LastEvent != nil {
+		fmt.Fprintf(w, "last event:  %s (plugin %s)\n", s.LastEvent.At.Local().Format("2006-01-02 15:04:05"), s.LastEvent.PluginVersion)
+	}
+	for _, b := range s.PolicyBlockers {
+		fmt.Fprintf(w, "blocked by:  %s in %s\n", b.Setting, b.File)
+	}
+	fmt.Fprintf(w, "transcripts: %s (kept %d days)\n", or(s.Transcripts.Root, "-"), s.Transcripts.CleanupPeriodDays)
+	for _, a := range s.Advice {
+		fmt.Fprintln(w, "  - "+a)
+	}
 }

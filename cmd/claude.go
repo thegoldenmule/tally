@@ -21,18 +21,76 @@ THE SOFTWARE.
 */
 package cmd
 
-import "github.com/spf13/cobra"
+import (
+	"errors"
+	"fmt"
+	"os"
 
-// claudeCmd represents the claude command
+	"github.com/spf13/cobra"
+
+	"tally/internal/claudeplugin"
+	"tally/internal/events"
+	"tally/internal/runtime"
+)
+
+// claudeDataDir is the --data-dir flag of the claude subcommands.
+var claudeDataDir string
+
+// claudeCmd groups the Claude Code plugin commands (PLAN.md §11). They drive
+// the claude CLI directly; with no daemon involved they record no events
+// (the daemon's own manager emits integration.* events).
 var claudeCmd = &cobra.Command{
 	Use:   "claude",
 	Short: "Manage the Claude Code plugin",
+	Long: "Install, inspect, repair or uninstall tally's Claude Code plugin (tally@tally-local, user scope).\n" +
+		"The plugin is a generated local marketplace in <data>/claude-marketplace; Claude Code loads it in place.",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return errNotImplemented(cmd)
+		return cmd.Help()
 	},
 }
 
 func init() {
 	rootCmd.AddCommand(claudeCmd)
+	claudeCmd.PersistentFlags().StringVar(&claudeDataDir, "data-dir", "", "tally data directory (default $TALLY_DATA_DIR or the platform data dir)")
+}
 
+// claudeManager builds the real plugin manager for the CLI commands.
+func claudeManager() (*claudeplugin.CLIManager, error) {
+	dir, err := resolveDataDir(claudeDataDir)
+	if err != nil {
+		return nil, err
+	}
+	version := rootCmd.Version
+	if version == "" {
+		version = "dev"
+	}
+	return claudeplugin.New(claudeplugin.Config{DataDir: dir, Version: version, Actor: events.ActorCLI})
+}
+
+// resolveDataDir returns flag, else $TALLY_DATA_DIR, else the runtime default.
+func resolveDataDir(flag string) (dir string, err error) {
+	if flag != "" {
+		return flag, nil
+	}
+	if env := os.Getenv(runtime.EnvDataDir); env != "" {
+		return env, nil
+	}
+	defer func() {
+		if recover() != nil {
+			dir, err = "", errors.New("cannot determine the data directory: pass --data-dir or set TALLY_DATA_DIR")
+		}
+	}()
+	return runtime.ResolveDataDir("")
+}
+
+// explainNoCLI prints the manual commands when claude is not on PATH.
+func explainNoCLI(cmd *cobra.Command, m *claudeplugin.CLIManager, err error) error {
+	if !errors.Is(err, claudeplugin.ErrCLINotFound) {
+		return err
+	}
+	fmt.Fprintln(cmd.OutOrStdout(), "The claude CLI was not found on PATH. Run these commands yourself:")
+	for _, c := range claudeplugin.ManualInstallCommands(m.MarketplaceDir()) {
+		fmt.Fprintln(cmd.OutOrStdout(), "  "+c)
+	}
+	return err
 }
