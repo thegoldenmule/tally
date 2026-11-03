@@ -6,7 +6,8 @@
 -- StreamVersion and MaxSeq return 0 for an empty stream / table.
 -- ReadStream returns events with stream_version > from_version in order;
 -- ReadAfterSeq is the global read for projections, SSE and /api/events.
--- PutBlob is content-addressed: putting the same hash twice is a no-op.
+-- Blobs are keyed by a random ULID id (no dedupe); PurgeBlobs deletes one
+-- kind older than a cutoff (created_at = the referencing event's occurred_at).
 
 -- name: InsertEvent :one
 INSERT INTO events (
@@ -50,11 +51,14 @@ SELECT CAST(COALESCE(MAX(seq), 0) AS INTEGER) AS seq
 FROM events;
 
 -- name: PutBlob :exec
-INSERT INTO blobs (hash, kind, bytes, created_at)
-VALUES (sqlc.arg(hash), sqlc.arg(kind), sqlc.arg(bytes), sqlc.arg(created_at))
-ON CONFLICT (hash) DO NOTHING;
+INSERT INTO blobs (id, kind, bytes, created_at)
+VALUES (sqlc.arg(id), sqlc.arg(kind), sqlc.arg(bytes), sqlc.arg(created_at));
 
 -- name: GetBlob :one
-SELECT hash, kind, bytes, created_at
+SELECT id, kind, bytes, created_at
 FROM blobs
-WHERE hash = sqlc.arg(hash);
+WHERE id = sqlc.arg(id);
+
+-- name: PurgeBlobs :execrows
+DELETE FROM blobs
+WHERE kind = sqlc.arg(kind) AND created_at < sqlc.arg(before);

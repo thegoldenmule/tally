@@ -9,7 +9,7 @@ import (
 )
 
 type Blob struct {
-	Hash      string
+	ID        string
 	Kind      string
 	Bytes     []byte
 	CreatedAt string

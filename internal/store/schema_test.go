@@ -115,15 +115,33 @@ func TestReadQueriesAndBlobs(t *testing.T) {
 	if err != nil || len(rows) != 2 || rows[0].Seq != 2 || rows[1].Seq != 3 {
 		t.Fatalf("read after %+v %v", rows, err)
 	}
-	h := store.BlobHash([]byte("git status"))
-	for range 2 {
-		if err := q.PutBlob(ctx, db.PutBlobParams{Hash: h, Kind: string(store.BlobCommand), Bytes: []byte("git status"), CreatedAt: "2026-11-02T15:00:00Z"}); err != nil {
+	// Blobs: random ids, no dedupe, purge by kind and created_at.
+	blobs := []db.PutBlobParams{
+		{ID: "01M6H0V00000000000000BLOB1", Kind: string(store.BlobCommand), Bytes: []byte("git status"), CreatedAt: "2026-08-01T15:00:00.000000000Z"},
+		{ID: "01M6H0V00000000000000BLOB2", Kind: string(store.BlobCommand), Bytes: []byte("git status"), CreatedAt: "2026-11-02T15:00:00.000000000Z"},
+		{ID: "01M6H0V00000000000000BLOB3", Kind: string(store.BlobPrompt), Bytes: []byte("hi"), CreatedAt: "2026-08-01T15:00:00.000000000Z"},
+	}
+	for _, p := range blobs {
+		if err := q.PutBlob(ctx, p); err != nil {
 			t.Fatal(err)
 		}
 	}
-	b, err := q.GetBlob(ctx, h)
+	if err := q.PutBlob(ctx, blobs[0]); err == nil {
+		t.Fatal("duplicate blob id accepted")
+	}
+	b, err := q.GetBlob(ctx, blobs[1].ID)
 	if err != nil || string(b.Bytes) != "git status" || b.Kind != "command" {
 		t.Fatalf("blob %+v %v", b, err)
+	}
+	n, err := q.PurgeBlobs(ctx, db.PurgeBlobsParams{Kind: string(store.BlobCommand), Before: "2026-09-01T00:00:00.000000000Z"})
+	if err != nil || n != 1 {
+		t.Fatalf("purged %d %v", n, err)
+	}
+	if _, err := q.GetBlob(ctx, blobs[0].ID); err == nil {
+		t.Fatal("old command blob survived the purge")
+	}
+	if _, err := q.GetBlob(ctx, blobs[2].ID); err != nil {
+		t.Fatal("purge of one kind removed another")
 	}
 }
 
