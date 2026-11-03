@@ -16,9 +16,9 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"tally/internal/app/projectors"
 	"tally/internal/events"
 	"tally/internal/model"
-	"tally/internal/app/projectors"
 	"tally/internal/runtime"
 	"tally/internal/store"
 )
