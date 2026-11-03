@@ -1,14 +1,21 @@
 // Command sign is GoReleaser's minisign step (PLAN.md §12.4): it signs
 // checksums.txt with the secret key at -key and writes checksums.txt.minisig.
 //
-//	go run ./release/sign -snapshot=false -key "$MINISIGN_KEY_FILE" -m checksums.txt -x checksums.txt.minisig -t "tally 1.2.0"
+//	go run ./release/sign -snapshot=false -key "$MINISIGN_KEY_FILE" -version 1.2.0 -prev-tag v1.1.0 -m checksums.txt -x checksums.txt.minisig
 //
 // It signs in-process with aead.dev/minisign (the library the updater
-// verifies with), so the release job needs no minisign binary. It refuses
-// to sign with a key whose public half the binaries do not trust (every
-// release/*.pub plus $TALLY_EXTRA_TRUSTED_KEYS), and checks the signature
-// after writing it. With -snapshot=true it does nothing: snapshots are not
-// signed. It never prints key material.
+// verifies with), so the release job needs no minisign binary. The trusted
+// comment is always "tally <version>" (update.TrustedComment): the updater
+// refuses a signature whose comment does not name the release's version, so
+// an old signed release cannot be replayed under a newer tag.
+//
+// It refuses to sign with a key whose public half the binaries do not trust
+// (every release/*.pub plus $TALLY_EXTRA_TRUSTED_KEYS). It warns (and still
+// signs) when the key is not in the release/*.pub of -prev-tag: binaries
+// built from that tag would refuse this release, which is only right after
+// a planned rotation (PLAN.md §12.2). It checks the signature after writing
+// it. With -snapshot=true it does nothing: snapshots are not signed. It
+// never prints key material.
 package main
 
 import (
@@ -17,6 +24,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"path"
+	"strings"
 
 	"aead.dev/minisign"
 
@@ -26,26 +36,33 @@ import (
 func main() {
 	snapshot := flag.Bool("snapshot", false, "do nothing (GoReleaser snapshot build)")
 	keyFile := flag.String("key", "", "minisign secret key file (unencrypted, or encrypted with $MINISIGN_PASSWORD)")
+	version := flag.String("version", "", "release version (the trusted comment is \"tally <version>\")")
+	prevTag := flag.String("prev-tag", "", "previous release tag; warn if its release/*.pub does not trust the key")
 	msg := flag.String("m", "", "file to sign")
 	out := flag.String("x", "", "signature file to write (default <file>.minisig)")
-	trusted := flag.String("t", "", "trusted comment")
 	flag.Parse()
 	if *snapshot {
 		fmt.Fprintln(os.Stderr, "sign: snapshot build, not signing")
 		return
 	}
-	if err := run(*keyFile, *msg, *out, *trusted); err != nil {
+	if err := run(*keyFile, *msg, *out, *version, *prevTag, gitPubKeys, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "sign:", err)
 		os.Exit(1)
 	}
 }
 
-func run(keyFile, msg, out, trusted string) error {
+// pubKeysAt returns the public keys committed under release/ at a git tag.
+type pubKeysAt func(tag string) ([]minisign.PublicKey, error)
+
+func run(keyFile, msg, out, version, prevTag string, prevKeys pubKeysAt, warn io.Writer) error {
 	if keyFile == "" {
 		return fmt.Errorf("no secret key: set MINISIGN_KEY_FILE")
 	}
 	if msg == "" {
 		return fmt.Errorf("-m is required")
+	}
+	if version == "" || strings.ContainsAny(version, " \t\r\n") {
+		return fmt.Errorf("-version is required (the release version, e.g. 1.2.0)")
 	}
 	if out == "" {
 		out = msg + ".minisig"
@@ -70,6 +87,7 @@ func run(keyFile, msg, out, trusted string) error {
 	if !ok {
 		return fmt.Errorf("unexpected public key type")
 	}
+	id := update.KeyID(pub.ID())
 
 	keys, err := update.TrustedPublicKeys()
 	if err != nil {
@@ -80,7 +98,16 @@ func run(keyFile, msg, out, trusted string) error {
 		return err
 	}
 	if !trustedKey(append(keys, extra...), pub) {
-		return fmt.Errorf("key %s is not trusted by the binaries: add its public key to release/ (rotation, PLAN.md §12.2)", update.KeyID(pub.ID()))
+		return fmt.Errorf("key %s is not trusted by the binaries: add its public key to release/ (rotation, PLAN.md §12.2)", id)
+	}
+	if prevTag != "" && prevKeys != nil {
+		prev, err := prevKeys(prevTag)
+		switch {
+		case err != nil:
+			fmt.Fprintf(warn, "sign: warning: could not read release/*.pub at %s (%v); cannot check that its binaries trust key %s\n", prevTag, err, id)
+		case !trustedKey(prev, pub):
+			fmt.Fprintf(warn, "sign: warning: key %s is not in release/*.pub at %s: binaries of that release will refuse this update. That is only right after a planned rotation (PLAN.md §12.2).\n", id, prevTag)
+		}
 	}
 
 	data, err := os.ReadFile(msg)
@@ -92,15 +119,39 @@ func run(keyFile, msg, out, trusted string) error {
 	if _, err := io.Copy(io.Discard, r); err != nil {
 		return err
 	}
-	sig := r.SignWithComments(priv, trusted, "signature from tally release key "+update.KeyID(pub.ID()))
-	if err := update.VerifySignature([]minisign.PublicKey{pub}, data, sig); err != nil {
+	sig := r.SignWithComments(priv, update.TrustedComment(version), "signature from tally release key "+id)
+	if err := update.VerifyReleaseSignature([]minisign.PublicKey{pub}, version, data, sig); err != nil {
 		return fmt.Errorf("self-check: %w", err)
 	}
 	if err := os.WriteFile(out, sig, 0o644); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "sign: %s signed with key %s\n", msg, update.KeyID(pub.ID()))
+	fmt.Fprintf(warn, "sign: %s signed with key %s for tally %s\n", msg, id, strings.TrimPrefix(version, "v"))
 	return nil
+}
+
+// gitPubKeys reads release/*.pub at tag with git.
+func gitPubKeys(tag string) ([]minisign.PublicKey, error) {
+	ls, err := exec.Command("git", "ls-tree", "--name-only", tag, "release/").Output()
+	if err != nil {
+		return nil, fmt.Errorf("git ls-tree %s: %w", tag, err)
+	}
+	var keys []minisign.PublicKey
+	for _, f := range strings.Fields(string(ls)) {
+		if path.Ext(f) != ".pub" {
+			continue
+		}
+		b, err := exec.Command("git", "show", tag+":"+f).Output()
+		if err != nil {
+			return nil, fmt.Errorf("git show %s:%s: %w", tag, f, err)
+		}
+		ks, err := update.ParsePublicKeys(string(b))
+		if err != nil {
+			return nil, err
+		}
+		keys = append(keys, ks...)
+	}
+	return keys, nil
 }
 
 func trustedKey(keys []minisign.PublicKey, k minisign.PublicKey) bool {

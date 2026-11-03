@@ -78,8 +78,12 @@ signs:
       - "-snapshot={{ .IsSnapshot }}"
       - -key
       - '{{ envOrDefault "MINISIGN_KEY_FILE" "" }}'
-      - -t
-      - "tally {{ .Version }}"
+      # The trusted comment becomes "tally <version>"; the updater refuses a
+      # signature whose comment does not name the release's version.
+      - -version
+      - "{{ .Version }}"
+      - -prev-tag
+      - "{{ .PreviousTag }}"
       - -m
       - "${artifact}"
       - -x
