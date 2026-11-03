@@ -46,7 +46,8 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
-  workers: process.env.CI ? 1 : undefined,
+  // CI: one worker. Locally: half the cores (the Vite dev server and the daemon build share the machine).
+  workers: process.env.CI ? 1 : Math.max(1, Math.floor(os.availableParallelism() / 2)),
   reporter: process.env.CI ? 'github' : 'list',
   use: { trace: 'on-first-retry' },
   projects: [
