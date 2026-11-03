@@ -1,0 +1,34 @@
+{
+  "spool_v": 1,
+  "id": "01M6H12E40YHPFK4EX59KWT0HH",
+  "received_at": "2026-11-03T15:40:00Z",
+  "hook_version": "0.3.0",
+  "plugin_version": "0.3.0",
+  "os": "darwin",
+  "pid": 40005,
+  "ppid": 34500,
+  "env": {
+    "AI_AGENT": "claude-code_2-1-317_harness",
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "CLAUDE_CODE_SESSION_ATTENDED": "1",
+    "CLAUDE_CODE_SESSION_ID": "5a9db483-b623-4977-a107-b830f4ac04e6",
+    "CLAUDE_PID": "34500",
+    "CLAUDE_PLUGIN_ROOT": "/Users/me/tally-capture/plugin",
+    "CLAUDE_PROJECT_DIR": "/Users/me/src/acme-web"
+  },
+  "git": {
+    "repo_root": "/Users/me/src/acme-web",
+    "branch": "main",
+    "detached": false
+  },
+  "payload": {
+    "cwd": "/Users/me/src/acme-web",
+    "hook_event_name": "SessionStart",
+    "model": "claude-haiku-5-5",
+    "scratchpad_dir": "/private/tmp/claude-501/-Users-me-src-acme-web/5a9db483-b623-4977-a107-b830f4ac04e6/scratchpad",
+    "session_id": "5a9db483-b623-4977-a107-b830f4ac04e6",
+    "source": "startup",
+    "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-web/5a9db483-b623-4977-a107-b830f4ac04e6.jsonl"
+  },
+  "text": {}
+}

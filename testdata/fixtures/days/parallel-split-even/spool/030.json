@@ -1,0 +1,49 @@
+{
+  "spool_v": 1,
+  "id": "01M6EK9DP0QW50PAAQKESWPKY2",
+  "received_at": "2026-11-02T17:00:40Z",
+  "hook_version": "0.3.0",
+  "plugin_version": "0.3.0",
+  "os": "darwin",
+  "pid": 76241,
+  "ppid": 34453,
+  "env": {
+    "AI_AGENT": "claude-code_2-1-317_harness",
+    "CLAUDE_CODE_ENTRYPOINT": "sdk-cli",
+    "CLAUDE_CODE_SESSION_ATTENDED": "0",
+    "CLAUDE_CODE_SESSION_ID": "474f1dbc-e09d-4e76-b959-5bd8b32b86ba",
+    "CLAUDE_EFFORT": "medium",
+    "CLAUDE_PID": "34453",
+    "CLAUDE_PLUGIN_ROOT": "/Users/me/tally-capture/plugin",
+    "CLAUDE_PROJECT_DIR": "/Users/me/src/acme-web"
+  },
+  "git": {
+    "repo_root": "/Users/me/src/acme-web",
+    "branch": "main",
+    "detached": false
+  },
+  "payload": {
+    "session_id": "474f1dbc-e09d-4e76-b959-5bd8b32b86ba",
+    "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-web/474f1dbc-e09d-4e76-b959-5bd8b32b86ba.jsonl",
+    "cwd": "/Users/me/src/acme-web",
+    "prompt_id": "9e410d7c-6af6-41b8-9b00-1db95e09eee0",
+    "permission_mode": "default",
+    "effort": {
+      "level": "medium"
+    },
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+      "description": "Run the linter"
+    },
+    "tool_response": {
+      "_present": true,
+      "_bytes": 98
+    },
+    "tool_use_id": "toolu_01dJD9lwjMyeVVPvnlNOF7Xr",
+    "duration_ms": 209
+  },
+  "text": {
+    "command": "pnpm lint"
+  }
+}

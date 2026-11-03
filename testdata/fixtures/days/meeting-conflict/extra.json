@@ -1,0 +1,201 @@
+{
+  "meetings": [
+    {
+      "occurrence_key": "standup-7f3a@example.com/2026-11-02T15:30:00Z",
+      "source_id": "01KAZ7M3R5QW8V2N4T6Y9B1C3D",
+      "start": "2026-11-02T15:30:00Z",
+      "end": "2026-11-02T16:00:00Z",
+      "all_day": false,
+      "title": "Team standup",
+      "status": "confirmed",
+      "my_rsvp": "accepted",
+      "transparency": "opaque",
+      "organizer_is_me": false,
+      "organizer": "lead@example.com",
+      "attendee_count": 6,
+      "meeting_url": "https://meet.example.com/standup-7f3a",
+      "hash": "4e36e09229983c33a0549cd08268f74b4f6966e35002feaa43872f3d3997f05e"
+    },
+    {
+      "occurrence_key": "arch-sync-91c2@example.com/2026-11-02T17:00:00Z",
+      "source_id": "01KAZ7M3R5QW8V2N4T6Y9B1C3D",
+      "start": "2026-11-02T17:00:00Z",
+      "end": "2026-11-02T18:00:00Z",
+      "all_day": false,
+      "title": "Architecture sync",
+      "status": "confirmed",
+      "my_rsvp": "declined",
+      "transparency": "opaque",
+      "organizer_is_me": false,
+      "organizer": "lead@example.com",
+      "attendee_count": 4,
+      "meeting_url": "https://meet.example.com/arch-sync-91c2",
+      "hash": "41bf9e549a9d744b8515adbd2ae65f3b06b608a89d984cab8ed2f460c74f6eb4"
+    },
+    {
+      "occurrence_key": "one-on-one-4d8e@example.com/2026-11-02T21:00:00Z",
+      "source_id": "01KAZ7M3R5QW8V2N4T6Y9B1C3D",
+      "start": "2026-11-02T21:00:00Z",
+      "end": "2026-11-02T21:30:00Z",
+      "all_day": false,
+      "title": "1:1 with lead",
+      "status": "confirmed",
+      "my_rsvp": "tentative",
+      "transparency": "opaque",
+      "organizer_is_me": false,
+      "organizer": "lead@example.com",
+      "attendee_count": 2,
+      "meeting_url": "https://meet.example.com/one-on-one-4d8e",
+      "hash": "968c619887703f5e2b53c49819c021a0fd68c6215924298cd1f474e045d0c24a"
+    },
+    {
+      "occurrence_key": "offsite-plan-2b6f@example.com/2026-11-02T06:00:00Z",
+      "source_id": "01KAZ7M3R5QW8V2N4T6Y9B1C3D",
+      "start": "2026-11-02T06:00:00Z",
+      "end": "2026-11-03T06:00:00Z",
+      "all_day": true,
+      "title": "Offsite planning day",
+      "status": "confirmed",
+      "my_rsvp": "accepted",
+      "transparency": "transparent",
+      "organizer_is_me": false,
+      "organizer": "lead@example.com",
+      "attendee_count": 20,
+      "hash": "74895e545025ae3b4b465b864c2453e96cee78f7c38dbc7641f5ac3ffc422d61"
+    }
+  ],
+  "commits": [
+    {
+      "repo_id": "d3bcb7a418f29e5d",
+      "sha": "25c21fd8cc9560bb654e9e5712ab3b5868fb9434",
+      "author_time": "2026-11-02T15:51:10Z",
+      "committer_time": "2026-11-02T15:51:10Z",
+      "subject": "ABC-123: use a fake clock in TestCheckout",
+      "files_changed": [
+        "checkout_test.go"
+      ],
+      "author_email": "me@example.com"
+    }
+  ],
+  "entries": [
+    {
+      "id": "01M6F4DGR04RE2FNA6Z78Y6YCF",
+      "version": 1,
+      "date": "2026-11-02",
+      "start": "2026-11-02T19:00:00Z",
+      "end": "2026-11-02T20:00:00Z",
+      "project_id": "prj-acme-api",
+      "task_id": "tsk-acme-api-dev",
+      "description": "Code review with the team",
+      "billable": true,
+      "origin": "user"
+    }
+  ],
+  "gap_marks": [
+    {
+      "gap_id": "01M6F4FBB0T3CYPPXZ375AN1PP",
+      "date": "2026-11-02",
+      "start": "2026-11-02T18:00:00Z",
+      "end": "2026-11-02T18:45:00Z",
+      "kind": "break"
+    }
+  ],
+  "rules": [
+    {
+      "id": "01M6E5GR408M8XFDJ32NBHJNQB",
+      "priority": 100,
+      "enabled": true,
+      "match": {
+        "kind": "repo",
+        "value": "d3bcb7a418f29e5d"
+      },
+      "then": {
+        "project_id": "prj-acme-api",
+        "task_id": "tsk-acme-api-dev"
+      }
+    },
+    {
+      "id": "01M6E5JJQ0MVBNBZG1TTJC64FD",
+      "priority": 200,
+      "enabled": true,
+      "match": {
+        "kind": "calendar_title_regex",
+        "value": "(?i)standup"
+      },
+      "then": {
+        "project_id": "prj-internal",
+        "task_id": "tsk-internal-standup"
+      }
+    }
+  ],
+  "catalog": {
+    "clients": [
+      {
+        "id": "cli-acme",
+        "code": "ACME",
+        "name": "Acme Corp",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "cli-internal",
+        "code": "INT",
+        "name": "Internal",
+        "billable_default": false,
+        "external_refs": {},
+        "archived": false
+      }
+    ],
+    "projects": [
+      {
+        "id": "prj-acme-api",
+        "client_id": "cli-acme",
+        "code": "ACME-API",
+        "name": "Acme API",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "prj-acme-web",
+        "client_id": "cli-acme",
+        "code": "ACME-WEB",
+        "name": "Acme Web",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "prj-internal",
+        "client_id": "cli-internal",
+        "code": "INT-MTG",
+        "name": "Internal meetings",
+        "billable_default": false,
+        "external_refs": {},
+        "archived": false
+      }
+    ],
+    "tasks": [
+      {
+        "id": "tsk-acme-api-dev",
+        "project_id": "prj-acme-api",
+        "code": "DEV",
+        "name": "Development",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "tsk-internal-standup",
+        "project_id": "prj-internal",
+        "code": "STANDUP",
+        "name": "Stand-ups",
+        "billable_default": false,
+        "external_refs": {},
+        "archived": false
+      }
+    ]
+  },
+  "suspended": []
+}

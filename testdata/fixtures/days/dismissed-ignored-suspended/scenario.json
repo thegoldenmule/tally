@@ -1,0 +1,15 @@
+{
+  "name": "dismissed-ignored-suspended",
+  "description": "A system.suspended interval (16:38–16:47Z) cuts attention inside a turn; the 09:00–09:30 proposal is dismissed (proposal.dismissed), so its time is a gap and it is listed in dismissed_proposal_ids; two pairs of overlapping entries raise overlap conflicts and the second one is ignored (conflict.ignored).",
+  "date": "2026-11-03",
+  "timezone": "America/Chicago",
+  "settings": {
+    "identity": {
+      "emails": [
+        "me@example.com"
+      ]
+    },
+    "timezone": "America/Chicago"
+  },
+  "expected": "golden"
+}

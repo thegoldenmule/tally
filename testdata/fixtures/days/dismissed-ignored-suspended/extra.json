@@ -1,0 +1,161 @@
+{
+  "meetings": [],
+  "commits": [],
+  "entries": [
+    {
+      "id": "01M3VNBWG0M9717W8TVKEQBPZJ",
+      "version": 1,
+      "date": "2026-11-03",
+      "start": "2026-11-03T18:00:00Z",
+      "end": "2026-11-03T19:00:00Z",
+      "project_id": "prj-internal",
+      "description": "Planning",
+      "billable": false,
+      "origin": "user"
+    },
+    {
+      "id": "01M3VNBWG0MBV832H0TC58R03H",
+      "version": 1,
+      "date": "2026-11-03",
+      "start": "2026-11-03T18:30:00Z",
+      "end": "2026-11-03T19:15:00Z",
+      "project_id": "prj-acme-api",
+      "task_id": "tsk-acme-api-dev",
+      "description": "Client call",
+      "billable": true,
+      "origin": "user"
+    },
+    {
+      "id": "01M3VNBWG0VKMBX1BY3BPN28RD",
+      "version": 1,
+      "date": "2026-11-03",
+      "start": "2026-11-03T20:00:00Z",
+      "end": "2026-11-03T20:30:00Z",
+      "project_id": "prj-acme-api",
+      "task_id": "tsk-acme-api-dev",
+      "description": "Code review",
+      "billable": true,
+      "origin": "user"
+    },
+    {
+      "id": "01M3VNBWG07B3VF39N8CCJE447",
+      "version": 1,
+      "date": "2026-11-03",
+      "start": "2026-11-03T20:15:00Z",
+      "end": "2026-11-03T20:45:00Z",
+      "project_id": "prj-acme-web",
+      "description": "Pairing",
+      "billable": true,
+      "origin": "user"
+    }
+  ],
+  "gap_marks": [],
+  "rules": [
+    {
+      "id": "01M3VNBWG0QMMPMFF7MXY1Q30F",
+      "priority": 100,
+      "enabled": true,
+      "match": {
+        "kind": "repo",
+        "value": "d3bcb7a418f29e5d"
+      },
+      "then": {
+        "project_id": "prj-acme-api",
+        "task_id": "tsk-acme-api-dev"
+      }
+    }
+  ],
+  "catalog": {
+    "clients": [
+      {
+        "id": "cli-acme",
+        "code": "ACME",
+        "name": "Acme Corp",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "cli-internal",
+        "code": "INT",
+        "name": "Internal",
+        "billable_default": false,
+        "external_refs": {},
+        "archived": false
+      }
+    ],
+    "projects": [
+      {
+        "id": "prj-acme-api",
+        "client_id": "cli-acme",
+        "code": "ACME-API",
+        "name": "Acme API",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "prj-acme-web",
+        "client_id": "cli-acme",
+        "code": "ACME-WEB",
+        "name": "Acme Web",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "prj-internal",
+        "client_id": "cli-internal",
+        "code": "INT-MTG",
+        "name": "Internal meetings",
+        "billable_default": false,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "prj-acme-docs",
+        "client_id": "cli-acme",
+        "code": "ACME-DOCS",
+        "name": "Acme Docs",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      }
+    ],
+    "tasks": [
+      {
+        "id": "tsk-acme-api-dev",
+        "project_id": "prj-acme-api",
+        "code": "DEV",
+        "name": "Development",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "tsk-internal-standup",
+        "project_id": "prj-internal",
+        "code": "STANDUP",
+        "name": "Stand-ups",
+        "billable_default": false,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "tsk-internal-notes",
+        "project_id": "prj-internal",
+        "code": "NOTES",
+        "name": "Notes and planning",
+        "billable_default": false,
+        "external_refs": {},
+        "archived": false
+      }
+    ]
+  },
+  "suspended": [
+    {
+      "start": "2026-11-03T16:38:00Z",
+      "end": "2026-11-03T16:47:00Z"
+    }
+  ]
+}

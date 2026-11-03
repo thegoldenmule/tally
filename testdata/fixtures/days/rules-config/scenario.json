@@ -1,0 +1,15 @@
+{
+  "name": "rules-config",
+  "description": "Rule evaluation: a dir rule maps a session outside git (with its own description_template), a path_glob rule at a higher priority beats the repo rule for docs edits (billable overridden to false), a disabled catch-all rule is ignored, and a repo rule and a branch_regex rule at the same priority both match acme-api: a configuration error, so that time is needs_project with the tied rules as candidates.",
+  "date": "2026-11-03",
+  "timezone": "America/Chicago",
+  "settings": {
+    "identity": {
+      "emails": [
+        "me@example.com"
+      ]
+    },
+    "timezone": "America/Chicago"
+  },
+  "expected": "golden"
+}

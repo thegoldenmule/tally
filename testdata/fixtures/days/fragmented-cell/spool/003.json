@@ -1,0 +1,48 @@
+{
+  "spool_v": 1,
+  "id": "01M6H2CHS09HEH1H42H1S46KWV",
+  "received_at": "2026-11-03T16:03:00Z",
+  "hook_version": "0.3.0",
+  "plugin_version": "0.3.0",
+  "os": "darwin",
+  "pid": 40002,
+  "ppid": 33100,
+  "env": {
+    "AI_AGENT": "claude-code_2-1-317_harness",
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "CLAUDE_CODE_SESSION_ATTENDED": "1",
+    "CLAUDE_CODE_SESSION_ID": "12b50472-251f-4fbb-a71f-4ba506ad3a0b",
+    "CLAUDE_EFFORT": "medium",
+    "CLAUDE_PID": "33100",
+    "CLAUDE_PLUGIN_ROOT": "/Users/me/tally-capture/plugin",
+    "CLAUDE_PROJECT_DIR": "/Users/me/src/acme-api"
+  },
+  "git": {
+    "repo_root": "/Users/me/src/acme-api",
+    "branch": "feature/ABC-123",
+    "detached": false
+  },
+  "payload": {
+    "cwd": "/Users/me/src/acme-api",
+    "duration_ms": 5,
+    "effort": {
+      "level": "medium"
+    },
+    "hook_event_name": "PostToolUse",
+    "permission_mode": "default",
+    "prompt_id": "8176da12-01b9-4895-af30-c2a829e2fdcf",
+    "scratchpad_dir": "/private/tmp/claude-501/-Users-me-src-acme-api/12b50472-251f-4fbb-a71f-4ba506ad3a0b/scratchpad",
+    "session_id": "12b50472-251f-4fbb-a71f-4ba506ad3a0b",
+    "tool_input": {
+      "file_path": "/Users/me/src/acme-api/auth.go"
+    },
+    "tool_name": "Read",
+    "tool_response": {
+      "_bytes": 147,
+      "_present": true
+    },
+    "tool_use_id": "toolu_01667261676d656e7465642d",
+    "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api/12b50472-251f-4fbb-a71f-4ba506ad3a0b.jsonl"
+  },
+  "text": {}
+}

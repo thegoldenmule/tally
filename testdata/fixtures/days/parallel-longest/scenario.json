@@ -1,0 +1,16 @@
+{
+  "name": "parallel-longest",
+  "description": "The two-parallel-repos inputs with parallel_attribution = longest: the session whose whole engaged interval is longer wins every overlap.",
+  "date": "2026-11-02",
+  "timezone": "America/Chicago",
+  "settings": {
+    "identity": {
+      "emails": [
+        "me@example.com"
+      ]
+    },
+    "parallel_attribution": "longest",
+    "timezone": "America/Chicago"
+  },
+  "expected": "golden"
+}

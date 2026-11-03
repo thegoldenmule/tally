@@ -1,0 +1,24 @@
+{
+  "name": "dst-spring-forward",
+  "description": "Sunday 2026-03-08 in America/Chicago, a 23-hour day: 02:00 CST jumps to 03:00 CDT. A night session works across the jump with 30-minute cells; the cell from 01:30 CST to 03:00 CDT is 30 real minutes because 02:00 and 02:30 do not exist. Sunday work hours 00:00–04:00.",
+  "date": "2026-03-08",
+  "timezone": "America/Chicago",
+  "settings": {
+    "grid_minutes": 30,
+    "identity": {
+      "emails": [
+        "me@example.com"
+      ]
+    },
+    "timezone": "America/Chicago",
+    "work_hours": {
+      "sun": [
+        {
+          "end": "04:00",
+          "start": "00:00"
+        }
+      ]
+    }
+  },
+  "expected": "golden"
+}
