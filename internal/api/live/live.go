@@ -19,7 +19,11 @@ import (
 )
 
 // Deps are the handler dependencies; Phase 3 (H0) adds fields here.
-type Deps struct{}
+type Deps struct {
+	// Hub is the SSE hub (WP D). Without one, /api/stream sends a single
+	// "not implemented" toast and ends (the Phase 1 stub behaviour).
+	Hub *Hub
+}
 
 // StreamEvents maps each SSE event name to its data type (PLAN.md §9).
 var StreamEvents = map[string]any{
@@ -56,8 +60,13 @@ func (h *handlers) getLive(context.Context, *struct{}) (*LiveOutput, error) {
 	return nil, apitypes.NotImplemented("getLive")
 }
 
-// stream is the stub SSE handler: it sends one toast and ends the stream.
-// An SSE response cannot carry a 501 status once it has started.
-func (h *handlers) stream(_ context.Context, _ *StreamInput, send sse.Sender) {
-	_ = send.Data(apitypes.ToastEvent{Level: "warning", Message: "stream is not implemented yet"})
+// stream serves the hub until the client disconnects. Without a hub it is
+// the stub: one toast, then the stream ends (an SSE response cannot carry a
+// 501 status once it has started).
+func (h *handlers) stream(ctx context.Context, in *StreamInput, send sse.Sender) {
+	if h.d.Hub == nil {
+		_ = send.Data(apitypes.ToastEvent{Level: "warning", Message: "stream is not implemented yet"})
+		return
+	}
+	h.d.Hub.Serve(ctx, in.LastEventID, send)
 }
