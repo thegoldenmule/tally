@@ -1,0 +1,183 @@
+import { describe, expect, it } from 'vitest'
+import type { Settings } from '@/api/types'
+import { scenarios } from '@/mocks/fixtures'
+import {
+  DEFAULT_TEXT,
+  FIELDS,
+  WEEKDAYS,
+  clockMinutes,
+  draftToSettings,
+  formatDuration,
+  isDirty,
+  keyOfServerError,
+  parseDuration,
+  toDraft,
+  validateDraft,
+  validateField,
+  validateHours,
+  type FieldDef,
+} from './settingsSchema'
+
+const base: Settings = scenarios['sample:meeting-overlap'].day.settings
+const field = (key: string): FieldDef => FIELDS.find((f) => f.key === key)!
+
+describe('durations', () => {
+  it('parses what the server accepts', () => {
+    expect(parseDuration('2m')).toBe(120)
+    expect(parseDuration('1h30m')).toBe(5400)
+    expect(parseDuration('90s')).toBe(90)
+    expect(parseDuration('7d')).toBe(7 * 86400)
+    expect(parseDuration('0')).toBe(0)
+    expect(parseDuration('')).toBeNull()
+    expect(parseDuration('ten minutes')).toBeNull()
+    expect(parseDuration('5')).toBeNull()
+  })
+  it('formats like the server', () => {
+    expect(formatDuration(120)).toBe('2m')
+    expect(formatDuration(5400)).toBe('1h30m')
+    expect(formatDuration(24 * 3600)).toBe('24h')
+    expect(formatDuration(0)).toBe('0s')
+    expect(parseDuration(formatDuration(1830))).toBe(1830)
+  })
+})
+
+describe('every Appendix B range', () => {
+  const cases: [string, string, boolean][] = [
+    ['grid_minutes', '15', true],
+    ['grid_minutes', '7', false],
+    ['min_cell_fill', '0.1', true],
+    ['min_cell_fill', '0.05', false],
+    ['min_cell_fill', '1.01', false],
+    ['min_cell_fill', 'x', false],
+    ['lead_in', '0s', true],
+    ['lead_in', '10m', true],
+    ['lead_in', '11m', false],
+    ['tail_after_stop', '15m', true],
+    ['tail_after_stop', '16m', false],
+    ['idle_threshold', '2m', true],
+    ['idle_threshold', '1m', false],
+    ['idle_threshold', '61m', false],
+    ['max_unattended_turn', '5m', true],
+    ['max_unattended_turn', '4h', true],
+    ['max_unattended_turn', '4h1m', false],
+    ['parallel_attribution', 'longest', true],
+    ['parallel_attribution', 'first', false],
+    ['meeting_precedence', 'conflict', true],
+    ['meeting_precedence', 'never', false],
+    ['timezone', 'system', true],
+    ['timezone', 'Europe/Berlin', true],
+    ['timezone', 'Mars/Base', false],
+    ['timezone', '', false],
+    ['review_time', '17:30', true],
+    ['review_time', '24:00', false],
+    ['review_time', '5pm', false],
+    ['ticket_regex', '[A-Z]+-\\d+', true],
+    ['ticket_regex', '(', false],
+    ['identity.emails', 'a@b.co\nc@d.io', true],
+    ['identity.emails', 'not-an-email', false],
+    ['description_template', '{repo}', true],
+    ['description_template', '  ', false],
+    ['prompt_retention_days', '-1', true],
+    ['prompt_retention_days', '0', true],
+    ['prompt_retention_days', '-2', false],
+    ['prompt_retention_days', '1.5', false],
+    ['calendar_poll', '5m', true],
+    ['calendar_poll', '4m', false],
+    ['calendar_poll', '1h', true],
+    ['calendar_poll', '2h', false],
+    ['git_scan', '15m', true],
+    ['git_scan', '1m', false],
+    ['update.source', 'off', true],
+    ['update.source', 'github://owner/repo', true],
+    ['update.source', 'github://owner', false],
+    ['update.source', 'https://example.com/releases/', true],
+    ['update.source', 'file:///tmp/releases', true],
+    ['update.source', 'ftp://example.com', false],
+    ['update.source', '', false],
+    ['update.channel', 'beta', true],
+    ['update.channel', 'nightly', false],
+    ['update.check_interval', '1h', true],
+    ['update.check_interval', '30m', false],
+    ['update.check_interval', '7d', true],
+    ['update.check_interval', '8d', false],
+    ['server.preferred_port', '1024', true],
+    ['server.preferred_port', '1023', false],
+    ['server.preferred_port', '65535', true],
+    ['server.preferred_port', '65536', false],
+    ['backups.daily_keep', '1', true],
+    ['backups.daily_keep', '0', false],
+    ['backups.daily_keep', '60', true],
+    ['backups.daily_keep', '61', false],
+  ]
+  it.each(cases)('%s = %j is %s', (key, text, ok) => {
+    expect(validateField(field(key), text) === null).toBe(ok)
+  })
+  it('covers every key except work_hours', () => {
+    const keys = new Set(cases.map((c) => c[0]))
+    for (const f of FIELDS) if (f.kind !== 'bool') expect(keys.has(f.key), f.key).toBe(true)
+    expect(FIELDS.length + 1).toBe(23) // Appendix B has 23 keys; work_hours is the one more
+  })
+})
+
+describe('work hours', () => {
+  const hours = (mon: { start: string; end: string }[]) => {
+    const d = toDraft(base).hours
+    return { ...d, mon }
+  }
+  it('accepts sorted, non-overlapping ranges and 24:00 ends', () => {
+    expect(validateHours(hours([{ start: '08:00', end: '12:00' }, { start: '13:00', end: '24:00' }]))).toEqual({})
+    expect(validateHours(hours([]))).toEqual({})
+  })
+  it('rejects reversed, overlapping and malformed ranges', () => {
+    expect(validateHours(hours([{ start: '12:00', end: '08:00' }])).mon).toMatch(/empty or reversed/)
+    expect(validateHours(hours([{ start: '08:00', end: '12:00' }, { start: '11:00', end: '13:00' }])).mon).toMatch(/overlap/)
+    expect(validateHours(hours([{ start: '8:00', end: '12:00' }])).mon).toMatch(/not a valid/)
+    expect(validateHours(hours([{ start: '24:00', end: '24:00' }])).mon).toMatch(/not a valid/)
+  })
+  it('clockMinutes', () => {
+    expect(clockMinutes('00:00')).toBe(0)
+    expect(clockMinutes('24:00')).toBeNull()
+    expect(clockMinutes('24:00', true)).toBe(1440)
+    expect(clockMinutes('12:60')).toBeNull()
+  })
+})
+
+describe('drafts', () => {
+  it('the fixture settings round trip unchanged', () => {
+    const d = toDraft(base)
+    expect(validateDraft(d)).toEqual({})
+    expect(isDirty(base, d)).toBe(false)
+    expect(draftToSettings(base, d)).toEqual(base)
+    // The Reset defaults are themselves valid values.
+    for (const [key, text] of Object.entries(DEFAULT_TEXT)) expect(validateField(field(key), text), key).toBeNull()
+  })
+  it('edits become typed values', () => {
+    const d = toDraft(base)
+    d.fields.grid_minutes = '30'
+    d.fields.lead_in = '90s'
+    d.fields.count_tentative = 'false'
+    d.fields['identity.emails'] = ' a@b.co \n\n c@d.io '
+    d.fields['backups.daily_keep'] = '14'
+    d.hours.sat = [{ start: '10:00', end: '12:00' }]
+    expect(isDirty(base, d)).toBe(true)
+    const s = draftToSettings(base, d)
+    expect(s.grid_minutes).toBe(30)
+    expect(s.lead_in).toBe('1m30s')
+    expect(s.count_tentative).toBe(false)
+    expect(s.identity.emails).toEqual(['a@b.co', 'c@d.io'])
+    expect(s.backups.daily_keep).toBe(14)
+    expect(s.work_hours.sat).toEqual([{ start: '10:00', end: '12:00' }])
+    expect(s.work_hours.mon).toEqual(base.work_hours.mon)
+    expect(WEEKDAYS.every((w) => Array.isArray(s.work_hours[w]))).toBe(true)
+  })
+})
+
+describe('server errors', () => {
+  it('maps a location or a "key: message" text to a setting key', () => {
+    expect(keyOfServerError('body.grid_minutes', 'x')).toBe('grid_minutes')
+    expect(keyOfServerError('body.update.source', 'x')).toBe('update.source')
+    expect(keyOfServerError(undefined, 'ticket_regex: bad')).toBe('ticket_regex')
+    expect(keyOfServerError('body.work_hours', 'x')).toBe('work_hours')
+    expect(keyOfServerError('body.nonsense', 'nonsense: x')).toBeNull()
+  })
+})
