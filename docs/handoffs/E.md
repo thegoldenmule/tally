@@ -173,6 +173,10 @@ An independent review of PR #10 found 9 problems, all in the editing layer. Each
 | 8 LOW | The time inputs could not express 24:00 or the second occurrence of a repeated hour. | Typed `HH:MM` fields replace the native time inputs. End accepts and displays `24:00` (end of day). On a fall-back day an ambiguous time gets a zone picker (`CDT` / `CST`). A time skipped by spring forward is rejected with a message. Block labels in a repeated hour carry the zone abbreviation (`1:00 CDT–1:00 CST`). | `time.test.ts`; `robustness.spec.ts` covers 24:00, the second 1:30 on 2026-11-01, and 2:30 rejected on 2026-03-08. |
 | 9 LOW | Blocks were not clipped to the view window, and drags were not clamped to the day. | Tracks use `overflow-x: clip`. Move, resize, create, drop and keyboard steps are clamped to the day's bounds (`SnapContext.bounds`, `clampMove`). | `reducers.test.ts` (clamping); `robustness.spec.ts` drags past the right edge in 24 h zoom and the entry ends at 24:00. |
 
+**CI follow-up (revision 2.1).** The first CI run of revision 2 failed on ubuntu, in the double-undo e2e test. A grab began while our own previous write to the entry was still in flight, and the write returned before the drop. The gesture-start version was therefore older than our own write, and the drop got a 409. The fix: a captured version is never lower than the latest version our own commands got back (`knownVersions`). Foreign changes reach the client only through refetches, never through `knownVersions`, so they still produce a 409.
+
+The mock gained a `latencyMs` test hook, and the e2e test now holds that grab open past one write's latency. With the fix removed, both this test and the new unit test fail; with it, both pass, five times in a row.
+
 **Contract note for WP H.** The API has no batched delete, and the client cannot supply a correlation id, so a multi-delete is N server correlations grouped into one client-side undo step. If one of the per-id undos fails partway, the undone part stays on the redo stack and the rest goes back on the undo stack. A batched `DELETE` (or `entry_ids` on a single command with one correlation id) would make it atomic.
 
 **Answers from the orchestrator, recorded here:**
@@ -182,5 +186,5 @@ An independent review of PR #10 found 9 problems, all in the editing layer. Each
 - The orchestrator adds `playwright install chromium` to `task setup` at integration.
 
 **Revision 2 commands (macOS):**
-- `task check`: exit 0, with **150** Vitest tests (including 6 browser-mode) and oxlint at 0 errors.
-- `task e2e`: **35 passed**.
+- `task check`: exit 0, with **151** Vitest tests (including 6 browser-mode) and oxlint at 0 errors.
+- `task e2e`: **35 passed**, also with `CI=1` (1 worker).

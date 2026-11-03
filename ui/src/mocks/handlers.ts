@@ -1,6 +1,6 @@
 // Hand-written MSW handlers (PLAN.md §3: not generated from OpenAPI), typed against the generated
 // schema. They serve the C5 day fixtures and handle the day commands in memory (db.ts).
-import { http, HttpResponse, sse } from 'msw'
+import { delay, http, HttpResponse, sse } from 'msw'
 import type {
   AcceptProposalsBody,
   ApproveDayBodyT,
@@ -15,7 +15,7 @@ import type {
 import type { CreateEntryBody, DayModel, PatchEntryBody, Project, Rule, RuleBody, Settings, Task, Client, LiveModel } from '@/api/types'
 import { MockDb, type MockReply } from './db'
 
-function reply(r: MockReply) {
+function replyNow(r: MockReply) {
   const isProblem = r.status >= 400
   return HttpResponse.json(r.body as never, {
     status: r.status,
@@ -25,6 +25,11 @@ function reply(r: MockReply) {
 
 /** Builds the handler list over `db`. */
 export function makeHandlers(db: MockDb) {
+  // Commands answer after `db.latencyMs` (tests raise it to widen in-flight windows).
+  const reply = async (r: MockReply) => {
+    if (db.latencyMs > 0) await delay(db.latencyMs)
+    return replyNow(r)
+  }
   const streams = new Set<{ send: (m: { event: 'day.changed'; data: { date: string } }) => void }>()
   db.onChange = (dates) => {
     for (const c of [...streams]) {

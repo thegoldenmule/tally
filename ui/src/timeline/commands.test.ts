@@ -161,6 +161,15 @@ describe('expected versions', () => {
     expect(h.toasts.map((t) => t.message).join()).toMatch(/changed in another window/)
   })
 
+  it('a gesture that started before our own previous write returned is not a conflict', async () => {
+    const c = createDayCommands(qc, D)
+    const seen = server()!.version // grab starts while the first move is still in flight ...
+    await c.move([E], HOUR, 'first') // ... which then returns version 2
+    await c.setRange(E, { start: parseInstant('2026-11-02T21:00:00Z'), end: parseInstant('2026-11-02T22:00:00Z') }, 'x', { [E]: seen })
+    expect(server()).toMatchObject({ start: '2026-11-02T21:00:00Z', version: 3 })
+    expect(h.toasts).toEqual([])
+  })
+
   it('chains on a queued predecessor instead of its own stale capture', async () => {
     const c = createDayCommands(qc, D)
     h.hold = true
