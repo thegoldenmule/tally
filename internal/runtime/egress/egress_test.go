@@ -4,7 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
+	"net/url"
 	"testing"
 )
 
@@ -29,6 +29,15 @@ func TestAllowRuleMatches(t *testing.T) {
 	}
 }
 
+func blocked(t *testing.T, err error, reason Reason) *BlockedError {
+	t.Helper()
+	var be *BlockedError
+	if !errors.Is(err, ErrBlocked) || !errors.As(err, &be) || be.Reason != reason {
+		t.Fatalf("want %s, got %v", reason, err)
+	}
+	return be
+}
+
 func TestClientRejectsOtherHostsAndRedirects(t *testing.T) {
 	var gotUA string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -42,7 +51,7 @@ func TestClientRejectsOtherHostsAndRedirects(t *testing.T) {
 	defer srv.Close()
 
 	c := New([]AllowRule{{Source: "test", Host: "127.0.0.1"}})
-	resp, err := c.Get(srv.URL + "/ok")
+	resp, err := c.Get(srv.URL + "/ok") // plain http is fine on loopback
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,13 +59,58 @@ func TestClientRejectsOtherHostsAndRedirects(t *testing.T) {
 	if gotUA != UserAgent {
 		t.Fatalf("user agent %q", gotUA)
 	}
-	if _, err := c.Get(srv.URL + "/redirect"); !errors.Is(err, ErrBlocked) || !strings.Contains(err.Error(), "blocked.example.invalid") {
-		t.Fatalf("redirect not blocked: %v", err)
+	be := blocked(t, func() error { _, err := c.Get(srv.URL + "/redirect"); return err }(), ReasonHostNotAllowed)
+	if be.Host != "blocked.example.invalid" || be.Source != "test" {
+		t.Fatalf("blocked error %+v", be)
 	}
-	if _, err := c.Get("http://localhost.invalid/"); !errors.Is(err, ErrBlocked) {
-		t.Fatalf("other host not blocked: %v", err)
+	blocked(t, func() error { _, err := c.Get("https://localhost.invalid/"); return err }(), ReasonHostNotAllowed)
+	blocked(t, func() error { _, err := New(nil).Get(srv.URL); return err }(), ReasonHostNotAllowed)
+}
+
+func TestClientRequiresHTTPS(t *testing.T) {
+	c := New([]AllowRule{{Source: "calendar:1", Host: "calendar.example.com"}})
+	be := blocked(t, func() error { _, err := c.Get("http://calendar.example.com/x.ics"); return err }(), ReasonInsecureScheme)
+	if be.Source != "calendar:1" {
+		t.Fatalf("source %q", be.Source)
 	}
-	if _, err := New(nil).Get(srv.URL); !errors.Is(err, ErrBlocked) {
-		t.Fatalf("empty allowlist allowed a request: %v", err)
+	for _, h := range []string{"127.0.0.1", "127.1.2.3", "::1", "localhost", "LOCALHOST."} {
+		if !IsLoopback(h) {
+			t.Errorf("%s is loopback", h)
+		}
 	}
+	for _, h := range []string{"10.0.0.1", "example.com", "localhost.example.com"} {
+		if IsLoopback(h) {
+			t.Errorf("%s is not loopback", h)
+		}
+	}
+}
+
+func TestRedirectDowngradeIsBlocked(t *testing.T) {
+	// CheckRedirect refuses https -> http even on the same (loopback) host.
+	c := New([]AllowRule{{Source: "update", Host: "127.0.0.1"}})
+	from := &http.Request{URL: &url.URL{Scheme: "https", Host: "127.0.0.1:8443", Path: "/a"}}
+	to := &http.Request{URL: &url.URL{Scheme: "http", Host: "127.0.0.1:8080", Path: "/b"}}
+	blocked(t, c.CheckRedirect(to, []*http.Request{from}), ReasonDowngrade)
+	ok := &http.Request{URL: &url.URL{Scheme: "https", Host: "127.0.0.1:8443", Path: "/c"}}
+	if err := c.CheckRedirect(ok, []*http.Request{from}); err != nil {
+		t.Fatalf("https -> https refused: %v", err)
+	}
+	many := make([]*http.Request, 10)
+	for i := range many {
+		many[i] = from
+	}
+	blocked(t, c.CheckRedirect(ok, many), ReasonTooManyRedirects)
+}
+
+func TestRealRedirectToHTTPIsBlocked(t *testing.T) {
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("plain")) }))
+	defer plain.Close()
+	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plain.URL+"/x", http.StatusFound)
+	}))
+	defer tlsSrv.Close()
+	c := New([]AllowRule{{Source: "test", Host: "127.0.0.1"}})
+	c.Transport.(*transport).next = tlsSrv.Client().Transport // trust the test certificate
+	_, err := c.Get(tlsSrv.URL + "/start")
+	blocked(t, err, ReasonDowngrade)
 }
