@@ -21,18 +21,76 @@ THE SOFTWARE.
 */
 package cmd
 
-import "github.com/spf13/cobra"
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
 
-// exportEventsCmd represents the exportEvents command
+	"github.com/spf13/cobra"
+)
+
+var (
+	exportEventsDataDir string
+	exportEventsFormat  string
+	exportEventsOutput  string
+)
+
+// exportEventsCmd dumps the whole event log as JSON lines (PLAN.md §5.5).
 var exportEventsCmd = &cobra.Command{
 	Use:   "export-events",
 	Short: "Export the event log as JSON lines",
-	RunE: func(cmd *cobra.Command, args []string) error {
-		return errNotImplemented(cmd)
+	Long: "Write every event in seq order, one JSON envelope per line. Free text lives in blobs and\n" +
+		"is not exported; events carry only blob ids.",
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) (err error) {
+		if exportEventsFormat != "jsonl" {
+			return fmt.Errorf("unknown --format %q (want jsonl)", exportEventsFormat)
+		}
+		ctx := cmd.Context()
+		d, err := openStoreRO(ctx, exportEventsDataDir)
+		if err != nil {
+			return err
+		}
+		defer d.Close()
+		var out io.Writer = cmd.OutOrStdout()
+		if exportEventsOutput != "" && exportEventsOutput != "-" {
+			f, err := os.OpenFile(exportEventsOutput, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+			if err != nil {
+				return err
+			}
+			defer func() {
+				if cerr := f.Close(); err == nil {
+					err = cerr
+				}
+			}()
+			out = f
+		}
+		bw := bufio.NewWriter(out)
+		enc := json.NewEncoder(bw)
+		var last int64
+		for {
+			envs, err := d.ReadAfter(ctx, last, 1000)
+			if err != nil {
+				return err
+			}
+			for _, e := range envs {
+				if err := enc.Encode(e); err != nil {
+					return err
+				}
+				last = e.Seq
+			}
+			if len(envs) < 1000 {
+				return bw.Flush()
+			}
+		}
 	},
 }
 
 func init() {
 	rootCmd.AddCommand(exportEventsCmd)
-
+	exportEventsCmd.Flags().StringVar(&exportEventsDataDir, "data-dir", "", "data directory (default: $TALLY_DATA_DIR or the platform data dir)")
+	exportEventsCmd.Flags().StringVar(&exportEventsFormat, "format", "jsonl", "output format (jsonl)")
+	exportEventsCmd.Flags().StringVarP(&exportEventsOutput, "output", "o", "-", "output file (- for stdout)")
 }
