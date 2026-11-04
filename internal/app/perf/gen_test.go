@@ -91,3 +91,37 @@ func TestGenerateDeterministic(t *testing.T) {
 	}
 	t.Logf("%d events, %d sessions, %d turns, by type %v", r1.Events, r1.Sessions, r1.Turns, r1.ByType)
 }
+
+// Short ranges (gen-year --days 7) still get a mid-year day: another
+// active day when there is no Wednesday to take, the busiest day when it
+// is the only active one, the middle day when nothing is active.
+func TestMidDaySmallRanges(t *testing.T) {
+	from := model.MustParseLocalDate("2026-03-02") // a Monday
+	mid := func(active map[string]int, busiest string) model.LocalDate {
+		g, err := New(Options{From: from, Days: 7})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for d, n := range active {
+			g.rep.HookEvents[model.MustParseLocalDate(d)] = n
+		}
+		if busiest != "" {
+			g.rep.Busiest = model.MustParseLocalDate(busiest)
+		}
+		return g.midDay()
+	}
+	for _, c := range []struct {
+		active  map[string]int
+		busiest string
+		want    string
+	}{
+		{map[string]int{"2026-03-02": 900, "2026-03-03": 800, "2026-03-04": 700, "2026-03-05": 600}, "2026-03-02", "2026-03-04"},
+		{map[string]int{"2026-03-02": 900, "2026-03-03": 800}, "2026-03-02", "2026-03-03"},
+		{map[string]int{"2026-03-02": 900}, "2026-03-02", "2026-03-02"},
+		{map[string]int{}, "", "2026-03-05"},
+	} {
+		if got := mid(c.active, c.busiest); got.String() != c.want {
+			t.Errorf("active %v busiest %s: mid %s, want %s", c.active, c.busiest, got, c.want)
+		}
+	}
+}

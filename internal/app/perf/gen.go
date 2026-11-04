@@ -51,6 +51,11 @@ const (
 	DefaultBatchSize = 500
 )
 
+// ReportFile is the generator's marker next to the database it filled
+// (`tally dev gen-year` and `task perf` both write it): the [Report] as
+// JSON. A tally.db without it was not generated and is never touched.
+const ReportFile = "gen-year.json"
+
 // DefaultFrom is the first generated day.
 var DefaultFrom = model.MustParseLocalDate("2026-01-01")
 
@@ -228,16 +233,32 @@ func (g *Generator) finishReport() {
 			best, g.rep.Busiest = n, d
 		}
 	}
-	// Mid: the first Wednesday with hook events at or after the middle.
+	g.rep.Mid = g.midDay()
+	g.rep.End = g.Now()
+}
+
+// midDay picks a regular day near the middle of the range: the nearest
+// Wednesday with hook events other than the busiest day (later first),
+// else the nearest other day with hook events, else the busiest day (a
+// range with one active day), else the middle day.
+func (g *Generator) midDay() model.LocalDate {
 	mid := g.opts.From.AddDays(g.opts.Days / 2)
-	for i := 0; i < g.opts.Days; i++ {
-		d := mid.AddDays(i % (g.opts.Days - g.opts.Days/2))
-		if d.Weekday() == time.Wednesday && g.rep.HookEvents[d] > 0 && d != g.rep.Busiest {
-			g.rep.Mid = d
-			break
+	inRange := func(d model.LocalDate) bool {
+		return !d.Before(g.opts.From) && d.Before(g.opts.From.AddDays(g.opts.Days))
+	}
+	for _, wednesday := range []bool{true, false} {
+		for k := 0; k < g.opts.Days; k++ {
+			for _, d := range []model.LocalDate{mid.AddDays(k), mid.AddDays(-k)} {
+				if inRange(d) && d != g.rep.Busiest && g.rep.HookEvents[d] > 0 && (!wednesday || d.Weekday() == time.Wednesday) {
+					return d
+				}
+			}
 		}
 	}
-	g.rep.End = g.Now()
+	if g.rep.HookEvents[g.rep.Busiest] > 0 {
+		return g.rep.Busiest
+	}
+	return mid
 }
 
 // flush appends items in order, BatchSize per store command.

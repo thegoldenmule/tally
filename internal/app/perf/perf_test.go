@@ -263,7 +263,9 @@ func TestYear(t *testing.T) {
 }
 
 // ensureYear generates the year into dir, or reuses it when dir holds one
-// generated with the same options (report.json).
+// generated with the same options (ReportFile, also written by `tally dev
+// gen-year`). A tally.db without a matching marker is never deleted: the
+// run stops and asks for it to be removed by hand.
 func ensureYear(t *testing.T, dir string, opts Options, res *results) Report {
 	t.Helper()
 	g, err := New(opts)
@@ -271,22 +273,24 @@ func ensureYear(t *testing.T, dir string, opts Options, res *results) Report {
 		t.Fatal(err)
 	}
 	o := g.Options()
-	repPath, dbPath := filepath.Join(dir, "report.json"), filepath.Join(dir, "tally.db")
-	if b, err := os.ReadFile(repPath); err == nil {
+	repPath, dbPath := filepath.Join(dir, ReportFile), filepath.Join(dir, "tally.db")
+	_, dbErr := os.Stat(dbPath)
+	if b, err := os.ReadFile(repPath); err == nil && dbErr == nil {
 		var rep Report
 		if json.Unmarshal(b, &rep) == nil && rep.Seed == o.Seed && rep.Days == o.Days && rep.From == o.From && rep.Zone == o.Zone {
-			if _, err := os.Stat(dbPath); err == nil {
-				res.note("generate", "reused "+dbPath)
-				return rep
-			}
+			res.note("generate", "reused "+dbPath)
+			return rep
 		}
 	}
 	for _, suffix := range []string{"", "-wal", "-shm"} {
-		if err := os.Remove(dbPath + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(dbPath + suffix); err == nil {
+			t.Fatalf("%s exists but %s does not describe a year generated with these options (seed %d, %d days from %s, %s); "+
+				"it is left alone: remove it (and %s) by hand, or point TALLY_PERF_DIR at an empty directory", dbPath+suffix, repPath,
+				o.Seed, o.Days, o.From, o.Zone, ReportFile)
+		} else if !errors.Is(err, os.ErrNotExist) {
 			t.Fatal(err)
 		}
 	}
-	_ = os.Remove(repPath)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
