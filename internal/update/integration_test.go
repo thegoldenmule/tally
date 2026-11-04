@@ -289,7 +289,8 @@ func TestIntegrationTakeoverRunsRequestedRollback(t *testing.T) {
 	if v := binVersion(t, p.Bin); v != "1.0.0" || len(spawned) != 1 || spawned[0] != p.Bin {
 		t.Fatalf("bin %s, spawned %v", v, spawned)
 	}
-	if st := mustState(t, p); !st.RolledBack || !st.Skipped("1.1.0") || st.RollbackRequested {
+	// A manual rollback: 1.1.0 is offered again, not skipped.
+	if st := mustState(t, p); !st.RolledBack || st.Skipped("1.1.0") || !st.RolledBackManually || st.RollbackRequested {
 		t.Fatalf("%+v", st)
 	}
 }

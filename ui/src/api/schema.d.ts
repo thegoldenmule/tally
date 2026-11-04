@@ -1866,7 +1866,7 @@ export interface components {
             source: string;
         };
         UpdateStatus: {
-            /** @description bin/tally.prev exists */
+            /** @description bin/tally.prev exists and is still offered: until 7 days after update-ok */
             can_rollback: boolean;
             /** @enum {string} */
             channel: "stable" | "beta";

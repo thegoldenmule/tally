@@ -42,7 +42,9 @@ var updateRollbackCmd = &cobra.Command{
 	Short: "Roll back to the previous binary",
 	Long: "Roll back the last update (the daemon must be stopped): bin/tally.prev is swapped back,\n" +
 		"the pre-migrate database backup is restored, and every newer event is re-appended\n" +
-		"(it is also saved to backups/rollback-<ts>.jsonl).\n\n" +
+		"(it is also saved to backups/rollback-<ts>.jsonl). The version rolled back from is\n" +
+		"offered again by later checks. While the daemon runs, the rollback is offered until\n" +
+		"7 days after the update was confirmed healthy; bin/tally.prev is deleted after that.\n\n" +
 		"With --db-only --backup <file> only the database is restored, which is how to recover\n" +
 		"when a binary refuses to start because the database schema is newer than it supports.",
 	Args: cobra.NoArgs,
@@ -68,6 +70,7 @@ var updateRollbackCmd = &cobra.Command{
 		defer unlock()
 		res, err := update.Rollback(cmd.Context(), update.RollbackOptions{
 			Paths: p, Backup: updateRollbackBackup, DBOnly: updateRollbackDBOnly, Actor: events.ActorCLI,
+			Manual: true, // the version is offered again by later checks
 		})
 		if err != nil {
 			return err

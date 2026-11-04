@@ -2199,7 +2199,7 @@ components:
       additionalProperties: false
       properties:
         can_rollback:
-          description: bin/tally.prev exists
+          description: "bin/tally.prev exists and is still offered: until 7 days after update-ok"
           type: boolean
         channel:
           enum:

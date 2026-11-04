@@ -484,8 +484,8 @@ func restartStrategy(p runtime.Paths, log *slog.Logger) func(ctx context.Context
 }
 
 // updates adapts update.Service to the API's system.Updater: a disabled
-// source is not an error, and busy, nothing-to-apply and no-previous are
-// system.ErrUpdateConflict (409).
+// source is not an error, and busy, nothing-to-apply, no-previous and an
+// expired rollback window are system.ErrUpdateConflict (409).
 type updates struct{ s *update.Service }
 
 func (u updates) Status() apitypes.UpdateStatus { return u.s.Status() }
@@ -506,7 +506,7 @@ func mapUpdateErr(st apitypes.UpdateStatus, err error) (apitypes.UpdateStatus, e
 	switch {
 	case err == nil, errors.Is(err, update.ErrDisabled):
 		return st, nil
-	case errors.Is(err, update.ErrBusy), errors.Is(err, update.ErrNoPrevious), errors.Is(err, update.ErrNoUpdate):
+	case errors.Is(err, update.ErrBusy), errors.Is(err, update.ErrNoPrevious), errors.Is(err, update.ErrRollbackExpired), errors.Is(err, update.ErrNoUpdate):
 		return st, fmt.Errorf("%w: %w", system.ErrUpdateConflict, err)
 	}
 	return st, err
