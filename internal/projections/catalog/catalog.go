@@ -11,6 +11,7 @@ import (
 
 	"tally/internal/events"
 	"tally/internal/model"
+	"tally/internal/projections"
 	"tally/internal/projections/pjutil"
 	"tally/internal/store/db"
 )
@@ -55,7 +56,7 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 	if err != nil {
 		return err
 	}
-	q := db.New(tx)
+	q := projections.Queries(ctx, tx)
 	ver := env.StreamVersion
 	switch p := v.(type) {
 	case events.ClientCreatedV1:
@@ -131,7 +132,7 @@ func (Projector) StreamPrefixes() []string { return []string{"catalog:"} }
 // client, project or task owns the stream follows every event on it.
 func (Projector) SetStreamVersion(ctx context.Context, tx *sql.Tx, env events.Envelope) error {
 	id := strings.TrimPrefix(env.Stream, "catalog:")
-	q := db.New(tx)
+	q := projections.Queries(ctx, tx)
 	if err := q.SetClientVersion(ctx, db.SetClientVersionParams{ID: id, Version: env.StreamVersion}); err != nil {
 		return err
 	}

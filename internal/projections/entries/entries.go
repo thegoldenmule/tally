@@ -18,6 +18,7 @@ import (
 
 	"tally/internal/events"
 	"tally/internal/model"
+	"tally/internal/projections"
 	"tally/internal/projections/pjutil"
 	"tally/internal/store/db"
 )
@@ -57,7 +58,7 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 	if err != nil {
 		return err
 	}
-	q := db.New(tx)
+	q := projections.Queries(ctx, tx)
 	v, err := pjutil.Decode(env)
 	if err != nil {
 		// Keep version equal to the stream version even for events this
@@ -129,7 +130,7 @@ func (Projector) StreamPrefixes() []string { return []string{"entry:"} }
 // does not handle.
 func (Projector) SetStreamVersion(ctx context.Context, tx *sql.Tx, env events.Envelope) error {
 	id := strings.TrimPrefix(env.Stream, "entry:")
-	return db.New(tx).SetEntryVersion(ctx, db.SetEntryVersionParams{ID: id, Version: env.StreamVersion})
+	return projections.Queries(ctx, tx).SetEntryVersion(ctx, db.SetEntryVersionParams{ID: id, Version: env.StreamVersion})
 }
 
 func save(ctx context.Context, q *db.Queries, e db.Entry) error {
