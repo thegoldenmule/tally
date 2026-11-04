@@ -23,6 +23,7 @@ import (
 
 	"tally/internal/events"
 	"tally/internal/projections"
+	"tally/internal/projections/pjutil"
 	"tally/internal/store"
 	"tally/internal/store/db"
 )
@@ -70,11 +71,11 @@ func (Projector) Tables() []string { return Tables }
 
 // Apply implements projections.Projector.
 func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) error {
-	v, _, err := events.Decode(env)
+	v, err := pjutil.Decode(env) // shared decode of claude.hook (WP P5-perf)
 	if err != nil {
-		return projections.Skip(err)
+		return err
 	}
-	q := db.New(tx)
+	q := projections.Queries(ctx, tx) // prepared statements (WP P5-perf)
 	at := sql.NullString{String: FormatTime(env.OccurredAt), Valid: !env.OccurredAt.IsZero()}
 	switch p := v.(type) {
 	case events.ClaudePluginRenderedV1:
