@@ -216,7 +216,7 @@ func EntriesHash(date model.LocalDate, entries []model.Entry) string {
 // approving it (PLAN.md §8.3 review mode): its gaps, its conflicts (ignored
 // ones are already left out, needs_project included), its own entries that
 // have no project, and its low-confidence proposals. The week view's
-// per-day count and the UI's review filter (ui/src/timeline/unresolved.ts)
+// per-day count and the UI's review filter (ui/src/timeline/review.ts)
 // use this one definition.
 func Unresolved(dm model.DayModel) int {
 	n := len(dm.Gaps) + len(dm.Conflicts)

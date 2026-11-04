@@ -538,11 +538,14 @@ components:
       properties:
         date:
           type: string
+        entries_hash:
+          type: string
         inputs_hash:
           type: string
       required:
         - date
         - inputs_hash
+        - entries_hash
       type: object
     DayModel:
       additionalProperties: false
@@ -1616,15 +1619,19 @@ components:
     ResolveConflictBody:
       additionalProperties: false
       properties:
-        party:
-          description: Index of the party that gets the time (give)
-          format: int64
-          minimum: 0
-          type: integer
+        entry_id:
+          description: "give, overlap: the entry that gets the time"
+          type: string
+        key:
+          $ref: "#/components/schemas/ProjectKey"
+          description: "give, candidates: the candidate key that gets the time"
         resolution:
           enum:
             - give
             - split_even
+          type: string
+        rule_id:
+          description: "give, candidates: the candidate's rule (tells a rule tie apart)"
           type: string
       required:
         - resolution

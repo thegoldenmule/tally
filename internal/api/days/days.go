@@ -284,17 +284,20 @@ type ConflictInput struct {
 }
 
 // ResolveConflictBody settles a conflict in one command (one undo step).
-// The parties of an overlap conflict are its entry_ids (in that order); the
-// parties of every other conflict are its candidates. "give" gives the
-// conflict's time to the party at index party: for an overlap the other
-// entry loses the overlap; otherwise the time no entry or gap mark covers
-// becomes entries with the candidate's key. "split_even" divides the time
-// evenly among the parties (an overlap: the earlier entry keeps the first
-// half). A conflict that is no longer current is a 409 (reason
-// conflict_gone); one with no parties is a 422.
+// "give" gives the conflict's time to one party, named by value (never by
+// position, which live capture can change): for an overlap, entry_id (one
+// of the conflict's entry_ids), whose overlapping entry then loses the
+// overlap; otherwise the candidate's key (plus rule_id for a rule tie),
+// whose key the conflict's uncovered time is booked to. "split_even"
+// divides the time evenly among the parties (an overlap: the earlier entry
+// keeps the first half). A conflict that is no longer current is a 409
+// (reason conflict_gone), a party that is no longer one of its parties a
+// 409 (reason party_gone); a conflict with no parties is a 422.
 type ResolveConflictBody struct {
 	Resolution day.ResolutionKind `json:"resolution" enum:"give,split_even"`
-	Party      int                `json:"party,omitempty" minimum:"0" doc:"Index of the party that gets the time (give)"`
+	EntryID    string             `json:"entry_id,omitempty" doc:"give, overlap: the entry that gets the time"`
+	Key        *model.ProjectKey  `json:"key,omitempty" doc:"give, candidates: the candidate key that gets the time"`
+	RuleID     string             `json:"rule_id,omitempty" doc:"give, candidates: the candidate's rule (tells a rule tie apart)"`
 }
 
 // ResolveConflictInput is the resolveConflict request.
