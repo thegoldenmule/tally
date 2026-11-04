@@ -199,7 +199,7 @@ func signIn(t *testing.T, s *Server) *http.Cookie {
 		t.Fatalf("cookies %v", cs)
 	}
 	c := cs[0]
-	if c.Name != CookieName || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.MaxAge != 30*24*3600 || c.Path != "/" {
+	if c.Name != CookieName || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.MaxAge != 7*24*3600 || c.Path != "/" {
 		t.Fatalf("cookie %+v", c)
 	}
 	if strings.Contains(c.Value, testToken) {
@@ -252,14 +252,52 @@ func TestOneTimeCodeAndCookie(t *testing.T) {
 	if rec := do(s, req{path: "/", cookies: []*http.Cookie{forged}}); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("extended expiry accepted: %d", rec.Code)
 	}
-	// Valid for 30 days, then not.
-	clk.add(30*24*time.Hour - time.Minute)
+	// Valid for 7 days, then not (L3).
+	clk.add(7*24*time.Hour - time.Minute)
 	if rec := do(s, req{path: "/", cookies: []*http.Cookie{cookie}}); rec.Code != http.StatusOK {
-		t.Fatalf("day 30: %d", rec.Code)
+		t.Fatalf("day 7: %d", rec.Code)
 	}
 	clk.add(2 * time.Minute)
 	if rec := do(s, req{path: "/", cookies: []*http.Cookie{cookie}}); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("after 30 days: %d", rec.Code)
+		t.Fatalf("after 7 days: %d", rec.Code)
+	}
+}
+
+// TestCookieSlidingRenewal (L3): a cookie used more than a day after it
+// was issued is renewed for another CookieTTL; a fresh one is not; an
+// unused one expires.
+func TestCookieSlidingRenewal(t *testing.T) {
+	s, clk := newServer(t, nil)
+	cookie := signIn(t, s)
+	if rec := do(s, req{path: "/", cookies: []*http.Cookie{cookie}}); rec.Code != http.StatusOK || len(rec.Result().Cookies()) != 0 {
+		t.Fatalf("fresh cookie: %d, renewed %v", rec.Code, rec.Result().Cookies())
+	}
+	cur := cookie
+	for day := 1; day <= 20; day++ { // used daily for 20 days: never signed out
+		clk.add(25 * time.Hour)
+		rec := do(s, req{path: "/api/days/2026-11-03", cookies: []*http.Cookie{cur}})
+		if rec.Code == http.StatusUnauthorized {
+			t.Fatalf("signed out on day %d", day)
+		}
+		got := rec.Result().Cookies()
+		if len(got) != 1 || got[0].Name != CookieName || got[0].MaxAge != int(CookieTTL/time.Second) {
+			t.Fatalf("day %d: renewal %v", day, got)
+		}
+		cur = got[0]
+	}
+	clk.add(CookieTTL + time.Minute)
+	if rec := do(s, req{path: "/", cookies: []*http.Cookie{cur}}); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unused for a week: %d", rec.Code)
+	}
+}
+
+// A cookie minted under the former 30-day TTL is replaced on first use.
+func TestLegacyLongCookieReplaced(t *testing.T) {
+	s, clk := newServer(t, nil)
+	long := &http.Cookie{Name: CookieName, Value: s.sessionValue(clk.now().Add(30 * 24 * time.Hour))}
+	rec := do(s, req{path: "/", cookies: []*http.Cookie{long}})
+	if rec.Code != http.StatusOK || len(rec.Result().Cookies()) != 1 {
+		t.Fatalf("legacy cookie: %d, %v", rec.Code, rec.Result().Cookies())
 	}
 }
 

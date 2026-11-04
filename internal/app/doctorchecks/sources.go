@@ -51,7 +51,14 @@ func TranscriptsResult(dg compose.Diagnostics) doctor.Result {
 	}
 	detail := fmt.Sprintf("since start: %d lines read, %d prompts, %d heartbeats, %d unknown, %d oversized, %d truncated files, %d file errors; roots: %s",
 		b.Lines, b.Prompts, b.Heartbeats, b.Unknown, b.Oversized, b.Truncated, b.Errors, roots)
+	if b.Skipped > 0 {
+		detail += fmt.Sprintf("; %d files skipped after a parser panic", b.Skipped)
+	}
 	switch {
+	case len(b.IgnoredRoots) > 0:
+		return doctor.Result{Status: doctor.Warn,
+			Detail: detail + "; ignored transcript roots of sessions in the last 30 days, outside Claude Code's projects directories: " + strings.Join(b.IgnoredRoots, ", "),
+			Fix:    "transcripts are read only from a <Claude config dir>/projects directory (the daemon's, a session's CLAUDE_CONFIG_DIR, or a non-shallow directory named projects); the warning clears 30 days after the last such session"}
 	case b.Errors > 0:
 		return doctor.Result{Status: doctor.Warn, Detail: detail + "; last error: " + b.LastError, Fix: "check logs/daemon.log"}
 	case b.Unknown > 0 || b.Oversized > 0:
@@ -76,9 +83,12 @@ func GitResult(dg compose.Diagnostics) doctor.Result {
 	if g == nil {
 		return doctor.Result{Status: doctor.Skip, Detail: "git scanner not running"}
 	}
-	var noEmail, failed, other []string
+	var noEmail, failed, other, noFiles []string
 	scanned := 0
 	for _, r := range g.Repos {
+		if r.NoFileNames {
+			noFiles = append(noFiles, r.Name)
+		}
 		switch {
 		case r.Skipped == gitsrc.SkipNoEmail:
 			noEmail = append(noEmail, r.Name)
@@ -97,6 +107,10 @@ func GitResult(dg compose.Diagnostics) doctor.Result {
 	if len(other) > 0 {
 		detail += "; skipped: " + strings.Join(other, ", ")
 	}
+	if len(noFiles) > 0 {
+		sort.Strings(noFiles)
+		detail += "; partial clones scanned without changed files (listing them would fetch from the remote): " + strings.Join(noFiles, ", ")
+	}
 	switch {
 	case len(noEmail) > 0:
 		return doctor.Result{Status: doctor.Warn,
@@ -106,4 +120,27 @@ func GitResult(dg compose.Diagnostics) doctor.Result {
 		return doctor.Result{Status: doctor.Warn, Detail: detail + "; failed: " + strings.Join(failed, "; "), Fix: "check that git is installed and on PATH"}
 	}
 	return doctor.Result{Status: doctor.OK, Detail: detail}
+}
+
+func checkPanics(ctx context.Context, env doctor.Env) doctor.Result {
+	dg, res := diagnostics(ctx, env)
+	if res != nil {
+		return *res
+	}
+	return PanicsResult(dg)
+}
+
+// PanicsResult reports the panics the daemon's background services
+// recovered from since start (security finding M2: one poison input must
+// not crash-loop the daemon, but it must not go unnoticed either).
+func PanicsResult(dg compose.Diagnostics) doctor.Result {
+	if len(dg.Panics) == 0 {
+		return doctor.Result{Status: doctor.OK, Detail: "no background service panicked since start"}
+	}
+	var parts []string
+	for _, p := range dg.Panics {
+		parts = append(parts, fmt.Sprintf("%s: %d (last %s, %s)", p.Service, p.Panics, p.Last.Format("2006-01-02 15:04:05Z07:00"), p.LastType))
+	}
+	return doctor.Result{Status: doctor.Warn, Detail: "recovered panics since start: " + strings.Join(parts, "; "),
+		Fix: "the offending input was skipped or quarantined; see logs/daemon.log (stack frames, no data) and report a bug"}
 }

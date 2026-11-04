@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -302,8 +303,8 @@ func TestQuarantine(t *testing.T) {
 func TestRepoDiscoveredOnce(t *testing.T) {
 	d := openStore(t)
 	sp, _ := stage(t, "two-parallel-repos")
-	calls := 0
-	git := func(c context.Context, root string) (string, string) { calls++; return fixtureGit(c, root) }
+	var calls atomic.Int32
+	git := func(c context.Context, root string) (string, string) { calls.Add(1); return fixtureGit(c, root) }
 	if st, err := New(Options{Store: d, Spool: sp, GitInfo: git, BatchSize: 3}).IngestOnce(ctx); err != nil || st.Repos != 2 {
 		t.Fatalf("first %+v %v", st, err)
 	}

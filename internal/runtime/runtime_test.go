@@ -45,21 +45,50 @@ func TestNewPaths(t *testing.T) {
 }
 
 func TestChildEnv(t *testing.T) {
-	in := []string{"HOME=/Users/me", "CLAUDECODE=1", "CLAUDE_PID=1", "CLAUDE_CODE_MESSAGING_TOKEN=x", "TALLY_CHILD=1", "TALLY_DATA_DIR=/d", "CLAUDEX=keep", "PATH=/bin"}
-	want := []string{"HOME=/Users/me", "TALLY_DATA_DIR=/d", "CLAUDEX=keep", "PATH=/bin"}
+	in := []string{"HOME=/Users/me", "CLAUDECODE=1", "CLAUDE_PID=1", "CLAUDE_CODE_MESSAGING_TOKEN=x", "TALLY_CHILD=1", "TALLY_DATA_DIR=/d", "CLAUDEX=keep", pathBin}
+	want := []string{"HOME=/Users/me", "TALLY_DATA_DIR=/d", "CLAUDEX=keep", pathBin}
 	if got := ChildEnv(in); !slices.Equal(got, want) {
 		t.Fatalf("got %v", got)
 	}
 }
 
 func TestDaemonEnvKeepsClaudeConfigDir(t *testing.T) {
-	in := []string{"HOME=/h", "CLAUDECODE=1", "CLAUDE_CONFIG_DIR=/cfg", "CLAUDE_PID=1", "TALLY_CHILD=1", "PATH=/bin"}
-	want := []string{"HOME=/h", "CLAUDE_CONFIG_DIR=/cfg", "PATH=/bin"}
+	in := []string{"HOME=/h", "CLAUDECODE=1", "CLAUDE_CONFIG_DIR=/cfg", "CLAUDE_PID=1", "TALLY_CHILD=1", pathBin}
+	want := []string{"HOME=/h", "CLAUDE_CONFIG_DIR=/cfg", pathBin}
 	if got := DaemonEnv(in); !slices.Equal(got, want) {
 		t.Fatalf("got %v", got)
 	}
 	if got := ChildEnv(in); slices.Contains(got, "CLAUDE_CONFIG_DIR=/cfg") {
 		t.Fatalf("ChildEnv kept CLAUDE_CONFIG_DIR: %v", got)
+	}
+}
+
+// pathBin is a PATH with one absolute directory on this OS (a daemon's
+// environment drops relative entries, and "/bin" has no drive on Windows).
+var pathBin = "PATH=" + func() string {
+	if v := filepath.VolumeName(os.TempDir()); v != "" {
+		return v + `\bin`
+	}
+	return "/bin"
+}()
+
+// TestDaemonEnvSanitizes (L8): a spawned daemon never inherits
+// TALLY_SUPERVISOR, relative PATH entries or project node_modules dirs.
+func TestDaemonEnvSanitizes(t *testing.T) {
+	abs := func(p string) string { return filepath.Join(string(filepath.Separator)+"x", p) }
+	if filepath.VolumeName(os.TempDir()) != "" {
+		abs = func(p string) string { return filepath.Join(filepath.VolumeName(os.TempDir())+`\x`, p) }
+	}
+	sep := string(os.PathListSeparator)
+	path := strings.Join([]string{abs("repo/node_modules/.bin"), ".", "", "bin", abs("usr/bin"), abs("home/me/.local/bin")}, sep)
+	in := []string{"HOME=/h", "TALLY_SUPERVISOR=launchd", "PATH=" + path}
+	want := []string{"HOME=/h", "PATH=" + abs("usr/bin") + sep + abs("home/me/.local/bin")}
+	if got := DaemonEnv(in); !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	// A hook's own children keep PATH as it is.
+	if got := ChildEnv(in); !slices.Contains(got, "PATH="+path) {
+		t.Fatalf("ChildEnv changed PATH: %v", got)
 	}
 }
 
@@ -270,7 +299,7 @@ func (f *fakeEnv) ensurer(goos, home string) ensurer {
 			return 42, nil
 		},
 		environ: func() []string {
-			return []string{"PATH=/bin", "CLAUDECODE=1", "CLAUDE_PROJECT_DIR=/repo", "TALLY_CHILD=1"}
+			return []string{pathBin, "CLAUDECODE=1", "CLAUDE_PROJECT_DIR=/repo", "TALLY_CHILD=1"}
 		},
 		read: func(Paths) (DaemonInfo, error) {
 			if f.alive {
@@ -380,7 +409,7 @@ func TestEnsureDaemon(t *testing.T) {
 				t.Fatalf("%s: %+v", goos, f)
 			}
 			o := f.spawned[0]
-			if o.Exe != "/opt/tally/bin/tally" || o.Dir != data || !slices.Equal(o.Args, []string{"daemon", "--data-dir", data}) || !slices.Equal(o.Env, []string{"PATH=/bin"}) {
+			if o.Exe != "/opt/tally/bin/tally" || o.Dir != data || !slices.Equal(o.Args, []string{"daemon", "--data-dir", data}) || !slices.Equal(o.Env, []string{pathBin}) {
 				t.Fatalf("%s: spawn %+v", goos, o)
 			}
 		}

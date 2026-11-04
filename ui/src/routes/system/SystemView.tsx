@@ -9,7 +9,7 @@ import { toast } from '@/lib/toast'
 import { useSettingsZone } from '@/timeline/review'
 import { DoctorPanel } from './DoctorPanel'
 import { EventLog } from './EventLog'
-import { formatBytes } from './format'
+import { formatBytes, purgeNotice } from './format'
 import { SystemPanel, type SystemAction } from './SystemPanel'
 
 function problem(err: unknown, fallback: string): string {
@@ -83,7 +83,7 @@ export function SystemView() {
           if (s.prompt_retention_days < 0) return 'Retention is set to keep everything; nothing to purge'
           const before = new Date(Date.now() - s.prompt_retention_days * 86_400_000).toISOString()
           const r = await purge.mutateAsync({ body: { before } })
-          return r.deleted === 0 ? 'Nothing to purge' : `Purged ${r.deleted} blobs (${formatBytes(r.bytes)})`
+          return purgeNotice(r)
         })
     }
   }

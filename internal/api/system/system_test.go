@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -348,8 +349,94 @@ func TestPurge(t *testing.T) {
 	if resp := e.api.Post("/api/system/purge", map[string]any{"before": "2021-01-01"}); resp.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("a date is not an instant: %d", resp.Code)
 	}
-	if resp := e.api.Post("/api/system/purge", map[string]any{"kind": "hook_payload", "before": "2021-01-01T00:00:00Z"}); resp.Code/100 != 4 {
-		t.Fatalf("hook_payload accepted: %d", resp.Code)
+	if resp := e.api.Post("/api/system/purge", map[string]any{"kind": "secrets", "before": "2021-01-01T00:00:00Z"}); resp.Code/100 != 4 {
+		t.Fatalf("unknown kind accepted: %d", resp.Code)
+	}
+}
+
+// The redacted hook payload still holds free text: it is a purge kind,
+// and an all-kinds purge takes it too.
+func TestPurgeHookPayload(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	old := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	for range 2 {
+		if _, err := e.db.PutBlob(ctx, store.BlobHookPayload, []byte(`{"tool_input":{"description":"secret"}}`), old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resp := e.api.Post("/api/system/purge", map[string]any{"kind": "hook_payload", "before": "2021-01-01T00:00:00Z"})
+	if r := decode[system.PurgeResult](t, resp.Body.Bytes()); resp.Code != 200 || r.Deleted != 2 {
+		t.Fatalf("hook_payload purge: %d %s", resp.Code, resp.Body)
+	}
+	if _, err := e.db.PutBlob(ctx, store.BlobHookPayload, []byte(`{}`), old); err != nil {
+		t.Fatal(err)
+	}
+	if r := decode[system.PurgeResult](t, e.api.Post("/api/system/purge", map[string]any{"before": "2021-01-01T00:00:00Z"}).Body.Bytes()); r.Deleted != 1 {
+		t.Fatalf("all-kinds purge kept the hook payload: %+v", r)
+	}
+}
+
+// The kind enum of the purge API is exactly store.TextBlobKinds.
+func TestPurgeKindEnum(t *testing.T) {
+	f, ok := reflect.TypeFor[system.PurgeBody]().FieldByName("Kind")
+	if !ok {
+		t.Fatal("no Kind field")
+	}
+	var want []string
+	for _, k := range store.TextBlobKinds {
+		want = append(want, string(k))
+	}
+	if got := f.Tag.Get("enum"); got != strings.Join(want, ",") {
+		t.Fatalf("enum %q, want %q", got, strings.Join(want, ","))
+	}
+}
+
+// A purge in the future is refused; a purge is recorded for the System
+// page, and it deletes the rollback artifacts from before its cutoff.
+func TestPurgeBoundsAndAudit(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	if resp := e.api.Post("/api/system/purge", map[string]any{"before": now.Add(time.Hour).Format(time.RFC3339)}); resp.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("future before: %d %s", resp.Code, resp.Body)
+	}
+	if rec, _ := e.db.LastPurge(); rec != nil {
+		t.Fatalf("refused purge recorded %+v", rec)
+	}
+	if strings.Contains(e.api.Get("/api/system").Body.String(), "last_purge") {
+		t.Fatal("last_purge before any purge")
+	}
+	old := now.AddDate(0, 0, -30)
+	if _, err := e.db.PutBlob(ctx, store.BlobPrompt, []byte("secret text"), old); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(e.paths.Backups, "rollback-"+old.Format("20060102T150405Z")+".blobs.jsonl")
+	fresh := filepath.Join(e.paths.Backups, "rollback-"+now.Format("20060102T150405Z")+".blobs.jsonl")
+	for _, p := range []string{stale, fresh} {
+		if err := os.WriteFile(p, []byte(`{"bytes":"secret text"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chtimes(stale, old, old); err != nil {
+		t.Fatal(err)
+	}
+	// A client clock slightly ahead of the daemon's is fine.
+	resp := e.api.Post("/api/system/purge", map[string]any{"before": now.Add(20 * time.Second).Format(time.RFC3339)})
+	r := decode[system.PurgeResult](t, resp.Body.Bytes())
+	if resp.Code != 200 || r.Deleted != 1 || r.Artifacts != 1 {
+		t.Fatalf("purge: %d %s", resp.Code, resp.Body)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("old rollback export kept: %v", err)
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Fatalf("a rollback export of the last hour was deleted: %v", err)
+	}
+	info := decode[system.SystemInfo](t, e.api.Get("/api/system").Body.Bytes())
+	lp := info.LastPurge
+	if lp == nil || lp.Trigger != store.PurgeUser || lp.Deleted != 1 || lp.Artifacts != 1 || len(lp.Kinds) != len(store.TextBlobKinds) || lp.Cutoff.After(time.Now()) {
+		t.Fatalf("last purge %+v", lp)
 	}
 }
 

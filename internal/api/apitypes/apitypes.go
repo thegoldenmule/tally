@@ -123,7 +123,7 @@ type UpdateStatus struct {
 	LatestVersion  string      `json:"latest_version,omitempty"`
 	ReleaseNotes   string      `json:"release_notes,omitempty"`
 	CheckedAt      *time.Time  `json:"checked_at,omitempty"`
-	CanRollback    bool        `json:"can_rollback" doc:"bin/tally.prev exists"`
+	CanRollback    bool        `json:"can_rollback" doc:"bin/tally.prev exists and is still offered: until 7 days after update-ok"`
 	Error          string      `json:"error,omitempty"`
 }
 

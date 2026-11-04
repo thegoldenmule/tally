@@ -13,6 +13,7 @@ import (
 
 	"tally/internal/api/apitypes"
 	"tally/internal/app"
+	"tally/internal/app/safego"
 	"tally/internal/model"
 	"tally/internal/runtime"
 )
@@ -60,7 +61,9 @@ type ServiceOptions struct {
 // Service is the update checker (PLAN.md §12.1) as an app.Service: it checks
 // every update.check_interval with ±10 % jitter, marks update-ok after a
 // healthy [HealthyAfter], and backs the API's check, apply and rollback
-// operations. Checks read release metadata only.
+// operations. Checks read release metadata only. At start and with every
+// periodic check it deletes bin/tally.prev once [RollbackWindow] has passed
+// ([PrunePrevious]).
 type Service struct {
 	o ServiceOptions
 
@@ -140,15 +143,20 @@ func (s *Service) loop(ctx context.Context, done chan struct{}) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		marked, err := WatchHealth(ctx, s.o.Paths.UpdateState, s.o.Version, s.o.HealthyAfter, s.o.Healthy)
-		switch {
-		case err != nil && !errors.Is(err, context.Canceled):
-			s.o.Logger.Warn("update: health watch", "err", err)
-		case marked:
-			s.o.Logger.Info("update: update-ok written", "version", s.o.Version)
-		}
+		_ = safego.Do(s.o.Logger, s.Name(), func() {
+			marked, err := WatchHealth(ctx, s.o.Paths.UpdateState, s.o.Version, s.o.HealthyAfter, s.o.Healthy)
+			switch {
+			case err != nil && !errors.Is(err, context.Canceled):
+				s.o.Logger.Warn("update: health watch", "err", err)
+			case marked:
+				s.o.Logger.Info("update: update-ok written", "version", s.o.Version)
+			}
+		})
 	}()
 
+	// Every iteration runs under safego: a panic (an odd release index)
+	// is recovered, logged and counted, and the next check runs on time.
+	_ = safego.Do(s.o.Logger, s.Name(), s.prune)
 	next := time.NewTimer(s.o.FirstCheck)
 	defer next.Stop()
 	for {
@@ -156,11 +164,37 @@ func (s *Service) loop(ctx context.Context, done chan struct{}) {
 		case <-ctx.Done():
 			return
 		case <-next.C:
-			if _, err := s.Check(ctx); err != nil && !errors.Is(err, ErrDisabled) {
+			interval := model.DefaultSettings(DefaultSource).Update.CheckInterval.Std()
+			err := safego.DoErr(s.o.Logger, s.Name(), func() error {
+				s.prune()
+				_, err := s.Check(ctx)
+				interval = s.o.Settings().CheckInterval.Std()
+				return err
+			})
+			if err != nil && !errors.Is(err, ErrDisabled) {
 				s.o.Logger.Warn("update: check failed", "err", err)
 			}
-			next.Reset(jitter(s.o.Settings().CheckInterval.Std()))
+			next.Reset(jitter(interval))
 		}
+	}
+}
+
+// prune deletes an expired bin/tally.prev ([PrunePrevious]) unless an apply
+// or rollback runs, and publishes the status when it did.
+func (s *Service) prune() {
+	if !s.begin() {
+		return
+	}
+	pruned, err := func() (bool, error) {
+		defer s.end() // also when PrunePrevious panics (recovered by the loop)
+		return PrunePrevious(s.o.Paths, s.o.Now())
+	}()
+	switch {
+	case err != nil && !errors.Is(err, ErrBusy):
+		s.o.Logger.Warn("update: prune previous binary", "err", err)
+	case pruned:
+		s.o.Logger.Info("update: previous binary deleted; the rollback window has passed", "path", s.o.Paths.BinPrev)
+		s.setStatus(func(*apitypes.UpdateStatus) {})
 	}
 }
 
@@ -177,14 +211,14 @@ func (s *Service) Status() apitypes.UpdateStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := s.status
-	st.CanRollback = fileExists(s.o.Paths.BinPrev)
+	st.CanRollback = s.canRollback()
 	return st
 }
 
 func (s *Service) setStatus(fn func(*apitypes.UpdateStatus)) apitypes.UpdateStatus {
 	s.mu.Lock()
 	fn(&s.status)
-	s.status.CanRollback = fileExists(s.o.Paths.BinPrev)
+	s.status.CanRollback = s.canRollback()
 	st := s.status
 	s.mu.Unlock()
 	if s.o.OnStatus != nil {
@@ -196,12 +230,34 @@ func (s *Service) setStatus(fn func(*apitypes.UpdateStatus)) apitypes.UpdateStat
 func (s *Service) baseStatus(set model.UpdateSettings) apitypes.UpdateStatus {
 	st := apitypes.UpdateStatus{
 		State: apitypes.UpdateIdle, Source: set.Source, Channel: string(set.Channel),
-		CurrentVersion: s.o.Version, CanRollback: fileExists(s.o.Paths.BinPrev),
+		CurrentVersion: s.o.Version, CanRollback: s.canRollback(),
 	}
 	if set.Source == "" || set.Source == model.UpdateSourceOff {
 		st.State = apitypes.UpdateDisabled
 	}
 	return st
+}
+
+// canRollback reports whether [Service.Rollback] would be accepted now:
+// bin/tally.prev exists and is fresh (State.PreviousFresh).
+func (s *Service) canRollback() bool {
+	return s.checkRollback() == nil
+}
+
+// checkRollback returns [ErrNoPrevious] without bin/tally.prev and
+// [ErrRollbackExpired] once it is no longer offered.
+func (s *Service) checkRollback() error {
+	if !fileExists(s.o.Paths.BinPrev) {
+		return ErrNoPrevious
+	}
+	st, err := ReadState(s.o.Paths.UpdateState)
+	if err != nil {
+		return err
+	}
+	if !st.PreviousFresh(s.o.Now()) {
+		return ErrRollbackExpired
+	}
+	return nil
 }
 
 func (s *Service) updater(set model.UpdateSettings) (*Updater, error) {
@@ -281,16 +337,20 @@ func (s *Service) Apply(ctx context.Context) (apitypes.UpdateStatus, error) {
 }
 
 // Rollback requests a rollback to bin/tally.prev at the next start and
-// calls ServiceOptions.Restart (POST /api/system/update/rollback). It
-// returns [ErrNoPrevious] without a previous binary and [ErrBusy] while
-// another apply or rollback runs.
+// calls ServiceOptions.Restart (POST /api/system/update/rollback). The
+// rollback is manual: the version rolled back from is not skipped by later
+// checks ([RequestRollback]). It is offered only while the previous binary
+// is fresh: until [RollbackWindow] after update-ok (State.PreviousFresh).
+// It returns [ErrNoPrevious] without a previous binary,
+// [ErrRollbackExpired] after the window and [ErrBusy] while another apply
+// or rollback runs.
 func (s *Service) Rollback(ctx context.Context) (apitypes.UpdateStatus, error) {
 	if !s.begin() {
 		return s.Status(), ErrBusy
 	}
 	defer s.end()
-	if !fileExists(s.o.Paths.BinPrev) {
-		return s.Status(), ErrNoPrevious
+	if err := s.checkRollback(); err != nil {
+		return s.Status(), err
 	}
 	if err := RequestRollback(s.o.Paths.UpdateState); err != nil {
 		return s.Status(), err

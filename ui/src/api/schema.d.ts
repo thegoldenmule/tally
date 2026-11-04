@@ -791,7 +791,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Purge prompt/command blobs per retention */
+        /** Purge free-text blobs (and rollback backups) created before an instant */
         post: operations["purgeBlobs"];
         delete?: never;
         options?: never;
@@ -1565,13 +1565,34 @@ export interface components {
         PurgeBody: {
             /**
              * Format: date-time
-             * @description RFC 3339 instant; blobs created before it are purged
+             * @description RFC 3339 instant, not in the future; blobs created before it are purged
              */
             before: string;
             /** @enum {string} */
-            kind?: "prompt" | "command" | "last_assistant_message" | "error" | "error_details" | "compact_summary" | "custom_instructions";
+            kind?: "prompt" | "command" | "last_assistant_message" | "error" | "error_details" | "compact_summary" | "custom_instructions" | "hook_payload";
+        };
+        PurgeRecord: {
+            /**
+             * Format: int64
+             * @description rollback-* and failed-* backup files deleted
+             */
+            artifacts: number;
+            /** Format: date-time */
+            at: string;
+            /** Format: date-time */
+            cutoff: string;
+            /** Format: int64 */
+            deleted: number;
+            kinds: string[];
+            /** @enum {string} */
+            trigger: "retention" | "user";
         };
         PurgeResult: {
+            /**
+             * Format: int64
+             * @description rollback-* and failed-* backup files deleted
+             */
+            artifacts: number;
             /** Format: int64 */
             bytes: number;
             /** Format: int64 */
@@ -1830,6 +1851,8 @@ export interface components {
             db_size_bytes: number;
             /** Format: int64 */
             event_count: number;
+            /** @description The last purge: when, what started it, the cutoff, kinds and counts (never text) */
+            last_purge?: components["schemas"]["PurgeRecord"];
             os: string;
             /**
              * Format: int64
@@ -1917,7 +1940,7 @@ export interface components {
             source: string;
         };
         UpdateStatus: {
-            /** @description bin/tally.prev exists */
+            /** @description bin/tally.prev exists and is still offered: until 7 days after update-ok */
             can_rollback: boolean;
             /** @enum {string} */
             channel: "stable" | "beta";

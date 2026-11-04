@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"tally/internal/app/safego"
 )
 
 // StatusInterval is how often the daemon re-checks the plugin (PLAN.md
@@ -52,10 +54,14 @@ func (s *StatusService) Start(ctx context.Context) error {
 		t := time.NewTicker(interval)
 		defer t.Stop()
 		for {
-			st, err := s.Manager.Status(ctx)
-			if s.OnStatus != nil && ctx.Err() == nil {
-				s.OnStatus(st, err)
-			}
+			// One check runs under safego.Do: a panic (odd CLI output) is
+			// recovered, logged and counted, and the next tick checks again.
+			_ = safego.Do(nil, s.Name(), func() {
+				st, err := s.Manager.Status(ctx)
+				if s.OnStatus != nil && ctx.Err() == nil {
+					s.OnStatus(st, err)
+				}
+			})
 			select {
 			case <-ctx.Done():
 				return

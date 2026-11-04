@@ -225,7 +225,11 @@ type ApplyOptions struct {
 //  4. go-selfupdate downloads the archive, validates the whole chain again
 //     ([Validator], bound to the version) and replaces Paths.Bin by rename,
 //     keeping the old binary as Paths.BinPrev.
-//  5. The state becomes {from, to, attempts: 0, started_at}.
+//  5. The new binary and bin/ (which records both renames) are fsynced, so
+//     a power loss cannot leave an empty or missing bin/tally behind a
+//     state that says it was installed. If that fails, Apply returns the
+//     error and the state stays staged; [Startup] resolves it.
+//  6. The state becomes {from, to, attempts: 0, started_at}.
 //
 // The caller then restarts the daemon ([ExitRestart] or [Takeover]).
 func (u *Updater) Apply(ctx context.Context, ao ApplyOptions) (State, error) {
@@ -289,8 +293,41 @@ func (u *Updater) Apply(ctx context.Context, ao ApplyOptions) (State, error) {
 		}
 		return State{}, fmt.Errorf("update: install %s: %w", rel.Version(), mapDetectErr(err))
 	}
+	if err := syncInstalled(u.o.Paths.Bin); err != nil {
+		return State{}, fmt.Errorf("update: install %s: %w", rel.Version(), err)
+	}
 	st.Staged = false
 	return st, WriteState(u.o.Paths.UpdateState, st)
+}
+
+// syncInstalled flushes the binary that was renamed into place at bin and
+// its directory to disk. Windows cannot fsync a directory (and NTFS
+// journals the rename), so there only the file is flushed.
+func syncInstalled(bin string) error {
+	if err := syncPath(bin, goruntime.GOOS == "windows"); err != nil {
+		return fmt.Errorf("sync %s: %w", bin, err)
+	}
+	if goruntime.GOOS == "windows" {
+		return nil
+	}
+	if err := syncPath(filepath.Dir(bin), false); err != nil {
+		return fmt.Errorf("sync %s: %w", filepath.Dir(bin), err)
+	}
+	return nil
+}
+
+// syncPath fsyncs p. Windows flushes only handles opened for writing.
+func syncPath(p string, write bool) error {
+	flag := os.O_RDONLY
+	if write {
+		flag = os.O_RDWR
+	}
+	f, err := os.OpenFile(p, flag, 0)
+	if err != nil {
+		return err
+	}
+	err = f.Sync()
+	return errors.Join(err, f.Close())
 }
 
 // preflight verifies the signature over checksums.txt, its version-bound

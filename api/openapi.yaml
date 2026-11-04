@@ -1521,7 +1521,7 @@ components:
       additionalProperties: false
       properties:
         before:
-          description: RFC 3339 instant; blobs created before it are purged
+          description: RFC 3339 instant, not in the future; blobs created before it are purged
           format: date-time
           type: string
         kind:
@@ -1533,13 +1533,51 @@ components:
             - error_details
             - compact_summary
             - custom_instructions
+            - hook_payload
           type: string
       required:
         - before
       type: object
+    PurgeRecord:
+      additionalProperties: false
+      properties:
+        artifacts:
+          description: rollback-* and failed-* backup files deleted
+          format: int64
+          type: integer
+        at:
+          format: date-time
+          type: string
+        cutoff:
+          format: date-time
+          type: string
+        deleted:
+          format: int64
+          type: integer
+        kinds:
+          items:
+            type: string
+          type: array
+        trigger:
+          enum:
+            - retention
+            - user
+          type: string
+      required:
+        - at
+        - trigger
+        - cutoff
+        - kinds
+        - deleted
+        - artifacts
+      type: object
     PurgeResult:
       additionalProperties: false
       properties:
+        artifacts:
+          description: rollback-* and failed-* backup files deleted
+          format: int64
+          type: integer
         bytes:
           format: int64
           type: integer
@@ -1549,6 +1587,7 @@ components:
       required:
         - deleted
         - bytes
+        - artifacts
       type: object
     RebuildBody:
       additionalProperties: false
@@ -2118,6 +2157,9 @@ components:
         event_count:
           format: int64
           type: integer
+        last_purge:
+          $ref: "#/components/schemas/PurgeRecord"
+          description: "The last purge: when, what started it, the cutoff, kinds and counts (never text)"
         os:
           type: string
         quarantined:
@@ -2306,7 +2348,7 @@ components:
       additionalProperties: false
       properties:
         can_rollback:
-          description: bin/tally.prev exists
+          description: "bin/tally.prev exists and is still offered: until 7 days after update-ok"
           type: boolean
         channel:
           enum:
@@ -5207,7 +5249,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorModel"
           description: Internal Server Error
-      summary: Purge prompt/command blobs per retention
+      summary: Purge free-text blobs (and rollback backups) created before an instant
       tags:
         - system
   /api/system/rebuild:

@@ -83,6 +83,9 @@ func TestValidateRejects(t *testing.T) {
 		"text too long":     func(r *Record) { r.Text.Command = strings.Repeat("x", MaxCommandBytes+1) },
 		"missing header":    func(r *Record) { r.Payload = json.RawMessage(`{"cwd":"/x"}`) },
 		"detached branch":   func(r *Record) { r.Git.Detached = true },
+		"relative root":     func(r *Record) { r.Git.RepoRoot = "src/acme-api" },
+		"dot root":          func(r *Record) { r.Git.RepoRoot = `..\acme` },
+		"drive-relative":    func(r *Record) { r.Git.RepoRoot = `C:acme` },
 		"crons not counted": func(r *Record) {
 			r.Payload = setKey(r.Payload, "session_crons", []any{map[string]any{"prompt": "every day: deploy"}})
 		},
@@ -115,6 +118,14 @@ func TestValidateRejects(t *testing.T) {
 				t.Fatal("accepted")
 			}
 		})
+	}
+	// Absolute roots of either OS validate on every OS (L7).
+	for _, root := range []string{`C:\Users\me\src\x`, `d:/src/x`, `\\server\share\x`, "/home/me/x"} {
+		r := validRecord()
+		r.Git.RepoRoot = root
+		if err := r.Validate(); err != nil {
+			t.Errorf("repo_root %q rejected: %v", root, err)
+		}
 	}
 	// StopFailure keeps its enum error in the payload.
 	r := validRecord()
