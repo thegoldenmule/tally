@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/oklog/ulid/v2"
@@ -105,6 +106,10 @@ type DB struct {
 
 	mu      sync.Mutex
 	skipped map[projections.SkipKey]int
+
+	// checkpointPending: the last purge's WAL checkpoint was incomplete,
+	// so the next one checkpoints even if it deletes nothing (purge.go).
+	checkpointPending atomic.Bool
 }
 
 var _ Store = (*DB)(nil)

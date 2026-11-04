@@ -106,11 +106,14 @@ const purgeStateFile = "purge-state.json"
 
 func (d *DB) purgeStatePath() string { return filepath.Join(filepath.Dir(d.path), purgeStateFile) }
 
-// FinishPurge implements [PurgeFinisher]. When rows were deleted it runs
-// PRAGMA wal_checkpoint(TRUNCATE): with secure_delete on, the deleted
-// cells are zeroed in the pages the delete wrote to the WAL, and the
-// checkpoint copies those pages into the database file and empties the
-// WAL, which still held the text in the frames of the original insert. It
+// FinishPurge implements [PurgeFinisher]. When rows were deleted (or an
+// earlier checkpoint was incomplete) it runs PRAGMA
+// wal_checkpoint(TRUNCATE): with secure_delete on, the deleted cells are
+// zeroed in the pages the delete wrote to the WAL, and the checkpoint
+// copies those pages into the database file and empties the WAL, which
+// still held the text in the frames of the original insert. A checkpoint
+// that a reader keeps from completing is logged, not returned (the rows
+// are deleted; the next purge or retention pass checkpoints again). It
 // then deletes the rollback artifacts in Options.BackupDir created before
 // rec.Cutoff ([PruneRollbackArtifacts]) and, unless a retention pass did
 // nothing, records rec (at Options.Now) in <db dir>/purge-state.json and
@@ -121,8 +124,14 @@ func (d *DB) FinishPurge(ctx context.Context, rec *PurgeRecord) error {
 	}
 	rec.At = d.opts.Now().UTC()
 	var errs []error
-	if rec.Deleted > 0 {
-		errs = append(errs, d.checkpointTruncate(ctx))
+	if rec.Deleted > 0 || d.checkpointPending.Load() {
+		err := d.checkpointTruncate(ctx)
+		d.checkpointPending.Store(err != nil)
+		if errors.Is(err, errCheckpointBusy) {
+			d.opts.Logger.Warn("store: purge checkpoint incomplete; retrying on the next purge", "err", err)
+			err = nil
+		}
+		errs = append(errs, err)
 	}
 	if d.opts.BackupDir != "" {
 		removed, err := PruneRollbackArtifacts(d.opts.BackupDir, rec.Cutoff, rec.At)
@@ -138,17 +147,19 @@ func (d *DB) FinishPurge(ctx context.Context, rec *PurgeRecord) error {
 	return errors.Join(errs...)
 }
 
+// errCheckpointBusy marks a checkpoint a reader kept from completing.
+var errCheckpointBusy = errors.New("store: checkpoint busy")
+
 // checkpointTruncate checkpoints the whole WAL into the database file and
 // truncates it to zero bytes. A reader holding an old snapshot makes the
-// checkpoint incomplete (busy); that is an error, so the caller logs it,
-// and the next purge or retention pass tries again.
+// checkpoint incomplete: that is [errCheckpointBusy].
 func (d *DB) checkpointTruncate(ctx context.Context) error {
 	var busy, logFrames, done int64
 	if err := d.w.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logFrames, &done); err != nil {
 		return fmt.Errorf("store: checkpoint: %w", err)
 	}
 	if busy != 0 {
-		return fmt.Errorf("store: checkpoint: busy (%d of %d WAL frames copied); purged text may remain in %s-wal until the next purge", done, logFrames, d.path)
+		return fmt.Errorf("%w (%d of %d WAL frames copied); purged text may remain in %s-wal", errCheckpointBusy, done, logFrames, d.path)
 	}
 	return nil
 }
