@@ -6,7 +6,8 @@ import { Button } from '@/components/ui/button'
 import { Toaster } from '@/app/Toaster'
 import { useEventStream } from '@/lib/sse'
 import { applyTheme, storedTheme, type ThemeChoice } from '@/lib/theme'
-import { isoWeekOf, todayLocal } from '@/lib/time'
+import { isoWeekOf } from '@/lib/time'
+import { useTodayReview } from '@/timeline/review'
 
 const NAV: { to: string; label: string; params?: Record<string, string> }[] = [
   { to: '/live', label: 'Live' },
@@ -43,14 +44,30 @@ function ThemeToggle() {
 
 function Shell() {
   useEventStream()
-  const today = todayLocal()
+  // review_time passed and today is not approved (PLAN.md §8.3): a badge on the Day link.
+  const { today, ready } = useTodayReview()
   return (
     <div className="flex min-h-svh flex-col bg-background text-foreground">
       <header className="flex items-center gap-4 border-b px-4 py-2">
         <span className="font-heading text-base font-semibold tracking-tight">tally</span>
         <nav aria-label="Main" className="flex flex-1 flex-wrap items-center gap-1">
-          <Link to="/day/$date" params={{ date: today }} className={linkClass} activeOptions={{ includeSearch: false }}>
+          <Link
+            to="/day/$date"
+            params={{ date: today }}
+            className={linkClass}
+            activeOptions={{ includeSearch: false }}
+            aria-label={ready ? 'Day, ready for review' : undefined}
+          >
             Day
+            {ready && (
+              <span
+                aria-hidden
+                className="ml-1 inline-flex items-center rounded-full bg-secondary px-1.5 text-[10px] font-medium text-secondary-foreground"
+                data-testid="nav-review-badge"
+              >
+                Review
+              </span>
+            )}
           </Link>
           <Link to="/week/$isoWeek" params={{ isoWeek: isoWeekOf(today) }} className={linkClass}>
             Week

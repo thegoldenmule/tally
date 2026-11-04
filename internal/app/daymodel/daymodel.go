@@ -212,6 +212,27 @@ func EntriesHash(date model.LocalDate, entries []model.Entry) string {
 	return hex.EncodeToString(sum[:16])
 }
 
+// Unresolved counts what the user still has to settle on a day before
+// approving it (PLAN.md §8.3 review mode): its gaps, its conflicts (ignored
+// ones are already left out, needs_project included), its own entries that
+// have no project, and its low-confidence proposals. The week view's
+// per-day count and the UI's review filter (ui/src/timeline/review.ts)
+// use this one definition.
+func Unresolved(dm model.DayModel) int {
+	n := len(dm.Gaps) + len(dm.Conflicts)
+	for _, e := range dm.Entries {
+		if e.Date == dm.Date && e.ProjectID == "" {
+			n++
+		}
+	}
+	for _, p := range dm.Proposals {
+		if p.Confidence == model.ConfidenceLow {
+			n++
+		}
+	}
+	return n
+}
+
 // ReadyForReview reports whether review_time on date has passed at now.
 func ReadyForReview(date model.LocalDate, loc *time.Location, s model.Settings, now time.Time) bool {
 	m, err := s.ReviewTime.Minutes()

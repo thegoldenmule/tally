@@ -396,12 +396,5 @@ export function proposalIdOf(blockId: string): string | undefined {
   return blockId.startsWith('proposal:') ? blockId.slice(9) : undefined
 }
 
-/** A block filter, e.g. review mode's "unresolved only" (WP L refines it). */
+/** A block filter, e.g. review mode's "unresolved only" (review.ts reviewFilter). */
 export type BlockFilter = (b: TLBlock, day: DayModel) => boolean
-
-/** Review mode: gaps, conflicts, entries needing a project and low-confidence suggestions (§8.3). */
-export const unresolvedFilter: BlockFilter = (b) =>
-  b.kind === 'gap' ||
-  b.conflictIds.length > 0 ||
-  (b.kind === 'entry' && b.variant === 'needs-project') ||
-  (b.kind === 'proposal' && b.variant === 'low')
