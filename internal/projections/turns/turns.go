@@ -15,6 +15,22 @@
 // its prompt yet is a stub that the prompt later completes), and the turns
 // row is recomputed from all facts of its (session, prompt_id) by event
 // time, never by seq: any order of the same events yields the same rows.
+//
+// Transcript backfill (WP K, PLAN.md §7.2). claude.transcript_seen events
+// become facts too: a human prompt line (promptSource typed|sdk, or
+// turnOrigin human|sdk, outside a subagent) is a transcript prompt; every
+// other line is a transcript heartbeat of the prompt it belongs to.
+// Transcripts only fill holes:
+//   - a turn with a hook UserPromptSubmit ignores every transcript fact;
+//   - otherwise a transcript prompt starts the turn (source "backfill",
+//     plus a prompt interaction), and transcript heartbeats count with the
+//     hook facts (a hook Stop still ends it);
+//   - deduplication joins on promptId first (the hook prompt_id); a
+//     transcript prompt without one (older Claude Code) is dropped when a
+//     hook UserPromptSubmit of the same session lies within ±2 s.
+//
+// Both directions are recomputed, so a hook prompt ingested after its
+// transcript line still replaces the backfilled turn.
 package turns
 
 import (
@@ -46,6 +62,24 @@ const (
 	hookSessionStart       = "SessionStart"
 	hookSessionEnd         = "SessionEnd"
 	hookNotification       = "Notification"
+
+	// Transcript fact kinds (turn_facts.hook_event for claude.transcript_seen).
+	factTranscriptPrompt    = "transcript.prompt"
+	factTranscriptHeartbeat = "transcript.heartbeat"
+)
+
+// transcriptKeyPrefix keys a transcript prompt that carries no promptId.
+const transcriptKeyPrefix = "transcript:"
+
+// DedupeTolerance is how close a transcript prompt without a promptId must
+// be to a hook UserPromptSubmit of the same session to count as the same
+// prompt (PLAN.md §7.2).
+const DedupeTolerance = 2 * time.Second
+
+// SourceHook and SourceBackfill are the turns.source values.
+const (
+	SourceHook     = "hook"
+	SourceBackfill = "backfill"
 )
 
 // Projector maintains the turns, turn_facts and interactions tables.
@@ -57,11 +91,14 @@ func New() Projector { return Projector{} }
 // Name implements projections.Projector.
 func (Projector) Name() string { return Name }
 
-// SchemaVersion implements projections.Projector.
-func (Projector) SchemaVersion() int { return 1 }
+// SchemaVersion implements projections.Projector. Version 2 (WP K) adds
+// claude.transcript_seen, so existing databases rebuild.
+func (Projector) SchemaVersion() int { return 2 }
 
 // Handles implements projections.Projector.
-func (Projector) Handles() []string { return []string{events.TypeClaudeHook} }
+func (Projector) Handles() []string {
+	return []string{events.TypeClaudeHook, events.TypeClaudeTranscriptSeen}
+}
 
 // Tables implements projections.Projector.
 func (Projector) Tables() []string { return []string{"turns", "turn_facts", "interactions"} }
@@ -72,17 +109,23 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 	if err != nil {
 		return err
 	}
+	q := db.New(tx)
+	if tr, ok := v.(events.ClaudeTranscriptSeenV1); ok {
+		return transcript(ctx, q, env, tr)
+	}
 	h, ok := v.(events.ClaudeHookV1)
 	if !ok {
 		return nil
 	}
-	q := db.New(tx)
 	switch h.HookEvent {
 	case hookUserPromptSubmit:
 		if err := interaction(ctx, q, env, h, model.InteractionPrompt, ""); err != nil {
 			return err
 		}
-		return fact(ctx, q, env, h, promptKey(env, h))
+		if err := fact(ctx, q, env, h, promptKey(env, h)); err != nil {
+			return err
+		}
+		return recomputeTranscriptNear(ctx, q, h.SessionID, env.OccurredAt)
 	case hookStop, hookStopFailure, hookPostToolUse, hookPostToolUseFailure, hookSubagentStart, hookSubagentStop:
 		if h.HookEvent == hookSubagentStop && h.AgentType == "" {
 			return nil // internal agent (compaction, title generator): not a heartbeat
@@ -150,7 +193,26 @@ func recompute(ctx context.Context, q *db.Queries, session, key string) error {
 	if err != nil {
 		return err
 	}
+	source := SourceHook
 	pi := slices.IndexFunc(facts, func(f db.TurnFact) bool { return f.HookEvent == hookUserPromptSubmit })
+	// Transcript prompts of this key only fill a hole: they must not show
+	// up as prompt interactions next to a hook prompt.
+	keep := ""
+	if pi < 0 {
+		ti := slices.IndexFunc(facts, func(f db.TurnFact) bool { return f.HookEvent == factTranscriptPrompt })
+		if ti >= 0 {
+			dup, err := hookPromptNear(ctx, q, session, key, facts[ti].At)
+			if err != nil {
+				return err
+			}
+			if !dup {
+				pi, source, keep = ti, SourceBackfill, facts[ti].EventID
+			}
+		}
+	}
+	if err := syncTranscriptInteractions(ctx, q, facts, key, keep); err != nil {
+		return err
+	}
 	if pi < 0 {
 		return q.DeleteTurn(ctx, db.DeleteTurnParams{SessionID: session, PromptID: key})
 	}
@@ -161,7 +223,7 @@ func recompute(ctx context.Context, q *db.Queries, session, key string) error {
 	}
 	t := db.Turn{
 		SessionID: session, PromptID: key, StartedAt: p.At, LastHeartbeatAt: p.At,
-		RepoID: p.RepoID, Branch: p.Branch, Attended: p.Attended, Source: "hook",
+		RepoID: p.RepoID, Branch: p.Branch, Attended: p.Attended, Source: source,
 	}
 	for _, f := range facts {
 		if (f.HookEvent == hookStop || f.HookEvent == hookStopFailure) && f.At >= p.At {
@@ -178,6 +240,10 @@ func recompute(ctx context.Context, q *db.Queries, session, key string) error {
 	for _, f := range facts {
 		switch f.HookEvent {
 		case hookPostToolUse, hookPostToolUseFailure, hookSubagentStart, hookSubagentStop:
+		case factTranscriptHeartbeat:
+			if source != SourceBackfill {
+				continue // the hooks cover this turn
+			}
 		default:
 			continue
 		}
