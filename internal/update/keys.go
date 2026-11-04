@@ -7,11 +7,11 @@ import (
 
 	"aead.dev/minisign"
 
-	"tally/release"
+	"github.com/thegoldenmule/tally/release"
 )
 
 // TrustedKeys lists extra trusted minisign public keys, injected at build
-// time with -ldflags "-X tally/internal/update.TrustedKeys=..." (PLAN.md
+// time with -ldflags "-X github.com/thegoldenmule/tally/internal/update.TrustedKeys=..." (PLAN.md
 // §12.4). It holds base64 key lines (the second line of a .pub file)
 // separated by commas or white space. The keys in release/*.pub are always
 // trusted in addition; this variable carries rotation keys that are not

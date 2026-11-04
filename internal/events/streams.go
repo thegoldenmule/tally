@@ -1,6 +1,6 @@
 package events
 
-import "tally/internal/model"
+import "github.com/thegoldenmule/tally/internal/model"
 
 // Stream names (PLAN.md §5.1, §5.3). Always build stream names with these
 // helpers so every package agrees on the prefixes.

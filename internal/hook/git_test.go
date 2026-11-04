@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"tally/internal/spool"
+	"github.com/thegoldenmule/tally/internal/spool"
 )
 
 func write(t *testing.T, path, content string) {

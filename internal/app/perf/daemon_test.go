@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/app"
-	"tally/internal/app/compose"
-	"tally/internal/claudeplugin/plugintest"
-	"tally/internal/model"
-	tallyrt "tally/internal/runtime"
-	"tally/internal/runtime/client"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/app"
+	"github.com/thegoldenmule/tally/internal/app/compose"
+	"github.com/thegoldenmule/tally/internal/claudeplugin/plugintest"
+	"github.com/thegoldenmule/tally/internal/model"
+	tallyrt "github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime/client"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // daemonRSS runs the composed daemon (every service, as `tally daemon`

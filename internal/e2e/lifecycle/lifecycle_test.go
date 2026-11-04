@@ -15,14 +15,14 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/claudeplugin"
-	"tally/internal/events"
-	"tally/internal/runtime"
-	"tally/internal/runtime/client"
-	"tally/internal/runtime/lock"
-	"tally/internal/store"
-	"tally/internal/update"
-	"tally/internal/update/updatetest"
+	"github.com/thegoldenmule/tally/internal/claudeplugin"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime/client"
+	"github.com/thegoldenmule/tally/internal/runtime/lock"
+	"github.com/thegoldenmule/tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/update"
+	"github.com/thegoldenmule/tally/internal/update/updatetest"
 )
 
 const (
@@ -52,9 +52,9 @@ func moduleRoot(t *testing.T) string {
 // trusted update key. The release key is never involved.
 func buildTally(t *testing.T, version string, probe bool, key updatetest.Key) []byte {
 	t.Helper()
-	ld := "-X main.version=" + version + " -X tally/internal/update.TrustedKeys=" + key.PublicLine()
+	ld := "-X main.version=" + version + " -X github.com/thegoldenmule/tally/internal/update.TrustedKeys=" + key.PublicLine()
 	if probe {
-		ld += " -X tally/internal/store/migrations.e2eProbe=1"
+		ld += " -X github.com/thegoldenmule/tally/internal/store/migrations.e2eProbe=1"
 	}
 	out := filepath.Join(t.TempDir(), "tally"+exeSuffix())
 	cmd := exec.Command("go", "build", "-tags", "tally_e2e", "-ldflags", ld, "-o", out, ".")

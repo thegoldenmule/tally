@@ -13,14 +13,14 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"tally/internal/api/apitypes"
-	"tally/internal/claudeplugin"
-	"tally/internal/engine"
-	"tally/internal/events"
-	"tally/internal/model"
-	"tally/internal/projections"
-	"tally/internal/runtime"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/api/apitypes"
+	"github.com/thegoldenmule/tally/internal/claudeplugin"
+	"github.com/thegoldenmule/tally/internal/engine"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/projections"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // Deps are the handler dependencies. A nil dependency leaves the operations

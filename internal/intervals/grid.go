@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // DayBounds returns the local day d in loc as the UTC interval

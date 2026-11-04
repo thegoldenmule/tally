@@ -12,12 +12,12 @@ import (
 	"strings"
 	"testing"
 
-	"tally/internal/claudeplugin"
-	"tally/internal/claudeplugin/plugintest"
-	"tally/internal/runtime"
-	"tally/internal/runtime/autostart"
-	"tally/internal/runtime/pathenv"
-	"tally/internal/runtime/winreg"
+	"github.com/thegoldenmule/tally/internal/claudeplugin"
+	"github.com/thegoldenmule/tally/internal/claudeplugin/plugintest"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime/autostart"
+	"github.com/thegoldenmule/tally/internal/runtime/pathenv"
+	"github.com/thegoldenmule/tally/internal/runtime/winreg"
 )
 
 // world is a fake machine: every side effect is logged in order.

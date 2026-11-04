@@ -2,7 +2,7 @@
 
 A local time tracker for people who work with Claude Code. It watches what you do (Claude Code activity, calendar meetings, git commits, sleep), drafts a timesheet for each day, and lets you fix it in a web UI before you approve and export it.
 
-Everything stays on your machine. tally is one Go binary: a small daemon on `127.0.0.1`, an embedded web UI, and a Claude Code plugin that records hook events. Nothing leaves the machine except two things you control: calendar fetches from the providers you add, and update checks against the configured update source. Both go through an allowlist in code. There is no telemetry, and the UI loads nothing from a CDN.
+Everything stays on your machine. tally is one Go binary: a small daemon on `127.0.0.1`, an embedded web UI, and a Claude Code plugin that records hook events. Nothing leaves the machine except calendar fetches from the providers you add, and update checks if you turn them on (they are off by default). Both go through an allowlist in code. There is no telemetry, the UI loads nothing from a CDN, and the `claude` CLI calls the daemon makes run with Claude Code's non-essential traffic disabled, so tally never causes Anthropic traffic of its own.
 
 - **Capture.** A user-level Claude Code plugin records every session in every repo. The hook never blocks or changes Claude.
 - **Infer.** Turns, calendar meetings, commits and sleep become suggested time blocks, with evidence and a confidence level. Rules map repos, branches, paths and meetings to projects.
@@ -13,10 +13,12 @@ Everything stays on your machine. tally is one Go binary: a small daemon on `127
 
 tally installs for the current user. It needs no admin rights.
 
-1. Download the archive for your system from the project's GitHub Releases page: `tally_<version>_<os>_<arch>.tar.gz` (macOS and Linux) or `.zip` (Windows), for `darwin`, `linux` or `windows` on `amd64` or `arm64`. Download `checksums.txt` and `checksums.txt.minisig` too if you want to check the release signature (see [docs/OPERATIONS.md](docs/OPERATIONS.md#self-update)).
+1. Download the archive for your system from the GitHub Releases page of the project's repository (`thegoldenmule/tally`). The repository is private, so only people with access to it can download releases. The archive is named `tally_<version>_<os>_<arch>.tar.gz` (macOS and Linux) or `.zip` (Windows), for `darwin`, `linux` or `windows` on `amd64` or `arm64`. Download `checksums.txt` and `checksums.txt.minisig` too if you want to check the release signature (see [docs/OPERATIONS.md](docs/OPERATIONS.md#self-update)).
 2. Unpack it and run `tally install` (`tally.exe install` on Windows).
 
 On macOS, a binary downloaded with a browser carries the quarantine attribute. Clear it before the first run: `xattr -d com.apple.quarantine ./tally`. Binaries are unsigned.
+
+**Updates are off by default in v0.1.0.** tally never contacts GitHub on its own. To update, download the new archive (with `checksums.txt` and `checksums.txt.minisig` next to it) and run `tally update --from-file <archive>`, which verifies the minisign signature before it installs. How to turn automatic updates on later is in [docs/RELEASING.md](docs/RELEASING.md#turning-updates-on).
 
 `tally install` does the following, and `tally uninstall` reverses each step:
 
@@ -32,7 +34,7 @@ On macOS, a binary downloaded with a browser carries the quarantine attribute. C
 
 ## Quick start
 
-1. Run `tally open`. It starts the daemon if needed and opens your browser with a one-time sign-in link. The browser then keeps a 30-day session.
+1. Run `tally open`. It starts the daemon if needed and opens your browser with a one-time sign-in link. The browser then keeps a session that lasts 7 days from your last visit; run `tally open` again after that.
 2. Use Claude Code as usual. New sessions are captured from the moment the plugin is installed, and tally also reads the transcripts Claude Code keeps on disk (30 days by default) to fill in earlier activity.
 3. Open the **Day** screen (the home page). Suggested blocks appear as ghost blocks in the Suggested lane. Click the check mark on a block to accept it, or press **Accept all suggestions**.
 4. Add projects on **Projects** and rules on **Rules** so that suggestions map to the right project. In the day view, **Remember this** turns a project assignment into a rule.
@@ -46,7 +48,7 @@ The screens and their shortcuts are described in the [user guide](docs/USER-GUID
 - **Stored:** events (what happened and when), derived tables, and, as separate deletable blobs, the free text of prompts, commands and Claude's last messages. The hook records only an allowlist of fields; tool output and file contents are never stored.
 - **Retention:** prompt and command text is purged after 90 days by default (setting `prompt_retention_days`; `0` stores none, `-1` keeps everything). Events stay, so the timesheet is unaffected.
 - **Purge now:** `tally purge --kind text --before 2026-10-01` deletes stored text older than a date.
-- **Backups** are full copies of the database, so they keep purged text until they are pruned (7 daily backups by default).
+- **Backups** are full copies of the database, so they keep purged text until they are pruned (7 daily backups by default). Rollback backups and failed-update backups are pruned along with text retention and removed by `tally purge`, and `hook_payload` blobs are purged with text retention. After a purge the database is checkpointed and its freed pages are zeroed (`secure_delete`). Database files are mode `0600`.
 - **Calendar secrets** (ICS URLs, CalDAV passwords) live in the OS keychain. Headless Linux without a Secret Service falls back to a `0600` file, and `tally doctor` warns about it.
 - Details, including the security model, are in [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
@@ -77,6 +79,7 @@ task dev       # daemon in dev mode plus the Vite dev server
 
 - [User guide](docs/USER-GUIDE.md): every screen, how inference works, time zones, the command reference, troubleshooting.
 - [Operations](docs/OPERATIONS.md): data directory, backups, retention, rebuild, logs, self-update, security model, release and repo setup.
+- [Releasing](docs/RELEASING.md): how a signed release is built, published and verified, and how to turn updates on.
 - [VM checklist](docs/VM-CHECKLIST.md): the manual checks CI cannot do.
 - [Event catalog](docs/EVENTS.md): every event type, generated from the code.
 

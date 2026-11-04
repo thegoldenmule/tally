@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // fixtureNow is the "current" time of the provider fixtures; the window is

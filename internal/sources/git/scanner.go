@@ -36,15 +36,15 @@ import (
 	"sync"
 	"time"
 
-	"tally/internal/app"
-	"tally/internal/app/safego"
-	"tally/internal/events"
-	"tally/internal/model"
-	"tally/internal/projections/repos"
-	"tally/internal/runtime/safefile"
-	"tally/internal/sources/git/projector"
-	"tally/internal/store"
-	"tally/internal/store/db"
+	"github.com/thegoldenmule/tally/internal/app"
+	"github.com/thegoldenmule/tally/internal/app/safego"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/projections/repos"
+	"github.com/thegoldenmule/tally/internal/runtime/safefile"
+	"github.com/thegoldenmule/tally/internal/sources/git/projector"
+	"github.com/thegoldenmule/tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/store/db"
 )
 
 // ServiceName is the scanner's app.Service name.

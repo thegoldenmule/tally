@@ -13,8 +13,8 @@ import (
 
 	"github.com/oklog/ulid/v2"
 
-	"tally/internal/runtime"
-	"tally/internal/spool"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/spool"
 )
 
 const fixtureDir = "../../testdata/fixtures/hooks"

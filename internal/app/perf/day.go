@@ -9,11 +9,11 @@ import (
 	"sort"
 	"time"
 
-	"tally/internal/app/daymodel"
-	"tally/internal/events"
-	"tally/internal/intervals"
-	"tally/internal/model"
-	"tally/internal/spool"
+	"github.com/thegoldenmule/tally/internal/app/daymodel"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/intervals"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/spool"
 )
 
 // Workload knobs, calibrated so the default year has about 600k events.

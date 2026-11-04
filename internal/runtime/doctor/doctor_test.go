@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime"
 )
 
 func statuses(r Report) map[string]Status {

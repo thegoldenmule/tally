@@ -12,7 +12,7 @@ import (
 	"context"
 	"time"
 
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // ApprovedEntry is one entry of an approved day, resolved against the catalog.

@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 func draft(stream string, expected int64) events.Draft {

@@ -6,14 +6,14 @@ import (
 	"path/filepath"
 	"slices"
 
-	"tally/internal/app/daymodel"
-	"tally/internal/events"
-	"tally/internal/export"
-	"tally/internal/model"
-	pcatalog "tally/internal/projections/catalog"
-	pdays "tally/internal/projections/days"
-	"tally/internal/projections/entries"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/app/daymodel"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/export"
+	"github.com/thegoldenmule/tally/internal/model"
+	pcatalog "github.com/thegoldenmule/tally/internal/projections/catalog"
+	pdays "github.com/thegoldenmule/tally/internal/projections/days"
+	"github.com/thegoldenmule/tally/internal/projections/entries"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // MaxExportDays bounds one export request.

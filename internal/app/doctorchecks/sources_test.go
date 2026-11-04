@@ -4,12 +4,12 @@ import (
 	"strings"
 	"testing"
 
-	"tally/internal/app/compose"
-	"tally/internal/app/doctorchecks"
-	"tally/internal/app/safego"
-	"tally/internal/runtime/doctor"
-	"tally/internal/sources/claude"
-	gitsrc "tally/internal/sources/git"
+	"github.com/thegoldenmule/tally/internal/app/compose"
+	"github.com/thegoldenmule/tally/internal/app/doctorchecks"
+	"github.com/thegoldenmule/tally/internal/app/safego"
+	"github.com/thegoldenmule/tally/internal/runtime/doctor"
+	"github.com/thegoldenmule/tally/internal/sources/claude"
+	gitsrc "github.com/thegoldenmule/tally/internal/sources/git"
 )
 
 func TestTranscriptsResult(t *testing.T) {

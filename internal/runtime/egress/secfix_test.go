@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"tally/internal/runtime/egress"
+	"github.com/thegoldenmule/tally/internal/runtime/egress"
 )
 
 // TestAddressAllowedExtraRanges (L12): "this network", broadcast and

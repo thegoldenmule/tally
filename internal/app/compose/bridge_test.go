@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/api/apitypes"
-	"tally/internal/api/live"
-	"tally/internal/app/daymodel"
-	"tally/internal/app/projectors"
-	"tally/internal/events"
-	"tally/internal/model"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/api/apitypes"
+	"github.com/thegoldenmule/tally/internal/api/live"
+	"github.com/thegoldenmule/tally/internal/app/daymodel"
+	"github.com/thegoldenmule/tally/internal/app/projectors"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 var bctx = context.Background()

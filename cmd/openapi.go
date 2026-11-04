@@ -24,7 +24,7 @@ package cmd
 import (
 	"github.com/spf13/cobra"
 
-	"tally/internal/api"
+	"github.com/thegoldenmule/tally/internal/api"
 )
 
 // openapiCmd prints the OpenAPI 3.1 specification generated from the huma

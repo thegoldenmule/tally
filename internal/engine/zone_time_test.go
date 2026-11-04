@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // fakeZone replaces the system zone sources for one test.

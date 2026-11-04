@@ -20,16 +20,16 @@ import (
 	// zone database so Windows machines without one still work.
 	_ "time/tzdata"
 
-	"tally/internal/api/server"
-	"tally/internal/api/system"
-	"tally/internal/app"
-	"tally/internal/app/compose"
-	"tally/internal/app/doctorchecks"
-	"tally/internal/runtime"
-	"tally/internal/runtime/autostart"
-	"tally/internal/runtime/doctor"
-	"tally/internal/runtime/install"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/api/server"
+	"github.com/thegoldenmule/tally/internal/api/system"
+	"github.com/thegoldenmule/tally/internal/app"
+	"github.com/thegoldenmule/tally/internal/app/compose"
+	"github.com/thegoldenmule/tally/internal/app/doctorchecks"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime/autostart"
+	"github.com/thegoldenmule/tally/internal/runtime/doctor"
+	"github.com/thegoldenmule/tally/internal/runtime/install"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 var (

@@ -20,10 +20,10 @@ import (
 	"github.com/pressly/goose/v3"
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 
-	"tally/internal/events"
-	"tally/internal/store"
-	"tally/internal/store/db"
-	"tally/internal/store/migrations"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/store/db"
+	"github.com/thegoldenmule/tally/internal/store/migrations"
 )
 
 // This file works on the database at the level of the core tables of

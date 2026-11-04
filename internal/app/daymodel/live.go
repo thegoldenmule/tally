@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/model"
-	"tally/internal/projections/repos"
-	"tally/internal/projections/sessions"
-	"tally/internal/projections/turns"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/projections/repos"
+	"github.com/thegoldenmule/tally/internal/projections/sessions"
+	"github.com/thegoldenmule/tally/internal/projections/turns"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // LiveHorizon is how long a session without SessionEnd stays on the Live

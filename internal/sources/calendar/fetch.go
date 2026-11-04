@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"tally/internal/model"
-	"tally/internal/runtime/egress"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/runtime/egress"
 )
 
 // maxICSBytes bounds one downloaded or read ICS document.

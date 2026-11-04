@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"tally/internal/events"
-	"tally/internal/store/db"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/store/db"
 )
 
 // The writer's statement cache: texts first seen in a command are

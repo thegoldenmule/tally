@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/model"
-	"tally/internal/sources/git"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/sources/git"
 )
 
 // TestScannerRecoversPoisonRepo (M2): a repo whose log output panics the

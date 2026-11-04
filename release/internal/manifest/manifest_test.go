@@ -10,7 +10,7 @@ import (
 	"testing"
 	"text/template"
 
-	"tally/internal/update"
+	"github.com/thegoldenmule/tally/internal/update"
 )
 
 // valid returns a well-formed checksums.txt for version (tests only).
@@ -77,7 +77,7 @@ func TestDefaultSourceLdflag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := regexp.MustCompile(`-X tally/internal/update\.DefaultSource=(.*)`).FindSubmatch(cfg)
+	m := regexp.MustCompile(`-X github.com/thegoldenmule/tally/internal/update\.DefaultSource=(.*)`).FindSubmatch(cfg)
 	if m == nil {
 		t.Fatal("no DefaultSource ldflag in .goreleaser.yaml")
 	}

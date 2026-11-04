@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Name** | `tally`: binary `tally` (`tally.exe` on Windows), data directory `tally`, Claude plugin `tally@tally-local` |
-| **Updated** | 2026-11-03 (Phase 4 and 5 catch-up) |
-| **Status** | Phases 0 to 4 merged. Phase 5 (hardening) in progress: perf, fuzz, lifecycle and docs merged or in review; security fixes, release and time correctness in flight. See the status notes in §15.3 |
+| **Updated** | 2026-11-04 (Phase 5 final catch-up, before v0.1.0) |
+| **Status** | Phases 0 to 5 merged; v0.1.0 is ready to be tagged by the owner (§12.5, `docs/RELEASING.md`). See the status notes in §15.3 |
 | **Scope** | Everything except the Bizinta integration, which gets a seam (§18) and nothing more |
 | **Audience** | Implementing agents and their orchestrator |
 
@@ -304,7 +304,7 @@ CREATE TABLE projection_checkpoints (name TEXT PRIMARY KEY, last_seq INTEGER NOT
 ```
 
 **Connection settings:**
-- DSN: `file:<db>?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)&_txlock=immediate`
+- DSN: `file:<db>?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)&_pragma=secure_delete(ON)&_txlock=immediate`. **Implemented as:** `secure_delete(ON)` was added so purged text is zeroed in the file; the database files are created `0600`.
 - One writer connection (`SetMaxOpenConns(1)` on the writer handle) and a separate read-only pool.
 
 ### 5.2 Event envelope and typing (contract C2)
@@ -394,7 +394,7 @@ Package `internal/projections` (framework, owned by B). Each projector declares 
 Engine proposals are **not stored**. They are computed on demand (§6) and cached in memory, keyed by an inputs hash.
 
 ### 5.5 Privacy, retention, backups
-- Every spool `text` field (prompt, command, last_assistant_message, error, error_details, compact_summary, custom_instructions) lives in `blobs`, not in event data. Events reference blobs by a **random ULID id**, never a content hash (a hash in the append-only log would outlive the purge), and there is no dedupe. A blob's `created_at` is its event's `occurred_at`. `tally purge --kind prompt --before <date>` and `prompt_retention_days` (default 90; it purges **every** text kind) delete blobs by `created_at`. Events remain, and projections tolerate missing blobs.
+- Every spool `text` field (prompt, command, last_assistant_message, error, error_details, compact_summary, custom_instructions) lives in `blobs`, not in event data. Events reference blobs by a **random ULID id**, never a content hash (a hash in the append-only log would outlive the purge), and there is no dedupe. A blob's `created_at` is its event's `occurred_at`. `tally purge --kind prompt --before <date>` and `prompt_retention_days` (default 90; it purges **every** text kind) delete blobs by `created_at`. Events remain, and projections tolerate missing blobs. **Implemented as:** the redacted `hook_payload` blobs are purged with text retention too, `rollback-*` and `failed-*` backups are pruned with text retention and removed by `tally purge`, a purge runs a WAL checkpoint afterwards, `--before` may not be in the future, and the time of the last purge is kept in `<data>/purge-state.json` (reported as `last_purge` by `GET /api/system`).
 - Backups:
   - Daily `VACUUM INTO backups/daily-YYYY-MM-DD.db`, keeping 7.
   - `backups/pre-migrate-<schema_from>-<schema_to>.db` **whenever migrations are pending at startup**, however the binary got there (self-update, manual copy, reinstall).
@@ -737,7 +737,7 @@ What `tally install` does:
 - Requests to `localhost:<port>` are redirected to `127.0.0.1:<port>`. Cookies are per host, so this gives one canonical origin.
 - **Authentication:**
   - The 256-bit token lives in `auth.token`. It is created at install and stays the same across restarts and updates. CLI requests use `Authorization: Bearer <token>`.
-  - Browser: `tally open` gets a one-time code from the daemon (valid 60 seconds) and opens `GET /auth?code=…`. The daemon sets an `HttpOnly; SameSite=Strict` cookie, an HMAC keyed by a separate, rotatable `session.key` (0600; `tally open --sign-out-all` rotates it), valid 30 days, and redirects to `/`.
+  - Browser: `tally open` gets a one-time code from the daemon (valid 60 seconds) and opens `GET /auth?code=…`. The daemon sets an `HttpOnly; SameSite=Strict` cookie, an HMAC keyed by a separate, rotatable `session.key` (0600; `tally open --sign-out-all` rotates it), valid 7 days, and redirects to `/`. **Implemented as:** the cookie slides: each authenticated use extends it, and a session unused for 7 days expires.
   - Because the cookie survives restarts, updates and bookmarks (on the preferred port), users rarely need `tally open` again.
   - Any unauthenticated UI request gets a small static page that says "Run `tally open`" and explains why.
 - No CORS headers. Strict CSP. `X-Frame-Options: DENY`.
@@ -830,7 +830,7 @@ claude plugin marketplace remove tally-local --scope user
 
 ### 12.1 Update source and check
 - **Setting `update.source`:** `github://<owner>/<repo>` | `https://host/path/` (GoReleaser HTTP layout) | `file:///abs/dir` | `off`.
-- **Default:** GitHub Releases of the repo tally is published from, baked in at build time as `DefaultSource` (§12.5). Dev builds, snapshot builds and any build made before the repo owner is set default to `off`, so nothing contacts GitHub until there is a real release.
+- **Default:** baked in at build time as `DefaultSource` (§12.5). **Decision for v0.1.0: the repository is private, so the default is `off`** and nothing contacts GitHub or any other host until a source is set. Users update by downloading an archive and running `tally update --from-file <archive>` (verified). Dev and snapshot builds are always `off`. Updates are turned on later through the `TALLY_UPDATE_SOURCE` repository variable (`docs/RELEASING.md`, "Turning updates on").
 - **Channel:** `stable | beta`.
 - **Check timing:** every 24 h with jitter, and on demand. The check only reads release metadata.
 
@@ -863,6 +863,7 @@ claude plugin marketplace remove tally-local --scope user
    2. Swap `tally.prev` back into place and restore the pre-migration DB.
    3. Re-append the exported events. Same ids, so this is idempotent. Projectors skip unknown types (§5.2).
    4. Emit `system.updated {rolled_back: true}`.
+   **Implemented as:** the rollback window is 7 days: the API and the UI refuse a rollback after that, and `tally.prev` is pruned. A manual rollback does not skip the version it rolled back from.
 5. **Downgrade guard:** if the DB schema version is newer than the binary supports, refuse to start and offer to restore the matching `pre-migrate` backup with the same event re-append.
 6. Only the daemon self-updates. The hook never does network or update work.
 7. `tally update check|apply|rollback` and `tally update --from-file <archive>` (offline; still verified).
@@ -877,19 +878,15 @@ claude plugin marketplace remove tally-local --scope user
 - **Optional install scripts:** `install.sh` and `install.ps1`, each about 40 lines. They download, verify minisign and run `tally install`.
 
 ### 12.5 Repo coordinates and first release
-Releases come from GitHub Releases of the repo tally is published from. The repo owner is not chosen yet and doesn't need to be until the first release. It is set in **one place**, and everything else reads it:
+**Implemented as (Phase 5):** the repository is `thegoldenmule/tally` and it is **private**, on GitHub Free. The Go module path is `github.com/thegoldenmule/tally` (renamed in P5-final), and `REPO_OWNER: thegoldenmule` is set in `Taskfile.yml` (the release workflow takes it from `github.repository_owner`). The details are in `docs/RELEASING.md` and `docs/OPERATIONS.md`.
 
-- **Go module path:** `tally` until the repo exists (`go mod init tally`). Building, testing and GoReleaser all work with it.
-- **`Taskfile.yml` vars:** `REPO_OWNER` (empty until the repo exists) and `REPO_NAME` (`tally`), passed to GoReleaser as environment variables.
-- **GoReleaser:** `release.github.owner: '{{ .Env.REPO_OWNER }}'` and `name: '{{ .Env.REPO_NAME }}'`.
-- **Default update source:** baked in with ldflags as `-X <module>/internal/update.DefaultSource=github://{{ .Env.REPO_OWNER }}/{{ .Env.REPO_NAME }}`. When `REPO_OWNER` is empty, `DefaultSource` is `off`. The user can still change `update.source` in settings.
+- **GoReleaser:** `release.github.owner` and `name` come from `REPO_OWNER` and `REPO_NAME`.
+- **Default update source:** `-X github.com/thegoldenmule/tally/internal/update.DefaultSource=...`. In a release build it comes only from the `TALLY_DEFAULT_UPDATE_SOURCE` environment variable, which the workflow fills from the `TALLY_UPDATE_SOURCE` repository variable; unset or empty means `off`. Snapshots are always `off`. It no longer derives from `REPO_OWNER`. `TestDefaultSourceLdflag` runs the ldflag template.
+- **Release pipeline:** a `v*` tag runs `release.yml`, which calls the reusable `release-pipeline.yml`: `build` (no secrets) then `sign` (a fresh runner that holds the key for one step) then `verify` (applies `internal/update`'s own checks to every archive) then `publish` (a write token only there). `snapshot.yml` runs the same pipeline as a dry run on packaging PRs and on `main`.
+- **Signing key:** a repository secret `MINISIGN_SECRET_KEY` on GitHub Free; on a paid plan (or a public repository) a `release` environment restricted to `v*` tags, selected with the `TALLY_RELEASE_ENVIRONMENT` repository variable. The run fails when the key is missing.
 - **Egress allowlist:** derived from the update source (§10.6), so there is no host list to edit.
 
-**When the repo is created** (also a checklist in `docs/OPERATIONS.md`):
-1. Set `REPO_OWNER` in `Taskfile.yml`.
-2. `go mod edit -module github.com/<owner>/tally`, then find-and-replace `"tally/` → `"github.com/<owner>/tally/` in Go imports, then `task check`.
-3. Add `MINISIGN_SECRET_KEY` to the repo's Actions secrets (§12.2).
-4. Cut the first release.
+**First release (owner steps):** add the secret, leave `TALLY_UPDATE_SOURCE` unset, push the `v0.1.0` tag. Nothing in this repository creates tags or releases by itself.
 
 ---
 
@@ -953,7 +950,7 @@ tally/
 ```bash
 # Prerequisites: Go 1.27+, Node 22+ LTS, pnpm 10+, git. Run from an empty parent directory.
 mkdir tally && cd tally && git init -b main
-go mod init tally          # renamed to github.com/<owner>/tally when the repo exists (§12.5)
+go mod init tally          # renamed to github.com/thegoldenmule/tally in P5-final (§12.5)
 
 # Pinned developer tools (Taskfile "setup" repeats these)
 go install github.com/spf13/cobra-cli@v1.3.0
@@ -1037,7 +1034,7 @@ minisign -G -W -p release/minisign.pub -s ~/.config/tally-release/minisign.key
   - `ui` (ubuntu): Playwright Chromium, `task test:ui`, `task e2e`;
   - `check (ubuntu-latest)` and `check (windows-latest)`: `task test -- -count=1` and `task bench:hook`. The names stay `check (<os>)` because they are the required checks.
 - *Implemented as (WP CI2):* the same gates run as `lint`, `vet cross`, `ui` (unit tests), `e2e (1/2)` and `e2e (2/2)` (Playwright `--shard`), `check (ubuntu-latest)`, `check (windows-latest)` plus `check (windows-latest, shard 2)` (Go tests, sharded because Windows runners have 2 cores) and `gates (<os>)` (the hook benchmark and the lifecycle test). Warm runs take about 70 s.
-- `.github/workflows/snapshot.yml` runs `goreleaser release --snapshot --clean` on pushes to main and on PRs that touch the packaging inputs; `release.yml` (WP G) publishes signed releases on `v*` tags.
+- `.github/workflows/snapshot.yml` runs the release pipeline as a dry run (no signing, no publishing) on pushes to main and on PRs that touch the packaging inputs; `release.yml` publishes signed releases on `v*` tags through the build, sign, verify and publish jobs (§12.5).
 - **No hosted macOS runners** are available for this repo (decided 2026-11-03). macOS is verified on the developer's Mac instead: every WP runs `task check` (plus `task bench:hook` and any macOS-specific checks such as `plutil -lint`) locally on macOS before handing off and reports the results in its handoff. Wherever this plan says "all three CI OSes", read "ubuntu + windows in CI, macOS locally".
 - Hosted runners may not run a usable `systemctl --user` session `[verify]`. Test autostart there by generating the unit or plist and checking it (`systemd-analyze --user verify`, `plutil -lint`). Test the Windows Run key with a read-back. Real start/stop/restart belongs to the Phase 5 VM checklist.
 
@@ -1199,9 +1196,9 @@ These run in parallel as separate verifier agents, each with a fresh context:
 5. **Performance:** a synthetic year of events (≈600k), day load ≤ 150 ms, rebuild ≤ 60 s.
 6. **Fuzzing:** the spool parser, ICS parser and transcript parser (`go test -fuzz`).
 
-Then, serially: fix findings, write docs (README, user guide, `docs/OPERATIONS.md`), and cut `v0.1.0`.
+Then, serially: fix findings, write docs (README, user guide, `docs/OPERATIONS.md`, `docs/RELEASING.md`), and cut `v0.1.0` (the owner pushes the tag).
 
-Status (Phase 5, in progress):
+Status (Phase 5, done):
 
 | WP | Status | Notes |
 |---|---|---|
@@ -1209,8 +1206,11 @@ Status (Phase 5, in progress):
 | P5-fuzz fuzzing | merged (#23) | Fuzz targets for the spool, ICS, transcript, git log and hook parsers |
 | CI2 CI speed | merged (#24) | Warm CI about 70 s: sharded e2e, unit tests in their own job |
 | P5-perf performance | merged (#26) | Synthetic year of 607,807 events; day load p95 under 10 ms, full rebuild 27 s; `task perf`, hidden `tally dev gen-year` |
-| P5-docs documentation and this catch-up | in review | README, `docs/USER-GUIDE.md`, `docs/OPERATIONS.md` |
-| P5-secfix, P5-release, P5-time | in flight | Security review fixes; the release procedure (`docs/RELEASING.md`); time correctness |
+| P5-docs documentation and this catch-up | merged (#28) | README, `docs/USER-GUIDE.md`, `docs/OPERATIONS.md` |
+| P5-secfix | merged (#30) | Security review fixes (§5.1, §5.5, §10.5, §12.3) |
+| P5-time | merged (#29) | Time correctness: stored dates kept across a zone change, 422 for entries that would span the new midnight, resolved zone |
+| P5-release | merged (#27) | The signed release pipeline and `docs/RELEASING.md` (§12.4, §12.5) |
+| P5-final | this change | Module rename to `github.com/thegoldenmule/tally`, docs catch-up before v0.1.0 |
 
 #### Phase 6: Later (separate plans)
 - Google Calendar API (user-supplied Desktop OAuth client, loopback + PKCE, "In production" status to avoid 7-day tokens).

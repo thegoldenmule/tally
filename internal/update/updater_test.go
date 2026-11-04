@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/model"
-	"tally/internal/update/updatetest"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/update/updatetest"
 )
 
 // fileUpdater returns an updater over a file:// source in dir.

@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"tally/internal/app/safego"
-	"tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/app/safego"
+	"github.com/thegoldenmule/tally/internal/events"
 )
 
 // loop runs fn now and then every interval until stopped; it is the shared

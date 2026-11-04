@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/intervals"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/intervals"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // shuffled returns a copy of in with every slice in random order and every

@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"tally/internal/sources/git"
+	"github.com/thegoldenmule/tally/internal/sources/git"
 )
 
 // TestScannerSkipsNonLocalRoots (review of L7): a repo root that is not an

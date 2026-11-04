@@ -14,13 +14,13 @@ import (
 	"github.com/danielgtaylor/huma/v2/humatest"
 	"github.com/oklog/ulid/v2"
 
-	"tally/internal/api/catalog"
-	"tally/internal/app/daymodel"
-	"tally/internal/app/projectors"
-	catcmd "tally/internal/commands/catalog"
-	"tally/internal/events"
-	"tally/internal/model"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/api/catalog"
+	"github.com/thegoldenmule/tally/internal/app/daymodel"
+	"github.com/thegoldenmule/tally/internal/app/projectors"
+	catcmd "github.com/thegoldenmule/tally/internal/commands/catalog"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 const monday = "2026-11-02"

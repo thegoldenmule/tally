@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	"tally/internal/events"
-	"tally/internal/store/db"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/store/db"
 )
 
 // EventSource reads up to limit events with Seq > afterSeq, in Seq order,

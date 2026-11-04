@@ -16,9 +16,9 @@ import (
 	"sync"
 	"time"
 
-	"tally/internal/app/safego"
-	"tally/internal/events"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/app/safego"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // Defaults from PLAN.md §7.5.

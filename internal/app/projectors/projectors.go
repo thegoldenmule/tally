@@ -5,11 +5,11 @@
 package projectors
 
 import (
-	"tally/internal/claudeplugin/integrationproj"
-	"tally/internal/projections"
-	"tally/internal/projections/builtin"
-	calprojector "tally/internal/sources/calendar/projector"
-	commitsprojector "tally/internal/sources/git/projector"
+	"github.com/thegoldenmule/tally/internal/claudeplugin/integrationproj"
+	"github.com/thegoldenmule/tally/internal/projections"
+	"github.com/thegoldenmule/tally/internal/projections/builtin"
+	calprojector "github.com/thegoldenmule/tally/internal/sources/calendar/projector"
+	commitsprojector "github.com/thegoldenmule/tally/internal/sources/git/projector"
 )
 
 // All returns a new instance of every projector: WP B's builtin set, then

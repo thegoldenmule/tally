@@ -21,7 +21,7 @@ THE SOFTWARE.
 */
 package main
 
-import "tally/cmd"
+import "github.com/thegoldenmule/tally/cmd"
 
 // Build metadata, injected by the linker: -ldflags "-X main.version=... -X main.commit=... -X main.date=...".
 // They live in package main so the ldflags stay valid when the module path is renamed (plan 12.5).

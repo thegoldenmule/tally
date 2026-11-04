@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/runtime"
-	"tally/internal/runtime/client"
-	"tally/internal/runtime/lock"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime/client"
+	"github.com/thegoldenmule/tally/internal/runtime/lock"
 )
 
 type syncBuf struct {

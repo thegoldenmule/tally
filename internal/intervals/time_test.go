@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // timeDay is one entry of testdata/time/days.json (WP P5-time), shared with

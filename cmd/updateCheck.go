@@ -28,9 +28,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"tally/internal/api/apitypes"
-	"tally/internal/runtime/client"
-	"tally/internal/update"
+	"github.com/thegoldenmule/tally/internal/api/apitypes"
+	"github.com/thegoldenmule/tally/internal/runtime/client"
+	"github.com/thegoldenmule/tally/internal/update"
 )
 
 var updateCheckJSON bool

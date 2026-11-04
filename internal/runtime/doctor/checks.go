@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"tally/internal/runtime"
-	"tally/internal/runtime/autostart"
-	"tally/internal/runtime/client"
-	"tally/internal/runtime/install"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime/autostart"
+	"github.com/thegoldenmule/tally/internal/runtime/client"
+	"github.com/thegoldenmule/tally/internal/runtime/install"
 )
 
 // Env is what the checks inspect. The CLI fills it from the real system;

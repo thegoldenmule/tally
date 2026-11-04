@@ -14,8 +14,8 @@ import (
 	"aead.dev/minisign"
 	selfupdate "github.com/creativeprojects/go-selfupdate"
 
-	"tally/internal/model"
-	"tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/runtime"
 )
 
 // Errors of [Updater.Apply].

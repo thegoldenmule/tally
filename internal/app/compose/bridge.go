@@ -8,13 +8,13 @@ import (
 	"sync"
 	"time"
 
-	"tally/internal/api/apitypes"
-	"tally/internal/api/live"
-	"tally/internal/app/daymodel"
-	"tally/internal/events"
-	"tally/internal/model"
-	"tally/internal/projections/entries"
-	"tally/internal/store/db"
+	"github.com/thegoldenmule/tally/internal/api/apitypes"
+	"github.com/thegoldenmule/tally/internal/api/live"
+	"github.com/thegoldenmule/tally/internal/app/daymodel"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/projections/entries"
+	"github.com/thegoldenmule/tally/internal/store/db"
 )
 
 // Bridge turns committed store events into SSE messages on the hub

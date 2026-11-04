@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"tally/internal/claudeplugin"
+	"github.com/thegoldenmule/tally/internal/claudeplugin"
 )
 
 func TestFakeLifecycle(t *testing.T) {

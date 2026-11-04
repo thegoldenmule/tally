@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/runtime"
-	"tally/internal/runtime/lock"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime/lock"
 )
 
 func TestMain(m *testing.M) {

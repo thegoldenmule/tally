@@ -9,8 +9,8 @@ import (
 
 	"github.com/gofrs/flock"
 
-	"tally/internal/runtime"
-	"tally/internal/runtime/lock"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime/lock"
 )
 
 // ErrDaemonRunning means a daemon holds daemon.lock, so the binary and the

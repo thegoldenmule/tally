@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/projections/turns"
+	"github.com/thegoldenmule/tally/internal/projections/turns"
 )
 
 func promptlessUser(uuid string, at time.Time) string {

@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/projections"
-	"tally/internal/store/storetest"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/projections"
+	"github.com/thegoldenmule/tally/internal/store/storetest"
 )
 
 // Backfilled lines are attributed to the known repo whose root is the

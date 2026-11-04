@@ -9,10 +9,10 @@ import (
 	"sort"
 	"strings"
 
-	"tally/internal/app/compose"
-	"tally/internal/runtime/client"
-	"tally/internal/runtime/doctor"
-	gitsrc "tally/internal/sources/git"
+	"github.com/thegoldenmule/tally/internal/app/compose"
+	"github.com/thegoldenmule/tally/internal/runtime/client"
+	"github.com/thegoldenmule/tally/internal/runtime/doctor"
+	gitsrc "github.com/thegoldenmule/tally/internal/sources/git"
 )
 
 func diagnostics(ctx context.Context, env doctor.Env) (compose.Diagnostics, *doctor.Result) {

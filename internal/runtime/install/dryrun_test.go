@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"tally/internal/runtime/autostart"
+	"github.com/thegoldenmule/tally/internal/runtime/autostart"
 )
 
 func TestDryRunRendersWithoutRegistering(t *testing.T) {

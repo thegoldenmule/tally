@@ -150,7 +150,7 @@ func recovered(log *slog.Logger, service string, r any) *PanicError {
 // own reports whether fn is one of this package's recovering wrappers.
 func own(fn string) bool {
 	for _, name := range []string{"Do", "DoErr", "Go", "Recovered", "recovered", "frames"} {
-		full := "tally/internal/app/safego." + name
+		full := "github.com/thegoldenmule/tally/internal/app/safego." + name
 		if fn == full || strings.HasPrefix(fn, full+".") {
 			return true
 		}

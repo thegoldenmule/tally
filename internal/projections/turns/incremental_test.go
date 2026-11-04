@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/projections"
-	"tally/internal/store/storetest"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/projections"
+	"github.com/thegoldenmule/tally/internal/store/storetest"
 )
 
 // The incremental path (appended) gives exactly the rows of the full

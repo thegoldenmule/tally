@@ -5,8 +5,8 @@ import (
 	"slices"
 	"time"
 
-	"tally/internal/intervals"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/intervals"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // idlePromptDelay is how long after a turn goes idle Claude Code sends

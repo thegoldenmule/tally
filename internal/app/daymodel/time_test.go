@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/app/daymodel"
-	"tally/internal/app/scenario"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/app/daymodel"
+	"github.com/thegoldenmule/tally/internal/app/scenario"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // Phase 5 time correctness (WP P5-time): review_time on DST days and in

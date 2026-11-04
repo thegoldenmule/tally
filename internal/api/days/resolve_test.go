@@ -13,15 +13,15 @@ import (
 
 	"github.com/danielgtaylor/huma/v2/humatest"
 
-	"tally/internal/api/apitypes"
-	"tally/internal/api/days"
-	"tally/internal/app/daymodel"
-	"tally/internal/app/projectors"
-	"tally/internal/app/scenario"
-	daycmd "tally/internal/commands/day"
-	"tally/internal/model"
-	"tally/internal/sources/claude"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/api/apitypes"
+	"github.com/thegoldenmule/tally/internal/api/days"
+	"github.com/thegoldenmule/tally/internal/app/daymodel"
+	"github.com/thegoldenmule/tally/internal/app/projectors"
+	"github.com/thegoldenmule/tally/internal/app/scenario"
+	daycmd "github.com/thegoldenmule/tally/internal/commands/day"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/sources/claude"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // WP L: POST /api/days/{date}/conflicts/{id}/resolve settles a conflict in

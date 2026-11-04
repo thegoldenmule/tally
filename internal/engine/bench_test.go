@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/intervals"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/intervals"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // heavyBudget is the PLAN.md §15.3 row C budget for one heavy day.

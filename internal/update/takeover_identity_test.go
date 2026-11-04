@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/runtime"
-	"tally/internal/runtime/autostart"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime/autostart"
 )
 
 // L13: when Takeover cannot wait on the child (the spawner reaped it, as

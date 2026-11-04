@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/store/db"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/store/db"
 )
 
 // FormatTime formats t for a TEXT column: UTC in [TimeLayout], which sorts

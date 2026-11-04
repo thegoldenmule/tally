@@ -3,7 +3,7 @@ package engine
 import (
 	"time"
 
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // Fixture helpers. Times are full RFC 3339 UTC instants.

@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/projections"
-	"tally/internal/projections/projtest"
-	"tally/internal/store/db"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/projections"
+	"github.com/thegoldenmule/tally/internal/projections/projtest"
+	"github.com/thegoldenmule/tally/internal/store/db"
 )
 
 var t0 = time.Date(2026, 11, 3, 15, 0, 0, 0, time.UTC)

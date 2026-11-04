@@ -31,8 +31,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"tally/internal/app/doctorchecks"
-	"tally/internal/runtime/doctor"
+	"github.com/thegoldenmule/tally/internal/app/doctorchecks"
+	"github.com/thegoldenmule/tally/internal/runtime/doctor"
 )
 
 var (

@@ -14,10 +14,10 @@ import (
 	"slices"
 	"testing"
 
-	"tally/internal/events"
-	"tally/internal/projections"
-	"tally/internal/store/migrations"
-	"tally/internal/store/storetest"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/projections"
+	"github.com/thegoldenmule/tally/internal/store/migrations"
+	"github.com/thegoldenmule/tally/internal/store/storetest"
 )
 
 // Harness replays events into SQLite through a set of projectors.

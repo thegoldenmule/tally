@@ -20,10 +20,10 @@ import (
 	"github.com/pressly/goose/v3"
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 
-	"tally/internal/events"
-	"tally/internal/projections"
-	"tally/internal/store/db"
-	"tally/internal/store/migrations"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/projections"
+	"github.com/thegoldenmule/tally/internal/store/db"
+	"github.com/thegoldenmule/tally/internal/store/migrations"
 )
 
 // Options configures [Open].
@@ -396,7 +396,7 @@ func (d *DB) Command(ctx context.Context, fn func(ctx context.Context, tx Tx) ([
 	if d.readOnly {
 		return nil, ErrReadOnly
 	}
-	defer d.wc.flush(ctx) // after the rollback below: the connection is free
+	defer d.wc.flush(ctx)               // after the rollback below: the connection is free
 	sqlTx, err := d.w.BeginTx(ctx, nil) // BEGIN IMMEDIATE (_txlock=immediate)
 	if err != nil {
 		return nil, fmt.Errorf("store: begin: %w", err)

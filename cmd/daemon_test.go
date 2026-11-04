@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/app"
-	"tally/internal/runtime"
-	"tally/internal/runtime/lock"
+	"github.com/thegoldenmule/tally/internal/app"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime/lock"
 )
 
 func TestDaemonExitsZeroWhenLockHeld(t *testing.T) {

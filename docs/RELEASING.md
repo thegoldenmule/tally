@@ -1,6 +1,6 @@
 # Releasing tally
 
-This page covers how a signed release is built and published (PLAN.md §12.2, §12.4, §12.5), the one-time setup it needs, and what it does and does not protect against. It is the release procedure; docs/OPERATIONS.md links here (WP P5-docs).
+This page covers how a signed release is built and published (PLAN.md §12.2, §12.4, §12.5), the one-time setup it needs, and what it does and does not protect against. It is the release procedure; docs/OPERATIONS.md links here.
 
 **Current setup (v0.1.0):**
 - The repository is **private**, on **GitHub Free**.
