@@ -75,8 +75,24 @@ interface DayQueue {
 }
 
 const queues = new Map<string, DayQueue>()
-/** The last command each day refused with 423, retried by `reopen()`. */
-const refused = new Map<string, Command>()
+/**
+ * The last command refused with 423, by the approved date the 423 named (its `date` detail), with
+ * the day whose queue it ran in. `reopen()` of that date retries it; any later result for that
+ * date, or the day showing up open again (reopened elsewhere), forgets it.
+ */
+const refused = new Map<string, { queue: string; cmd: Command }>()
+
+/** Forgets the edit refused on an approved `date` (it was reopened elsewhere). */
+export function forgetRefused(date: string): void {
+  refused.delete(date)
+}
+
+/** The date a 423 names (its `date` detail), else the queue's date. */
+function lockedDate(error: unknown, fallback: string): string {
+  const errs = (error as { errors?: { location?: string; value?: unknown }[] } | undefined)?.errors
+  const v = errs?.find((e) => e.location === 'date')?.value
+  return typeof v === 'string' ? v : fallback
+}
 /** The latest version the server returned for each entry id. */
 const knownVersions = new Map<string, number>()
 let seq = 0
@@ -123,8 +139,12 @@ export function mergeResult(day: DayModel, r: CommandResult): DayModel {
   const changed = new Map(r.entries.map((e) => [e.id, e]))
   const kept = day.entries.filter((e) => !deleted.has(e.id) && !changed.has(e.id))
   const mine = r.entries.filter((e) => e.date === day.date)
+  // The day's inputs changed, so its inputs_hash did: take the fresh one, so the next accept
+  // queued behind this command is not refused as stale.
+  const hash = r.days?.find((d) => d.date === day.date)?.inputs_hash
   return {
     ...day,
+    ...(hash ? { inputs_hash: hash } : {}),
     entries: [...kept, ...mine].sort((a, b) => parseInstant(a.start) - parseInstant(b.start)),
   }
 }
@@ -160,11 +180,16 @@ function schedule<T>(qc: QueryClient, date: string, fn: (q: DayQueue) => Promise
 
 /** Merges results into the cache (after cancelling in-flight refetches) and records versions. */
 async function applyResults(qc: QueryClient, date: string, q: DayQueue, results: CommandResult[]) {
-  await qc.cancelQueries(dayPredicate(date))
+  const dates = new Set([date, ...results.flatMap((r) => r.dates)])
+  await Promise.all([...dates].map((d) => qc.cancelQueries(dayPredicate(d))))
   for (const r of results) {
-    qc.setQueryData<DayModel>(dayQueryKey(date), (d) => (d ? mergeResult(d, r) : d))
+    // Every cached day the command touched gets its entries and fresh inputs_hash.
+    for (const d of new Set([date, ...r.dates])) {
+      qc.setQueryData<DayModel>(dayQueryKey(d), (x) => (x ? mergeResult(x, r) : x))
+      refused.delete(d)
+      q.dirty.add(d)
+    }
     for (const e of r.entries) knownVersions.set(e.id, Math.max(knownVersions.get(e.id) ?? 0, e.version))
-    for (const d of [date, ...r.dates]) q.dirty.add(d)
   }
 }
 
@@ -257,7 +282,9 @@ function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<Comman
         cmd.onSuccess?.(results)
         undoStore.set(recordStep(undoStore.get(), results.map((r) => r.correlation_id).filter(Boolean)))
       }
-      if (failure && failure !== 'network' && failure.response.status === 423 && results.length === 0) refused.set(date, cmd)
+      if (failure && failure !== 'network' && failure.response.status === 423 && results.length === 0) {
+        refused.set(lockedDate(failure.error, date), { queue: date, cmd })
+      }
       if (failure) {
         await handleFailure(qc, date, q, failure)
         return undefined
@@ -299,14 +326,17 @@ function runUndoRedo(qc: QueryClient, date: string, dir: 'undo' | 'redo'): Promi
         break
       }
     }
-    // Only a definitive "unknown correlation id" (404) drops the rest of the step.
-    const forget = failure !== undefined && failure !== 'network' && failure.response.status === 404
+    // A refusal is permanent (404 unknown, 409 already undone / not undone / superseded, 422), so
+    // the rest of the step is dropped and the stack never jams. Only a locked day (423, which
+    // reopening fixes) or a network error keeps it.
+    const keep = failure === 'network' || failure?.response.status === 423
+    const forget = failure !== undefined && !keep
     undoStore.set(settleStep(undoStore.get(), dir, step, done, forget))
     if (failure) {
-      if (failure !== 'network' && (failure.response.status === 409 || failure.response.status === 423)) {
-        await handleFailure(qc, date, q, failure)
-      } else if (forget) {
+      if (forget) {
         toast(`That change can no longer be ${dir === 'undo' ? 'undone' : 'redone'}.`, 'warning')
+        announce(`That change can no longer be ${dir === 'undo' ? 'undone' : 'redone'}.`, 'polite')
+        await invalidateDays(qc, [date])
       } else await handleFailure(qc, date, q, failure)
       return false
     }
@@ -589,6 +619,8 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
   }
 
   const reopen: DayCommands['reopen'] = async () => {
+    // Taken first: the refetch below shows the day open, which forgets refused edits.
+    const retry = refused.get(date)
     let reply: { error?: unknown; response: Response }
     try {
       reply = await api.POST('/api/days/{date}/reopen', { params: { path: { date } } })
@@ -600,16 +632,15 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
       toast(errorDetail(reply.error) ?? `Could not reopen the day (${reply.response.status}).`, 'error')
       return false
     }
-    await qc.refetchQueries(dayPredicate(date))
-    const retry = refused.get(date)
     refused.delete(date)
+    await qc.refetchQueries(dayPredicate(date))
     if (!retry) {
       announce('Day reopened.', 'polite')
       return true
     }
     announce('Day reopened. Retrying your edit.', 'polite')
     // Versions are captured again from the refetched day (reopening changes no entry).
-    await runCommand(qc, date, { ...retry, base: undefined })
+    await runCommand(qc, retry.queue, { ...retry.cmd, base: undefined })
     return true
   }
 
