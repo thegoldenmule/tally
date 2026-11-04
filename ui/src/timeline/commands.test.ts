@@ -6,7 +6,7 @@ import { dayQueryKey } from '@/api/queryKeys'
 import type { DayModel } from '@/api/types'
 import { MockDb, type MockReply } from '@/mocks/db'
 import { parseInstant } from '@/lib/intervals'
-import { createDayCommands, resetCommandState } from './commands'
+import { applyPatch, createDayCommands, forgetRefused, resetCommandState } from './commands'
 import { emptyUndo, undoStore } from './undoStack'
 
 type Init = { params?: { path?: Record<string, string>; query?: Record<string, number> }; body?: never }
@@ -44,6 +44,10 @@ vi.mock('@/api/client', () => {
         return reply(db.deleteEntry(id, init.params?.query?.expected_version))
       case 'POST /api/entries/{id}/split':
         return reply(db.splitEntry(id, b['at'], b['expected_version']))
+      case 'POST /api/entries/delete':
+        return reply(db.deleteEntries(b['entry_ids'], b['expected_versions']))
+      case 'POST /api/days/{date}/reopen':
+        return reply(db.reopen(date))
       case 'POST /api/entries/merge':
         return reply(db.mergeEntries(b['entry_ids'], b['expected_versions']))
       case 'POST /api/entries/shift':
@@ -136,7 +140,7 @@ describe('undo and redo', () => {
     expect(undoStore.get().redo).toHaveLength(1)
   })
 
-  it('forgets a step only when the server does not know it (404)', async () => {
+  it('drops a step the server refuses for good (404, 409), with a toast, so the stack never jams', async () => {
     const c = createDayCommands(qc, D)
     undoStore.set({ undo: [['unknown-cid']], redo: [] })
     await c.undo()
@@ -144,9 +148,20 @@ describe('undo and redo', () => {
 
     await c.move([E], HOUR, 'moved')
     const step = undoStore.get().undo[0]
-    h.db.undo(step[0]) // undone elsewhere: the server now refuses it with 409
+    h.db.undo(step[0]) // undone elsewhere: the server now refuses it with 409 already_undone
+    h.toasts = []
     await c.undo()
-    expect(undoStore.get().undo).toEqual([step]) // put back, not forgotten
+    expect(undoStore.get()).toEqual({ undo: [], redo: [] })
+    expect(h.toasts.map((t) => t.message)).toEqual(['That change can no longer be undone.'])
+  })
+
+  it('keeps a step refused because the day is approved (423)', async () => {
+    const c = createDayCommands(qc, D)
+    await c.move([E], HOUR, 'moved')
+    const step = undoStore.get().undo[0]
+    h.db.approve(D, h.db.getDay(D).entries_hash!)
+    await c.undo()
+    expect(undoStore.get().undo).toEqual([step])
   })
 })
 
@@ -223,27 +238,115 @@ describe('multi-delete', () => {
     return [a, b, E]
   }
 
-  it('is one undo step, and one undo restores every entry', async () => {
+  it('is one request, one correlation id and one undo step that restores every entry', async () => {
     const c = createDayCommands(qc, D)
     const ids = await threeEntries(c)
+    h.calls = []
     await c.remove(ids)
+    expect(calls('/api/entries/delete')).toHaveLength(1)
     expect(h.db.getDay(D).entries).toHaveLength(0)
-    expect(undoStore.get().undo).toHaveLength(1)
-    expect(undoStore.get().undo[0]).toHaveLength(3)
+    expect(undoStore.get().undo).toEqual([[expect.any(String)]])
     await c.undo()
     expect(h.db.getDay(D).entries).toHaveLength(3)
-    expect(cidsSent('/api/undo')).toHaveLength(3)
+    expect(cidsSent('/api/undo')).toHaveLength(1)
   })
 
-  it('stops at the first failure with one toast and keeps what succeeded undoable', async () => {
+  it('is all or nothing: one stale version deletes nothing, with one toast', async () => {
     const c = createDayCommands(qc, D)
     const [a, b] = await threeEntries(c)
-    h.db.bumpVersion(b) // the second delete will be a 409
-    h.calls = []
+    h.db.bumpVersion(b) // the batch will be a 409
     await c.remove([a, b, E])
-    expect(calls('/api/entries/{id}').filter((x) => x.method === 'DELETE')).toHaveLength(2)
-    expect(h.db.getDay(D).entries.map((e) => e.id).sort()).toEqual([b, E].sort())
+    expect(h.db.getDay(D).entries).toHaveLength(3)
     expect(h.toasts).toHaveLength(1)
-    expect(undoStore.get().undo).toEqual([[expect.any(String)]])
+    expect(undoStore.get().undo).toEqual([])
+  })
+
+  it('deletes a single entry with DELETE /api/entries/{id}', async () => {
+    const c = createDayCommands(qc, D)
+    h.calls = []
+    await c.remove([E])
+    expect(calls('/api/entries/{id}').filter((x) => x.method === 'DELETE')).toHaveLength(1)
+    expect(h.db.getDay(D).entries).toHaveLength(0)
+  })
+})
+
+describe('inputs_hash freshness', () => {
+  it('an accept queued right behind a create sends the hash the create returned', async () => {
+    const c = createDayCommands(qc, D)
+    const stale = qc.getQueryData<DayModel>(dayQueryKey(D))!.inputs_hash
+    h.hold = true
+    const create = c.create({ start: parseInstant('2026-11-02T14:00:00Z'), end: parseInstant('2026-11-02T14:30:00Z') })
+    const accept = c.accept([h.db.getDay(D).proposals[0].id])
+    await drain(Promise.all([create, accept]))
+    const sent = calls('/api/days/{date}/accept').map((x) => (x.init as { body: { inputs_hash: string } }).body.inputs_hash)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).not.toBe(stale)
+    expect(h.toasts).toEqual([])
+    expect(h.db.getDay(D).entries.filter((e) => e.origin === 'proposal')).toHaveLength(1)
+  })
+
+  it('two quick accepts both succeed', async () => {
+    const c = createDayCommands(qc, D)
+    const [p1, p2] = h.db.getDay(D).proposals
+    h.hold = true
+    const a1 = c.accept([p1.id])
+    const a2 = c.accept([p2.id])
+    await drain(Promise.all([a1, a2]))
+    expect(h.toasts).toEqual([])
+    expect(h.db.getDay(D).entries.filter((e) => e.origin === 'proposal')).toHaveLength(2)
+    expect(undoStore.get().undo).toHaveLength(2)
+  })
+
+  it('a stale hash is still a 409', async () => {
+    const c = createDayCommands(qc, D)
+    h.db.createEntry({ start: '2026-11-02T14:00:00Z', end: '2026-11-02T14:30:00Z' }) // another window
+    await c.accept('all')
+    expect(h.toasts.map((t) => t.level)).toEqual(['warning'])
+  })
+})
+
+describe('approved days and patches', () => {
+  it('reopen() reopens the day and retries the edit refused with 423', async () => {
+    const c = createDayCommands(qc, D)
+    h.db.approve(D, h.db.getDay(D).entries_hash!)
+    seed()
+    const before = server()!.start
+    await c.move([E], HOUR, 'moved')
+    expect(server()!.start).toBe(before)
+    expect(await c.reopen()).toBe(true)
+    expect(h.db.getDay(D).status).toBe('open')
+    expect(parseInstant(server()!.start) - parseInstant(before)).toBe(HOUR)
+    expect(undoStore.get().undo).toHaveLength(1)
+  })
+
+  it('a refused edit is forgotten once the day is open again (reopened elsewhere)', async () => {
+    const c = createDayCommands(qc, D)
+    h.db.approve(D, h.db.getDay(D).entries_hash!)
+    seed()
+    await c.move([E], HOUR, 'moved')
+    h.db.reopen(D) // elsewhere
+    forgetRefused(D) // what the day view does when the day shows up open
+    const before = server()!.start
+    h.db.approve(D, h.db.getDay(D).entries_hash!)
+    expect(await c.reopen()).toBe(true)
+    expect(server()!.start).toBe(before) // nothing retried
+  })
+
+  it('reopen() without a refused edit only reopens', async () => {
+    const c = createDayCommands(qc, D)
+    h.db.approve(D, h.db.getDay(D).entries_hash!)
+    expect(await c.reopen()).toBe(true)
+    expect(h.db.getDay(D).status).toBe('open')
+    expect(undoStore.get().undo).toEqual([])
+  })
+
+  it('a null task_id clears the task locally and on the server', () => {
+    const e = { ...server()!, task_id: 't-1', project_id: 'p-1' }
+    expect(applyPatch(e, { task_id: null }).task_id).toBeUndefined()
+    expect(applyPatch(e, { task_id: null }).project_id).toBe('p-1')
+    expect(applyPatch(e, {}).task_id).toBe('t-1')
+    const r = h.db.patchEntry(E, { expected_version: server()!.version, task_id: null })
+    expect(r.status).toBe(200)
+    expect(server()!.task_id).toBeUndefined()
   })
 })

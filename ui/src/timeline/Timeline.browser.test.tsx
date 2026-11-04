@@ -33,6 +33,7 @@ function fakeCommands() {
     dismiss: ok,
     undo: ok,
     redo: ok,
+    reopen: vi.fn(async () => true),
     canUndo: false,
     canRedo: false,
   } satisfies DayCommands

@@ -11,7 +11,8 @@ interface MockEntry {
 interface Window {
   __tallyMock?: {
     db: {
-      getDay(date: string): { entries: MockEntry[]; proposals: { id: string; start: string; end: string }[]; status: string }
+      getDay(date: string): { entries: MockEntry[]; proposals: { id: string; start: string; end: string }[]; status: string; entries_hash?: string }
+      approve(date: string, entriesHash: string): unknown
       bumpVersion(id: string): boolean
       latencyMs: number
     }
