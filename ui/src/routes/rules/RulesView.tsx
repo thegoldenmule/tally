@@ -352,7 +352,9 @@ interface TestResult {
 
 function TestDialog({ rule, rules, describe, onClose }: { rule: Rule; rules: Rule[]; describe: (r: Rule) => string; onClose: () => void }) {
   const zone = useSettingsZone()
-  const [date, setDate] = useState(() => localDateOf(Date.now(), zone)) // today in the settings zone
+  // Today in the settings zone until the user picks a day (the zone may arrive after mount).
+  const [picked, setDate] = useState<string | null>(null)
+  const date = picked ?? localDateOf(Date.now(), zone)
   const [result, setResult] = useState<TestResult | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
