@@ -51,6 +51,11 @@ function useNow(intervalMs: number): number {
   return now
 }
 
+/** A block id with a confirmed temporary entry id replaced by the server id. */
+function resolveBlockId(id: string): string {
+  return id.startsWith('entry:') ? `entry:${resolveId(id.slice(6))}` : id
+}
+
 function isTextInput(el: EventTarget | null): boolean {
   if (!(el instanceof HTMLElement)) return false
   return el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT'
@@ -80,9 +85,10 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
   const unresolved = useMemo(() => (day ? unresolvedItems(day, entries, hidden) : undefined), [day, entries, hidden])
   const readyForReview = useReviewBadge(day)
 
-  // Drop selected ids that no longer exist (deleted, merged, or replaced by their server id).
+  // Drop selected ids that no longer exist (deleted, merged); a temporary id the server confirmed
+  // becomes its server id, so the new entry stays selected.
   useEffect(() => {
-    if (lanes.length) dispatch({ type: 'prune', valid: new Set(lanes.flatMap((l) => l.blocks.map((b) => b.id))) })
+    if (lanes.length) dispatch({ type: 'prune', valid: new Set(lanes.flatMap((l) => l.blocks.map((b) => b.id))), resolve: resolveBlockId })
   }, [lanes])
 
   useEffect(() => {

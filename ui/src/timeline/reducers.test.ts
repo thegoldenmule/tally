@@ -85,6 +85,14 @@ describe('selection reducer', () => {
     expect(s.selected).toEqual(['proposal:p'])
     expect(selectionReducer(s, { type: 'clear' })).toEqual(emptySelection)
   })
+
+  it('a pruned id that resolves to a valid one (a confirmed temporary id) stays selected under it', () => {
+    let s = selectionReducer(emptySelection, { type: 'set', ids: ['entry:a', 'entry:tmp-1'] })
+    const resolve = (id: string) => (id === 'entry:tmp-1' ? 'entry:R' : id)
+    s = selectionReducer(s, { type: 'prune', valid: new Set(['entry:a', 'entry:R']), resolve })
+    expect(s).toEqual({ selected: ['entry:a', 'entry:R'], anchor: 'entry:R' })
+    expect(selectionReducer(s, { type: 'prune', valid: new Set(['entry:a', 'entry:R']), resolve })).toBe(s)
+  })
 })
 
 describe('pointer state machine', () => {

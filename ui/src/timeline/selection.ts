@@ -12,7 +12,7 @@ export type SelectionAction =
   | { type: 'toggle'; id: string }
   | { type: 'add'; ids: string[] }
   | { type: 'clear' }
-  | { type: 'prune'; valid: ReadonlySet<string> }
+  | { type: 'prune'; valid: ReadonlySet<string>; resolve?: (id: string) => string }
   | { type: 'replace'; from: string; to: string }
 
 /** The empty selection. */
@@ -32,9 +32,11 @@ export function selectionReducer(s: SelectionState, a: SelectionAction): Selecti
     case 'clear':
       return emptySelection
     case 'prune': {
-      const selected = s.selected.filter((x) => a.valid.has(x))
-      if (selected.length === s.selected.length) return s
-      return { selected, anchor: s.anchor && a.valid.has(s.anchor) ? s.anchor : undefined }
+      // An id that is gone may live on under another id (`resolve`: a temporary id confirmed).
+      const keep = (x: string) => (a.valid.has(x) ? x : a.resolve && a.valid.has(a.resolve(x)) ? a.resolve(x) : undefined)
+      const selected = unique(s.selected.flatMap((x) => keep(x) ?? []))
+      if (selected.length === s.selected.length && selected.every((x, i) => x === s.selected[i])) return s
+      return { selected, anchor: s.anchor ? keep(s.anchor) : undefined }
     }
     case 'replace':
       if (!s.selected.includes(a.from)) return s
