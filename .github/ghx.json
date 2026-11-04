@@ -224,13 +224,54 @@
         "workflow": "CI"
       },
       {
-        "name": "packaging snapshot",
+        "name": "packaging snapshot / build",
         "workflow": "Snapshot",
         "paths": [
           ".goreleaser.yaml",
           "release/**",
           "Taskfile.yml",
           ".github/workflows/snapshot.yml",
+          ".github/workflows/release.yml",
+          ".github/workflows/release-pipeline.yml",
+          ".github/actions/setup/**"
+        ]
+      },
+      {
+        "name": "packaging snapshot / sign",
+        "workflow": "Snapshot",
+        "paths": [
+          ".goreleaser.yaml",
+          "release/**",
+          "Taskfile.yml",
+          ".github/workflows/snapshot.yml",
+          ".github/workflows/release.yml",
+          ".github/workflows/release-pipeline.yml",
+          ".github/actions/setup/**"
+        ]
+      },
+      {
+        "name": "packaging snapshot / verify",
+        "workflow": "Snapshot",
+        "paths": [
+          ".goreleaser.yaml",
+          "release/**",
+          "Taskfile.yml",
+          ".github/workflows/snapshot.yml",
+          ".github/workflows/release.yml",
+          ".github/workflows/release-pipeline.yml",
+          ".github/actions/setup/**"
+        ]
+      },
+      {
+        "name": "packaging snapshot / publish-check",
+        "workflow": "Snapshot",
+        "paths": [
+          ".goreleaser.yaml",
+          "release/**",
+          "Taskfile.yml",
+          ".github/workflows/snapshot.yml",
+          ".github/workflows/release.yml",
+          ".github/workflows/release-pipeline.yml",
           ".github/actions/setup/**"
         ]
       }
