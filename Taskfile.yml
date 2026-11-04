@@ -123,11 +123,11 @@ tasks:
       - pnpm -C ui exec vitest run --passWithNoTests
 
   e2e:
-    desc: Playwright end-to-end tests against a fixture daemon
+    desc: Playwright end-to-end tests against a fixture daemon (extra flags after --, e.g. `--shard=1/2`)
     cmds:
       - task: build:ui
       - pnpm -C ui exec playwright install chromium
-      - pnpm -C ui exec playwright test
+      - pnpm -C ui exec playwright test {{.CLI_ARGS}}
 
   lint:
     desc: go vet, staticcheck, tsc, oxlint
