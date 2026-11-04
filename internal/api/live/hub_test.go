@@ -31,9 +31,6 @@ func TestHubPublishAndReplay(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := h.Publish(4, day("2026-11-01")); err == nil {
-		t.Fatal("seq going backwards accepted")
-	}
 	_ = h.Publish(0, apitypes.ToastEvent{Level: "info", Message: "ephemeral"})
 
 	replay, _, cancel := h.Subscribe(3)
@@ -49,6 +46,40 @@ func TestHubPublishAndReplay(t *testing.T) {
 	// Only the last 3 stored-event messages are kept; the toast is not.
 	if r, _, c := h.Subscribe(1); len(r) != 3 || r[0].Seq != 3 {
 		t.Fatalf("ring %+v", r)
+	} else {
+		c()
+	}
+}
+
+// The store reports concurrent commits in any order: an older seq is still
+// delivered (with the newest id, so ids never go backwards) and replayed to
+// a client resuming from that id.
+func TestHubOutOfOrderSeqs(t *testing.T) {
+	h := NewHub(0)
+	_, ch, cancel := h.Subscribe(0)
+	defer cancel()
+	if err := h.Publish(5, day("2026-11-05")); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Publish(4, day("2026-11-04")); err != nil {
+		t.Fatal("older seq rejected:", err)
+	}
+	for _, want := range []string{"2026-11-05", "2026-11-04"} {
+		e := <-ch
+		if e.Seq != 5 || e.Data.(apitypes.DayChangedEvent).Date.String() != want {
+			t.Fatalf("got %+v, want %s with id 5", e, want)
+		}
+	}
+	_ = h.Publish(6, day("2026-11-06"))
+	// A client that saw id 5 may have missed the late seq-4 message.
+	replay, _, c := h.Subscribe(5)
+	c()
+	if len(replay) != 2 || replay[0].Data.(apitypes.DayChangedEvent).Date.String() != "2026-11-04" || replay[1].Seq != 6 {
+		t.Fatalf("replay from 5: %+v", replay)
+	}
+	// A client that saw id 6 was connected when the late message went out.
+	if replay, _, c := h.Subscribe(6); len(replay) != 0 {
+		t.Fatalf("replay from 6: %+v", replay)
 	} else {
 		c()
 	}
