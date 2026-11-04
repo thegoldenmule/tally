@@ -234,6 +234,7 @@ type HTTPStatusError struct {
 	Status int
 }
 
+// Error names the URL and the status code.
 func (e *HTTPStatusError) Error() string {
 	return fmt.Sprintf("update: GET %s: HTTP %d", e.URL, e.Status)
 }

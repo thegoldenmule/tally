@@ -2,22 +2,27 @@
 // Phase 3 step 3). [Options.Wire] is installed as app.DaemonOptions.Compose;
 // app.RunDaemon calls it once it holds daemon.lock and auth.token exists:
 //
-//  1. open the store: pre-migrate backup when migrations are pending, then
-//     migrate; store.ErrSchemaNewer is returned unchanged (the CLI logs it
+//  1. the update step (update.Startup): resolve a staged switch, resume or
+//     run a rollback, count this start of a new binary; a rollback that
+//     must restart the daemon returns exit code 75;
+//  2. the downgrade guard (update.CheckSchema): a database migrated by a
+//     newer binary returns store.ErrSchemaNewer unchanged (the CLI logs it
 //     and exits 0, doctor reports it);
-//  2. [WP G hook point] check update-state.json (update.Startup);
-//  3. register every projector from the shared list (internal/app/projectors);
+//  3. open the store with every projector from the shared list
+//     (internal/app/projectors): pre-migrate backup when migrations are
+//     pending, migrate, sync the projections; start the SSE [Bridge] (the
+//     store's OnAppend) and append system.daemon_started;
 //  4. render the Claude plugin (claudeplugin.Manager.Render);
 //  5. build the services (spool ingester, calendar poller, transcript
 //     backfill, git scanner, sleep detector, daily backup, blob retention,
-//     Claude plugin status; [WP G hook point] the update checker) and the
-//     API dependencies (H0: day model, live view, SSE hub fed by the
-//     store's OnAppend through [Bridge]; K: calendars and repos).
+//     Claude plugin status, the update service) and the API dependencies
+//     (day model, live view, SSE hub; calendars and repos).
 //
 // app.RunDaemon then starts the services and the HTTP server and writes
-// daemon.json; Wiring.Ready is the [WP G hook point] for marking update-ok
-// after 30 s of health. Shutdown runs in reverse under one 10 s deadline:
-// HTTP, services, then Wiring.Close (bridge, store), then the lock.
+// daemon.json. The update service writes update-ok once a new binary has
+// run healthily for update.HealthyAfter (update.WatchHealth in its loop).
+// Shutdown runs in reverse under one 10 s deadline: HTTP, services, then
+// Wiring.Close (bridge, store), then the lock.
 package compose
 
 import (
@@ -30,7 +35,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync/atomic"
-	"testing"
 	"time"
 
 	"aead.dev/minisign"
@@ -78,6 +82,13 @@ type Options struct {
 	// (tests point them at scratch locations); empty means the defaults.
 	ClaudeConfigDir string
 	ClaudeCLI       string
+	// IsolateClaude (tests) keeps the default plugin manager and the
+	// transcript backfill away from the developer's real Claude setup:
+	// unless ClaudeConfigDir or $CLAUDE_CONFIG_DIR names one, the config
+	// directory (and so the fallback transcript root) is
+	// <data>/claude-config-test, and unless ClaudeCLI is set, the CLI is a
+	// path that does not exist.
+	IsolateClaude bool
 	// SkipServices builds no background services (tests that drive the
 	// ingester themselves). The store, projections and API are still wired.
 	SkipServices bool
@@ -244,11 +255,13 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 		return nil, fmt.Errorf("settings: %w", err)
 	}
 
+	// IsolateClaude (tests): the plugin manager and the transcript backfill
+	// never touch the developer's real Claude config or transcripts.
 	cfgDir, cli := o.ClaudeConfigDir, o.ClaudeCLI
-	if testing.Testing() && cfgDir == "" && os.Getenv("CLAUDE_CONFIG_DIR") == "" {
-		// A daemon inside `go test` never reads the developer's real
-		// Claude config or transcripts, or runs their claude CLI.
-		cfgDir = filepath.Join(p.DataDir, "claude-config-test")
+	if o.IsolateClaude {
+		if cfgDir == "" && os.Getenv("CLAUDE_CONFIG_DIR") == "" {
+			cfgDir = filepath.Join(p.DataDir, "claude-config-test")
+		}
 		if cli == "" {
 			cli = filepath.Join(p.DataDir, "no-claude-cli-in-tests")
 		}
@@ -452,9 +465,9 @@ func restartStrategy(p runtime.Paths, log *slog.Logger) func(ctx context.Context
 			log.Info("update: exiting for the service manager to restart", "code", update.ExitRestart)
 			return false, &app.ExitCodeError{Code: update.ExitRestart}
 		}
-		err := update.Takeover(ctx, update.TakeoverOptions{Paths: p, ReleaseLock: lc.Release, ReacquireLock: lc.Reacquire, Timeout: e2eTakeoverTimeout,
-			// A takeover daemon keeps CLAUDE_CONFIG_DIR (only hooks strip it).
-			Env: runtime.DaemonEnv(os.Environ())})
+		// Takeover's default Env is runtime.DaemonEnv: the new daemon keeps
+		// CLAUDE_CONFIG_DIR (only hooks strip it).
+		err := update.Takeover(ctx, update.TakeoverOptions{Paths: p, ReleaseLock: lc.Release, ReacquireLock: lc.Reacquire, Timeout: e2eTakeoverTimeout})
 		var te *update.TakeoverError
 		switch {
 		case err == nil:

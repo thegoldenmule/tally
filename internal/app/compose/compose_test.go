@@ -18,6 +18,7 @@ import (
 	"tally/internal/app/daymodel"
 	"tally/internal/app/scenario"
 	"tally/internal/claudeplugin/plugintest"
+	"tally/internal/engine"
 	"tally/internal/model"
 	"tally/internal/runtime"
 	"tally/internal/runtime/client"
@@ -42,7 +43,9 @@ func start(t *testing.T, p runtime.Paths, now func() time.Time) *daemon {
 	ctx, cancel := context.WithCancel(context.Background())
 	d.cancel = cancel
 	ready := make(chan struct{})
-	opts := compose.Options{Plugin: d.plugin, Now: now, OnWired: func(w *compose.Daemon) { d.wired = w }}
+	// IsolateClaude: the transcript backfill's fallback root is a scratch
+	// dir, never the developer's ~/.claude/projects.
+	opts := compose.Options{Plugin: d.plugin, Now: now, IsolateClaude: true, OnWired: func(w *compose.Daemon) { d.wired = w }}
 	go func() {
 		d.done <- app.RunDaemon(ctx, app.DaemonOptions{Paths: p, Version: "0.0.0-test", Port: 0,
 			Logger: slog.New(slog.DiscardHandler), Compose: opts.Wire,
@@ -175,8 +178,8 @@ func TestDaemonServesScenarioDays(t *testing.T) {
 }
 
 // TestDaemonLiveStreamAndErrors covers /api/live, the SSE bridge
-// (day.changed and live.changed after an ingest) and the empty-slice and
-// time-zone problem responses.
+// (day.changed and live.changed after an ingest) and the empty-slice
+// responses. The time-zone problem is TestDaemonDayWithoutTimezone.
 func TestDaemonLiveStreamAndErrors(t *testing.T) {
 	root, err := scenario.Root()
 	if err != nil {
@@ -267,6 +270,35 @@ func TestDaemonLiveStreamAndErrors(t *testing.T) {
 	}
 }
 
+// TestDaemonDayWithoutTimezone: with the timezone setting left at "system"
+// on a host whose zone has no IANA name (Windows without TZ; the CI's
+// windows leg), GET /api/days/{date} through the composed server is the 409
+// problem asking for the setting. Where the system zone resolves (macOS,
+// Linux) the same request is a 200 day. Not parallel: it clears TZ.
+func TestDaemonDayWithoutTimezone(t *testing.T) {
+	t.Setenv("TZ", "")
+	_, zerr := engine.ResolveZone(model.TimezoneSystem)
+	p := runtime.NewPaths(t.TempDir(), "")
+	d := start(t, p, time.Now)
+	code, body := d.raw("/api/days/2026-11-02")
+	if !errors.Is(zerr, engine.ErrSystemZoneUnknown) {
+		t.Logf("system zone resolves on this host (%v): checking the 200 branch", zerr)
+		if code != http.StatusOK {
+			t.Fatalf("system zone resolves (%v), but GET day: %d %s", zerr, code, body)
+		}
+		return
+	}
+	t.Log("system zone has no IANA name on this host: checking the 409 branch")
+	var problem struct {
+		Status int    `json:"status"`
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal(body, &problem); err != nil || code != http.StatusConflict || problem.Status != http.StatusConflict ||
+		!strings.Contains(problem.Detail, "Set the timezone setting") {
+		t.Fatalf("GET day without a zone: %d %s (%v)", code, body, err)
+	}
+}
+
 // TestSchemaNewerIsReturned: a database migrated by a newer binary makes
 // Wire return store.ErrSchemaNewer (the CLI exits 0 on it).
 func TestSchemaNewerIsReturned(t *testing.T) {
@@ -283,7 +315,7 @@ func TestSchemaNewerIsReturned(t *testing.T) {
 	}
 	_ = d.Close()
 	err = app.RunDaemon(context.Background(), app.DaemonOptions{Paths: p, Logger: slog.New(slog.DiscardHandler),
-		Compose: compose.Options{Plugin: plugintest.NewFake()}.Wire})
+		Compose: compose.Options{Plugin: plugintest.NewFake(), IsolateClaude: true}.Wire})
 	if !errors.Is(err, store.ErrSchemaNewer) {
 		t.Fatalf("err %v", err)
 	}
