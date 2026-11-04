@@ -284,7 +284,11 @@
       "End-to-end tests",
       "Go tests",
       "Hook benchmark",
-      "Lifecycle (install, update, rollback, uninstall)"
+      "Lifecycle (install, update, rollback, uninstall)",
+      "Sign checksums.txt",
+      "Verify like an installed tally would",
+      "Check the artifacts are the verified ones",
+      "Check the baked-in update source"
     ],
     "ignore": [
       "packaging snapshot"
