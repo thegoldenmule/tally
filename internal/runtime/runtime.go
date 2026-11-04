@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -245,28 +246,67 @@ func ChildEnv(environ []string) []string { return filterEnv(environ, false) }
 
 // DaemonEnv is [ChildEnv] for a daemon that is spawned lazily or by a
 // takeover: it keeps CLAUDE_CONFIG_DIR, which relocates Claude's config
-// and transcripts and which the daemon's plugin status needs. Only a
-// hook's children need that variable stripped.
+// and transcripts and which the daemon's plugin status needs (only a
+// hook's children need that variable stripped). It also drops
+// TALLY_SUPERVISOR, which only launchd and systemd set (a spawned daemon is
+// never supervised), and sanitises PATH with [SanitizePath]: the daemon
+// runs git and claude found on PATH, and a hook's PATH comes from whatever
+// shell or project Claude Code was started in.
 func DaemonEnv(environ []string) []string { return filterEnv(environ, true) }
 
-func filterEnv(environ []string, keepConfigDir bool) []string {
+// envSupervisor is update.EnvSupervisor (this package must not import
+// internal/update).
+const envSupervisor = "TALLY_SUPERVISOR"
+
+func filterEnv(environ []string, daemon bool) []string {
 	out := make([]string, 0, len(environ))
 	for _, kv := range environ {
-		k := kv
+		k, v := kv, ""
 		for i := 0; i < len(kv); i++ {
 			if kv[i] == '=' {
-				k = kv[:i]
+				k, v = kv[:i], kv[i+1:]
 				break
 			}
 		}
-		if keepConfigDir && k == "CLAUDE_CONFIG_DIR" {
+		if daemon && k == "CLAUDE_CONFIG_DIR" {
 			out = append(out, kv)
 			continue
 		}
 		if k == "CLAUDECODE" || k == EnvChild || (len(k) >= 7 && k[:7] == "CLAUDE_") {
 			continue
 		}
+		if daemon && k == envSupervisor {
+			continue
+		}
+		if daemon && strings.EqualFold(k, "PATH") {
+			kv = k + "=" + SanitizePath(v)
+		}
 		out = append(out, kv)
 	}
 	return out
+}
+
+// SanitizePath returns a PATH list without relative entries ("", ".",
+// "bin", "..\\x"), which resolve against whatever directory the process
+// is in, and without project-local tool directories (any entry with a
+// node_modules element, such as node_modules/.bin, which `npm run` puts
+// first), which a repository controls. Order is kept.
+func SanitizePath(list string) string {
+	var keep []string
+	for _, d := range filepath.SplitList(list) {
+		if d == "" || !filepath.IsAbs(d) {
+			continue
+		}
+		local := false
+		for _, part := range strings.FieldsFunc(filepath.ToSlash(d), func(r rune) bool { return r == '/' }) {
+			if strings.EqualFold(part, "node_modules") {
+				local = true
+				break
+			}
+		}
+		if !local {
+			keep = append(keep, d)
+		}
+	}
+	return strings.Join(keep, string(os.PathListSeparator))
 }
