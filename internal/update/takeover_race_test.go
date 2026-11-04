@@ -142,3 +142,33 @@ func TestTakeoverLostLockRace(t *testing.T) {
 		})
 	}
 }
+
+// A takeover cancelled while it waits for the lock holder is not a failed
+// update: it returns ctx's error and requests no rollback.
+func TestTakeoverLostLockRaceCancelled(t *testing.T) {
+	t.Parallel()
+	p := installRelease(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	o := takeoverOpts(t, p, "ok", func() (bool, error) { return false, nil })
+	spawnReal := o.Spawn
+	o.Spawn = func(so runtime.SpawnOptions) (int, error) {
+		so.Args = []string{"--version"} // exits at once, like "already running"
+		return spawnReal(so)
+	}
+	o.LockHolder = func(context.Context) (string, error) {
+		cancel() // the daemon shuts down while Takeover waits
+		return "", errors.New("connection refused")
+	}
+	start := time.Now()
+	err := Takeover(ctx, o)
+	if !errors.Is(err, context.Canceled) || errors.Is(err, ErrTakeoverFailed) {
+		t.Fatalf("got %#v", err)
+	}
+	if time.Since(start) > 10*time.Second {
+		t.Fatal("the wait did not stop on cancel")
+	}
+	if st := mustState(t, p); st.RollbackRequested || st.RolledBack {
+		t.Fatalf("%+v", st)
+	}
+}

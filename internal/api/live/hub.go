@@ -100,12 +100,13 @@ var streamTypes = func() map[reflect.Type]bool {
 //
 // Seqs may arrive out of order: the store reports concurrent commits in
 // whatever order their writers finish (store.Options.OnAppend). A message
-// older than the newest seq published is still sent, never dropped. Its SSE
-// id stays the newest seq (ids never go backwards, so Last-Event-ID keeps
-// meaning "everything up to here"), and it is replayed to a client resuming
-// from exactly that id, which may have disconnected before it was sent.
-// Every stream message is idempotent (day.changed and friends only
-// invalidate queries), so such a client may see it twice.
+// older than the newest seq published is still sent live, never dropped;
+// its SSE id stays the newest seq, so ids never go backwards. Last-Event-ID
+// replay is best-effort: several messages share an id (one batch, or a late
+// one), and a late message is replayed to a client resuming from exactly
+// its id, which may then see it twice (every stream message is
+// idempotent). Clients do not depend on replay: the UI refetches what it
+// shows on every reconnect.
 func (h *Hub) Publish(seq int64, data any) error {
 	if !streamTypes[reflect.TypeOf(data)] {
 		return fmt.Errorf("live: %T is not a stream event type", data)

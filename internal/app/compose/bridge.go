@@ -19,8 +19,9 @@ import (
 
 // Bridge turns committed store events into SSE messages on the hub
 // (PLAN.md §9): day.changed {date} for every local date an event affects,
-// live.changed for session and turn activity, integration.changed for
-// integration.* events. Install [Bridge.OnAppend] as store.Options.OnAppend
+// days.changed when a change affects every day and week (settings, rules,
+// catalog, repo toggles), live.changed for session and turn activity,
+// integration.changed for integration.* events. Install [Bridge.OnAppend] as store.Options.OnAppend
 // and run [Bridge.Run] until shutdown.
 //
 // Dates are computed in the settings time zone with each day padded by
@@ -158,18 +159,19 @@ func (b *Bridge) Run(ctx context.Context) {
 
 // handleOverflow stands in for commits OnAppend had to drop: any of them
 // may have changed anything, so reload the settings, forget the entry
-// dates and refresh every served day, the live view and the integration
-// status.
+// dates and refresh every served day, every day and week (days.changed),
+// the live view and the integration status.
 func (b *Bridge) handleOverflow(ctx context.Context, seq int64) {
 	b.log().Warn("sse bridge: queue overflow; refreshing every served day", "seq", seq)
 	b.reload(ctx)
 	b.resetEntryDates()
 	b.publishDays(seq, b.Builder.Served())
-	b.publish(0, apitypes.LiveChangedEvent{At: b.now().UTC()})
+	b.publish(seq, apitypes.DaysChangedEvent{At: b.clock().UTC()})
+	b.publish(0, apitypes.LiveChangedEvent{At: b.clock().UTC()})
 	b.publish(seq, apitypes.IntegrationChangedEvent{Health: b.integrationHealth(ctx)})
 }
 
-func (b *Bridge) now() time.Time {
+func (b *Bridge) clock() time.Time {
 	if b.Now != nil {
 		return b.Now()
 	}
@@ -218,6 +220,7 @@ func (b *Bridge) Handle(ctx context.Context, envs []events.Envelope) {
 		seq       int64
 		dates     []model.LocalDate
 		all       bool
+		every     bool // the change affects every day: one days.changed
 		liveMsg   bool
 		integ     bool
 		integSeen string
@@ -285,14 +288,21 @@ func (b *Bridge) Handle(ctx context.Context, envs []events.Envelope) {
 			strings.HasPrefix(e.Stream, "rule:"),
 			strings.HasPrefix(e.Stream, "catalog:"):
 			all = true
+			every = every || e.Type == events.TypeSettingsChanged || e.Type == events.TypeRepoUpdated ||
+				strings.HasPrefix(e.Stream, "rule:") || strings.HasPrefix(e.Stream, "catalog:")
 		}
 	}
 	if all {
 		dates = append(dates, b.Builder.Served()...)
 	}
 	b.publishDays(seq, dates)
+	if every {
+		// Settings, rules, the catalog and repo toggles change every day and
+		// every week: one event tells the UI to refetch them all.
+		b.publish(seq, apitypes.DaysChangedEvent{At: b.clock().UTC()})
+	}
 	if liveMsg {
-		b.publish(0, apitypes.LiveChangedEvent{At: b.now().UTC()})
+		b.publish(0, apitypes.LiveChangedEvent{At: b.clock().UTC()})
 	}
 	if integ {
 		h := integSeen
@@ -356,12 +366,13 @@ func (b *Bridge) entryEventDates(ctx context.Context, e events.Envelope, loc *ti
 	case created && payload != nil:
 		now = payload
 	default:
-		// No row to remember: the next event on this entry cannot tell
-		// where it was either.
+		// No row to remember: refresh where it was, and forget it, since
+		// the next event on this entry cannot tell where it was either.
 		b.emu.Lock()
+		prev := b.entryDates[id]
 		delete(b.entryDates, id)
 		b.emu.Unlock()
-		return payload, true
+		return append(slices.Clone(prev), payload...), true
 	}
 	prev, known := b.swapEntryDates(id, now)
 	if !known && !created {

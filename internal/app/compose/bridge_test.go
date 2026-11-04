@@ -279,12 +279,14 @@ func TestBridgeOverflowRefreshesEverything(t *testing.T) {
 	go func() { defer close(ran); r.b.Run(ctx) }()
 	got := map[string]bool{}
 	deadline := time.After(10 * time.Second)
-	for !(got["day.changed:2026-11-02"] && got["live.changed"] && got["integration.changed"]) {
+	for !(got["day.changed:2026-11-02"] && got["days.changed"] && got["live.changed"] && got["integration.changed"]) {
 		select {
 		case e := <-r.ch:
 			switch v := e.Data.(type) {
 			case apitypes.DayChangedEvent:
 				got["day.changed:"+v.Date.String()] = true
+			case apitypes.DaysChangedEvent:
+				got["days.changed"] = true
 			case apitypes.LiveChangedEvent:
 				got["live.changed"] = true
 			case apitypes.IntegrationChangedEvent:

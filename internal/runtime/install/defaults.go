@@ -178,7 +178,7 @@ func waitUnlocked(ctx context.Context, p runtime.Paths, timeout time.Duration) e
 // SpawnDaemon starts exe as `daemon --data-dir <data>`, detached.
 func SpawnDaemon(p runtime.Paths, exe string) error {
 	_, err := runtime.SpawnDetached(runtime.SpawnOptions{
-		Exe: exe, Args: runtime.DaemonArgs(p.DataDir), Dir: p.DataDir, Env: runtime.ChildEnv(os.Environ()),
+		Exe: exe, Args: runtime.DaemonArgs(p.DataDir), Dir: p.DataDir, Env: runtime.DaemonEnv(os.Environ()),
 	})
 	return err
 }

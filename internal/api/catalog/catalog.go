@@ -1,21 +1,32 @@
 // Package catalog is the catalog/rules/week/approval/export API slice
-// (contract C4; handlers owned by WP I, PLAN.md §6.4, §8.1, §9, §18). Until
-// the handlers land every operation returns 501.
+// (contract C4; handlers owned by WP I, PLAN.md §6.4, §8.1, §9, §18). The
+// handlers validate the request and delegate to internal/commands/catalog;
+// with no service (spec generation) every operation returns 501.
 package catalog
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"tally/internal/api/apitypes"
+	"tally/internal/app/daymodel"
+	catcmd "tally/internal/commands/catalog"
+	"tally/internal/events"
 	"tally/internal/model"
 )
 
-// Deps are the handler dependencies; WP I adds fields here.
-type Deps struct{}
+// Deps are the handler dependencies.
+type Deps struct {
+	// Service runs the commands and queries. Nil leaves every operation a 501
+	// stub (spec generation).
+	Service *catcmd.Service
+}
 
 // Register registers the slice's operations on api.
 func Register(api huma.API, d Deps) {
@@ -130,12 +141,13 @@ type ListInput struct {
 type ClientBody struct {
 	Code            string            `json:"code" minLength:"1"`
 	Name            string            `json:"name" minLength:"1"`
-	BillableDefault bool              `json:"billable_default"`
+	BillableDefault bool              `json:"billable_default" required:"false"`
 	ExternalRefs    map[string]string `json:"external_refs,omitempty"`
 }
 
 // ClientPatch patches a client; absent fields are unchanged.
 type ClientPatch struct {
+	ExpectedVersion *int64             `json:"expected_version,omitempty" doc:"Reject with 409 unless the item is at this version (also accepted as If-Match)"`
 	Code            *string            `json:"code,omitempty"`
 	Name            *string            `json:"name,omitempty"`
 	BillableDefault *bool              `json:"billable_default,omitempty"`
@@ -147,12 +159,13 @@ type ProjectBody struct {
 	ClientID        string            `json:"client_id,omitempty"`
 	Code            string            `json:"code" minLength:"1"`
 	Name            string            `json:"name" minLength:"1"`
-	BillableDefault bool              `json:"billable_default"`
+	BillableDefault bool              `json:"billable_default" required:"false"`
 	ExternalRefs    map[string]string `json:"external_refs,omitempty"`
 }
 
 // ProjectPatch patches a project.
 type ProjectPatch struct {
+	ExpectedVersion *int64             `json:"expected_version,omitempty" doc:"Reject with 409 unless the item is at this version (also accepted as If-Match)"`
 	ClientID        *string            `json:"client_id,omitempty"`
 	Code            *string            `json:"code,omitempty"`
 	Name            *string            `json:"name,omitempty"`
@@ -165,12 +178,13 @@ type TaskBody struct {
 	ProjectID       string            `json:"project_id" minLength:"1"`
 	Code            string            `json:"code" minLength:"1"`
 	Name            string            `json:"name" minLength:"1"`
-	BillableDefault bool              `json:"billable_default"`
+	BillableDefault bool              `json:"billable_default" required:"false"`
 	ExternalRefs    map[string]string `json:"external_refs,omitempty"`
 }
 
 // TaskPatch patches a task.
 type TaskPatch struct {
+	ExpectedVersion *int64             `json:"expected_version,omitempty" doc:"Reject with 409 unless the item is at this version (also accepted as If-Match)"`
 	ProjectID       *string            `json:"project_id,omitempty"`
 	Code            *string            `json:"code,omitempty"`
 	Name            *string            `json:"name,omitempty"`
@@ -184,6 +198,26 @@ type RuleBody struct {
 	Enabled  bool            `json:"enabled"`
 	Match    model.RuleMatch `json:"match"`
 	Then     model.RuleThen  `json:"then"`
+}
+
+// RuleUpdateBody replaces a rule; ExpectedVersion makes it conditional.
+type RuleUpdateBody struct {
+	RuleBody
+	ExpectedVersion *int64 `json:"expected_version,omitempty" doc:"Reject with 409 unless the item is at this version (also accepted as If-Match)"`
+}
+
+// IDPatch is a conditional PATCH: a path id, an optional If-Match (the item's
+// version, as returned in ETag) and a body.
+type IDPatch[T any] struct {
+	ID      string `path:"id"`
+	IfMatch string `header:"If-Match" required:"false" doc:"Item version; alternative to expected_version"`
+	Body    T
+}
+
+// Versioned is a response whose ETag header is the item's version.
+type Versioned[T any] struct {
+	ETag string `header:"ETag"`
+	Body T
 }
 
 // Body wraps a request body.
@@ -220,6 +254,9 @@ type RuleTestResult struct {
 	Seconds int64           `json:"seconds"`
 	// ShadowedBy lists higher-priority rules that win for some of the matches.
 	ShadowedBy []string `json:"shadowed_by"`
+	// Ties lists rules with this rule's priority that also match some of the
+	// same evidence: a configuration error that leaves the evidence unmapped.
+	Ties []string `json:"ties"`
 }
 
 // ExportBody selects approved days to export (to is inclusive).
@@ -235,7 +272,13 @@ type ExportResult struct {
 	Artifact string            `json:"artifact" doc:"File path under exports/"`
 	EntryIDs []string          `json:"entry_ids"`
 	Days     []model.LocalDate `json:"days" doc:"Approved days included"`
-	Skipped  []model.LocalDate `json:"skipped" doc:"Days in range that are not approved"`
+	Skipped  []model.LocalDate `json:"skipped" doc:"Days in range that are not approved but have entries"`
+	// AlreadyExported lists approved days left out because an earlier export
+	// by the same exporter covers them.
+	AlreadyExported []model.LocalDate `json:"already_exported" doc:"Approved days an earlier export had already covered (unchanged since approval)"`
+	// Reused is true when every approved day was already exported: the
+	// artifact is the earlier file and nothing was written.
+	Reused bool `json:"reused"`
 }
 
 // Out wraps a response body.
@@ -243,102 +286,399 @@ type Out[T any] struct {
 	Body T
 }
 
-func (h *handlers) approveDay(context.Context, *ApproveDayInput) (*DayStatusOutput, error) {
-	return nil, apitypes.NotImplemented("approveDay")
+// mapErr maps a command error to its HTTP problem.
+func mapErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	var herr huma.StatusError
+	if errors.As(err, &herr) {
+		return err
+	}
+	if daymodel.IsZoneUnknown(err) {
+		return huma.Error409Conflict("the time zone setting is \"system\" but this system's zone has no IANA name: set the timezone setting")
+	}
+	switch catcmd.KindOf(err) {
+	case catcmd.KindNotFound:
+		return huma.Error404NotFound(err.Error())
+	case catcmd.KindConflict:
+		return huma.Error409Conflict(conflictMessage(err))
+	case catcmd.KindInvalid:
+		return huma.Error422UnprocessableEntity(err.Error())
+	}
+	return err
 }
 
-func (h *handlers) reopenDay(context.Context, *DateInput) (*DayStatusOutput, error) {
-	return nil, apitypes.NotImplemented("reopenDay")
+func conflictMessage(err error) string {
+	var e *catcmd.Error
+	if errors.As(err, &e) {
+		return e.Msg
+	}
+	return "the data changed since you read it; reload and try again"
 }
 
-func (h *handlers) getWeek(context.Context, *WeekInput) (*WeekOutput, error) {
-	return nil, apitypes.NotImplemented("getWeek")
+// svc returns the service or a 501 for the operation.
+func (h *handlers) svc(op string) (*catcmd.Service, error) {
+	if h.d.Service == nil {
+		return nil, apitypes.NotImplemented(op)
+	}
+	return h.d.Service, nil
 }
 
-func (h *handlers) listClients(context.Context, *ListInput) (*Out[[]model.Client], error) {
-	return nil, apitypes.NotImplemented("listClients")
+func statusOutput(s catcmd.DayStatus) *DayStatusOutput {
+	return &DayStatusOutput{Body: DayStatusBody{Date: s.Date, Status: s.Status, ApprovedAt: s.ApprovedAt,
+		EntriesHash: s.EntriesHash, CorrelationID: s.CorrelationID}}
 }
 
-func (h *handlers) createClient(context.Context, *Body[ClientBody]) (*Out[model.Client], error) {
-	return nil, apitypes.NotImplemented("createClient")
+func (h *handlers) approveDay(ctx context.Context, in *ApproveDayInput) (*DayStatusOutput, error) {
+	s, err := h.svc("approveDay")
+	if err != nil {
+		return nil, err
+	}
+	st, err := s.ApproveDay(ctx, in.Date, in.Body.EntriesHash)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return statusOutput(st), nil
 }
 
-func (h *handlers) getClient(context.Context, *IDInput) (*Out[model.Client], error) {
-	return nil, apitypes.NotImplemented("getClient")
+func (h *handlers) reopenDay(ctx context.Context, in *DateInput) (*DayStatusOutput, error) {
+	s, err := h.svc("reopenDay")
+	if err != nil {
+		return nil, err
+	}
+	st, err := s.ReopenDay(ctx, in.Date)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return statusOutput(st), nil
 }
 
-func (h *handlers) patchClient(context.Context, *IDBody[ClientPatch]) (*Out[model.Client], error) {
-	return nil, apitypes.NotImplemented("patchClient")
+func (h *handlers) getWeek(ctx context.Context, in *WeekInput) (*WeekOutput, error) {
+	s, err := h.svc("getWeek")
+	if err != nil {
+		return nil, err
+	}
+	w, err := s.Week(ctx, in.Week)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &WeekOutput{Body: w}, nil
 }
 
-func (h *handlers) archiveClient(context.Context, *IDInput) (*struct{}, error) {
-	return nil, apitypes.NotImplemented("archiveClient")
+func (h *handlers) listClients(ctx context.Context, in *ListInput) (*Out[[]model.Client], error) {
+	s, err := h.svc("listClients")
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.Catalog(ctx, in.IncludeArchived)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &Out[[]model.Client]{Body: c.Clients}, nil
 }
 
-func (h *handlers) listProjects(context.Context, *ListInput) (*Out[[]model.Project], error) {
-	return nil, apitypes.NotImplemented("listProjects")
+func (h *handlers) createClient(ctx context.Context, in *Body[ClientBody]) (*Out[model.Client], error) {
+	s, err := h.svc("createClient")
+	if err != nil {
+		return nil, err
+	}
+	b := in.Body
+	c, err := s.CreateClient(ctx, events.ClientCreatedV1{Code: b.Code, Name: b.Name, BillableDefault: b.BillableDefault, ExternalRefs: b.ExternalRefs})
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &Out[model.Client]{Body: c}, nil
 }
 
-func (h *handlers) createProject(context.Context, *Body[ProjectBody]) (*Out[model.Project], error) {
-	return nil, apitypes.NotImplemented("createProject")
+func (h *handlers) getClient(ctx context.Context, in *IDInput) (*Versioned[model.Client], error) {
+	s, err := h.svc("getClient")
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.GetClient(ctx, in.ID)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return etagged(ctx, s, "client", in.ID, v)
 }
 
-func (h *handlers) getProject(context.Context, *IDInput) (*Out[model.Project], error) {
-	return nil, apitypes.NotImplemented("getProject")
+func (h *handlers) patchClient(ctx context.Context, in *IDPatch[ClientPatch]) (*Versioned[model.Client], error) {
+	s, err := h.svc("patchClient")
+	if err != nil {
+		return nil, err
+	}
+	b := in.Body
+	exp, err := expectedVersion(in.IfMatch, b.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.PatchClient(ctx, in.ID, events.ClientUpdatedV1{Code: b.Code, Name: b.Name, BillableDefault: b.BillableDefault, ExternalRefs: b.ExternalRefs}, exp)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return etagged(ctx, s, "client", in.ID, v)
 }
 
-func (h *handlers) patchProject(context.Context, *IDBody[ProjectPatch]) (*Out[model.Project], error) {
-	return nil, apitypes.NotImplemented("patchProject")
+func (h *handlers) archiveClient(ctx context.Context, in *IDInput) (*struct{}, error) {
+	s, err := h.svc("archiveClient")
+	if err != nil {
+		return nil, err
+	}
+	if err := s.ArchiveClient(ctx, in.ID); err != nil {
+		return nil, mapErr(err)
+	}
+	return &struct{}{}, nil
 }
 
-func (h *handlers) archiveProject(context.Context, *IDInput) (*struct{}, error) {
-	return nil, apitypes.NotImplemented("archiveProject")
+func (h *handlers) listProjects(ctx context.Context, in *ListInput) (*Out[[]model.Project], error) {
+	s, err := h.svc("listProjects")
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.Catalog(ctx, in.IncludeArchived)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &Out[[]model.Project]{Body: c.Projects}, nil
 }
 
-func (h *handlers) listTasks(context.Context, *ListInput) (*Out[[]model.Task], error) {
-	return nil, apitypes.NotImplemented("listTasks")
+func (h *handlers) createProject(ctx context.Context, in *Body[ProjectBody]) (*Out[model.Project], error) {
+	s, err := h.svc("createProject")
+	if err != nil {
+		return nil, err
+	}
+	b := in.Body
+	p, err := s.CreateProject(ctx, events.ProjectCreatedV1{ClientID: b.ClientID, Code: b.Code, Name: b.Name, BillableDefault: b.BillableDefault, ExternalRefs: b.ExternalRefs})
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &Out[model.Project]{Body: p}, nil
 }
 
-func (h *handlers) createTask(context.Context, *Body[TaskBody]) (*Out[model.Task], error) {
-	return nil, apitypes.NotImplemented("createTask")
+func (h *handlers) getProject(ctx context.Context, in *IDInput) (*Versioned[model.Project], error) {
+	s, err := h.svc("getProject")
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.GetProject(ctx, in.ID)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return etagged(ctx, s, "project", in.ID, v)
 }
 
-func (h *handlers) getTask(context.Context, *IDInput) (*Out[model.Task], error) {
-	return nil, apitypes.NotImplemented("getTask")
+func (h *handlers) patchProject(ctx context.Context, in *IDPatch[ProjectPatch]) (*Versioned[model.Project], error) {
+	s, err := h.svc("patchProject")
+	if err != nil {
+		return nil, err
+	}
+	b := in.Body
+	exp, err := expectedVersion(in.IfMatch, b.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.PatchProject(ctx, in.ID, events.ProjectUpdatedV1{ClientID: b.ClientID, Code: b.Code, Name: b.Name, BillableDefault: b.BillableDefault, ExternalRefs: b.ExternalRefs}, exp)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return etagged(ctx, s, "project", in.ID, v)
 }
 
-func (h *handlers) patchTask(context.Context, *IDBody[TaskPatch]) (*Out[model.Task], error) {
-	return nil, apitypes.NotImplemented("patchTask")
+func (h *handlers) archiveProject(ctx context.Context, in *IDInput) (*struct{}, error) {
+	s, err := h.svc("archiveProject")
+	if err != nil {
+		return nil, err
+	}
+	if err := s.ArchiveProject(ctx, in.ID); err != nil {
+		return nil, mapErr(err)
+	}
+	return &struct{}{}, nil
 }
 
-func (h *handlers) archiveTask(context.Context, *IDInput) (*struct{}, error) {
-	return nil, apitypes.NotImplemented("archiveTask")
+func (h *handlers) listTasks(ctx context.Context, in *ListInput) (*Out[[]model.Task], error) {
+	s, err := h.svc("listTasks")
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.Catalog(ctx, in.IncludeArchived)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &Out[[]model.Task]{Body: c.Tasks}, nil
 }
 
-func (h *handlers) listRules(context.Context, *struct{}) (*Out[[]model.Rule], error) {
-	return nil, apitypes.NotImplemented("listRules")
+func (h *handlers) createTask(ctx context.Context, in *Body[TaskBody]) (*Out[model.Task], error) {
+	s, err := h.svc("createTask")
+	if err != nil {
+		return nil, err
+	}
+	b := in.Body
+	t, err := s.CreateTask(ctx, events.TaskCreatedV1{ProjectID: b.ProjectID, Code: b.Code, Name: b.Name, BillableDefault: b.BillableDefault, ExternalRefs: b.ExternalRefs})
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &Out[model.Task]{Body: t}, nil
 }
 
-func (h *handlers) createRule(context.Context, *Body[RuleBody]) (*Out[model.Rule], error) {
-	return nil, apitypes.NotImplemented("createRule")
+func (h *handlers) getTask(ctx context.Context, in *IDInput) (*Versioned[model.Task], error) {
+	s, err := h.svc("getTask")
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.GetTask(ctx, in.ID)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return etagged(ctx, s, "task", in.ID, v)
 }
 
-func (h *handlers) getRule(context.Context, *IDInput) (*Out[model.Rule], error) {
-	return nil, apitypes.NotImplemented("getRule")
+func (h *handlers) patchTask(ctx context.Context, in *IDPatch[TaskPatch]) (*Versioned[model.Task], error) {
+	s, err := h.svc("patchTask")
+	if err != nil {
+		return nil, err
+	}
+	b := in.Body
+	exp, err := expectedVersion(in.IfMatch, b.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.PatchTask(ctx, in.ID, events.TaskUpdatedV1{ProjectID: b.ProjectID, Code: b.Code, Name: b.Name, BillableDefault: b.BillableDefault, ExternalRefs: b.ExternalRefs}, exp)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return etagged(ctx, s, "task", in.ID, v)
 }
 
-func (h *handlers) updateRule(context.Context, *IDBody[RuleBody]) (*Out[model.Rule], error) {
-	return nil, apitypes.NotImplemented("updateRule")
+func (h *handlers) archiveTask(ctx context.Context, in *IDInput) (*struct{}, error) {
+	s, err := h.svc("archiveTask")
+	if err != nil {
+		return nil, err
+	}
+	if err := s.ArchiveTask(ctx, in.ID); err != nil {
+		return nil, mapErr(err)
+	}
+	return &struct{}{}, nil
 }
 
-func (h *handlers) deleteRule(context.Context, *IDInput) (*struct{}, error) {
-	return nil, apitypes.NotImplemented("deleteRule")
+func (h *handlers) listRules(ctx context.Context, _ *struct{}) (*Out[[]model.Rule], error) {
+	s, err := h.svc("listRules")
+	if err != nil {
+		return nil, err
+	}
+	r, err := s.ListRules(ctx)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &Out[[]model.Rule]{Body: r}, nil
 }
 
-func (h *handlers) testRule(context.Context, *RuleTestInput) (*Out[RuleTestResult], error) {
-	return nil, apitypes.NotImplemented("testRule")
+func ruleOf(b RuleBody) model.Rule {
+	return model.Rule{Priority: b.Priority, Enabled: b.Enabled, Match: b.Match, Then: b.Then}
 }
 
-func (h *handlers) exportEntries(context.Context, *Body[ExportBody]) (*Out[ExportResult], error) {
-	return nil, apitypes.NotImplemented("exportEntries")
+func (h *handlers) createRule(ctx context.Context, in *Body[RuleBody]) (*Out[model.Rule], error) {
+	s, err := h.svc("createRule")
+	if err != nil {
+		return nil, err
+	}
+	r, err := s.CreateRule(ctx, ruleOf(in.Body))
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &Out[model.Rule]{Body: r}, nil
+}
+
+func (h *handlers) getRule(ctx context.Context, in *IDInput) (*Versioned[model.Rule], error) {
+	s, err := h.svc("getRule")
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.GetRule(ctx, in.ID)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return etagged(ctx, s, "rule", in.ID, v)
+}
+
+func (h *handlers) updateRule(ctx context.Context, in *IDPatch[RuleUpdateBody]) (*Versioned[model.Rule], error) {
+	s, err := h.svc("updateRule")
+	if err != nil {
+		return nil, err
+	}
+	exp, err := expectedVersion(in.IfMatch, in.Body.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	r, err := s.UpdateRule(ctx, in.ID, ruleOf(in.Body.RuleBody), exp)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return etagged(ctx, s, "rule", in.ID, r)
+}
+
+func (h *handlers) deleteRule(ctx context.Context, in *IDInput) (*struct{}, error) {
+	s, err := h.svc("deleteRule")
+	if err != nil {
+		return nil, err
+	}
+	if err := s.DeleteRule(ctx, in.ID); err != nil {
+		return nil, mapErr(err)
+	}
+	return &struct{}{}, nil
+}
+
+func (h *handlers) testRule(ctx context.Context, in *RuleTestInput) (*Out[RuleTestResult], error) {
+	s, err := h.svc("testRule")
+	if err != nil {
+		return nil, err
+	}
+	t, err := s.TestRule(ctx, in.ID, in.Date)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	res := RuleTestResult{Date: t.Date, Matches: make([]RuleTestMatch, len(t.Matches)), Seconds: t.Seconds, ShadowedBy: t.ShadowedBy, Ties: t.Ties}
+	for i, m := range t.Matches {
+		res.Matches[i] = RuleTestMatch{Kind: m.Kind, Ref: m.Ref, Start: m.Start, End: m.End, Label: m.Label, Seconds: m.Seconds}
+	}
+	return &Out[RuleTestResult]{Body: res}, nil
+}
+
+func (h *handlers) exportEntries(ctx context.Context, in *Body[ExportBody]) (*Out[ExportResult], error) {
+	s, err := h.svc("exportEntries")
+	if err != nil {
+		return nil, err
+	}
+	o, err := s.Export(ctx, in.Body.From, in.Body.To, in.Body.Format)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &Out[ExportResult]{Body: ExportResult{Exporter: o.Exporter, Artifact: o.Artifact, EntryIDs: o.EntryIDs, Days: o.Days,
+		Skipped: o.Skipped, AlreadyExported: o.AlreadyExported, Reused: o.Reused}}, nil
+}
+
+// expectedVersion picks the version a conditional PATCH carries: the body
+// field, else If-Match (a decimal, optionally quoted).
+func expectedVersion(ifMatch string, body *int64) (*int64, error) {
+	if body != nil {
+		return body, nil
+	}
+	v := strings.Trim(strings.TrimSpace(ifMatch), `"`)
+	if v == "" {
+		return nil, nil
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil {
+		return nil, huma.Error400BadRequest("If-Match must be the item version as a decimal number")
+	}
+	return &n, nil
+}
+
+// etagged wraps v with the item's current version as ETag.
+func etagged[T any](ctx context.Context, s *catcmd.Service, kind, id string, v T) (*Versioned[T], error) {
+	ver, err := s.Version(ctx, kind, id)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &Versioned[T]{ETag: strconv.FormatInt(ver, 10), Body: v}, nil
 }
