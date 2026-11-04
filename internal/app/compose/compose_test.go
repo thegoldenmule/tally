@@ -151,7 +151,7 @@ func TestDaemonServesScenarioDays(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := d.waitDay(sc.Date, want.InputsHash)
-			if got.EntriesHash != daymodel.EntriesHash(got.Entries) {
+			if got.EntriesHash != daymodel.EntriesHash(sc.Date, got.Entries) {
 				t.Fatalf("entries_hash %q, want the digest of the entries", got.EntriesHash)
 			}
 			got.EntriesHash = "" // set by the builder, not part of the engine output

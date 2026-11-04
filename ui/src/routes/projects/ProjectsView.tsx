@@ -6,7 +6,7 @@ import { useState, type FormEvent } from 'react'
 import { $api, api } from '@/api/client'
 import { isPathQuery } from '@/api/queryKeys'
 import type { Client, Project, Task } from '@/api/types'
-import { FieldRow, NativeSelect, TextInput, problemText } from '@/components/form'
+import { FieldRow, NativeSelect, TextInput, problemText, useItemVersion } from '@/components/form'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -221,6 +221,7 @@ function ItemDialog({ target, clients, onClose, onSaved }: DialogProps) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const editing = item !== undefined
+  const version = useItemVersion(target.kind, item?.id)
   const noun = target.kind
 
   async function submit(e: FormEvent) {
@@ -233,26 +234,33 @@ function ItemDialog({ target, clients, onClose, onSaved }: DialogProps) {
     setBusy(true)
     setError('')
     const common = { code: code.trim(), name: name.trim(), billable_default: billable, external_refs: parsed.refs }
+    const cond = { ...common, expected_version: version }
     let res: { response: Response; error?: unknown }
     if (target.kind === 'client') {
       res = editing
-        ? await api.PATCH('/api/clients/{id}', { params: { path: { id: item.id } }, body: common })
+        ? await api.PATCH('/api/clients/{id}', { params: { path: { id: item.id } }, body: cond })
         : await api.POST('/api/clients', { body: common })
     } else if (target.kind === 'project') {
-      const body = { ...common, client_id: clientId }
+      const body = { ...cond, client_id: clientId }
       res = editing
         ? await api.PATCH('/api/projects/{id}', { params: { path: { id: item.id } }, body })
-        : await api.POST('/api/projects', { body: clientId === NO_CLIENT ? common : body })
+        : await api.POST('/api/projects', { body: clientId === NO_CLIENT ? common : { ...common, client_id: clientId } })
     } else {
       res = editing
-        ? await api.PATCH('/api/tasks/{id}', { params: { path: { id: item.id } }, body: common })
+        ? await api.PATCH('/api/tasks/{id}', { params: { path: { id: item.id } }, body: cond })
         : await api.POST('/api/tasks', { body: { ...common, project_id: target.projectId } })
     }
     setBusy(false)
     if (res.response.ok) {
       toast(`${editing ? 'Saved' : 'Created'} ${noun} ${common.name}.`, 'success')
       onSaved()
-    } else setError(problemText(res.error, `Could not save (${res.response.status}).`))
+    } else {
+      setError(problemText(res.error, `Could not save (${res.response.status}).`))
+      if (res.response.status === 409 && editing) {
+        toast(`${noun[0].toUpperCase()}${noun.slice(1)} ${common.name} changed elsewhere: reloaded.`, 'warning')
+        onSaved()
+      }
+    }
   }
 
   return (

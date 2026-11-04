@@ -493,16 +493,32 @@ func TestExportApprovedOnlyAndIdempotent(t *testing.T) {
 	if js.Reused || !strings.HasSuffix(js.Artifact, ".json") || !strings.Contains(e.read(js.Artifact), `"duration_seconds": 3600`) || e.exportEvents("2026-11-02") != 2 {
 		t.Fatalf("json: %+v", js)
 	}
-	// Approve the second day: a range export writes only the new day.
+	// Approve the second day: the range export writes a full file of both days.
 	e.must(200, "POST", "/api/days/2026-11-03/approve", map[string]any{"entries_hash": e.day("2026-11-03").EntriesHash}, nil)
 	e.now = e.now.Add(time.Minute)
 	var mixed catalog.ExportResult
 	e.must(200, "POST", "/api/export", map[string]any{"from": "2026-11-02", "to": "2026-11-03", "format": "csv"}, &mixed)
-	if mixed.Reused || len(mixed.Days) != 2 || len(mixed.AlreadyExported) != 1 || len(mixed.EntryIDs) != 1 || mixed.Artifact == out.Artifact {
+	if mixed.Reused || len(mixed.Days) != 2 || len(mixed.AlreadyExported) != 1 || len(mixed.EntryIDs) != 2 || mixed.Artifact == out.Artifact {
 		t.Fatalf("mixed: %+v", mixed)
 	}
-	if got := e.read(mixed.Artifact); !strings.Contains(got, "unapproved work") || strings.Contains(got, "approved work\n") {
+	if got := e.read(mixed.Artifact); !strings.Contains(got, "unapproved work") || !strings.Contains(got, ",approved work,") {
 		t.Fatalf("mixed csv:\n%s", got)
+	}
+	// The same range again: one earlier export covers both days, so it is reused...
+	var again2 catalog.ExportResult
+	e.must(200, "POST", "/api/export", map[string]any{"from": "2026-11-02", "to": "2026-11-03", "format": "csv"}, &again2)
+	if !again2.Reused || again2.Artifact != mixed.Artifact {
+		t.Fatalf("re-export of the full range: %+v", again2)
+	}
+	// ...unless its file is gone: then a new full file is written.
+	if err := os.Remove(mixed.Artifact); err != nil {
+		t.Fatal(err)
+	}
+	e.now = e.now.Add(time.Minute)
+	var rewritten catalog.ExportResult
+	e.must(200, "POST", "/api/export", map[string]any{"from": "2026-11-02", "to": "2026-11-03", "format": "csv"}, &rewritten)
+	if rewritten.Reused || rewritten.Artifact == mixed.Artifact || len(rewritten.EntryIDs) != 2 {
+		t.Fatalf("missing file: %+v", rewritten)
 	}
 	// Reopen + re-approve makes a day exportable again.
 	e.must(200, "POST", "/api/days/2026-11-02/reopen", nil, nil)
@@ -513,4 +529,89 @@ func TestExportApprovedOnlyAndIdempotent(t *testing.T) {
 	if redo.Reused || len(redo.EntryIDs) != 1 || redo.Artifact == out.Artifact {
 		t.Fatalf("after re-approve: %+v", redo)
 	}
+}
+
+func TestApproveIgnoresNeighbourEntries(t *testing.T) {
+	e := newEnv(t)
+	p := e.project("P1")
+	e.entry("2026-11-02", 9, 10, p.ID, "mine")
+	// A previous-day entry that runs past midnight into the 2nd, and a next-day one starting early.
+	prev := e.entry("2026-11-01", 22, 26, p.ID, "late night")
+	e.entry("2026-11-03", 0, 1, p.ID, "early")
+	dm := e.day("2026-11-02")
+	var seen int
+	for _, en := range dm.Entries {
+		if en.Date.String() != "2026-11-02" {
+			seen++
+		}
+	}
+	if seen == 0 {
+		t.Fatal("the day model should contain the overlapping neighbour entry (test premise)")
+	}
+	// Editing the neighbour does not change this day's hash.
+	d1, _ := model.ParseLocalDate("2026-11-01")
+	_ = d1
+	desc := "edited"
+	e.append(events.EntryStream(prev), events.TypeEntryUpdated, events.EntryUpdatedV1{Description: &desc})
+	if got := e.day("2026-11-02").EntriesHash; got != dm.EntriesHash {
+		t.Fatalf("neighbour edit changed the hash: %s -> %s", dm.EntriesHash, got)
+	}
+	e.must(200, "POST", "/api/days/2026-11-02/approve", map[string]any{"entries_hash": dm.EntriesHash}, nil)
+}
+
+func TestApproveRejectsFutureDays(t *testing.T) {
+	e := newEnv(t) // "now" is 2026-11-09 12:00 UTC
+	e.must(422, "POST", "/api/days/2026-11-10/approve", map[string]any{"entries_hash": ""}, nil)
+	e.must(200, "POST", "/api/days/2026-11-09/approve", map[string]any{"entries_hash": ""}, nil)
+}
+
+func TestConditionalPatch(t *testing.T) {
+	e := newEnv(t)
+	resp := e.api.Post("/api/clients", map[string]any{"code": "A", "name": "A"})
+	var c model.Client
+	_ = json.Unmarshal(resp.Body.Bytes(), &c)
+	get := e.api.Get("/api/clients/" + c.ID)
+	etag := get.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("no ETag on get")
+	}
+	// Body expected_version, then If-Match, each a lost update after a first change.
+	e.must(200, "PATCH", "/api/clients/"+c.ID, map[string]any{"name": "B", "expected_version": 1}, nil)
+	e.must(409, "PATCH", "/api/clients/"+c.ID, map[string]any{"name": "C", "expected_version": 1}, nil)
+	if r := e.api.Patch("/api/clients/"+c.ID, "If-Match: "+etag, map[string]any{"name": "D"}); r.Code != http.StatusConflict {
+		t.Fatalf("stale If-Match: %d %s", r.Code, r.Body)
+	}
+	etag = e.api.Get("/api/clients/" + c.ID).Header().Get("ETag")
+	if r := e.api.Patch("/api/clients/"+c.ID, "If-Match: "+etag, map[string]any{"name": "D"}); r.Code != 200 {
+		t.Fatalf("fresh If-Match: %d %s", r.Code, r.Body)
+	}
+	// Rules too.
+	p := e.project("P1")
+	var r1 model.Rule
+	e.must(201, "POST", "/api/rules", map[string]any{"priority": 50, "enabled": true,
+		"match": map[string]any{"kind": "dir", "value": "/w"}, "then": map[string]any{"project_id": p.ID}}, &r1)
+	body := func(v any) map[string]any {
+		return map[string]any{"priority": 60, "enabled": true, "match": map[string]any{"kind": "dir", "value": "/w"},
+			"then": map[string]any{"project_id": p.ID}, "expected_version": v}
+	}
+	e.must(409, "PATCH", "/api/rules/"+r1.ID, body(7), nil)
+	e.must(200, "PATCH", "/api/rules/"+r1.ID, body(1), nil)
+}
+
+func TestRuleKeepsWorkingWhenItsProjectIsArchived(t *testing.T) {
+	e := newEnv(t)
+	p := e.project("P1")
+	var r model.Rule
+	e.must(201, "POST", "/api/rules", map[string]any{"priority": 50, "enabled": true,
+		"match": map[string]any{"kind": "dir", "value": "/w"}, "then": map[string]any{"project_id": p.ID}}, &r)
+	e.must(204, "DELETE", "/api/projects/"+p.ID, nil, nil)
+	upd := func(prio int, enabled bool, project string) map[string]any {
+		return map[string]any{"priority": prio, "enabled": enabled, "match": map[string]any{"kind": "dir", "value": "/w"},
+			"then": map[string]any{"project_id": project}}
+	}
+	e.must(200, "PATCH", "/api/rules/"+r.ID, upd(50, false, p.ID), nil) // disable
+	e.must(200, "PATCH", "/api/rules/"+r.ID, upd(70, false, p.ID), nil) // reprioritise
+	q := e.project("P2")
+	_ = q
+	e.must(422, "PATCH", "/api/rules/"+r.ID, upd(70, false, "nope"), nil) // a changed target is still validated
 }

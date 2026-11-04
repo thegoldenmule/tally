@@ -174,7 +174,7 @@ func loadRuleContext(ctx context.Context, tx store.Tx) (model.Catalog, []model.R
 }
 
 // UpdateRule replaces rule id (priority, enabled, match and then).
-func (s *Service) UpdateRule(ctx context.Context, id string, in model.Rule) (model.Rule, error) {
+func (s *Service) UpdateRule(ctx context.Context, id string, in model.Rule, expected *int64) (model.Rule, error) {
 	in = normalizeRule(in)
 	in.ID = id
 	if in.Priority == 0 {
@@ -189,14 +189,25 @@ func (s *Service) UpdateRule(ctx context.Context, id string, in model.Rule) (mod
 		if !ok {
 			return nil, notFound("rule %s not found", id)
 		}
+		if err := checkVersion(ctx, tx, "rule", id, expected); err != nil {
+			return nil, err
+		}
 		if reflect.DeepEqual(cur, in) {
 			return nil, nil
 		}
-		if err := ValidateRule(in, cat, known); err != nil {
-			return nil, err
+		// References are re-validated only when the match or target changes, so
+		// a rule that points at an archived project or a removed repo can still
+		// be disabled or reprioritised.
+		matchOrThen := !reflect.DeepEqual(cur.Match, in.Match) || !reflect.DeepEqual(cur.Then, in.Then)
+		if matchOrThen {
+			if err := ValidateRule(in, cat, known); err != nil {
+				return nil, err
+			}
 		}
-		if dup, ok := duplicateOf(all, in); ok {
-			return nil, conflict("rule %s already has this match at priority %d", dup.ID, dup.Priority)
+		if matchOrThen || cur.Priority != in.Priority {
+			if dup, ok := duplicateOf(all, in); ok {
+				return nil, conflict("rule %s already has this match at priority %d", dup.ID, dup.Priority)
+			}
 		}
 		d, err := s.draft(events.RuleStream(id), events.RuleUpdatedV1{Rule: in}, events.ExpectAny, newID())
 		return []events.Draft{d}, err

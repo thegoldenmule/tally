@@ -26,6 +26,7 @@ const worker = setupWorker(
   http.get('/api/projects', () => HttpResponse.json(projects)),
   http.get('/api/tasks', () => HttpResponse.json([])),
   http.get('/api/repos', () => HttpResponse.json(repos)),
+  http.get('/api/rules/:id', () => HttpResponse.json({}, { headers: { ETag: '3' } })),
   http.post('/api/rules', async ({ request }) => {
     const b = (await request.json()) as Record<string, unknown>
     created.push(b)
@@ -103,7 +104,7 @@ describe('RulesView', () => {
     await userEvent.click(page.getByRole('button', { name: 'Lower priority' }).first())
     await expect.poll(() => patched.length).toBe(2)
     // "hi" (200) passes below lo1 (100): it becomes 99, and lo2 (100) drops to 98 so nothing ties.
-    expect(patched[0]).toMatchObject({ id: 'hi', body: { priority: 99, enabled: true } })
+    expect(patched[0]).toMatchObject({ id: 'hi', body: { priority: 99, enabled: true, expected_version: 3 } })
     expect(patched[1]).toMatchObject({ id: 'lo2', body: { priority: 98 } })
   })
 

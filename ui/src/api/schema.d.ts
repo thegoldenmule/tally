@@ -1001,6 +1001,11 @@ export interface components {
         ClientPatch: {
             billable_default?: boolean;
             code?: string;
+            /**
+             * Format: int64
+             * @description Reject with 409 unless the item is at this version (also accepted as If-Match)
+             */
+            expected_version?: number;
             /** @description When present, replaces the whole map; {} clears it */
             external_refs?: {
                 [key: string]: string;
@@ -1225,7 +1230,7 @@ export interface components {
             to: string;
         };
         ExportResult: {
-            /** @description Approved days an earlier export already covers (unchanged since approval) */
+            /** @description Approved days an earlier export had already covered (unchanged since approval) */
             already_exported: string[];
             /** @description File path under exports/ */
             artifact: string;
@@ -1234,7 +1239,7 @@ export interface components {
             entry_ids: string[];
             exporter: string;
             reused: boolean;
-            /** @description Days in range that are not approved */
+            /** @description Days in range that are not approved but have entries */
             skipped: string[];
         };
         Gap: {
@@ -1413,6 +1418,11 @@ export interface components {
             billable_default?: boolean;
             client_id?: string;
             code?: string;
+            /**
+             * Format: int64
+             * @description Reject with 409 unless the item is at this version (also accepted as If-Match)
+             */
+            expected_version?: number;
             /** @description When present, replaces the whole map; {} clears it */
             external_refs?: {
                 [key: string]: string;
@@ -1544,6 +1554,18 @@ export interface components {
             description_template?: string;
             project_id: string;
             task_id?: string;
+        };
+        RuleUpdateBody: {
+            enabled: boolean;
+            /**
+             * Format: int64
+             * @description Reject with 409 unless the item is at this version (also accepted as If-Match)
+             */
+            expected_version?: number;
+            match: components["schemas"]["RuleMatch"];
+            /** Format: int64 */
+            priority: number;
+            then: components["schemas"]["RuleThen"];
         };
         ServerSettings: {
             /** Format: int64 */
@@ -1694,6 +1716,11 @@ export interface components {
         TaskPatch: {
             billable_default?: boolean;
             code?: string;
+            /**
+             * Format: int64
+             * @description Reject with 409 unless the item is at this version (also accepted as If-Match)
+             */
+            expected_version?: number;
             /** @description When present, replaces the whole map; {} clears it */
             external_refs?: {
                 [key: string]: string;
@@ -2197,6 +2224,7 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -2300,7 +2328,10 @@ export interface operations {
     patchClient: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Item version; alternative to expected_version */
+                "If-Match"?: string;
+            };
             path: {
                 id: string;
             };
@@ -2315,6 +2346,7 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4161,6 +4193,7 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4264,7 +4297,10 @@ export interface operations {
     patchProject: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Item version; alternative to expected_version */
+                "If-Match"?: string;
+            };
             path: {
                 id: string;
             };
@@ -4279,6 +4315,7 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4613,6 +4650,7 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4716,7 +4754,10 @@ export interface operations {
     updateRule: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Item version; alternative to expected_version */
+                "If-Match"?: string;
+            };
             path: {
                 id: string;
             };
@@ -4724,13 +4765,14 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RuleBody"];
+                "application/json": components["schemas"]["RuleUpdateBody"];
             };
         };
         responses: {
             /** @description OK */
             200: {
                 headers: {
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -5412,6 +5454,7 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -5515,7 +5558,10 @@ export interface operations {
     patchTask: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Item version; alternative to expected_version */
+                "If-Match"?: string;
+            };
             path: {
                 id: string;
             };
@@ -5530,6 +5576,7 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {

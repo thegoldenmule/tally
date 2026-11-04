@@ -28,6 +28,17 @@ type DayStatus struct {
 // day and the answer is a conflict. Approving locks the day (entry commands
 // then return 423) until [Service.ReopenDay].
 func (s *Service) ApproveDay(ctx context.Context, date model.LocalDate, entriesHash string) (DayStatus, error) {
+	settings, err := s.Builder.Settings(ctx)
+	if err != nil {
+		return DayStatus{}, err
+	}
+	loc, err := daymodel.Zone(settings)
+	if err != nil {
+		return DayStatus{}, err
+	}
+	if today := model.DateOf(s.now().In(loc)); today.Before(date) {
+		return DayStatus{}, invalid("%s is in the future (today is %s): a day can be approved once it has begun", date, today)
+	}
 	corr := newID()
 	var out DayStatus
 	envs, err := s.run(ctx, func(ctx context.Context, tx store.Tx) ([]events.Draft, error) {
@@ -42,7 +53,7 @@ func (s *Service) ApproveDay(ctx context.Context, date model.LocalDate, entriesH
 		if err != nil {
 			return nil, err
 		}
-		cur := daymodel.EntriesHash(es)
+		cur := daymodel.EntriesHash(date, es)
 		if cur != entriesHash {
 			return nil, conflict("entries_hash is stale: the entries of %s changed since you reviewed them", date)
 		}
@@ -78,7 +89,7 @@ func (s *Service) ReopenDay(ctx context.Context, date model.LocalDate) (DayStatu
 		if err != nil {
 			return nil, err
 		}
-		cur := daymodel.EntriesHash(es)
+		cur := daymodel.EntriesHash(date, es)
 		d, err := s.draft(events.DayStream(date), events.DayReopenedV1{EntriesHash: cur}, events.ExpectAny, corr)
 		out = DayStatus{Date: date, Status: model.DayOpen, EntriesHash: cur, CorrelationID: corr}
 		return []events.Draft{d}, err
