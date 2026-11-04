@@ -84,6 +84,7 @@ type InvalidError struct {
 	Message string
 }
 
+// Error implements error.
 func (e *InvalidError) Error() string {
 	if e.Field == "" {
 		return "day: " + e.Message
@@ -102,6 +103,7 @@ type NotFoundError struct {
 	ID   string
 }
 
+// Error implements error.
 func (e *NotFoundError) Error() string { return fmt.Sprintf("day: %s %s not found", e.Kind, e.ID) }
 
 // LockedError is a command that would change an approved day (HTTP 423).
@@ -110,6 +112,7 @@ type LockedError struct {
 	Date model.LocalDate
 }
 
+// Error implements error.
 func (e *LockedError) Error() string {
 	return fmt.Sprintf("day: %s is approved; reopen it to change it", e.Date)
 }
@@ -150,6 +153,7 @@ type ConflictError struct {
 	Streams []string
 }
 
+// Error implements error.
 func (e *ConflictError) Error() string { return "day: " + e.Message }
 
 // IsConflict reports whether err is a 409: a [*ConflictError] or the
