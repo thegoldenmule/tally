@@ -39,7 +39,7 @@ var claudeRepairCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		if err := m.Repair(cmd.Context()); err != nil {
+		if err := claudeLocked(cmd, func() error { return m.Repair(cmd.Context()) }); err != nil {
 			return explainNoCLI(cmd, claudeplugin.ManualRepairCommands(m.MarketplaceDir()), err)
 		}
 		s, err := m.Status(cmd.Context())

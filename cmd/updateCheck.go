@@ -27,6 +27,10 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"tally/internal/api/apitypes"
+	"tally/internal/runtime/client"
+	"tally/internal/update"
 )
 
 var updateCheckJSON bool
@@ -38,6 +42,9 @@ var updateCheckCmd = &cobra.Command{
 	Long:  "Check the update source for a newer release. Only release metadata is read.",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if c := updateDaemon(cmd); c != nil { // the daemon runs: it owns the update state
+			return checkViaDaemon(cmd, c)
+		}
 		u, _, err := newUpdater()
 		if err != nil {
 			return err
@@ -72,6 +79,37 @@ var updateCheckCmd = &cobra.Command{
 		}
 		return nil
 	},
+}
+
+// checkViaDaemon runs the check in the daemon (its update.source setting)
+// and prints its status.
+func checkViaDaemon(cmd *cobra.Command, c *client.Client) error {
+	st, err := updateAction(cmd, c, "check")
+	if err != nil {
+		return err
+	}
+	out := cmd.OutOrStdout()
+	if updateCheckJSON {
+		e := json.NewEncoder(out)
+		e.SetIndent("", "  ")
+		return e.Encode(st)
+	}
+	fmt.Fprintf(out, "current  %s\n", st.CurrentVersion)
+	if st.State == apitypes.UpdateDisabled {
+		fmt.Fprintln(out, "status   updates are off (update.source is off)")
+		return update.ErrDisabled
+	}
+	if st.LatestVersion == "" {
+		fmt.Fprintln(out, "latest   (no release for this platform and channel)")
+		return nil
+	}
+	fmt.Fprintf(out, "latest   %s\n", st.LatestVersion)
+	if st.State == apitypes.UpdateAvailable {
+		fmt.Fprintln(out, "status   update available: run `tally update apply`")
+	} else {
+		fmt.Fprintln(out, "status   up to date")
+	}
+	return nil
 }
 
 func init() {
