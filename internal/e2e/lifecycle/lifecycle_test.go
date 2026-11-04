@@ -278,17 +278,18 @@ func (s *sandbox) install(t *testing.T, bin1 []byte) {
 	// Autostart artifact, rendered by the dry-run manager with the real
 	// renderer: the installed binary, the data dir, the daemon verb.
 	var auto string
+	verb := "daemon" // the Windows Run value runs `tally start` (no console window)
 	var want []string
 	switch goruntime.GOOS {
 	case "darwin":
 		auto, want = "tally.plist", []string{"KeepAlive", "TALLY_SUPERVISOR"}
 	case "windows":
-		auto = "tally.runvalue"
+		auto, verb = "tally.runvalue", "start"
 	default:
 		auto, want = "tally.service", []string{"Restart=on-failure", "TALLY_SUPERVISOR"}
 	}
 	body := string(readFile(t, filepath.Join(s.dryrun, "autostart", auto)))
-	mustContain(t, "autostart artifact "+auto, body, append([]string{s.paths.Bin, s.data, "daemon"}, want...)...)
+	mustContain(t, "autostart artifact "+auto, body, append([]string{s.paths.Bin, s.data, verb}, want...)...)
 
 	// The plugin was rendered, then registered and installed through the
 	// (fake) claude CLI, and its hooks run the installed binary.
