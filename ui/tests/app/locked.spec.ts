@@ -14,6 +14,11 @@ test('an approved day shows the lock, and Reopen day reopens it', async ({ page 
   const banner = page.getByTestId('approved-banner')
   await expect(banner).toBeVisible()
   await expect(page.getByTestId('day-status')).toHaveText('Approved')
+  // An edit key says why it does nothing.
+  await fixtureEntry(page).click()
+  await page.keyboard.press('s')
+  await expect(page.getByText('This day is approved. Reopen it to make changes.').first()).toBeVisible()
+  expect(await page.evaluate((d) => window.__tallyMock!.db.getDay(d).entries.map((e) => e.version), FIXTURE_DATE)).toEqual([1])
   await banner.getByRole('button', { name: 'Reopen day' }).click()
   await expect(page.getByTestId('day-status')).toHaveText('Open')
   await expect(banner).toBeHidden()
