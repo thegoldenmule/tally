@@ -4,6 +4,8 @@ import { useState } from 'react'
 import { $api } from '@/api/client'
 import type { components } from '@/api/schema'
 import { Button } from '@/components/ui/button'
+import { formatDateTime } from '@/lib/time'
+import { useSettingsZone } from '@/timeline/review'
 import { latestPageStart, previousPageStart } from './format'
 
 type Envelope = components['schemas']['Envelope']
@@ -12,7 +14,7 @@ type Envelope = components['schemas']['Envelope']
 export const PAGE_SIZE = 50
 
 /** One page of events as a table; free text is never inlined (events reference blobs by id). */
-export function EventTable({ events }: { events: Envelope[] }) {
+export function EventTable({ events, tz = Intl.DateTimeFormat().resolvedOptions().timeZone }: { events: Envelope[]; tz?: string }) {
   if (events.length === 0) return <p className="text-sm text-muted-foreground">No events here.</p>
   return (
     <table className="w-full text-left text-sm">
@@ -40,7 +42,7 @@ export function EventTable({ events }: { events: Envelope[] }) {
         {events.map((e) => (
           <tr key={e.seq} className="border-t align-top">
             <td className="py-1 pr-3 tabular-nums">{e.seq}</td>
-            <td className="py-1 pr-3 whitespace-nowrap">{new Date(e.occurred_at).toLocaleString()}</td>
+            <td className="py-1 pr-3 whitespace-nowrap">{formatDateTime(e.occurred_at, tz)}</td>
             <td className="py-1 pr-3 font-mono text-xs">{e.type}</td>
             <td className="py-1 pr-3">{e.actor ?? e.source}</td>
             <td className="py-1">
@@ -65,6 +67,7 @@ export function EventLog({ eventCount }: { eventCount: number }) {
   const start = after ?? latestPageStart(eventCount, PAGE_SIZE)
   const q = $api.useQuery('get', '/api/events', { params: { query: { after_seq: start, limit: PAGE_SIZE } } })
   const page = q.data
+  const tz = useSettingsZone()
   const hasNext = page !== undefined && page.events.length === PAGE_SIZE
   return (
     <section aria-labelledby="events-title" className="rounded-xl border p-4">
@@ -93,7 +96,7 @@ export function EventLog({ eventCount }: { eventCount: number }) {
       <div className="mt-2 overflow-x-auto">
         {q.isPending && <p role="status">Loading events…</p>}
         {q.isError && <p role="alert">Could not load the events.</p>}
-        {page && <EventTable events={page.events} />}
+        {page && <EventTable events={page.events} tz={tz} />}
       </div>
     </section>
   )

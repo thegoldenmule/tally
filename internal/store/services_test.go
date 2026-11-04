@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -99,33 +100,74 @@ func TestDailyBackupAndPrune(t *testing.T) {
 }
 
 func TestRetention(t *testing.T) {
-	d := openTemp(t, store.Options{})
+	backups := filepath.Join(t.TempDir(), "backups")
+	d := openTemp(t, store.Options{BackupDir: backups})
 	now := time.Date(2026, 11, 3, 0, 0, 0, 0, time.UTC)
 	old := now.Add(-100 * 24 * time.Hour)
 	recent := now.Add(-10 * 24 * time.Hour)
-	var ids []string
-	for _, k := range append(slices.Clone(store.TextBlobKinds), store.BlobHookPayload) {
+	var oldIDs, newIDs []string
+	for _, k := range store.TextBlobKinds {
 		a, _ := d.PutBlob(ctx, k, []byte("old"), old)
 		b, _ := d.PutBlob(ctx, k, []byte("new"), recent)
-		ids = append(ids, a, b)
+		oldIDs, newIDs = append(oldIDs, a), append(newIDs, b)
 	}
+	if !slices.Contains(store.TextBlobKinds, store.BlobHookPayload) {
+		t.Fatal("the redacted hook payload still holds free text and must be retained like text")
+	}
+	// Rollback artifacts: the old ones go with the text, the recent stay.
+	if err := os.MkdirAll(backups, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeAt := func(name string, at time.Time) {
+		p := filepath.Join(backups, name)
+		if err := os.WriteFile(p, []byte("prompt text"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldStamp, newStamp := old.Format("20060102T150405Z"), recent.Format("20060102T150405Z")
+	for _, n := range []string{"rollback-%s.jsonl", "rollback-%s.blobs.jsonl", "rollback-%s.purged.jsonl", "failed-%s.db", "failed-%s.db-wal"} {
+		writeAt(fmt.Sprintf(n, oldStamp), old)
+		writeAt(fmt.Sprintf(n, newStamp), recent)
+	}
+	writeAt("pre-migrate-1-2.db", old)
+	writeAt("daily-2026-07-01.db", old)
+
 	days := 90
 	r := &store.RetentionService{Blobs: d, Days: func(context.Context) int { return days }, Now: func() time.Time { return now }}
 	n, err := r.RunOnce(ctx)
 	if err != nil || n != int64(len(store.TextBlobKinds)) {
 		t.Fatalf("purged %d %v", n, err)
 	}
-	// The raw payload is not text and is kept.
-	if _, err := d.GetBlob(ctx, ids[len(ids)-2]); err != nil {
-		t.Fatal("hook payload blob purged")
+	for i := range oldIDs {
+		if _, err := d.GetBlob(ctx, oldIDs[i]); err == nil {
+			t.Fatalf("old %s blob kept", store.TextBlobKinds[i])
+		}
+		if _, err := d.GetBlob(ctx, newIDs[i]); err != nil {
+			t.Fatalf("recent %s blob purged", store.TextBlobKinds[i])
+		}
+	}
+	got := names(t, backups)
+	want := []string{"daily-2026-07-01.db", "failed-" + newStamp + ".db", "failed-" + newStamp + ".db-wal", "pre-migrate-1-2.db",
+		"rollback-" + newStamp + ".blobs.jsonl", "rollback-" + newStamp + ".jsonl", "rollback-" + newStamp + ".purged.jsonl"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("backups %v, want %v", got, want)
+	}
+	if rec, err := d.LastPurge(); err != nil || rec == nil || rec.Trigger != store.PurgeRetention || rec.Deleted != n || rec.Artifacts != 5 {
+		t.Fatalf("last purge %+v %v", rec, err)
 	}
 	days = -1
-	if n, _ := r.RunOnce(ctx); n != 0 {
-		t.Fatalf("keep forever purged %d", n)
+	if n, _ := r.RunOnce(ctx); n != 0 || len(names(t, backups)) != len(want) {
+		t.Fatalf("keep forever purged %d, backups %v", n, names(t, backups))
 	}
 	days = 0
 	if n, _ := r.RunOnce(ctx); n != int64(len(store.TextBlobKinds)) {
 		t.Fatalf("days=0 purged %d", n)
+	}
+	if got := names(t, backups); !slices.Equal(got, []string{"daily-2026-07-01.db", "pre-migrate-1-2.db"}) {
+		t.Fatalf("days=0 kept %v", got)
 	}
 	if err := r.Start(ctx); err != nil {
 		t.Fatal(err)

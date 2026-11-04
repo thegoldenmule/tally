@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"tally/internal/runtime/safefile"
 )
 
 // Reader is the daemon side of the spool (WP B, PLAN.md §7.1): it lists the
@@ -86,17 +88,26 @@ func (e *ParseError) Unwrap() error { return e.Err }
 // for the next pass. Items are sorted by (received_at, id), which is ULID
 // order refined below the millisecond, the order the day fixtures'
 // derivation rules use.
+//
+// Only regular files of at most [MaxRecordFileBytes] are read: a symlink, a
+// FIFO, a device or an oversized file is never followed or opened and goes
+// to bad (the hook writes nothing of the kind). A record whose parsing
+// panics goes to bad too, so it cannot stall every later pass.
 func (r Reader) Read(names []string) (items []Item, bad, unreadable []*ParseError) {
 	for _, n := range names {
-		data, err := os.ReadFile(filepath.Join(r.Incoming, n))
+		data, err := safefile.ReadFile(filepath.Join(r.Incoming, n), MaxRecordFileBytes)
 		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if errors.Is(err, safefile.ErrNotRegular) || errors.Is(err, safefile.ErrTooLarge) {
+			bad = append(bad, &ParseError{Name: n, Err: err})
 			continue
 		}
 		if err != nil {
 			unreadable = append(unreadable, &ParseError{Name: n, Err: err})
 			continue
 		}
-		rec, err := Parse(data)
+		rec, err := safeParse(data)
 		if err != nil {
 			bad = append(bad, &ParseError{Name: n, Err: err})
 			continue
@@ -110,6 +121,25 @@ func (r Reader) Read(names []string) (items []Item, bad, unreadable []*ParseErro
 		return cmp.Compare(a.Record.ID, b.Record.ID)
 	})
 	return items, bad, unreadable
+}
+
+// MaxRecordFileBytes caps the size of a record file the reader reads. The
+// hook keeps far less than this (stdin is cut at [MaxStdinBytes], and only
+// a few payload keys and capped text fields are kept).
+const MaxRecordFileBytes = 4 << 20
+
+// parse is the record parser; tests replace it to inject a panic.
+var parse = Parse
+
+// safeParse is parse with a panic turned into an error that names only
+// the panic value's type (the value could hold record text).
+func safeParse(data []byte) (rec *Record, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			rec, err = nil, fmt.Errorf("spool: parsing the record panicked (%T)", p)
+		}
+	}()
+	return parse(data)
 }
 
 // Remove deletes an ingested file. A file that is already gone is not an error.

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/oklog/ulid/v2"
@@ -105,6 +106,10 @@ type DB struct {
 
 	mu      sync.Mutex
 	skipped map[projections.SkipKey]int
+
+	// checkpointPending: the last purge's WAL checkpoint was incomplete,
+	// so the next one checkpoints even if it deletes nothing (purge.go).
+	checkpointPending atomic.Bool
 }
 
 var _ Store = (*DB)(nil)
@@ -140,6 +145,9 @@ func Open(ctx context.Context, path string, opts Options) (*DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("store: %w", err)
 	}
+	if err := privateDBFiles(path); err != nil { // 0600 before SQLite creates anything
+		return nil, err
+	}
 	dsn := DSN(path)
 	if opts.UnsafeFastTestIO {
 		dsn = strings.NewReplacer("journal_mode(WAL)", "journal_mode(MEMORY)", "synchronous(NORMAL)", "synchronous(OFF)").Replace(dsn)
@@ -152,6 +160,10 @@ func Open(ctx context.Context, path string, opts Options) (*DB, error) {
 	w.SetConnMaxIdleTime(0)
 	d := &DB{path: path, w: w, wc: newStmtCache(w), opts: opts, skipped: map[projections.SkipKey]int{}}
 	if err := d.init(ctx); err != nil {
+		_ = d.Close()
+		return nil, err
+	}
+	if err := privateDBFiles(path); err != nil { // the -wal and -shm exist now
 		_ = d.Close()
 		return nil, err
 	}

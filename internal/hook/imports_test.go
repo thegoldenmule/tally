@@ -16,10 +16,11 @@ func TestImportsStayLight(t *testing.T) {
 		t.Fatalf("go list: %v", err)
 	}
 	allowed := map[string]bool{
-		"tally/internal/hook":      true,
-		"tally/internal/spool":     true,
-		"tally/internal/runtime":   true,
-		"github.com/oklog/ulid/v2": true,
+		"tally/internal/hook":             true,
+		"tally/internal/spool":            true,
+		"tally/internal/runtime/safefile": true,
+		"tally/internal/runtime":          true,
+		"github.com/oklog/ulid/v2":        true,
 	}
 	// internal/runtime may use golang.org/x/sys (EnsureDaemon, WP D).
 	for _, p := range strings.Fields(string(out)) {

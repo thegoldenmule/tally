@@ -1521,7 +1521,7 @@ components:
       additionalProperties: false
       properties:
         before:
-          description: RFC 3339 instant; blobs created before it are purged
+          description: RFC 3339 instant, not in the future; blobs created before it are purged
           format: date-time
           type: string
         kind:
@@ -1533,13 +1533,51 @@ components:
             - error_details
             - compact_summary
             - custom_instructions
+            - hook_payload
           type: string
       required:
         - before
       type: object
+    PurgeRecord:
+      additionalProperties: false
+      properties:
+        artifacts:
+          description: rollback-* and failed-* backup files deleted
+          format: int64
+          type: integer
+        at:
+          format: date-time
+          type: string
+        cutoff:
+          format: date-time
+          type: string
+        deleted:
+          format: int64
+          type: integer
+        kinds:
+          items:
+            type: string
+          type: array
+        trigger:
+          enum:
+            - retention
+            - user
+          type: string
+      required:
+        - at
+        - trigger
+        - cutoff
+        - kinds
+        - deleted
+        - artifacts
+      type: object
     PurgeResult:
       additionalProperties: false
       properties:
+        artifacts:
+          description: rollback-* and failed-* backup files deleted
+          format: int64
+          type: integer
         bytes:
           format: int64
           type: integer
@@ -1549,6 +1587,7 @@ components:
       required:
         - deleted
         - bytes
+        - artifacts
       type: object
     RebuildBody:
       additionalProperties: false
@@ -1915,6 +1954,113 @@ components:
         - server
         - backups
       type: object
+    SettingsBody:
+      additionalProperties: false
+      properties:
+        backups:
+          $ref: "#/components/schemas/BackupSettings"
+        calendar_poll:
+          description: Calendar poll interval (5m–1h)
+          type: string
+        count_tentative:
+          description: Count tentative meetings (low confidence)
+          type: boolean
+        description_template:
+          description: Template for proposal descriptions (PLAN.md §6.5)
+          type: string
+        git_scan:
+          description: Git scan interval (5m–1h)
+          type: string
+        grid_minutes:
+          description: Snap grid in minutes
+          enum:
+            - 5
+            - 6
+            - 10
+            - 15
+            - 30
+            - 60
+          format: int64
+          type: integer
+        identity:
+          $ref: "#/components/schemas/IdentitySettings"
+        idle_threshold:
+          description: Bridge gaps shorter than this between turns (2–60m)
+          type: string
+        lead_in:
+          description: Time before a prompt counted as engaged (0–10m)
+          type: string
+        max_unattended_turn:
+          description: Cap on a single turn's length (5m–4h)
+          type: string
+        meeting_precedence:
+          enum:
+            - meeting_over_claude
+            - claude_over_meeting
+            - conflict
+          type: string
+        min_cell_fill:
+          description: Fraction of a cell the winner must cover
+          format: double
+          maximum: 1
+          minimum: 0.1
+          type: number
+        parallel_attribution:
+          enum:
+            - last_prompt
+            - split_even
+            - longest
+          type: string
+        prompt_retention_days:
+          description: Days to keep prompt/command blobs; 0 = don't store, -1 = forever
+          format: int64
+          minimum: -1
+          type: integer
+        resolved_timezone:
+          description: The IANA zone days are computed in (the timezone setting, or the system zone for "system"); empty when the system zone is unknown. Read-only.
+          type: string
+        review_time:
+          description: Local time the day becomes ready for review, HH:MM
+          type: string
+        server:
+          $ref: "#/components/schemas/ServerSettings"
+        tail_after_stop:
+          description: Time after Stop counted as engaged (0–15m)
+          type: string
+        ticket_regex:
+          description: Regex that extracts ticket ids from branch names
+          type: string
+        timezone:
+          description: IANA zone name or "system"
+          type: string
+        update:
+          $ref: "#/components/schemas/UpdateSettings"
+        work_hours:
+          $ref: "#/components/schemas/WorkHours"
+      required:
+        - resolved_timezone
+        - grid_minutes
+        - min_cell_fill
+        - lead_in
+        - tail_after_stop
+        - idle_threshold
+        - max_unattended_turn
+        - parallel_attribution
+        - meeting_precedence
+        - count_tentative
+        - work_hours
+        - timezone
+        - review_time
+        - ticket_regex
+        - identity
+        - description_template
+        - prompt_retention_days
+        - calendar_poll
+        - git_scan
+        - update
+        - server
+        - backups
+      type: object
     ShiftEntriesBody:
       additionalProperties: false
       properties:
@@ -2011,6 +2157,9 @@ components:
         event_count:
           format: int64
           type: integer
+        last_purge:
+          $ref: "#/components/schemas/PurgeRecord"
+          description: "The last purge: when, what started it, the cutoff, kinds and counts (never text)"
         os:
           type: string
         quarantined:
@@ -2199,7 +2348,7 @@ components:
       additionalProperties: false
       properties:
         can_rollback:
-          description: bin/tally.prev exists
+          description: "bin/tally.prev exists and is still offered: until 7 days after update-ok"
           type: boolean
         channel:
           enum:
@@ -4811,7 +4960,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Settings"
+                $ref: "#/components/schemas/SettingsBody"
           description: OK
         default:
           content:
@@ -4836,7 +4985,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Settings"
+                $ref: "#/components/schemas/SettingsBody"
           description: OK
         "400":
           content:
@@ -5100,7 +5249,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorModel"
           description: Internal Server Error
-      summary: Purge prompt/command blobs per retention
+      summary: Purge free-text blobs (and rollback backups) created before an instant
       tags:
         - system
   /api/system/rebuild:
