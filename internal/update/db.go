@@ -402,6 +402,8 @@ type SchemaTooNewError struct {
 	Backup string
 }
 
+// Error describes the version gap and, when there is one, the backup to
+// restore.
 func (e *SchemaTooNewError) Error() string {
 	msg := fmt.Sprintf("update: the database schema (version %d) is newer than this binary supports (version %d)", e.DB, e.Binary)
 	if e.Backup != "" {
