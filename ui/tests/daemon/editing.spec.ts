@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
-import { freshDay, runDate, withSharedDay } from './helpers'
+import { freshDay, runDate } from './helpers'
 import { laneY, tracks, xAt } from '../app/helpers'
 
 interface Entry {
@@ -146,30 +146,28 @@ test('deleting two entries is one undo step', async ({ page }, testInfo) => {
 })
 
 test('accepting a suggestion creates an entry, and undo brings the suggestion back', async ({ page }) => {
-  // The staged day is shared with other specs (and with copies of this one): take turns.
-  test.setTimeout(120_000)
-  await withSharedDay(async () => {
-    const date = '2026-11-02' // the staged single-repo day, the only one with suggestions
-    await expect.poll(async () => (await day(page, date)).proposals.length, { timeout: 20_000 }).toBeGreaterThan(0)
-    // catalog.spec.ts (WP I) approves this shared day and leaves it approved; with one worker (CI)
-    // it runs first. Reopen it for this test and approve it again afterwards, as it was found.
-    const wasApproved = (await day(page, date)).status === 'approved'
-    if (wasApproved) expect((await page.request.post(`/api/days/${date}/reopen`)).ok()).toBeTruthy()
-    const before = await day(page, date)
-    const p = before.proposals[0]
-    await openDay(page, date)
-    await page.getByRole('button', { name: /^Accept suggestion: / }).first().click()
-    await expect
-      .poll(async () => (await day(page, date)).entries.filter((e) => e.origin === 'proposal').map((e) => `${e.start}/${e.end}`))
-      .toEqual([`${p.start}/${p.end}`])
-    await page.keyboard.press('ControlOrMeta+z')
-    await expect.poll(async () => (await day(page, date)).entries.length).toBe(before.entries.length)
-    await expect.poll(async () => (await day(page, date)).proposals.map((x) => x.id)).toContain(p.id)
-    if (wasApproved) {
-      const d = await day(page, date)
-      expect((await page.request.post(`/api/days/${date}/approve`, { data: { entries_hash: d.entries_hash ?? '' } })).ok()).toBeTruthy()
-    }
-  })
+  // The staged single-repo day, the only one with suggestions; catalog.spec.ts uses it too, never
+  // at the same time (the daemon project runs workers: 1; each --shard has its own daemon).
+  const date = '2026-11-02'
+  await expect.poll(async () => (await day(page, date)).proposals.length, { timeout: 20_000 }).toBeGreaterThan(0)
+  // catalog.spec.ts (WP I) approves this shared day and leaves it approved; with one worker (CI)
+  // it runs first. Reopen it for this test and approve it again afterwards, as it was found.
+  const wasApproved = (await day(page, date)).status === 'approved'
+  if (wasApproved) expect((await page.request.post(`/api/days/${date}/reopen`)).ok()).toBeTruthy()
+  const before = await day(page, date)
+  const p = before.proposals[0]
+  await openDay(page, date)
+  await page.getByRole('button', { name: /^Accept suggestion: / }).first().click()
+  await expect
+    .poll(async () => (await day(page, date)).entries.filter((e) => e.origin === 'proposal').map((e) => `${e.start}/${e.end}`))
+    .toEqual([`${p.start}/${p.end}`])
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect.poll(async () => (await day(page, date)).entries.length).toBe(before.entries.length)
+  await expect.poll(async () => (await day(page, date)).proposals.map((x) => x.id)).toContain(p.id)
+  if (wasApproved) {
+    const d = await day(page, date)
+    expect((await page.request.post(`/api/days/${date}/approve`, { data: { entries_hash: d.entries_hash ?? '' } })).ok()).toBeTruthy()
+  }
 })
 
 test('an edit made elsewhere during a drag gives a 409 toast and the latest version', async ({ page }, testInfo) => {

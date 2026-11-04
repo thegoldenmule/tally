@@ -1,6 +1,4 @@
 // Shared helpers of the real-daemon specs.
-import { mkdirSync, rmSync, statSync } from 'node:fs'
-import path from 'node:path'
 import { expect, type Page, type TestInfo } from '@playwright/test'
 
 /**
@@ -14,34 +12,6 @@ export function runDate(info: TestInfo, base: string, dir: 1 | -1 = 1): string {
   const weeks = info.repeatEachIndex * 3 + info.retry
   const [y, m, d] = base.split('-').map(Number)
   return new Date(Date.UTC(y, m - 1, d + dir * 7 * weeks)).toISOString().slice(0, 10)
-}
-
-/**
- * Runs `fn` while holding the lock on the staged scenario day (2026-11-02), the one day with
- * suggestions, which several specs reopen, edit, approve and export. Workers (and the copies
- * `--repeat-each` makes) take turns through an atomic mkdir in the e2e data dir. A lock older
- * than two minutes is left over from a killed worker and is broken.
- */
-export async function withSharedDay<T>(fn: () => Promise<T>): Promise<T> {
-  const lock = path.join(process.env.E2E_DATA_DIR!, 'e2e-shared-day.lock')
-  for (;;) {
-    try {
-      mkdirSync(lock)
-      break
-    } catch {
-      try {
-        if (Date.now() - statSync(lock).mtimeMs > 120_000) rmSync(lock, { recursive: true, force: true })
-      } catch {
-        // released meanwhile
-      }
-      await new Promise((r) => setTimeout(r, 100))
-    }
-  }
-  try {
-    return await fn()
-  } finally {
-    rmSync(lock, { recursive: true, force: true })
-  }
 }
 
 /**
