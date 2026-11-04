@@ -308,6 +308,10 @@ components:
           items:
             type: string
           type: array
+        days:
+          items:
+            $ref: "#/components/schemas/DayHash"
+          type: array
         deleted_entry_ids:
           items:
             type: string
@@ -326,6 +330,7 @@ components:
         - deleted_entry_ids
         - gap_marks
         - dates
+        - days
       type: object
     CommitMarker:
       additionalProperties: false
@@ -446,11 +451,9 @@ components:
           format: date-time
           type: string
         origin:
-          description: Default user
+          description: Only user (the default); proposals are accepted with POST /api/days/{date}/accept
           enum:
             - user
-            - proposal
-            - import
           type: string
         project_id:
           type: string
@@ -470,6 +473,17 @@ components:
           type: string
       required:
         - date
+      type: object
+    DayHash:
+      additionalProperties: false
+      properties:
+        date:
+          type: string
+        inputs_hash:
+          type: string
+      required:
+        - date
+        - inputs_hash
       type: object
     DayModel:
       additionalProperties: false

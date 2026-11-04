@@ -111,7 +111,7 @@ type CreateEntryBody struct {
 	TaskID      string            `json:"task_id,omitempty"`
 	Description string            `json:"description,omitempty"`
 	Billable    *bool             `json:"billable,omitempty" doc:"Default: the project's billable_default"`
-	Origin      model.EntryOrigin `json:"origin,omitempty" enum:"user,proposal,import" doc:"Default user"`
+	Origin      model.EntryOrigin `json:"origin,omitempty" enum:"user" doc:"Only user (the default); proposals are accepted with POST /api/days/{date}/accept"`
 }
 
 // CreateEntryInput is the createEntry request.

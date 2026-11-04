@@ -1040,6 +1040,7 @@ export interface components {
             correlation_id: string;
             /** @description Days whose DayModel changed */
             dates: string[];
+            days: components["schemas"]["DayHash"][];
             deleted_entry_ids: string[];
             entries: components["schemas"]["Entry"][];
             gap_marks: components["schemas"]["GapMark"][];
@@ -1086,10 +1087,10 @@ export interface components {
             /** Format: date-time */
             end: string;
             /**
-             * @description Default user
+             * @description Only user (the default); proposals are accepted with POST /api/days/{date}/accept
              * @enum {string}
              */
-            origin?: "user" | "proposal" | "import";
+            origin?: "user";
             project_id?: string;
             /** Format: date-time */
             start: string;
@@ -1097,6 +1098,10 @@ export interface components {
         };
         DayChangedEvent: {
             date: string;
+        };
+        DayHash: {
+            date: string;
+            inputs_hash: string;
         };
         DayModel: {
             /** Format: date-time */

@@ -27,6 +27,7 @@ import (
 
 	"github.com/oklog/ulid/v2"
 
+	"tally/internal/app/daymodel"
 	"tally/internal/engine"
 	"tally/internal/events"
 	"tally/internal/model"
@@ -49,6 +50,10 @@ type Service struct {
 	Now func() time.Time
 	// NewID mints entry ids, gap ids and correlation ids (default a ULID).
 	NewID func() string
+	// Read is a read handle (the store's read pool). When set, every result
+	// carries the inputs_hash of each changed day after the command
+	// ([Result.Days]), so a client's next accept is not stale.
+	Read db.DBTX
 }
 
 func (s *Service) now() time.Time {
@@ -75,6 +80,16 @@ type Result struct {
 	DeletedEntryIDs []string
 	GapMarks        []model.GapMark
 	Dates           []model.LocalDate
+	// Days is the DayModel inputs_hash of each of Dates after the commit
+	// (empty without [Service.Read]). It is read right after the commit, so
+	// a change that commits in between is already included.
+	Days []DayHash
+}
+
+// DayHash is a day's inputs_hash after a command.
+type DayHash struct {
+	Date       model.LocalDate
+	InputsHash string
 }
 
 // InvalidError is a request the command cannot carry out as given (HTTP 422).
@@ -207,7 +222,28 @@ func (s *Service) runCaused(ctx context.Context, cause string, fn func(c *tx) er
 	if err != nil {
 		return Result{}, err
 	}
-	return c.result(), nil
+	r := c.result()
+	r.Days = s.hashes(ctx, r.Dates)
+	return r, nil
+}
+
+// hashes reads the inputs hash of each date after a commit. A day whose
+// hash cannot be computed (unknown system zone) is left out; the client
+// then refetches it as usual.
+func (s *Service) hashes(ctx context.Context, dates []model.LocalDate) []DayHash {
+	out := []DayHash{}
+	if s.Read == nil {
+		return out
+	}
+	b := &daymodel.Builder{DB: s.Read, UpdateSource: s.UpdateSource}
+	for _, d := range dates {
+		snap, err := b.Snapshot(ctx, d)
+		if err != nil {
+			continue
+		}
+		out = append(out, DayHash{Date: d, InputsHash: snap.Hash})
+	}
+	return out
 }
 
 func (c *tx) result() Result {
