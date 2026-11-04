@@ -28,6 +28,8 @@ export interface DayHeaderProps {
   commands: DayCommands
   onHelp: () => void
   pending: boolean
+  /** Edits in flight or the day refetching: Approve waits for the entries_hash to settle. */
+  settling: boolean
   actions: DayActions
   /** Whether the "Ready for review" badge shows (review_time passed, not approved). */
   readyForReview: boolean
@@ -165,7 +167,7 @@ export function DayHeader(p: DayHeaderProps) {
           </Button>
         ) : (
           // Pending edits would change entries_hash: approve what the server has, once it has it.
-          <Button size="sm" isDisabled={actions.busy || p.pending} onPress={() => void actions.approve()}>
+          <Button size="sm" isDisabled={actions.busy || p.settling} onPress={() => void actions.approve()}>
             Approve day
           </Button>
         )}

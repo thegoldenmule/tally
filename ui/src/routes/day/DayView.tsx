@@ -145,6 +145,10 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
   }
   const readOnly = day.status === 'approved'
   const grid = gridOverride ?? day.settings.grid_minutes
+  // What the day shows may be about to change (edits in flight, a refetch running): approving
+  // would send an entries_hash that may already be stale, and a conflict action could act on a
+  // conflict that is gone. Both wait.
+  const settling = ops.length > 0 || dayQ.isFetching
   const setReview = (on: boolean) => {
     onReview?.(on)
     announce(on ? 'Review mode on: only unresolved items are shown.' : 'Review mode off.', 'polite')
@@ -165,6 +169,7 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
         commands={commands}
         onHelp={() => setHelpOpen(true)}
         pending={ops.length > 0}
+        settling={settling}
         actions={actions}
         readyForReview={readyForReview}
         review={!!review}
@@ -173,7 +178,7 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
       />
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <section aria-label={`Timeline for ${day.date}`} className="min-w-0 flex-1 overflow-x-auto px-4 py-3">
-          {review && <ReviewBar day={day} unresolved={unresolved!} actions={actions} pending={ops.length > 0} onExit={() => setReview(false)} />}
+          {review && <ReviewBar day={day} unresolved={unresolved!} actions={actions} pending={settling} onExit={() => setReview(false)} />}
           {readOnly && (
             <div className="mb-2 flex items-center gap-2 text-sm text-muted-foreground" data-testid="approved-banner">
               <span>This day is approved. Reopen it to make changes.</span>
@@ -213,7 +218,7 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
           commands={commands}
           readOnly={readOnly}
           pickerRef={pickerRef}
-          emptySlot={slots?.conflictsDrawer ?? <ConflictsDrawer day={day} entries={entries} catalog={catalog} commands={commands} readOnly={readOnly} />}
+          emptySlot={slots?.conflictsDrawer ?? <ConflictsDrawer day={day} entries={entries} catalog={catalog} commands={commands} readOnly={readOnly} busy={settling} />}
         />
       </div>
       <HelpDialog isOpen={helpOpen} onOpenChange={setHelpOpen} />

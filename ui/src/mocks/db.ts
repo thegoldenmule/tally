@@ -11,6 +11,7 @@ import type {
   GapMark,
   PatchEntryBody,
   Project,
+  ProjectKey,
   Proposal,
   Rule,
   RuleBody,
@@ -282,7 +283,10 @@ export class MockDb {
         entries: clone(entries),
         deleted_entry_ids: deleted,
         gap_marks: [...ch.marks.values()].map((m) => m.after).filter((m): m is GapMark => !!m),
-        days: dates.map((d) => ({ date: d, inputs_hash: this.getDay(d).inputs_hash })),
+        days: dates.map((d) => {
+          const day = this.getDay(d)
+          return { date: d, inputs_hash: day.inputs_hash, entries_hash: day.entries_hash ?? '' }
+        }),
       },
     }
   }
@@ -538,18 +542,22 @@ export class MockDb {
    * uncovered time becomes entries of the chosen candidate (split evenly: consecutive equal
    * shares). One correlation id.
    */
-  resolveConflict(date: string, id: string, body: { resolution: 'give' | 'split_even'; party?: number }): MockReply {
+  resolveConflict(
+    date: string,
+    id: string,
+    body: { resolution: 'give' | 'split_even'; entry_id?: string; key?: ProjectKey; rule_id?: string },
+  ): MockReply {
     const lock = this.locked(date)
     if (lock) return lock
     const c = this.getDay(date).conflicts.find((x) => x.id === id)
     if (!c) return conflict('conflict_gone', `conflict ${id} is no longer a conflict of ${date}`)
-    const party = body.party ?? 0
     const ch = this.begin(date)
     const range = iv(c)
     if (c.kind === 'overlap' && c.entry_ids.length === 2) {
       const es = c.entry_ids.map((x) => this.find(x)?.e)
       if (!es[0] || !es[1]) return problem(404, 'Not Found', 'entry not found')
-      if (body.resolution === 'give' && party > 1) return problem(422, 'Unprocessable Entity', 'party must be 0 or 1')
+      const party = body.resolution === 'give' ? c.entry_ids.indexOf(body.entry_id ?? '') : 0
+      if (party < 0) return conflict('party_gone', `entry ${body.entry_id} is no longer a party of the conflict`)
       const first = parseInstant(es[1].start) < parseInstant(es[0].start) ? 1 : 0
       const mid = Math.floor((range.start + (range.end - range.start) / 2) / 60000) * 60000
       const cuts: Interval[][] =
@@ -571,7 +579,10 @@ export class MockDb {
     }
     const n = c.candidates.length
     if (n === 0) return problem(422, 'Unprocessable Entity', `a ${c.kind} conflict has nothing to give its time to`)
-    if (body.resolution === 'give' && party >= n) return problem(422, 'Unprocessable Entity', `party must be below ${n}`)
+    const sameKey = (k?: ProjectKey) =>
+      !!k && (body.key?.project_id ?? '') === (k.project_id ?? '') && (body.key?.task_id ?? '') === (k.task_id ?? '') && !!body.key?.billable === k.billable
+    const party = body.resolution === 'give' ? c.candidates.findIndex((x) => sameKey(x.key) && (!body.rule_id || x.rule_id === body.rule_id)) : 0
+    if (party < 0) return conflict('party_gone', 'that candidate is no longer a party of the conflict')
     const s = this.state(date)
     const free = subtract([range], [...s.entries.map(iv), ...s.gapMarks.map(iv)])
     const total = free.reduce((t, f) => t + f.end - f.start, 0)

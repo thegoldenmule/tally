@@ -31,21 +31,28 @@ export interface SelectionPanelProps {
   emptySlot?: ReactNode
 }
 
+/** Opens the "Remember this" dialog with a snapshot of the suggested rule. */
+type OnRemember = (rule: RuleBody) => void
+
 /** The selection panel. */
 export function SelectionPanel(p: SelectionPanelProps) {
   const sel = p.selection.selected
   const block = sel.length === 1 ? findBlock(p.lanes, sel[0]) : undefined
+  // The dialog lives here, above the selection, with a snapshot of the rule: a live refetch that
+  // replaces or deselects the block must not close it mid-edit.
+  const [remembering, setRemembering] = useState<RuleBody | null>(null)
   return (
     <aside aria-label="Selection" className="flex w-full shrink-0 flex-col gap-4 overflow-y-auto border-t p-4 text-sm lg:w-80 lg:border-t-0 lg:border-l">
       {sel.length > 1 ? (
         <MultiPanel {...p} />
       ) : block?.kind === 'entry' ? (
-        <EntryPanel key={block.id} {...p} block={block} />
+        <EntryPanel key={block.id} {...p} block={block} onRemember={setRemembering} />
       ) : block ? (
-        <EvidencePanel key={block.id} {...p} block={block} />
+        <EvidencePanel key={block.id} {...p} block={block} onRemember={setRemembering} />
       ) : (
         <DaySummary {...p} />
       )}
+      {remembering && <RememberThisDialog rule={remembering} catalog={p.catalog} onClose={() => setRemembering(null)} />}
     </aside>
   )
 }
@@ -236,25 +243,23 @@ function RememberThis({
   projectId,
   taskId,
   readOnly,
-  catalog,
+  onRemember,
 }: {
   evidence: TLBlock[]
   projectId?: string
   taskId?: string
   readOnly: boolean
-  catalog: Catalog
+  onRemember: OnRemember
 }) {
   const rule = projectId ? ruleFrom(evidence, projectId, taskId) : undefined
-  const [open, setOpen] = useState(false)
   const reason = !projectId ? 'Choose a project first.' : !rule ? 'No repo or meeting evidence to base a rule on.' : undefined
   return (
     <div className="flex flex-col gap-1">
-      <Button variant="outline" size="sm" isDisabled={!!reason || readOnly} onPress={() => setOpen(true)}>
+      <Button variant="outline" size="sm" isDisabled={!!reason || readOnly} onPress={() => rule && onRemember(structuredClone(rule))}>
         <BookmarkPlusIcon aria-hidden />
         Remember this
       </Button>
       {reason && <span className="text-xs text-muted-foreground">{reason}</span>}
-      {open && rule && <RememberThisDialog rule={rule} catalog={catalog} onClose={() => setOpen(false)} />}
     </div>
   )
 }
@@ -322,7 +327,7 @@ function ProjectPicker({
   )
 }
 
-function EntryPanel(p: SelectionPanelProps & { block: TLBlock }) {
+function EntryPanel(p: SelectionPanelProps & { block: TLBlock; onRemember: OnRemember }) {
   const tz = p.day.timezone
   const entry = p.entries.find((e) => e.id === entryIdOf(p.block.id))
   const [rangeError, setRangeError] = useState<string>()
@@ -394,12 +399,12 @@ function EntryPanel(p: SelectionPanelProps & { block: TLBlock }) {
         </h3>
         <EvidenceList items={evidenceItems(evidence)} />
       </section>
-      <RememberThis evidence={evidence} projectId={entry.project_id} taskId={entry.task_id} readOnly={p.readOnly} catalog={p.catalog} />
+      <RememberThis evidence={evidence} projectId={entry.project_id} taskId={entry.task_id} readOnly={p.readOnly} onRemember={p.onRemember} />
     </>
   )
 }
 
-function EvidencePanel(p: SelectionPanelProps & { block: TLBlock }) {
+function EvidencePanel(p: SelectionPanelProps & { block: TLBlock; onRemember: OnRemember }) {
   const b = p.block
   const tz = p.day.timezone
   const [projectId, setProjectId] = useState(b.key?.project_id)
@@ -461,7 +466,7 @@ function EvidencePanel(p: SelectionPanelProps & { block: TLBlock }) {
               setTaskId(tid)
             }}
           />
-          <RememberThis evidence={evidence} projectId={projectId} taskId={taskId} readOnly={p.readOnly} catalog={p.catalog} />
+          <RememberThis evidence={evidence} projectId={projectId} taskId={taskId} readOnly={p.readOnly} onRemember={p.onRemember} />
         </>
       )}
     </>
