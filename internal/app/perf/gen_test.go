@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"tally/internal/app/projectors"
-	"tally/internal/model"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/app/projectors"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // generate runs a generator over opts into a fresh store in dir.

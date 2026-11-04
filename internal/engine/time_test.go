@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/intervals"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/intervals"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // Phase 5 time correctness (WP P5-time): the engine across DST transitions,

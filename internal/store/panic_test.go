@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // TestRetentionLoopSurvivesPanic (M2): a retention pass that panics is

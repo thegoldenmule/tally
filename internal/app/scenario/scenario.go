@@ -21,8 +21,8 @@ import (
 	"strings"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // Scenario is one day scenario directory.

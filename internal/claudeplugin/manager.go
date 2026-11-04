@@ -15,10 +15,10 @@ import (
 	"sync"
 	"time"
 
-	"tally/internal/claudeplugin/integrationproj"
-	"tally/internal/events"
-	"tally/internal/store"
-	"tally/internal/store/db"
+	"github.com/thegoldenmule/tally/internal/claudeplugin/integrationproj"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/store/db"
 )
 
 // Scope is the only install scope tally uses: user scope applies to every

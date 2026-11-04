@@ -14,11 +14,11 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"tally/internal/api/apitypes"
-	"tally/internal/app/daymodel"
-	catcmd "tally/internal/commands/catalog"
-	"tally/internal/events"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/api/apitypes"
+	"github.com/thegoldenmule/tally/internal/app/daymodel"
+	catcmd "github.com/thegoldenmule/tally/internal/commands/catalog"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // Deps are the handler dependencies.

@@ -26,7 +26,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"tally/internal/runtime/install"
+	"github.com/thegoldenmule/tally/internal/runtime/install"
 )
 
 var startDataDir string

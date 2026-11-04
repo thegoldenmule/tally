@@ -9,7 +9,7 @@ import (
 	"slices"
 	"time"
 
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // InputsHash returns DayModel.InputsHash for these arguments without

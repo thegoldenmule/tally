@@ -9,9 +9,9 @@ import (
 
 	"github.com/danielgtaylor/huma/v2/humatest"
 
-	"tally/internal/api/days"
-	"tally/internal/engine"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/api/days"
+	"github.com/thegoldenmule/tally/internal/engine"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 type modeler func(context.Context, model.LocalDate) (model.DayModel, error)

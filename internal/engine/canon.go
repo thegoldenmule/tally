@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // canonical returns a deep copy of in with every instant in UTC, every slice

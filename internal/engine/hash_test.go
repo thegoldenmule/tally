@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 var (

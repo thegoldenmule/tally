@@ -518,7 +518,7 @@ func TestImportsStayLight(t *testing.T) {
 			t.Fatalf("%s: go list: %v\n%s", goos, err, out)
 		}
 		for _, dep := range strings.Fields(string(out)) {
-			if dep == "tally/internal/runtime" || strings.HasPrefix(dep, "golang.org/x/sys/") {
+			if dep == "github.com/thegoldenmule/tally/internal/runtime" || strings.HasPrefix(dep, "golang.org/x/sys/") {
 				continue
 			}
 			t.Errorf("%s: internal/runtime depends on %s", goos, dep)

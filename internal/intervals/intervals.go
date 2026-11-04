@@ -24,7 +24,7 @@ import (
 	"slices"
 	"time"
 
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // Interval is a half-open UTC time range [Start, End). It is the model type,

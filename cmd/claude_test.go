@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"tally/internal/claudeplugin"
+	"github.com/thegoldenmule/tally/internal/claudeplugin"
 )
 
 // runClaudeCmd runs `tally claude <args>` with no claude CLI on PATH and an

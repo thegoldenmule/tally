@@ -17,7 +17,7 @@ import (
 	"strconv"
 	"time"
 
-	"tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime"
 )
 
 // Endpoint paths (mirrors internal/api/server; kept here so the CLI does not

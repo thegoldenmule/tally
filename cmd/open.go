@@ -29,9 +29,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"tally/internal/api/server"
-	"tally/internal/runtime"
-	"tally/internal/runtime/client"
+	"github.com/thegoldenmule/tally/internal/api/server"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime/client"
 )
 
 var (

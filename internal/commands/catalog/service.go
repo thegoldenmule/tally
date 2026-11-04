@@ -14,11 +14,11 @@ import (
 
 	"github.com/oklog/ulid/v2"
 
-	"tally/internal/app/daymodel"
-	"tally/internal/events"
-	"tally/internal/export"
-	"tally/internal/store"
-	"tally/internal/store/db"
+	"github.com/thegoldenmule/tally/internal/app/daymodel"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/export"
+	"github.com/thegoldenmule/tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/store/db"
 )
 
 // Kind classifies a command error for the HTTP layer.

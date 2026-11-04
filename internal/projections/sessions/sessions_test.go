@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/projections/projtest"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/projections/projtest"
 )
 
 func TestSessions(t *testing.T) {

@@ -28,8 +28,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"tally/internal/claudeplugin"
-	"tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/claudeplugin"
+	"github.com/thegoldenmule/tally/internal/events"
 )
 
 // claudeDataDir is the --data-dir flag of the claude subcommands.

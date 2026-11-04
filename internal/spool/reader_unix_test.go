@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/runtime/safefile"
+	"github.com/thegoldenmule/tally/internal/runtime/safefile"
 )
 
 // TestReadFIFO (L6): a FIFO named like a record is never opened (opening

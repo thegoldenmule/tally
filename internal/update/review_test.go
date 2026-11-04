@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/model"
-	"tally/internal/runtime"
-	"tally/internal/store"
-	"tally/internal/update/updatetest"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/update/updatetest"
 )
 
 // H1: an old, validly signed release served as "latest" is refused.

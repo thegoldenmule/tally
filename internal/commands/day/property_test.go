@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	daycmd "tally/internal/commands/day"
-	"tally/internal/events"
-	"tally/internal/model"
-	"tally/internal/projections/builtin"
-	"tally/internal/projections/days"
-	"tally/internal/projections/entries"
-	"tally/internal/store"
+	daycmd "github.com/thegoldenmule/tally/internal/commands/day"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/projections/builtin"
+	"github.com/thegoldenmule/tally/internal/projections/days"
+	"github.com/thegoldenmule/tally/internal/projections/entries"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // TestCommandSequencesKeepVersions runs random command sequences (valid

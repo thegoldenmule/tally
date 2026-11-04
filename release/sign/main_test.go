@@ -13,9 +13,9 @@ import (
 
 	"aead.dev/minisign"
 
-	"tally/internal/update"
-	"tally/internal/update/updatetest"
-	"tally/release/internal/manifest"
+	"github.com/thegoldenmule/tally/internal/update"
+	"github.com/thegoldenmule/tally/internal/update/updatetest"
+	"github.com/thegoldenmule/tally/release/internal/manifest"
 )
 
 // checksums returns a well-formed checksums.txt for version.
@@ -166,13 +166,13 @@ func TestMatchesUpdater(t *testing.T) {
 
 // The signer holds the secret key in memory, so it links only the standard
 // library, minisign and its x/crypto, and the stdlib-only tally/release
-// packages: no tally/internal/update and its third-party tree.
+// packages: no github.com/thegoldenmule/tally/internal/update and its third-party tree.
 func TestSignerDependencies(t *testing.T) {
 	out, err := exec.Command("go", "list", "-deps", "-f", "{{if not .Standard}}{{.ImportPath}}{{end}}", ".").Output()
 	if err != nil {
 		t.Skipf("go list: %v", err)
 	}
-	allowed := []string{"aead.dev/minisign", "golang.org/x/crypto/", "golang.org/x/sys/", "tally/release", "tally/release/internal/manifest", "tally/release/sign"}
+	allowed := []string{"aead.dev/minisign", "golang.org/x/crypto/", "golang.org/x/sys/", "github.com/thegoldenmule/tally/release", "github.com/thegoldenmule/tally/release/internal/manifest", "github.com/thegoldenmule/tally/release/sign"}
 	for _, dep := range strings.Fields(string(out)) {
 		if !slices.ContainsFunc(allowed, func(a string) bool {
 			return dep == a || (strings.HasSuffix(a, "/") && strings.HasPrefix(dep, a))

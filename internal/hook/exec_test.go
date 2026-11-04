@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/runtime"
-	"tally/internal/spool"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/spool"
 )
 
 // buildLDFlags are the link flags of the binary every exec test, the
@@ -53,7 +53,7 @@ func buildTally() (string, error) {
 		return "", err
 	}
 	exe := filepath.Join(buildDir, "tally"+exeSuffix())
-	out, err := exec.Command("go", "build", "-ldflags", buildLDFlags, "-o", exe, "tally").CombinedOutput()
+	out, err := exec.Command("go", "build", "-ldflags", buildLDFlags, "-o", exe, "github.com/thegoldenmule/tally").CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("go build: %v\n%s", err, out)
 	}

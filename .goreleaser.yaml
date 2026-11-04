@@ -20,7 +20,7 @@
 #   TALLY_EXTRA_TRUSTED_KEYS  optional extra trusted public keys (rotation).
 #
 # The -X paths below name the Go module ("tally"). When the module is renamed
-# (§12.5 step 2), replace "tally/internal/update" here too;
+# (§12.5 step 2), replace "github.com/thegoldenmule/tally/internal/update" here too;
 # internal/update's TestGoreleaserLdflagsMatchModule fails until you do.
 # yaml-language-server: $schema=https://goreleaser.com/static/schema.json
 version: 2
@@ -58,11 +58,11 @@ builds:
       # (docs/RELEASING.md). release/internal/manifest's
       # TestDefaultSourceLdflag pins this template.
       - >-
-        -X tally/internal/update.DefaultSource={{ if and (not .IsSnapshot) (envOrDefault "TALLY_DEFAULT_UPDATE_SOURCE" "") }}{{ envOrDefault "TALLY_DEFAULT_UPDATE_SOURCE" "" }}{{ else }}off{{ end }}
+        -X github.com/thegoldenmule/tally/internal/update.DefaultSource={{ if and (not .IsSnapshot) (envOrDefault "TALLY_DEFAULT_UPDATE_SOURCE" "") }}{{ envOrDefault "TALLY_DEFAULT_UPDATE_SOURCE" "" }}{{ else }}off{{ end }}
       # Extra trusted minisign public keys for rotation (§12.2), comma
       # separated base64 key lines. Every release/*.pub file is embedded and
       # trusted already; this adds keys that are not committed as files.
-      - -X tally/internal/update.TrustedKeys={{ envOrDefault "TALLY_EXTRA_TRUSTED_KEYS" "" }}
+      - -X github.com/thegoldenmule/tally/internal/update.TrustedKeys={{ envOrDefault "TALLY_EXTRA_TRUSTED_KEYS" "" }}
 
 archives:
   # Asset names must end in <os>_<arch>.<ext> so the self-updater can find

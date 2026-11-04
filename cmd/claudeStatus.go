@@ -30,7 +30,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"tally/internal/claudeplugin"
+	"github.com/thegoldenmule/tally/internal/claudeplugin"
 )
 
 var claudeStatusJSON bool

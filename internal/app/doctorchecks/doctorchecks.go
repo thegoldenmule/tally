@@ -27,16 +27,16 @@ import (
 	"strings"
 	"sync"
 
-	"tally/internal/app/compose"
-	"tally/internal/claudeplugin"
-	"tally/internal/projections/settings"
-	"tally/internal/runtime"
-	"tally/internal/runtime/client"
-	"tally/internal/runtime/doctor"
-	"tally/internal/sources/calendar"
-	"tally/internal/store"
-	"tally/internal/store/migrations"
-	"tally/internal/update"
+	"github.com/thegoldenmule/tally/internal/app/compose"
+	"github.com/thegoldenmule/tally/internal/claudeplugin"
+	"github.com/thegoldenmule/tally/internal/projections/settings"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime/client"
+	"github.com/thegoldenmule/tally/internal/runtime/doctor"
+	"github.com/thegoldenmule/tally/internal/sources/calendar"
+	"github.com/thegoldenmule/tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/store/migrations"
+	"github.com/thegoldenmule/tally/internal/update"
 )
 
 // PluginManager builds the Claude plugin manager the claude_plugin check

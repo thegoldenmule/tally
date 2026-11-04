@@ -21,9 +21,9 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"tally/internal/api/apitypes"
-	"tally/internal/commands/day"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/api/apitypes"
+	"github.com/thegoldenmule/tally/internal/commands/day"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // Deps are the handler dependencies; WP H adds fields here.

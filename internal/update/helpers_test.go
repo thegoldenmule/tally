@@ -16,11 +16,11 @@ import (
 
 	"aead.dev/minisign"
 
-	"tally/internal/runtime"
-	"tally/internal/store"
-	"tally/internal/store/db"
-	"tally/internal/store/migrations"
-	"tally/internal/update/updatetest"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/store/db"
+	"github.com/thegoldenmule/tally/internal/store/migrations"
+	"github.com/thegoldenmule/tally/internal/update/updatetest"
 )
 
 func exeSuffix() string {

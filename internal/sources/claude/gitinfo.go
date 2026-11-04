@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"tally/internal/runtime/safefile"
-	gitsrc "tally/internal/sources/git"
+	"github.com/thegoldenmule/tally/internal/runtime/safefile"
+	gitsrc "github.com/thegoldenmule/tally/internal/sources/git"
 )
 
 // GitInfoFunc returns what repo.discovered records about the repository at

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // entryCreatedV2 is a hypothetical v2 used only to exercise the upcaster

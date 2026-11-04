@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/model"
-	"tally/internal/runtime"
-	"tally/internal/update"
-	"tally/internal/update/updatetest"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/update"
+	"github.com/thegoldenmule/tally/internal/update/updatetest"
 )
 
 // runUpdate runs `tally update <args>` and returns its output.

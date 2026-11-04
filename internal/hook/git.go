@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"tally/internal/runtime/safefile"
-	"tally/internal/spool"
+	"github.com/thegoldenmule/tally/internal/runtime/safefile"
+	"github.com/thegoldenmule/tally/internal/spool"
 )
 
 // MaxGitDepth is how many directories FindGit walks up from cwd.

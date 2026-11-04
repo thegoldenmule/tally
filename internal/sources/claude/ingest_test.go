@@ -14,15 +14,15 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/app"
-	"tally/internal/events"
-	"tally/internal/projections/builtin"
-	"tally/internal/projections/repos"
-	"tally/internal/projections/turns"
-	"tally/internal/spool"
-	"tally/internal/store"
-	"tally/internal/store/db"
-	"tally/internal/store/storetest"
+	"github.com/thegoldenmule/tally/internal/app"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/projections/builtin"
+	"github.com/thegoldenmule/tally/internal/projections/repos"
+	"github.com/thegoldenmule/tally/internal/projections/turns"
+	"github.com/thegoldenmule/tally/internal/spool"
+	"github.com/thegoldenmule/tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/store/db"
+	"github.com/thegoldenmule/tally/internal/store/storetest"
 )
 
 var _ app.Service = (*Ingester)(nil)

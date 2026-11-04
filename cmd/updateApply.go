@@ -27,7 +27,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"tally/internal/update"
+	"github.com/thegoldenmule/tally/internal/update"
 )
 
 // updateApplyCmd downloads, verifies and installs the newest release.

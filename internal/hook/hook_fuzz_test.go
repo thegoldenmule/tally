@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/spool"
+	"github.com/thegoldenmule/tally/internal/spool"
 )
 
 const hookSecret = "SECRETFREETEXT"

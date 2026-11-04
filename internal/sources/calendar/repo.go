@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"time"
 
-	"tally/internal/model"
-	"tally/internal/store"
-	"tally/internal/store/db"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/store/db"
 )
 
 // Source is a configured calendar source as the poller sees it: the Sources

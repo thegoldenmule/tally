@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/model"
-	"tally/internal/spool"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/spool"
 )
 
 // This file is a reference implementation of the "How inputs.json is

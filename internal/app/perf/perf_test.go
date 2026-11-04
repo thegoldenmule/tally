@@ -19,16 +19,16 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/api"
-	"tally/internal/api/catalog"
-	"tally/internal/api/days"
-	"tally/internal/app/daymodel"
-	"tally/internal/app/projectors"
-	catcmd "tally/internal/commands/catalog"
-	"tally/internal/model"
-	"tally/internal/sources/claude"
-	"tally/internal/spool"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/api"
+	"github.com/thegoldenmule/tally/internal/api/catalog"
+	"github.com/thegoldenmule/tally/internal/api/days"
+	"github.com/thegoldenmule/tally/internal/app/daymodel"
+	"github.com/thegoldenmule/tally/internal/app/projectors"
+	catcmd "github.com/thegoldenmule/tally/internal/commands/catalog"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/sources/claude"
+	"github.com/thegoldenmule/tally/internal/spool"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // PLAN.md §15.3 Phase 5 item 5 targets.

@@ -20,8 +20,8 @@ import (
 
 	"github.com/pressly/goose/v3"
 
-	"tally/internal/events"
-	"tally/internal/store/db"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/store/db"
 )
 
 // Appender appends events.

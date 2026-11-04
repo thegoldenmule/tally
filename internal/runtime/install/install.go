@@ -29,10 +29,10 @@ import (
 	goruntime "runtime"
 	"strings"
 
-	"tally/internal/claudeplugin"
-	"tally/internal/runtime"
-	"tally/internal/runtime/autostart"
-	"tally/internal/runtime/pathenv"
+	"github.com/thegoldenmule/tally/internal/claudeplugin"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime/autostart"
+	"github.com/thegoldenmule/tally/internal/runtime/pathenv"
 )
 
 // ClaudeChoice says whether to install the plugin into Claude Code.

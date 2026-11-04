@@ -8,9 +8,9 @@ import (
 
 	"github.com/gofrs/flock"
 
-	"tally/internal/app/projectors"
-	"tally/internal/runtime"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/app/projectors"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // Helpers shared by the offline store commands (rebuild, purge,

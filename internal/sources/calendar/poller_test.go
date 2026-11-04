@@ -16,12 +16,12 @@ import (
 
 	"github.com/zalando/go-keyring"
 
-	"tally/internal/events"
-	"tally/internal/model"
-	"tally/internal/projections/projtest"
-	"tally/internal/runtime/egress"
-	"tally/internal/sources/calendar/projector"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/projections/projtest"
+	"github.com/thegoldenmule/tally/internal/runtime/egress"
+	"github.com/thegoldenmule/tally/internal/sources/calendar/projector"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // harnessAppender appends through the projtest harness so projections update.

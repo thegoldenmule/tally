@@ -3,7 +3,7 @@ package calsvc_test
 import (
 	"testing"
 
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // CCR K-1: allow_private passes through add and patch and is listed.

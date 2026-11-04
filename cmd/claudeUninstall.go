@@ -26,7 +26,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"tally/internal/claudeplugin"
+	"github.com/thegoldenmule/tally/internal/claudeplugin"
 )
 
 // claudeUninstallCmd removes the plugin, then the marketplace, then tally's

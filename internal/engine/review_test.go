@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/intervals"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/intervals"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // Regression tests for the review of PR #11.

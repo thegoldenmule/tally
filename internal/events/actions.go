@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // User-action event types (PLAN.md §5.3): produced by the user or by

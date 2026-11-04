@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/export"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/export"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files")

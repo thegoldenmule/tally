@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // maxListed is how many commit subjects or paths a description lists.

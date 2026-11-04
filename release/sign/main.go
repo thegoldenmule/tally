@@ -31,7 +31,7 @@
 // The key is in this process's memory, so it links only the standard
 // library, aead.dev/minisign (and its golang.org/x/crypto) and the
 // stdlib-only packages tally/release and release/internal/manifest; it
-// deliberately does not import tally/internal/update and its dependency
+// deliberately does not import github.com/thegoldenmule/tally/internal/update and its dependency
 // tree. TestMatchesUpdater keeps the duplicated helpers in step with it.
 package main
 
@@ -47,8 +47,8 @@ import (
 
 	"aead.dev/minisign"
 
-	"tally/release"
-	"tally/release/internal/manifest"
+	"github.com/thegoldenmule/tally/release"
+	"github.com/thegoldenmule/tally/release/internal/manifest"
 )
 
 func main() {

@@ -24,7 +24,7 @@ package cmd
 import (
 	"github.com/spf13/cobra"
 
-	"tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/events"
 )
 
 var eventsTypesFormat string

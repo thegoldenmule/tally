@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/api/apitypes"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/api/apitypes"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 const (

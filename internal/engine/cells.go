@@ -5,8 +5,8 @@ import (
 	"slices"
 	"time"
 
-	"tally/internal/intervals"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/intervals"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // sub is one free piece of a cell (a cell minus entries and gap marks can

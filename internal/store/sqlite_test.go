@@ -15,12 +15,12 @@ import (
 	"testing/fstest"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/projections"
-	"tally/internal/store"
-	"tally/internal/store/db"
-	"tally/internal/store/migrations"
-	"tally/internal/store/storetest"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/projections"
+	"github.com/thegoldenmule/tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/store/db"
+	"github.com/thegoldenmule/tally/internal/store/migrations"
+	"github.com/thegoldenmule/tally/internal/store/storetest"
 )
 
 var ctx = context.Background()

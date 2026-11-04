@@ -3,8 +3,8 @@ package daymodel_test
 import (
 	"testing"
 
-	"tally/internal/app/daymodel"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/app/daymodel"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // Unresolved is the one definition shared by the week view and review mode.

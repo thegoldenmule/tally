@@ -33,14 +33,14 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"tally/internal/app/compose"
-	"tally/internal/claudeplugin"
-	"tally/internal/events"
-	"tally/internal/runtime"
-	"tally/internal/runtime/autostart"
-	"tally/internal/runtime/install"
-	"tally/internal/runtime/pathenv"
-	"tally/internal/runtime/winreg"
+	"github.com/thegoldenmule/tally/internal/app/compose"
+	"github.com/thegoldenmule/tally/internal/claudeplugin"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime/autostart"
+	"github.com/thegoldenmule/tally/internal/runtime/install"
+	"github.com/thegoldenmule/tally/internal/runtime/pathenv"
+	"github.com/thegoldenmule/tally/internal/runtime/winreg"
 )
 
 var (

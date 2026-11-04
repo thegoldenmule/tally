@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 func at(hms string) time.Time { return ts3("2026-11-03T" + hms + "Z") }

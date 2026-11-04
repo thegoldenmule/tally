@@ -4,10 +4,10 @@ import (
 	"slices"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/model"
-	"tally/internal/projections/entries"
-	"tally/internal/projections/pjutil"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/projections/entries"
+	"github.com/thegoldenmule/tally/internal/projections/pjutil"
 )
 
 // entryState is an entry as the entries projector builds it, folded from

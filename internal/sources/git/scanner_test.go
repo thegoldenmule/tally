@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/app/projectors"
-	"tally/internal/events"
-	"tally/internal/model"
-	"tally/internal/sources/git"
-	"tally/internal/sources/git/projector"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/app/projectors"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/sources/git"
+	"github.com/thegoldenmule/tally/internal/sources/git/projector"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 var ctx = context.Background()

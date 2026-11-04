@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/app"
-	"tally/internal/events"
-	"tally/internal/store/storetest"
+	"github.com/thegoldenmule/tally/internal/app"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/store/storetest"
 )
 
 var _ app.Service = (*Detector)(nil)

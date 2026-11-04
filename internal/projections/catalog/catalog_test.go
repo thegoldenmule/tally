@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"tally/internal/events"
-	"tally/internal/projections/projtest"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/projections/projtest"
 )
 
 func TestCatalogPatches(t *testing.T) {

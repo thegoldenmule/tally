@@ -15,14 +15,14 @@ import (
 
 	"github.com/zalando/go-keyring"
 
-	"tally/internal/api"
-	"tally/internal/api/sources"
-	"tally/internal/api/sources/calsvc"
-	"tally/internal/app/projectors"
-	"tally/internal/events"
-	"tally/internal/model"
-	"tally/internal/sources/calendar"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/api"
+	"github.com/thegoldenmule/tally/internal/api/sources"
+	"github.com/thegoldenmule/tally/internal/api/sources/calsvc"
+	"github.com/thegoldenmule/tally/internal/app/projectors"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/sources/calendar"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 var ctx = context.Background()
