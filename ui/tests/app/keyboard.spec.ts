@@ -69,19 +69,28 @@ test('Esc cancels a grab', async ({ page }) => {
 })
 
 test('S splits, M merges, D duplicates, Del deletes, Cmd/Ctrl+Z undoes', async ({ page }) => {
+  // The mock backend updates when it answers; the UI folds the reply into its cache (and announces
+  // the result) a moment later. A key pressed in between acts on the stale cache (M finds only a
+  // temporary id for the second half and sends nothing, D duplicates a pre-merge entry). So each
+  // step waits for its announcement, which the UI makes only after the reply is in the cache.
   await focusEntry(page)
   await page.keyboard.press('s')
+  await expect.poll(() => announcements(page)).toContain('Entry split.')
   await expectServerEntry(page, '2026-11-02T19:00:00Z', '2026-11-02T19:30:00Z')
   await expectServerEntry(page, '2026-11-02T19:30:00Z', '2026-11-02T20:00:00Z')
+  await expect(entryBlocks(page)).toHaveCount(2)
   await entryBlocks(page).first().focus()
   await page.keyboard.press('m')
+  await expect.poll(() => announcements(page)).toContain('Entries merged.')
   await expect.poll(async () => (await serverEntries(page)).length).toBe(1)
   await expectServerEntry(page, '2026-11-02T19:00:00Z', '2026-11-02T20:00:00Z')
   await fixtureEntry(page).focus()
   await page.keyboard.press('d')
+  await expect.poll(() => announcements(page)).toContain('Entry created.')
   await expectServerEntry(page, '2026-11-02T20:00:00Z', '2026-11-02T21:00:00Z')
   await fixtureEntry(page).focus()
   await page.keyboard.press('Delete')
+  await expect.poll(() => announcements(page)).toContain('Entry deleted.')
   await expect.poll(async () => (await serverEntries(page)).length).toBe(1)
   await page.keyboard.press('ControlOrMeta+z')
   await expect.poll(async () => (await serverEntries(page)).length).toBe(2)
