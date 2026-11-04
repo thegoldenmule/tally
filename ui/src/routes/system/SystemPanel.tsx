@@ -49,9 +49,11 @@ function when(iso: string): string {
 }
 
 /** A two-step button: the first press asks, the second confirms. */
-function Confirmed({ label, confirm, busyLabel, busy, disabled, variant = 'outline', onConfirm }: {
+function Confirmed({ label, confirm, note, busyLabel, busy, disabled, variant = 'outline', onConfirm }: {
   label: string
   confirm: string
+  /** Shown next to the confirm button: what else the action removes. */
+  note?: string
   busyLabel: string
   busy: boolean
   disabled?: boolean
@@ -62,6 +64,7 @@ function Confirmed({ label, confirm, busyLabel, busy, disabled, variant = 'outli
   if (asking) {
     return (
       <span className="flex items-center gap-1">
+        {note && <span className="text-xs text-muted-foreground">{note}</span>}
         <Button
           variant="destructive"
           onPress={() => {
@@ -182,6 +185,7 @@ export function SystemPanel({ info, busy, notice, onAction }: SystemPanelProps) 
           <Confirmed
             label="Purge old prompts and commands"
             confirm="Purge per retention"
+            note="Also removes rollback recovery copies (failed-*.db, rollback-*.jsonl) from before the cutoff."
             busyLabel="Purging…"
             busy={busy === 'purge'}
             disabled={working}
@@ -189,7 +193,7 @@ export function SystemPanel({ info, busy, notice, onAction }: SystemPanelProps) 
           />
         </div>
         <p className="mt-2 text-xs text-muted-foreground">
-          Rebuild replays the event log into every projection (nothing is lost). Purge deletes prompt and command text older than the retention in Settings; events stay.
+          Rebuild replays the event log into every projection (nothing is lost). Purge deletes prompt, command and other hook text older than the retention in Settings, and the rollback recovery copies (failed-*.db) from before then; events stay.
         </p>
         {notice && (
           <p role="status" className="mt-2 text-sm">

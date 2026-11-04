@@ -87,6 +87,7 @@ describe('SystemPanel', () => {
     await page.getByRole('button', { name: 'Rebuild now' }).click()
     expect(onAction).toHaveBeenLastCalledWith('rebuild')
     await page.getByRole('button', { name: 'Purge old prompts and commands' }).click()
+    await expect.element(page.getByText(/^Also removes rollback recovery copies \(failed-\*\.db/)).toBeVisible()
     await page.getByRole('button', { name: 'Purge per retention' }).click()
     expect(onAction).toHaveBeenLastCalledWith('purge')
   })
