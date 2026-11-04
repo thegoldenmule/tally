@@ -15,7 +15,9 @@ import { entryInterval, snapRange, splitPoint, stepMove, stepResize, nextEntry, 
 import { axisLines, packRows, pct, timeAt, viewWindow, type Zoom } from './geometry'
 import { buildLanes, entryIdOf, findBlock, proposalIdOf, type BlockFilter, type Catalog, type TLBlock, type TLLane } from './model'
 import { beginPress, endPress, updatePress, type Outcome, type Press, type Preview } from './pointer'
+import { resolveId } from './overlay'
 import { selectedOf, type SelectionAction, type SelectionState } from './selection'
+import { toast } from '@/lib/toast'
 
 /** Props of {@link Timeline}. */
 export interface TimelineProps {
@@ -64,6 +66,25 @@ interface MenuState {
   x: number
   y: number
   at?: Instant
+}
+
+/** Whether a key would edit the day (what an approved day refuses), on block `b` of `laneId`. */
+function isEditKey(e: KeyboardEvent, b: TLBlock | undefined, laneId: string): boolean {
+  if (e.key === 'Delete' || e.key === 'Backspace') return b?.kind === 'entry' || b?.kind === 'proposal'
+  if (e.key === 'Enter') return b ? b.kind !== 'gapmark' && b.kind !== 'commit' : laneId === 'timesheet'
+  if (e.metaKey || e.ctrlKey || e.altKey) return false
+  switch (e.key.toLowerCase()) {
+    case 's':
+    case 'm':
+    case 'd':
+    case 'g':
+      return b?.kind === 'entry'
+    case 'a':
+      return b?.kind === 'proposal'
+    case 'n':
+      return laneId === 'timesheet'
+  }
+  return false
 }
 
 /** The day timeline. */
@@ -134,6 +155,18 @@ export function Timeline(props: TimelineProps) {
     const start = parseInstant(rawFocusId.slice(4))
     const next = lanes.find((l) => l.id === 'timesheet')?.blocks.find((b) => b.start === start && b.kind !== 'gap')
     if (next) focusBlock(next.id, next.laneId)
+  }, [lanes, rawFocusId, focusBlock])
+
+  // A focused new entry (a split's second half, a created or accepted entry) gets its server id
+  // when its command's reply arrives, so its block is replaced: keep focus on it, so the next key
+  // pressed reaches it instead of <body>.
+  useEffect(() => {
+    const tmp = rawFocusId ? entryIdOf(rawFocusId) : undefined
+    if (!tmp || findBlock(lanes, rawFocusId!)) return
+    const real = resolveId(tmp)
+    const b = real !== tmp ? findBlock(lanes, `entry:${real}`) : undefined
+    if (!b) return
+    if (!document.activeElement || document.activeElement === document.body) focusBlock(b.id, b.laneId)
   }, [lanes, rawFocusId, focusBlock])
 
   const rect = () => tracksRef.current?.getBoundingClientRect() ?? { left: 0, width: 1, top: 0, height: 1 }
@@ -454,6 +487,14 @@ export function Timeline(props: TimelineProps) {
         default:
           return true
       }
+    }
+
+    // An approved day takes no edits: say so instead of ignoring the key.
+    if (readOnly && isEditKey(e, b, laneId)) {
+      const msg = 'Not changed: this day is approved. Choose “Reopen day” to edit it.'
+      toast(msg, 'info')
+      announce(msg, 'polite')
+      return true
     }
 
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {

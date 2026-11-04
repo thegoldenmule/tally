@@ -334,7 +334,12 @@ function EntryPanel(p: SelectionPanelProps & { block: TLBlock; onRemember: OnRem
   if (!entry) return null
   const range = entryInterval(entry)
   const evidence = evidenceFor(range, p.lanes)
-  const disabled = p.readOnly || entry.id.startsWith('tmp-')
+  // A new entry the server has not confirmed yet (temporary id) is read-only here for that moment:
+  // the panel is keyed by block id, so its fields are replaced when the server id arrives, and
+  // text typed meanwhile would be lost. The status line says why. (Keys and gestures on the
+  // timeline still act on it: commands.ts queues them and resolves the id.)
+  const pending = entry.id.startsWith('tmp-')
+  const disabled = p.readOnly || pending
   const commitTime = (edge: 'start' | 'end', t: Instant) => {
     const next = edge === 'start' ? { start: t, end: range.end } : { start: range.start, end: t }
     if (next.end <= next.start) {
@@ -351,6 +356,11 @@ function EntryPanel(p: SelectionPanelProps & { block: TLBlock; onRemember: OnRem
         <p className="text-muted-foreground tabular-nums">
           {formatRange(range.start, range.end, tz)} · {formatDuration(range.end - range.start)}
         </p>
+        {pending && (
+          <p role="status" className="text-xs text-muted-foreground" data-testid="entry-saving">
+            Still saving…
+          </p>
+        )}
       </div>
       <ProjectPicker
         catalog={p.catalog}
