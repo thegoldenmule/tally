@@ -96,23 +96,49 @@ func guardedDial(ctx context.Context, d *net.Dialer, rules []AllowRule, network,
 	return nil, lastErr
 }
 
+// Address ranges [AddressAllowed] treats specially beyond net.IP's own
+// classification.
+var (
+	thisNetwork = mustCIDR("0.0.0.0/8")      // "this network": 0.x.y.z reaches the local host on some OSes
+	broadcast   = net.IPv4bcast              // 255.255.255.255
+	cgnat       = mustCIDR("100.64.0.0/10")  // carrier-grade NAT, also Tailscale's tailnet addresses
+	nat64       = mustCIDR("64:ff9b::/96")   // well-known NAT64 prefix (RFC 6052)
+	nat64Local  = mustCIDR("64:ff9b:1::/48") // local-use NAT64 prefix (RFC 8215)
+)
+
+func mustCIDR(s string) *net.IPNet {
+	_, n, err := net.ParseCIDR(s)
+	if err != nil {
+		panic(err)
+	}
+	return n
+}
+
 // AddressAllowed reports whether egress may connect to ip for host under
 // rule:
-//   - never to unspecified, link-local (169.254.0.0/16, fe80::/10, which
+//   - never to unspecified or "this network" (0.0.0.0/8), broadcast
+//     (255.255.255.255), link-local (169.254.0.0/16, fe80::/10, which
 //     includes cloud metadata endpoints) or multicast addresses;
 //   - to loopback only when host itself is loopback ([IsLoopback]);
-//   - to private addresses (RFC 1918, ULA fc00::/7) only when the rule's
-//     host is an IP literal, ends in .local or .lan, or the rule sets
-//     AllowPrivate. So a public calendar name cannot be pointed at the LAN
-//     by its DNS answer, while a NAS by IP or mDNS name still works.
+//   - to private addresses (RFC 1918, ULA fc00::/7) and carrier-grade NAT
+//     (100.64.0.0/10) only when the rule's host is an IP literal, ends in
+//     .local or .lan, or the rule sets AllowPrivate. So a public calendar
+//     name cannot be pointed at the LAN by its DNS answer, while a NAS by
+//     IP or mDNS name still works;
+//   - a NAT64 address (64:ff9b::/96, 64:ff9b:1::/48) is judged by the IPv4
+//     address it embeds, so a DNS64 answer cannot smuggle a private or
+//     link-local target past these rules.
 func AddressAllowed(rule AllowRule, host string, ip net.IP) bool {
+	if ip != nil && ip.To4() == nil && (nat64.Contains(ip) || nat64Local.Contains(ip)) {
+		ip = net.IPv4(ip[12], ip[13], ip[14], ip[15])
+	}
 	switch {
-	case ip == nil, ip.IsUnspecified(), ip.IsLinkLocalUnicast(), ip.IsLinkLocalMulticast(),
-		ip.IsInterfaceLocalMulticast(), ip.IsMulticast():
+	case ip == nil, ip.IsUnspecified(), thisNetwork.Contains(ip), ip.Equal(broadcast),
+		ip.IsLinkLocalUnicast(), ip.IsLinkLocalMulticast(), ip.IsInterfaceLocalMulticast(), ip.IsMulticast():
 		return false
 	case ip.IsLoopback():
 		return IsLoopback(host)
-	case ip.IsPrivate():
+	case ip.IsPrivate(), cgnat.Contains(ip):
 		return rule.AllowPrivate || localName(rule.Host)
 	}
 	return true

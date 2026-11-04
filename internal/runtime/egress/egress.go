@@ -30,6 +30,7 @@ package egress
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"strings"
@@ -115,7 +116,7 @@ var UserAgent = "tally"
 func New(rules []AllowRule) *http.Client {
 	rs := append([]AllowRule(nil), rules...)
 	return &http.Client{
-		Transport: &transport{rules: rs, next: baseTransport(rs)},
+		Transport: &transport{rules: rs, next: baseTransport(rs), max: DefaultMaxResponseBytes},
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
 				return &BlockedError{Host: req.URL.Hostname(), Source: sourceOf(rs, req.URL.Hostname()), Reason: ReasonTooManyRedirects}
@@ -140,9 +141,32 @@ func New(rules []AllowRule) *http.Client {
 	}
 }
 
+// DefaultMaxResponseBytes caps every response body read through a client
+// from [New] (the largest legitimate download is a release archive,
+// update.MaxAssetSize). [Limit] lowers it per client.
+const DefaultMaxResponseBytes = 256 << 20
+
+// ErrResponseTooLarge is returned by a response body read past the
+// client's cap.
+var ErrResponseTooLarge = errors.New("egress: response body too large")
+
+// Limit sets the response body cap of a client from [New] to max bytes
+// (for example a CalDAV client, whose library reads multistatus bodies
+// whole) and returns c. A read past the cap fails with
+// [ErrResponseTooLarge]. Other clients are returned unchanged.
+func Limit(c *http.Client, max int64) *http.Client {
+	if t, ok := c.Transport.(*transport); ok && max > 0 {
+		cp := *t
+		cp.max = max
+		c.Transport = &cp
+	}
+	return c
+}
+
 type transport struct {
 	rules []AllowRule
 	next  http.RoundTripper
+	max   int64 // response body cap
 }
 
 func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -153,8 +177,43 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		req = req.Clone(req.Context())
 		req.Header.Set("User-Agent", UserAgent)
 	}
-	return t.next.RoundTrip(req)
+	res, err := t.next.RoundTrip(req)
+	if err != nil || t.max <= 0 {
+		return res, err
+	}
+	if res.ContentLength > t.max {
+		_ = res.Body.Close()
+		return nil, fmt.Errorf("%w: %d bytes announced, limit %d", ErrResponseTooLarge, res.ContentLength, t.max)
+	}
+	res.Body = &capped{rc: res.Body, left: t.max}
+	return res, nil
 }
+
+// capped fails a read past its limit instead of silently truncating, so
+// a cut-off body is never parsed as a whole one.
+type capped struct {
+	rc   io.ReadCloser
+	left int64
+}
+
+func (c *capped) Read(p []byte) (int, error) {
+	if c.left <= 0 {
+		// One more byte tells a body of exactly the limit from a longer one.
+		var one [1]byte
+		if n, _ := c.rc.Read(one[:]); n > 0 {
+			return 0, ErrResponseTooLarge
+		}
+		return c.rc.Read(p)
+	}
+	if int64(len(p)) > c.left {
+		p = p[:c.left]
+	}
+	n, err := c.rc.Read(p)
+	c.left -= int64(n)
+	return n, err
+}
+
+func (c *capped) Close() error { return c.rc.Close() }
 
 func check(rules []AllowRule, req *http.Request) error {
 	host := req.URL.Hostname()

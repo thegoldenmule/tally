@@ -97,7 +97,9 @@ func NewPoller(cfg Config) *Poller {
 	if cfg.NewClient == nil {
 		timeout := cfg.SyncTimeout
 		cfg.NewClient = func(rules []egress.AllowRule) *http.Client {
-			c := egress.New(rules)
+			// Cap every response (CalDAV multistatus bodies are read whole
+			// by go-webdav) at the ICS limit.
+			c := egress.Limit(egress.New(rules), maxICSBytes+1<<20)
 			c.Timeout = timeout // whole exchange, body read included
 			return c
 		}
