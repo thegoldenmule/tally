@@ -6,6 +6,7 @@
 | Date | 2026-11-03 |
 | Local OS | macOS (Darwin 25.3.0 arm64), Go 1.27.0 |
 | Scope | PLAN.md §15.3 Phase 4 row H; the orchestrator's notes on DayView errors and the in-transaction 423 lock |
+| Revision | 2: PR #17 review fixes (§8), merged with `origin/main` after WP I (#16) and WP J (#14) |
 
 ## 1. Summary
 
@@ -102,7 +103,7 @@
   - The spec emits `type: [string, null]`.
   - `task_id: null` round-trips through the daemon (handler tests).
 - **Remaining:**
-  - The Playwright **423 test against the real daemon is skipped** while `POST /api/days/{date}/approve` is WP I's 501 stub. It approves through the API, checks the 423 problem, and reopens through the day view's banner, so it runs as soon as WP I merges. The 423 path is covered meanwhile by the handler tests (approval appended directly), `commands.test.ts` (refuse, then `reopen()` retries) and `tests/app/locked.spec.ts` (MSW).
+  - Revision 2: the Playwright 423 test against the real daemon now **runs and passes**. It uses a date 21 days in the past, because WP I's approve rejects future days, and the 501 skip is gone.
   - CI on ubuntu and windows: this PR's run answers it.
 
 ## 6. Open questions
@@ -116,3 +117,32 @@
 - **L**: use the slots listed in §1. A conflict's "split evenly" can be done with `split` + `patch` as two commands, or a future batched command if one undo step is wanted.
 - Phase 5 perf: `ListUndoEvents` uses the new partial indexes; time undo at 600k events.
 - If clients ever need to group several commands into one undo step, an optional client `correlation_id` on commands (the other half of pre-approved change (a)) can be added without breaking anything.
+
+## 8. Review fixes (revision 2, PR #17)
+
+The branch was merged (not rebased) with `origin/main` twice: after WP I (#16) and after WP J (#14). `compose.go` keeps I's `Catalog` line, J's `System` deps and my `Commands` wiring, which now also passes `Read: d.ReadDB()`. The generated files took main's side and were regenerated with `task gen`. Migration `00005` is unchanged; WP K takes `00006`.
+
+| # | Finding | Fix | Tests |
+|---|---|---|---|
+| 1 HIGH | An accept queued behind (or right after) an edit sent a stale `inputs_hash` and always got a 409 from the real daemon. The MSW constant hash hid this. | **Additive contract change:** `CommandResult.days[]` = `{date, inputs_hash}` for each changed day, read right after the commit (`day.Service.Read`). `mergeResult` takes the fresh hash, `applyResults` merges the result into every cached day it touched, and accept reads the freshest hash when it sends. The MSW hash now changes with entries, gap marks, dismissals and ignores, like the daemon's. | Go `TestResultCarriesFreshInputsHash` (create, then two accepts chained on the returned hashes). Vitest: "an accept queued right behind a create", "two quick accepts", "a stale hash is still a 409". |
+| 2 HIGH | The real-daemon 423 test would fail once I's approve rejects future dates. | It uses a past date (today − 21 in Chicago), drops the 501 skip, and also checks the `date` detail and the batched delete's 423. | `task e2e`: it runs and passes |
+| 3 MED | Permanent undo 409s jammed the undo stack. | Every 409 carries a `reason` detail, the first one (`version`, `inputs_hash`, `superseded`, `already_undone`, `not_undone`; also on the store's version-conflict backstop). The UI drops the step on any refusal except 423 and network errors, with a "can no longer be undone" toast, and refetches the day. | Go `TestConflictsAlwaysHaveAReason`. E's 404/409 test rewritten ("drops a step the server refuses for good"), plus "keeps a step refused because the day is approved (423)". |
+| 4 MED | A description-only patch after a time zone change could 422, 423 or move the entry's date. | When start and end are unchanged, the entry keeps `st.Date`, and the placement and other-day lock checks are skipped. `checkRefs` runs only when the project or task changes, and the billable default only when the project changes. | Go `TestPatchKeepsDateAndUnchangedRefs` (zone switched to UTC, the task moved to another project, the "next" day approved; the description patch succeeds and the date stays) |
+| 5 LOW | Snap could move an entry to the next day. | `snapWithinDay` clamps to the entry's own day: floor when the nearest line is the next midnight, end capped at the day's end, at least one step. | Go `TestSnapStaysOnItsDay` (23:53–23:58 → 23:45–24:00) |
+| 6 LOW | The `refused` map was keyed by the queue's date and never cleared. | It is keyed by the 423's `date` detail and stores the queue it ran in. It is cleared on any later result for that date, and by the day view when the day shows up open (reopened elsewhere; `forgetRefused`). `reopen()` takes the retry before the refetch. | Vitest: "a refused edit is forgotten once the day is open again" |
+| 7 LOW | If-Match vs body; create origins; stale comment; the mock's midnight behaviour. | A body `expected_version` that disagrees with `If-Match` is a 400. Create accepts only origin `user` (spec enum `user`); proposal entries come from accept, `import` is not for the API. The `undoStack.ts` header is fixed. MSW splits creates at local midnight, rejects patches and shifts across midnight (and shifts onto an approved day), takes only origin `user`, and returns `reason` / `date` / `expected_versions` problem details like the daemon. | Go `TestIfMatchAndOrigin`; the e2e and Vitest suites run on the stricter mock |
+
+**Revision 2 commands (macOS local leg):**
+
+| Command | Result |
+|---|---|
+| `git fetch origin && git merge origin/main` (twice) | conflicts in `compose.go` (kept both sides) and the generated files (main's side, then `task gen`) |
+| `go test ./internal/api/... ./internal/commands/... ./internal/app/...` | pass |
+| `pnpm exec vitest run` | 191 pass (all projects) |
+| `playwright test --project daemon` | **10 passed, 0 skipped** (the 423 test runs) |
+| **`task check`** | **exit 0** (Go, staticcheck, gen:check, tsc, oxlint, 299 Vitest tests after the J merge) |
+| **`task e2e`** | **50 passed, 0 skipped** |
+
+**Notes:**
+- `days[]` is read on the read pool right after the commit. If another command commits in between, the returned hash already includes it. An accept with that hash then works on proposals the client has not seen yet. Accept still rejects ids that are not current proposals (422), and SSE refreshes the view.
+- The other WP I note: I's `entries_hash` covers entries with `Date == D` only. Creates split at midnight give each piece its own date, so that fits.
