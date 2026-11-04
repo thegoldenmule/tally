@@ -85,6 +85,32 @@ func ApplyEvent(ctx context.Context, tx *sql.Tx, r *Registry, env events.Envelop
 	return nil
 }
 
+// queriesKey is the context key of [WithQueries].
+type queriesKey struct{}
+
+type txQueries struct {
+	tx *sql.Tx
+	q  db.DBTX
+}
+
+// WithQueries returns ctx carrying q as the query handle for tx: the
+// store passes its statement-caching view of the append or replay
+// transaction this way, and projectors read it back with [Queries].
+func WithQueries(ctx context.Context, tx *sql.Tx, q db.DBTX) context.Context {
+	return context.WithValue(ctx, queriesKey{}, txQueries{tx: tx, q: q})
+}
+
+// Queries returns the sqlc queries a projector should run inside tx: on
+// the handle [WithQueries] put in ctx for this very tx (prepared
+// statements reused across events), else on tx itself. Both see the same
+// transaction, so the results are identical.
+func Queries(ctx context.Context, tx *sql.Tx) *db.Queries {
+	if v, ok := ctx.Value(queriesKey{}).(txQueries); ok && v.tx == tx {
+		return db.New(v.q)
+	}
+	return db.New(tx)
+}
+
 // replayBatch is how many events Replay reads per query.
 const replayBatch = 1000
 
