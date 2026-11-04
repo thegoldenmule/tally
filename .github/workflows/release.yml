@@ -2,18 +2,22 @@
 # tag builds, signs, verifies and publishes a GitHub release.
 #
 #   pipeline  release-pipeline.yml: build (no secrets) -> sign (the
-#             MINISIGN_SECRET_KEY secret of the `release` environment, on a
+#             MINISIGN_SECRET_KEY secret, passed explicitly from here, on a
 #             runner that runs no third-party build code) -> verify. All
-#             read-only.
-#   publish   the only job with contents: write. It runs no repository code:
-#             it downloads the artifacts, checks they are byte for byte what
-#             the verify job verified, and creates the release with the
-#             preinstalled gh CLI.
+#             read-only. A missing key fails the run.
+#   publish   the only job with contents: write. It checks out nothing but
+#             release/publish-check.sh, checks the downloaded artifacts are
+#             byte for byte what the verify job verified, and creates the
+#             release with the preinstalled gh CLI and GitHub-generated notes.
 #
-# Until the release environment has the secret, the sign job only leaves a
-# notice and nothing is published, so a tag pushed early never publishes an
-# unsigned release. Pull requests exercise the same pipeline as a dry run
-# through snapshot.yml.
+# Repository variables (Settings -> Secrets and variables -> Actions ->
+# Variables), both optional:
+#   TALLY_UPDATE_SOURCE          update source baked into the binaries; unset
+#                                means off (the right value for a private repo)
+#   TALLY_RELEASE_ENVIRONMENT    environment for the sign job (paid plans or
+#                                public repos); unset means none
+#
+# Pull requests exercise the same pipeline as a dry run through snapshot.yml.
 name: Release
 
 on:
@@ -34,11 +38,14 @@ jobs:
     uses: ./.github/workflows/release-pipeline.yml
     with:
       dry-run: false
+      environment: ${{ vars.TALLY_RELEASE_ENVIRONMENT }}
+      update-source: ${{ vars.TALLY_UPDATE_SOURCE }}
+    secrets:
+      MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
 
   publish:
     name: publish
     needs: pipeline
-    if: needs.pipeline.outputs.signed == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -50,6 +57,12 @@ jobs:
       CHECKSUMS_SHA256: ${{ needs.pipeline.outputs.checksums-sha256 }}
       SIGNATURE_SHA256: ${{ needs.pipeline.outputs.signature-sha256 }}
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          sparse-checkout: release/publish-check.sh
+          sparse-checkout-cone-mode: false
+
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-dist
@@ -60,30 +73,26 @@ jobs:
           name: release-signature
           path: ${{ runner.temp }}/release
 
-      # The verify job ran internal/update's checks over these files; make
-      # sure nothing changed since, and upload only what checksums.txt lists.
+      # The same script the dry run's publish-check job runs.
       - name: Check the artifacts are the verified ones
-        working-directory: ${{ runner.temp }}/release
         run: |
-          test -n "$CHECKSUMS_SHA256" && test -n "$SIGNATURE_SHA256"
-          echo "$CHECKSUMS_SHA256  checksums.txt" | sha256sum --check --strict
-          echo "$SIGNATURE_SHA256  checksums.txt.minisig" | sha256sum --check --strict
-          sha256sum --check --strict checksums.txt
           test "$VERSION" = "${GITHUB_REF_NAME#v}"
+          bash release/publish-check.sh "$RUNNER_TEMP/release" "$VERSION" "$CHECKSUMS_SHA256" "$SIGNATURE_SHA256" > "$RUNNER_TEMP/upload.txt"
+          cat "$RUNNER_TEMP/upload.txt"
 
+      # Release notes come from GitHub (--generate-notes), not from the build
+      # job. Untested until the first real tag (docs/RELEASING.md).
       - name: Publish the GitHub release
         working-directory: ${{ runner.temp }}/release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="$GITHUB_REF_NAME"
-          mapfile -t files < <(cut -d' ' -f3 checksums.txt)
-          files+=(checksums.txt checksums.txt.minisig)
-          args=(--draft --verify-tag --title "$tag" --repo "$GITHUB_REPOSITORY")
+          mapfile -t files < "$RUNNER_TEMP/upload.txt"
+          args=(--draft --verify-tag --title "$tag" --generate-notes --repo "$GITHUB_REPOSITORY")
           # Semver pre-releases (v1.2.0-beta.1) are GitHub pre-releases, which
           # only the beta channel installs (PLAN.md §12.1).
           if [[ "$VERSION" == *-* ]]; then args+=(--prerelease); fi
-          if [[ -s CHANGELOG.md ]]; then args+=(--notes-file CHANGELOG.md); else args+=(--generate-notes); fi
           # Draft first, so the release is never visible without every asset.
           gh release create "$tag" "${args[@]}" "${files[@]}"
           gh release edit "$tag" --draft=false --repo "$GITHUB_REPOSITORY"

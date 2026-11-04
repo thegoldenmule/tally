@@ -261,6 +261,19 @@
           ".github/workflows/release-pipeline.yml",
           ".github/actions/setup/**"
         ]
+      },
+      {
+        "name": "packaging snapshot / publish-check",
+        "workflow": "Snapshot",
+        "paths": [
+          ".goreleaser.yaml",
+          "release/**",
+          "Taskfile.yml",
+          ".github/workflows/snapshot.yml",
+          ".github/workflows/release.yml",
+          ".github/workflows/release-pipeline.yml",
+          ".github/actions/setup/**"
+        ]
       }
     ],
     "keySteps": [
@@ -273,7 +286,9 @@
       "Hook benchmark",
       "Lifecycle (install, update, rollback, uninstall)",
       "Sign checksums.txt",
-      "Verify like an installed tally would"
+      "Verify like an installed tally would",
+      "Check the artifacts are the verified ones",
+      "Check the baked-in update source"
     ],
     "ignore": []
   }
