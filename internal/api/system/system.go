@@ -65,6 +65,8 @@ type Store interface {
 	// Rebuild replays the log into the named projections (all when empty).
 	Rebuild(ctx context.Context, names ...string) ([]string, error)
 	PurgeBlobs(ctx context.Context, kind store.BlobKind, before time.Time) (int64, error)
+	// LastPurge is the last recorded purge (nil when none).
+	LastPurge() (*store.PurgeRecord, error)
 	// ReadDB is the read connection pool (schema version, blob sizes).
 	ReadDB() *sql.DB
 	// Skipped counts events the projectors skipped since start.
@@ -114,7 +116,7 @@ func Register(api huma.API, d Deps) {
 	huma.Register(api, huma.Operation{OperationID: "rebuildProjections", Method: http.MethodPost, Path: "/api/system/rebuild", Tags: sys,
 		Summary: "Rebuild projections from the event log", Errors: []int{404, 409}}, h.rebuildProjections)
 	huma.Register(api, huma.Operation{OperationID: "purgeBlobs", Method: http.MethodPost, Path: "/api/system/purge", Tags: sys,
-		Summary: "Purge prompt/command blobs per retention", Errors: []int{400}}, h.purgeBlobs)
+		Summary: "Purge free-text blobs (and rollback backups) created before an instant", Errors: []int{400, 422}}, h.purgeBlobs)
 	huma.Register(api, huma.Operation{OperationID: "createBackup", Method: http.MethodPost, Path: "/api/system/backup", Tags: sys, DefaultStatus: http.StatusCreated,
 		Summary: "Take a database backup now"}, h.createBackup)
 	huma.Register(api, huma.Operation{OperationID: "runDoctor", Method: http.MethodGet, Path: "/api/system/doctor", Tags: sys,
@@ -193,6 +195,9 @@ type SystemInfo struct {
 	Update        apitypes.UpdateStatus `json:"update"`
 	Backups       []BackupInfo          `json:"backups"`
 	StartedAt     time.Time             `json:"started_at"`
+	// LastPurge is the audit record of the last purge (explicit, or a
+	// retention pass that deleted something), when there was one.
+	LastPurge *store.PurgeRecord `json:"last_purge,omitempty" doc:"The last purge: when, what started it, the cutoff, kinds and counts (never text)"`
 }
 
 // SystemOutput is the getSystem response.
@@ -231,10 +236,14 @@ type RebuildOutput struct {
 // PurgeBody selects blobs to purge. Before is required: a free-text blob
 // created before that instant is deleted (callers turn a local date into an
 // instant with the timezone setting; the UI uses now minus the retention).
-// An empty Kind means every text blob kind (store.TextBlobKinds).
+// A Before more than store.PurgeClockSkew in the future is a 422. An empty
+// Kind means every text blob kind (store.TextBlobKinds; the enum lists the
+// same names). Whatever the kind, rollback artifacts in the backups
+// directory from before the cutoff are deleted too
+// (store.PruneRollbackArtifacts): they hold text of every kind.
 type PurgeBody struct {
-	Kind   string    `json:"kind,omitempty" enum:"prompt,command,last_assistant_message,error,error_details,compact_summary,custom_instructions"`
-	Before time.Time `json:"before" doc:"RFC 3339 instant; blobs created before it are purged"`
+	Kind   string    `json:"kind,omitempty" enum:"prompt,command,last_assistant_message,error,error_details,compact_summary,custom_instructions,hook_payload"`
+	Before time.Time `json:"before" doc:"RFC 3339 instant, not in the future; blobs created before it are purged"`
 }
 
 // PurgeInput is the purgeBlobs request.
@@ -244,8 +253,9 @@ type PurgeInput struct {
 
 // PurgeResult reports a purge.
 type PurgeResult struct {
-	Deleted int64 `json:"deleted"`
-	Bytes   int64 `json:"bytes"`
+	Deleted   int64 `json:"deleted"`
+	Bytes     int64 `json:"bytes"`
+	Artifacts int   `json:"artifacts" doc:"rollback-* and failed-* backup files deleted"`
 }
 
 // PurgeOutput is the purgeBlobs response.
