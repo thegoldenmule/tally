@@ -1,17 +1,12 @@
-// `#/sources` (PLAN.md §8.1). Placeholder until work package K builds the screen.
+// `#/sources` (PLAN.md §8.1, WP K): calendars (add an ICS URL, file or CalDAV source; test; approve
+// redirect hosts; sync now), discovered repositories (ignore toggle) and identity emails.
 import { createRoute } from '@tanstack/react-router'
 import { rootRoute } from '../root'
-import { Placeholder } from '../Placeholder'
+import { SourcesPage } from './SourcesPage'
 
 /** The sources screen route. */
 export const sourcesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/sources',
-  component: () => (
-    <Placeholder
-      title="Sources"
-      purpose="Calendars (ICS URL, file or CalDAV) and discovered repos."
-      owner="K"
-    />
-  ),
+  component: SourcesPage,
 })

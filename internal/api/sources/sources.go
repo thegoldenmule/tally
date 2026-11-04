@@ -1,23 +1,77 @@
 // Package sources is the calendars/repos API slice (contract C4; handlers
-// owned by WP K, PLAN.md §7.3, §8.1, §9). Until the handlers land every
-// operation returns 501.
+// owned by WP K, PLAN.md §7.3, §8.1, §9). An operation whose dependencies
+// are not wired returns 501.
 //
 // Calendar secrets (ICS URLs, CalDAV passwords) travel only in request
 // bodies, go straight to the keyring, and are never returned or logged.
+//
+// Redirect hosts (PLAN.md §10.6): a source may only talk to its own host
+// and the hosts the user approved. testCalendar fetches through the egress
+// client with exactly those rules; when a redirect leads elsewhere, the
+// refused host is reported in hosts_needing_approval, and the UI saves the
+// hosts the user approves in approved_hosts (addCalendar, patchCalendar).
 package sources
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"tally/internal/api/apitypes"
 	"tally/internal/model"
+	"tally/internal/store"
+	"tally/internal/store/db"
 )
 
-// Deps are the handler dependencies; WP K adds fields here.
-type Deps struct{}
+// Deps are the handler dependencies. Calendar operations need Calendars;
+// repo operations need Read and Appender. An unset dependency makes its
+// operations return 501.
+type Deps struct {
+	// Calendars configures, tests and syncs calendar sources
+	// (sources/calsvc adapts the calendar package; the API cannot import
+	// it directly).
+	Calendars Calendars
+	// Read is a read handle on the projections (the read pool).
+	Read db.DBTX
+	// Appender appends repo.updated (the ignore toggle).
+	Appender store.Appender
+	// Now is the clock (default time.Now).
+	Now func() time.Time
+}
+
+// Calendars is the calendar side of the Sources page.
+type Calendars interface {
+	// List returns the configured sources with their sync status.
+	List(ctx context.Context) ([]model.CalendarSource, error)
+	// Add stores the secret, appends calendar.source_added, asks the poller
+	// to sync and returns the new id.
+	Add(ctx context.Context, b CalendarSourceBody) (string, error)
+	// Test fetches a source without saving it.
+	Test(ctx context.Context, b CalendarSourceBody) (CalendarTestResult, error)
+	// Update renames a source, replaces its approved hosts and sets its
+	// private-address opt-in.
+	Update(ctx context.Context, id, displayName string, approvedHosts []string, allowPrivate bool) error
+	// Remove appends calendar.source_removed and deletes the secret.
+	Remove(ctx context.Context, id string) error
+	// Sync syncs one source now. A failed fetch is recorded in the source's
+	// last_error and is not an error here.
+	Sync(ctx context.Context, id string) error
+}
+
+// ErrNotFound is returned by [Calendars] for an unknown source id (404).
+var ErrNotFound = errors.New("sources: not found")
+
+// InvalidError is a request the user must correct (422). Its message never
+// contains a secret.
+type InvalidError struct{ Msg string }
+
+func (e *InvalidError) Error() string { return e.Msg }
+
+// Invalid returns an [*InvalidError].
+func Invalid(msg string) error { return &InvalidError{Msg: msg} }
 
 // Register registers the slice's operations on api.
 func Register(api huma.API, d Deps) {
@@ -55,6 +109,9 @@ type CalendarSourceBody struct {
 	Password    string                   `json:"password,omitempty" doc:"Secret: stored in the keyring, never returned"`
 	// ApprovedHosts pre-approves redirect or discovery hosts reported by testCalendar.
 	ApprovedHosts []string `json:"approved_hosts,omitempty"`
+	// AllowPrivate lets the source's own host resolve to a private address
+	// (a self-hosted CalDAV server on the LAN); off by default.
+	AllowPrivate bool `json:"allow_private,omitempty" doc:"The source's own host may resolve to a private (RFC 1918/ULA) address"`
 }
 
 // CalendarSourceInput is the addCalendar/testCalendar request.
@@ -76,6 +133,7 @@ type CalendarTestResult struct {
 type CalendarPatchBody struct {
 	DisplayName   *string   `json:"display_name,omitempty"`
 	ApprovedHosts *[]string `json:"approved_hosts,omitempty" doc:"When present, replaces the list; [] clears it"`
+	AllowPrivate  *bool     `json:"allow_private,omitempty" doc:"When present, sets whether the source's own host may resolve to a private address"`
 }
 
 // IDInput selects a source or repo.
@@ -123,36 +181,4 @@ type ReposOutput struct {
 // RepoOutput is one repo.
 type RepoOutput struct {
 	Body model.Repo
-}
-
-func (h *handlers) listCalendars(context.Context, *struct{}) (*CalendarsOutput, error) {
-	return nil, apitypes.NotImplemented("listCalendars")
-}
-
-func (h *handlers) addCalendar(context.Context, *CalendarSourceInput) (*CalendarOutput, error) {
-	return nil, apitypes.NotImplemented("addCalendar")
-}
-
-func (h *handlers) testCalendar(context.Context, *CalendarSourceInput) (*CalendarTestOutput, error) {
-	return nil, apitypes.NotImplemented("testCalendar")
-}
-
-func (h *handlers) syncCalendar(context.Context, *IDInput) (*CalendarOutput, error) {
-	return nil, apitypes.NotImplemented("syncCalendar")
-}
-
-func (h *handlers) patchCalendar(context.Context, *CalendarPatchInput) (*CalendarOutput, error) {
-	return nil, apitypes.NotImplemented("patchCalendar")
-}
-
-func (h *handlers) removeCalendar(context.Context, *IDInput) (*struct{}, error) {
-	return nil, apitypes.NotImplemented("removeCalendar")
-}
-
-func (h *handlers) listRepos(context.Context, *struct{}) (*ReposOutput, error) {
-	return nil, apitypes.NotImplemented("listRepos")
-}
-
-func (h *handlers) patchRepo(context.Context, *RepoPatchInput) (*RepoOutput, error) {
-	return nil, apitypes.NotImplemented("patchRepo")
 }

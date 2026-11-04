@@ -79,6 +79,7 @@ func (r sqlRepo) Sources(ctx context.Context) ([]Source, error) {
 	for _, row := range rows {
 		s := Source{SecretRef: row.SecretRef}
 		s.ID, s.Kind, s.DisplayName, s.Host = row.ID, model.CalendarSourceKind(row.Kind), row.DisplayName, row.Host
+		s.AllowPrivate = row.AllowPrivate != 0
 		s.ApprovedHosts = []string{}
 		if err := json.Unmarshal([]byte(row.ApprovedHostsJson), &s.ApprovedHosts); err != nil {
 			return nil, fmt.Errorf("calendar: source %s approved hosts: %w", row.ID, err)

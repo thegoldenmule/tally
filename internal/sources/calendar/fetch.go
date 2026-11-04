@@ -76,12 +76,15 @@ func normalizeURL(raw string) string {
 }
 
 // Rules returns the egress rules of a source: its own host plus every
-// approved host (PLAN.md §10.6).
-func Rules(sourceID, host string, approved []string) []egress.AllowRule {
+// approved host (PLAN.md §10.6). allowPrivate (the user's per-source
+// opt-in, CCR K-1) sets egress.AllowRule.AllowPrivate on the source's own
+// host rule only: approved redirect hosts and the iCloud wildcard never
+// get it.
+func Rules(sourceID, host string, approved []string, allowPrivate bool) []egress.AllowRule {
 	var rules []egress.AllowRule
 	src := "calendar:" + sourceID
 	if host != "" {
-		rules = append(rules, egress.AllowRule{Source: src, Host: host})
+		rules = append(rules, egress.AllowRule{Source: src, Host: host, AllowPrivate: allowPrivate})
 		if strings.HasSuffix(host, ".icloud.com") {
 			// Discovery hands out per-account pNN-caldav hosts.
 			rules = append(rules, egress.AllowRule{Source: src, Host: "*.icloud.com"})
@@ -181,7 +184,7 @@ func newFetcher(src Source, secret string, mkClient func([]egress.AllowRule) *ht
 		if host == "" {
 			return nil, "", errors.New("calendar: the ICS URL is not valid")
 		}
-		return NewICSURLFetcher(mkClient(Rules(src.ID, host, src.ApprovedHosts)), secret), host, nil
+		return NewICSURLFetcher(mkClient(Rules(src.ID, host, src.ApprovedHosts, src.AllowPrivate)), secret), host, nil
 	case model.CalendarICSFile:
 		return FileFetcher{Path: secret}, "", nil
 	case model.CalendarCalDAV:
@@ -190,7 +193,7 @@ func newFetcher(src Source, secret string, mkClient func([]egress.AllowRule) *ht
 			return nil, "", err
 		}
 		host := hostOf(cfg.URL)
-		return NewCalDAVFetcher(mkClient(Rules(src.ID, host, src.ApprovedHosts)), cfg, time.Now), host, nil
+		return NewCalDAVFetcher(mkClient(Rules(src.ID, host, src.ApprovedHosts, src.AllowPrivate)), cfg, time.Now), host, nil
 	}
 	return nil, "", fmt.Errorf("calendar: unknown source kind %q", src.Kind)
 }

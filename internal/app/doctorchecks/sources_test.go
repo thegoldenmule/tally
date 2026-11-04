@@ -1,0 +1,45 @@
+package doctorchecks_test
+
+import (
+	"strings"
+	"testing"
+
+	"tally/internal/app/compose"
+	"tally/internal/app/doctorchecks"
+	"tally/internal/runtime/doctor"
+	"tally/internal/sources/claude"
+	gitsrc "tally/internal/sources/git"
+)
+
+func TestTranscriptsResult(t *testing.T) {
+	if r := doctorchecks.TranscriptsResult(compose.Diagnostics{}); r.Status != doctor.Skip {
+		t.Fatalf("no backfill: %+v", r)
+	}
+	ok := &claude.BackfillStats{Passes: 1, Roots: []string{"/home/me/.claude/projects"}}
+	ok.Lines, ok.Prompts = 10, 2
+	if r := doctorchecks.TranscriptsResult(compose.Diagnostics{Backfill: ok}); r.Status != doctor.OK || !strings.Contains(r.Detail, "2 prompts") {
+		t.Fatalf("ok: %+v", r)
+	}
+	unknown := *ok
+	unknown.Unknown = 3
+	if r := doctorchecks.TranscriptsResult(compose.Diagnostics{Backfill: &unknown}); r.Status != doctor.Warn || !strings.Contains(r.Detail, "3 unknown") {
+		t.Fatalf("unknown lines: %+v", r)
+	}
+}
+
+func TestGitResult(t *testing.T) {
+	if r := doctorchecks.GitResult(compose.Diagnostics{}); r.Status != doctor.Skip {
+		t.Fatalf("no scanner: %+v", r)
+	}
+	rep := &gitsrc.Report{Repos: []gitsrc.RepoStatus{
+		{Name: "api"}, {Name: "web", Skipped: gitsrc.SkipIgnored},
+	}}
+	if r := doctorchecks.GitResult(compose.Diagnostics{Git: rep}); r.Status != doctor.OK || !strings.Contains(r.Detail, "1 repos scanned") ||
+		!strings.Contains(r.Detail, "web (ignored by the user)") {
+		t.Fatalf("ok: %+v", r)
+	}
+	rep.Repos = append(rep.Repos, gitsrc.RepoStatus{Name: "scratch", Skipped: gitsrc.SkipNoEmail})
+	if r := doctorchecks.GitResult(compose.Diagnostics{Git: rep}); r.Status != doctor.Warn || !strings.Contains(r.Detail, "no author email known: scratch") || r.Fix == "" {
+		t.Fatalf("no email: %+v", r)
+	}
+}

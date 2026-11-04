@@ -213,8 +213,8 @@ func at(doc map[string]any, key string) any {
 // the day, suspended intervals, a calendar source per meeting source with
 // its occurrences, and repo.discovered for each repo in inputs.json (with
 // the fixture's remote URL and email, which the ingester could not read
-// from the fixture's non-existent repositories). Commits are not included:
-// no commit source exists until WP K.
+// from the fixture's non-existent repositories), plus git.commit_seen for
+// each commit, as the git scanner (WP K) would append them.
 func (sc Scenario) Drafts() ([]events.Draft, error) {
 	var out []events.Draft
 	at0 := sc.Date.Start(time.UTC).Add(-48 * time.Hour) // before any hook record
@@ -323,15 +323,12 @@ func (sc Scenario) Drafts() ([]events.Draft, error) {
 			return nil, err
 		}
 	}
+	for _, c := range sc.Inputs.Commits {
+		if err := add(events.RepoStream(c.RepoID), events.GitCommitSeenV1{Commit: c}, c.AuthorTime, events.SourceGit); err != nil {
+			return nil, err
+		}
+	}
 	return out, nil
-}
-
-// InputsWithoutCommits returns inputs.json with no commits: what the daemon
-// can know before WP K adds the commit source.
-func (sc Scenario) InputsWithoutCommits() model.Inputs {
-	in := sc.Inputs
-	in.Commits = []model.Commit{}
-	return in
 }
 
 // Zone loads the scenario's time zone.

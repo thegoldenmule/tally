@@ -991,11 +991,14 @@ export interface components {
             version?: string;
         };
         CalendarPatchBody: {
+            /** @description When present, sets whether the source's own host may resolve to a private address */
+            allow_private?: boolean;
             /** @description When present, replaces the list; [] clears it */
             approved_hosts?: string[];
             display_name?: string;
         };
         CalendarSource: {
+            allow_private: boolean;
             approved_hosts: string[];
             display_name: string;
             /** Format: int64 */
@@ -1009,6 +1012,8 @@ export interface components {
             last_sync_at?: string;
         };
         CalendarSourceBody: {
+            /** @description The source's own host may resolve to a private (RFC 1918/ULA) address */
+            allow_private?: boolean;
             approved_hosts?: string[];
             display_name: string;
             /** @enum {string} */

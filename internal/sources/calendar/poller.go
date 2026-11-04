@@ -339,7 +339,7 @@ func (p *Poller) fetcher(src Source) (Fetcher, error) {
 	if err != nil {
 		return nil, fmt.Errorf("calendar: secret for source %s: %w", src.ID, err)
 	}
-	key := fmt.Sprint(src.Kind, src.ApprovedHosts)
+	key := fmt.Sprint(src.Kind, src.ApprovedHosts, src.AllowPrivate)
 	if e, ok := p.fetchers[src.ID]; ok && e.secret == secret && e.key == key {
 		return e.f, nil
 	}

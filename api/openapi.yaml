@@ -128,6 +128,9 @@ components:
     CalendarPatchBody:
       additionalProperties: false
       properties:
+        allow_private:
+          description: When present, sets whether the source's own host may resolve to a private address
+          type: boolean
         approved_hosts:
           description: When present, replaces the list; [] clears it
           items:
@@ -139,6 +142,8 @@ components:
     CalendarSource:
       additionalProperties: false
       properties:
+        allow_private:
+          type: boolean
         approved_hosts:
           items:
             type: string
@@ -168,11 +173,15 @@ components:
         - kind
         - display_name
         - approved_hosts
+        - allow_private
         - event_count
       type: object
     CalendarSourceBody:
       additionalProperties: false
       properties:
+        allow_private:
+          description: The source's own host may resolve to a private (RFC 1918/ULA) address
+          type: boolean
         approved_hosts:
           items:
             type: string

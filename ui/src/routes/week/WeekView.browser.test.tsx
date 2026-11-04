@@ -92,8 +92,9 @@ describe('WeekView', () => {
   it('shows projects by day with totals, status chips and unresolved counts', async () => {
     await expect.element(page.getByTestId('week-table')).toBeVisible()
     expect(page.getByTestId('week-title').element().textContent).toMatch(/Week 45/)
-    const web = page.getByTestId('week-row-Website').element().textContent ?? ''
-    expect(web).toBe('Website2:001:00·····3:00')
+    // Row labels come from the projects query, which may land after the week
+    // table: wait for the row instead of reading it at once.
+    await expect.poll(() => page.getByTestId('week-row-Website').query()?.textContent).toBe('Website2:001:00·····3:00')
     const chips = page.getByTestId('day-chip').elements().map((e) => e.textContent)
     expect(chips.filter((c) => c === 'Approved')).toHaveLength(1)
     expect(chips.filter((c) => c === 'Open')).toHaveLength(6)

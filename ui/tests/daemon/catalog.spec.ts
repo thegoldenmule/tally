@@ -114,7 +114,7 @@ test('project, rule, week, approve and export on the real daemon', async ({ page
     expect(files).toHaveLength(1)
     expect(readFileSync(path.join(process.env.E2E_DATA_DIR!, 'exports', files[0]), 'utf8')).toContain('entry_id,date,start,end')
     await page.getByRole('button', { name: 'Export' }).click()
-    await expect(page.getByText(/Already exported/)).toBeVisible()
+    await expect(page.getByText(/Already exported/).first()).toBeVisible()
     expect(weekFiles()).toHaveLength(before.length + 1)
   })
 })
