@@ -252,6 +252,10 @@ func (b *Bridge) Handle(ctx context.Context, envs []events.Envelope) {
 			// A hook event can extend a turn that started up to `reach`
 			// earlier, or bridge to the day after within idle_threshold.
 			addRange(e.OccurredAt.Add(-reach), e.OccurredAt)
+		case e.Type == events.TypeClaudeTranscriptSeen:
+			// Backfilled lines fill turns like hook events (WP K), but say
+			// nothing about what is live now.
+			addRange(e.OccurredAt.Add(-reach), e.OccurredAt)
 		case strings.HasPrefix(e.Type, "integration."):
 			integ = true
 			if e.Type == events.TypeClaudeStatusChanged {

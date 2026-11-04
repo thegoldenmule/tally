@@ -66,6 +66,8 @@ func Checks() []doctor.Check {
 		{Name: "ingest", Run: checkIngest},
 		{Name: "calendar_secrets", Run: checkCalendarSecrets},
 		{Name: "claude_plugin", Run: checkClaudePlugin},
+		{Name: "transcripts", Run: checkTranscripts},
+		{Name: "git_scanner", Run: checkGitScanner},
 	}
 }
 

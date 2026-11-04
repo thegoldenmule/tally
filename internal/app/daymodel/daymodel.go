@@ -33,6 +33,7 @@ import (
 	"tally/internal/projections/rules"
 	"tally/internal/projections/settings"
 	"tally/internal/projections/turns"
+	commitsprojector "tally/internal/sources/git/projector"
 	"tally/internal/store/db"
 )
 
@@ -127,6 +128,10 @@ func (b *Builder) Snapshot(ctx context.Context, date model.LocalDate) (Snapshot,
 	}
 	if in.Suspended, err = suspended(ctx, b.DB, w); err != nil {
 		return Snapshot{}, fmt.Errorf("daymodel: suspended: %w", err)
+	}
+	// Commits are points: those authored inside the padded day (WP K).
+	if in.Commits, err = commitsprojector.List(ctx, b.DB, w.Start, w.End); err != nil {
+		return Snapshot{}, fmt.Errorf("daymodel: commits: %w", err)
 	}
 	in.Entries, in.GapMarks = []model.Entry{}, []model.GapMark{}
 	for _, d := range []model.LocalDate{date.AddDays(-1), date, date.AddDays(1)} {
