@@ -169,6 +169,19 @@ tasks:
     cmds:
       - goreleaser release --snapshot --clean
 
+  # macOS/Linux only (bash). docs/RELEASING.md, "Cutting a release locally".
+  release:local:
+    desc: Build, sign, verify and publish a release from this machine (Actions unavailable); rehearse first with `task release:local -- --dry-run`
+    cmds:
+      - bash release/local.sh {{.CLI_ARGS}}
+
+  release:local:test:
+    desc: End-to-end dry run of release:local in a throwaway tagged clone of HEAD (real GoReleaser build, throwaway key, stub gh; a few minutes)
+    env:
+      TALLY_RELEASE_LOCAL_E2E: '1'
+    cmds:
+      - go test ./release -run '^TestLocalReleaseDryRun$' -count=1 -v -timeout 30m
+
   check:
     desc: Everything an agent runs before handing off
     cmds:
