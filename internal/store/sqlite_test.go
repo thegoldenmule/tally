@@ -402,9 +402,9 @@ func TestBlobs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	n, err = store.PurgeText(ctx, d, store.TextBlobKinds, t0.Add(72*time.Hour))
-	if err != nil || n != 2 {
-		t.Fatalf("purge text %d %v", n, err)
+	rec, err := store.Purge(ctx, d, store.TextBlobKinds, t0.Add(72*time.Hour), store.PurgeUser)
+	if err != nil || rec.Deleted != 2 {
+		t.Fatalf("purge text %+v %v", rec, err)
 	}
 }
 

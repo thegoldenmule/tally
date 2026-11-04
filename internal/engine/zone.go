@@ -53,19 +53,59 @@ func loadNamed(name string) (*time.Location, error) {
 	return loc, nil
 }
 
-// systemZoneName finds the IANA name of the system zone.
+// zoneSources are where [systemZoneName] looks for the system zone; tests
+// replace them to simulate other machines (Windows without TZ, a POSIX TZ
+// rule, a copied /etc/localtime).
+type zoneSources struct {
+	lookupEnv func(string) (string, bool)
+	readlink  func(string) (string, error)
+	local     func() string // time.Local's name
+}
+
+var sysZone = zoneSources{
+	lookupEnv: os.LookupEnv,
+	readlink:  os.Readlink,
+	local:     func() string { return time.Local.String() },
+}
+
+// systemZoneName finds the IANA name of the system zone. When TZ is set
+// and non-empty it decides: a value that does not name a loadable zone (a
+// POSIX rule such as TZ="EST+5", an unknown name) makes the zone unknown,
+// so the caller ends at [ErrSystemZoneUnknown] (the API's 409 asking for
+// the setting) instead of silently using /etc/localtime or time.Local.
+// Without TZ, a link or time.Local name that does not load is skipped.
 func systemZoneName() (string, bool) {
-	if tz, ok := os.LookupEnv("TZ"); ok && tz != "" {
-		if name := zoneFromPath(strings.TrimPrefix(tz, ":")); name != "" {
+	loads := func(name string) bool {
+		if name == "" || name == "Local" {
+			return false
+		}
+		_, err := time.LoadLocation(name)
+		return err == nil
+	}
+	if tz, ok := sysZone.lookupEnv("TZ"); ok && tz != "" {
+		// TZ set and non-empty is what the system uses: if it does not name
+		// a zone this build can load, the zone is unknown. Falling through
+		// to /etc/localtime or time.Local would silently pick another zone.
+		// A TZ file path outside zoneinfo (":/etc/localtime" in many
+		// containers) names the zone its symlink points at.
+		p := strings.TrimPrefix(tz, ":")
+		name := zoneFromPath(p)
+		if name == "" && strings.HasPrefix(filepath.ToSlash(p), "/") {
+			if target, err := sysZone.readlink(p); err == nil && strings.Contains(filepath.ToSlash(target), "zoneinfo/") {
+				name = zoneFromPath(target)
+			}
+		}
+		if loads(name) {
+			return name, true
+		}
+		return "", false
+	}
+	if target, err := sysZone.readlink("/etc/localtime"); err == nil {
+		if name := zoneFromPath(target); strings.Contains(filepath.ToSlash(target), "zoneinfo/") && loads(name) {
 			return name, true
 		}
 	}
-	if target, err := os.Readlink("/etc/localtime"); err == nil {
-		if name := zoneFromPath(target); name != "" && strings.Contains(filepath.ToSlash(target), "zoneinfo/") {
-			return name, true
-		}
-	}
-	if n := time.Local.String(); n != "Local" && n != "" {
+	if n := sysZone.local(); loads(n) {
 		return n, true
 	}
 	return "", false

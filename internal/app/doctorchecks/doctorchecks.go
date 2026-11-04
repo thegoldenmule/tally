@@ -9,7 +9,9 @@
 //   - ingest: the running daemon's ingester totals, quarantine count and
 //     projector skip counters (GET /control/diagnostics);
 //   - calendar_secrets: calendar.SecretsWarning (plaintext secrets file);
-//   - claude_plugin: the plugin manager's status and advice.
+//   - claude_plugin: the plugin manager's status and advice;
+//   - background_panics: panics the daemon's background services recovered
+//     from since start (GET /control/diagnostics).
 //
 // Every check is read-only: the database is opened with store.OpenReadOnly.
 package doctorchecks
@@ -68,6 +70,7 @@ func Checks() []doctor.Check {
 		{Name: "claude_plugin", Run: checkClaudePlugin},
 		{Name: "transcripts", Run: checkTranscripts},
 		{Name: "git_scanner", Run: checkGitScanner},
+		{Name: "background_panics", Run: checkPanics},
 	}
 }
 

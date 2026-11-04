@@ -13,6 +13,16 @@ export function formatBytes(n: number): string {
   return `${v.toFixed(1)} ${units[i]}`
 }
 
+/** The notice after a purge: blobs deleted and rollback recovery copies removed. */
+export function purgeNotice(r: { deleted: number; bytes: number; artifacts: number }): string {
+  if (r.deleted === 0 && r.artifacts === 0) return 'Nothing to purge'
+  const parts: string[] = []
+  if (r.deleted > 0) parts.push(`Purged ${r.deleted} blobs (${formatBytes(r.bytes)})`)
+  if (r.artifacts > 0) parts.push(`removed ${r.artifacts} rollback recovery ${r.artifacts === 1 ? 'copy' : 'copies'}`)
+  const s = parts.join('; ')
+  return s[0].toUpperCase() + s.slice(1)
+}
+
 /** The last path segment, for either separator. */
 export function baseName(p: string): string {
   return p.split(/[\\/]/).filter(Boolean).pop() ?? p

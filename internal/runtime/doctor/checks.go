@@ -30,6 +30,46 @@ type Env struct {
 	Autostart []autostart.Manager
 	// Now is the wall clock (time.Now).
 	Now func() time.Time
+	// Getenv reads the environment (os.Getenv when nil).
+	Getenv func(string) string
+}
+
+func (e Env) getenv(k string) string {
+	if e.Getenv == nil {
+		return os.Getenv(k)
+	}
+	return e.Getenv(k)
+}
+
+// longPath resolves p with filepath.EvalSymlinks, which on Windows also
+// expands 8.3 short names (C:\Users\RUNNER~1 → C:\Users\runneradmin), so
+// that the profile comparison sees one spelling; p itself when it cannot be
+// resolved.
+func longPath(p string) string {
+	if p == "" {
+		return ""
+	}
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return p
+}
+
+// insideProfile reports whether dir is inside one of the Windows profile
+// directories (case-insensitive, either slash), whose ACLs grant only the
+// user, SYSTEM and Administrators. It is plain string logic, so it can be
+// tested on any OS.
+func insideProfile(dir string, profiles ...string) bool {
+	norm := func(p string) string {
+		return strings.TrimRight(strings.ToLower(strings.ReplaceAll(p, "/", `\`)), `\`)
+	}
+	d := norm(dir)
+	for _, p := range profiles {
+		if p = norm(p); p != "" && (d == p || strings.HasPrefix(d, p+`\`)) {
+			return true
+		}
+	}
+	return false
 }
 
 // Thresholds for the spool checks.
@@ -67,6 +107,14 @@ func checkDataDir(_ context.Context, env Env) Result {
 	if env.GOOS != "windows" && fi.Mode().Perm()&0o077 != 0 {
 		return Result{Status: Warn, Detail: fmt.Sprintf("%s is accessible to other users (%v)", env.Paths.DataDir, fi.Mode().Perm()),
 			Fix: "chmod 700 " + env.Paths.DataDir}
+	}
+	// On Windows the data directory inherits its parent's ACL. Under the
+	// user profile (%LOCALAPPDATA% by default) only the user, SYSTEM and
+	// Administrators can read it; elsewhere (C:\data, a shared drive) other
+	// users often can, and the directory holds the database and the token.
+	if env.GOOS == "windows" && !insideProfile(longPath(env.Paths.DataDir), longPath(env.getenv("USERPROFILE")), longPath(env.getenv("LOCALAPPDATA"))) {
+		return Result{Status: Warn, Detail: env.Paths.DataDir + " is outside your user profile; it inherits that location's permissions, which may let other users read your data and token",
+			Fix: "move it under %LOCALAPPDATA% (unset TALLY_DATA_DIR / --data-dir), or restrict its ACL to your account"}
 	}
 	return Result{Status: OK, Detail: env.Paths.DataDir}
 }

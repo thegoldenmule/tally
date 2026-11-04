@@ -18,8 +18,16 @@ import (
 const (
 	// CookieName is the browser session cookie.
 	CookieName = "tally_session"
-	// CookieTTL is how long a session cookie is valid.
-	CookieTTL = 30 * 24 * time.Hour
+	// CookieTTL is how long a session cookie is valid after it was issued
+	// or last renewed. Use renews it ([CookieRenewAfter]), so a browser in
+	// use stays signed in while a cookie copied elsewhere (cookies are not
+	// port-scoped: any local server on 127.0.0.1 sees it) dies within a
+	// week of the last use.
+	CookieTTL = 7 * 24 * time.Hour
+	// CookieRenewAfter is how old a valid cookie must be before an
+	// authenticated request gets a fresh one (sliding expiry), so renewal
+	// costs at most one Set-Cookie a day.
+	CookieRenewAfter = 24 * time.Hour
 	// CodeTTL is how long a one-time code from POST /auth/code is valid.
 	CodeTTL = 60 * time.Second
 	// maxCodes bounds outstanding codes (only the bearer holder can mint them).
@@ -108,21 +116,54 @@ func (s *Server) sessionValue(exp time.Time) string {
 }
 
 func (s *Server) cookieOK(r *http.Request) bool {
+	_, ok := s.cookieExpiry(r)
+	return ok
+}
+
+// cookieExpiry returns the expiry of the request's valid session cookie.
+func (s *Server) cookieExpiry(r *http.Request) (time.Time, bool) {
+	now := s.cfg.Now()
 	for _, c := range r.CookiesNamed(CookieName) {
 		parts := strings.Split(c.Value, ".")
 		if len(parts) != 3 || parts[0] != "v1" {
 			continue
 		}
 		exp, err := strconv.ParseInt(parts[1], 10, 64)
-		if err != nil || s.cfg.Now().Unix() >= exp {
+		if err != nil || now.Unix() >= exp {
 			continue
 		}
 		want := s.cookieMAC(exp)
 		if hmac.Equal([]byte(parts[2]), []byte(want)) {
-			return true
+			return time.Unix(exp, 0), true
 		}
 	}
-	return false
+	return time.Time{}, false
+}
+
+// renewCookie sets a fresh session cookie on w when the request's valid
+// cookie is older than [CookieRenewAfter] (sliding expiry), or expires
+// later than [CookieTTL] from now (a cookie issued under the former 30-day
+// TTL is replaced on its first use).
+func (s *Server) renewCookie(w http.ResponseWriter, exp time.Time) {
+	left := exp.Sub(s.cfg.Now())
+	if left > CookieTTL-CookieRenewAfter && left <= CookieTTL {
+		return
+	}
+	s.setSessionCookie(w)
+}
+
+// setSessionCookie sets a session cookie valid for [CookieTTL].
+func (s *Server) setSessionCookie(w http.ResponseWriter) {
+	exp := s.cfg.Now().Add(CookieTTL)
+	http.SetCookie(w, &http.Cookie{
+		Name:     CookieName,
+		Value:    s.sessionValue(exp),
+		Path:     "/",
+		Expires:  exp,
+		MaxAge:   int(CookieTTL / time.Second),
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+	})
 }
 
 // handleAuthCode issues a one-time code (bearer only, see authenticate).
@@ -159,16 +200,7 @@ func (s *Server) handleSignOutAll(w http.ResponseWriter, r *http.Request) {
 // handleAuth exchanges a code for the session cookie and redirects to /.
 func (s *Server) handleAuth(w http.ResponseWriter, r *http.Request) {
 	if s.codes.redeem(r.URL.Query().Get("code")) {
-		exp := s.cfg.Now().Add(CookieTTL)
-		http.SetCookie(w, &http.Cookie{
-			Name:     CookieName,
-			Value:    s.sessionValue(exp),
-			Path:     "/",
-			Expires:  exp,
-			MaxAge:   int(CookieTTL / time.Second),
-			HttpOnly: true,
-			SameSite: http.SameSiteStrictMode,
-		})
+		s.setSessionCookie(w)
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
@@ -196,7 +228,7 @@ func signInPage(w http.ResponseWriter, status int, reason string) {
 <body>
 <h1>tally</h1>
 ` + extra + `<p>Run <code>tally open</code> in a terminal to open the tally UI.</p>
-<p>tally runs only on this computer. To keep other websites and other local programs from reading your timesheet, the UI needs a sign-in cookie, and only the <code>tally</code> command on this machine can hand one out. <code>tally open</code> opens this page with a one-time link that sets the cookie; it then lasts 30 days.</p>
+<p>tally runs only on this computer. To keep other websites and other local programs from reading your timesheet, the UI needs a sign-in cookie, and only the <code>tally</code> command on this machine can hand one out. <code>tally open</code> opens this page with a one-time link that sets the cookie; it then lasts 7 days after you last used the UI.</p>
 </body>
 </html>
 `))

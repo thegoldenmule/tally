@@ -190,19 +190,32 @@ func (e *expander) expandMaster(res *Result, uid string, ev *ics.VEvent, overrid
 	// Window bounds in the instance's own zone arithmetic.
 	from, to := e.opt.Window.From, e.opt.Window.To
 	brokenRule := false
+	// Rules are expanded on wall times (held in UTC) of DTSTART's zone, and
+	// each instance is then mapped to an instant (see fromWall), so a series
+	// keeps its local time across DST changes in every zone. The window is
+	// widened by the largest UTC offset; instances outside it are dropped
+	// by emit.
+	loc := start.t.Location()
+	const maxOffset = 15 * time.Hour
 	for _, p := range rules {
-		opt, err := rrule.StrToROptionInLocation(p.Value, start.t.Location())
+		opt, err := rrule.StrToROptionInLocation(p.Value, time.UTC)
 		if err != nil {
 			continue
 		}
-		opt.Dtstart = start.t
+		opt.Dtstart = wallOf(start.t, loc)
+		if start.date { // a DATE series recurs at midnight, even from a day whose midnight is skipped
+			opt.Dtstart = time.Date(opt.Dtstart.Year(), opt.Dtstart.Month(), opt.Dtstart.Day(), 0, 0, 0, 0, time.UTC)
+		}
+		if !opt.Until.IsZero() && untilUTCRe.MatchString(p.Value) {
+			opt.Until = wallOf(opt.Until, loc)
+		}
 		rr, err := rrule.NewRRule(*opt)
 		if err != nil {
 			continue
 		}
 		// Iterate (not Between) so that sub-daily rules are capped: at most
 		// maxIterations steps in total and maxExpand instances in the window.
-		if !iterateRule(rr, from, to, func(t time.Time) { add(icsTime{t, start.date}) }) {
+		if !iterateRule(rr, from.Add(-maxOffset), to.Add(maxOffset), func(w time.Time) { add(icsTime{fromWall(w, loc), start.date}) }) {
 			brokenRule = true
 		}
 	}
@@ -321,7 +334,7 @@ func (e *expander) endOf(cb *ics.ComponentBase, start icsTime, recurring bool) i
 			if t.date || masterStart.date {
 				// Whole days, computed on the calendar so DST does not skew them.
 				days := int(t.t.Sub(masterStart.t).Round(time.Hour*12) / (24 * time.Hour))
-				return icsTime{start.t.AddDate(0, 0, days), start.date}
+				return icsTime{addWallDays(start, days), start.date}
 			}
 			length = t.t.Sub(masterStart.t)
 		}
@@ -331,14 +344,14 @@ func (e *expander) endOf(cb *ics.ComponentBase, start icsTime, recurring bool) i
 			if d, ok := parseICSDuration(p.Value); ok {
 				have = true
 				if masterStart.date {
-					return icsTime{start.t.AddDate(0, 0, int(d/(24*time.Hour))), true}
+					return icsTime{addWallDays(start, int(d/(24*time.Hour))), true}
 				}
 				length = d
 			}
 		}
 	}
 	if !have && start.date {
-		return icsTime{start.t.AddDate(0, 0, 1), true}
+		return icsTime{addWallDays(start, 1), true}
 	}
 	if length < 0 {
 		length = 0
@@ -508,8 +521,8 @@ func (e *expander) timeList(p *ics.IANAProperty) []icsTime {
 
 func (e *expander) parseTime(v string, p *ics.IANAProperty) (icsTime, bool) {
 	if strings.EqualFold(param(p, "VALUE"), "DATE") || len(v) == 8 {
-		t, err := time.ParseInLocation("20060102", v, e.opt.Location)
-		return icsTime{t, true}, err == nil
+		t, err := time.Parse("20060102", v)
+		return icsTime{fromWall(t, e.opt.Location), true}, err == nil
 	}
 	if strings.HasSuffix(v, "Z") || strings.HasSuffix(v, "z") {
 		t, err := time.Parse("20060102T150405Z", strings.ToUpper(v))
@@ -520,8 +533,9 @@ func (e *expander) parseTime(v string, p *ics.IANAProperty) (icsTime, bool) {
 	if len(v) == 13 {
 		layout = "20060102T1504"
 	}
-	t, err := time.ParseInLocation(layout, v, loc)
-	return icsTime{t, false}, err == nil
+	// A local time: its wall clock in loc, mapped per RFC 5545 §3.3.5.
+	t, err := time.Parse(layout, v)
+	return icsTime{fromWall(t, loc), false}, err == nil
 }
 
 // parseICSDuration parses an RFC 5545 DURATION such as "PT1H30M", "P1D", "-PT15M", "P1W".

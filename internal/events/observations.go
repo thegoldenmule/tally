@@ -88,9 +88,12 @@ type ClaudeHookV1 struct {
 	ErrorDetailsBlob       string `json:"error_details_blob,omitempty" doc:"blob id of text.error_details"`
 	CompactSummaryBlob     string `json:"compact_summary_blob,omitempty" doc:"blob id of text.compact_summary"`
 	CustomInstructionsBlob string `json:"custom_instructions_blob,omitempty" doc:"blob id of text.custom_instructions"`
-	// RawBlob is the redacted spool payload (no free text), kept so new
-	// Claude Code fields can be re-normalized later.
-	RawBlob string `json:"raw_blob" doc:"blob id of the redacted spool payload"`
+	// RawBlob is the redacted spool payload, kept so new Claude Code fields
+	// can be re-normalized later. It can still hold short free text
+	// (tool_input.description, query, url, pattern, notification messages),
+	// so it is a text kind (hook_payload): purged with text retention
+	// (prompt_retention_days) and by `tally purge`, leaving a dangling id.
+	RawBlob string `json:"raw_blob" doc:"blob id of the redacted spool payload; purged with text retention"`
 }
 
 // ClaudeTranscriptSeenV1 is one transcript line seen by backfill (PLAN.md

@@ -338,6 +338,8 @@ func (r *Record) Validate() error {
 	}
 	if r.Git != nil && r.Git.RepoRoot == "" {
 		bad("git.repo_root is empty (omit git outside a repo)")
+	} else if r.Git != nil && !absPath(r.Git.RepoRoot) {
+		bad("git.repo_root is not an absolute path")
 	}
 	if r.Git != nil && r.Git.Detached && r.Git.Branch != "" {
 		bad("git.branch must be empty when detached")
@@ -356,6 +358,22 @@ func (r *Record) Validate() error {
 		return fmt.Errorf("spool: invalid record %s: %w", r.ID, errors.Join(errs...))
 	}
 	return nil
+}
+
+// absPath reports whether p is absolute in the convention of the OS that
+// wrote it, whatever OS reads it: a POSIX path ("/…"), a Windows drive path
+// ("C:\…" or "C:/…") or a UNC path ("\\server\share…"). A relative root
+// ("repo", "..\x", "C:x") would resolve against the daemon's working
+// directory.
+func absPath(p string) bool {
+	switch {
+	case strings.HasPrefix(p, "/"), strings.HasPrefix(p, `\\`):
+		return true
+	case len(p) >= 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/'):
+		c := p[0] | 0x20
+		return c >= 'a' && c <= 'z'
+	}
+	return false
 }
 
 func validatePayload(raw json.RawMessage) []error {

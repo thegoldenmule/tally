@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -150,16 +151,24 @@ func daemonZone(cmd *cobra.Command, c *client.Client) *time.Location {
 	return zoneOf(s.Timezone)
 }
 
-// purgeViaDaemon runs POST /api/system/purge once per kind with the instant
-// computed here. The API takes the free-text kinds only; anything else needs
-// the daemon stopped.
+// purgeViaDaemon runs POST /api/system/purge with the instant computed
+// here: once without a kind for every text kind (--kind text, one purge in
+// the daemon's audit record), else once per kind. The API takes the
+// free-text kinds only; anything else needs the daemon stopped.
 func purgeViaDaemon(cmd *cobra.Command, c *client.Client, kinds []store.BlobKind, before time.Time) error {
 	var deleted int64
-	for _, k := range kinds {
+	reqs := kinds
+	if all := store.TextBlobKinds; len(kinds) == len(all) && !slices.ContainsFunc(all, func(k store.BlobKind) bool { return !slices.Contains(kinds, k) }) {
+		reqs = []store.BlobKind{""}
+	}
+	for _, k := range reqs {
 		var res struct {
 			Deleted int64 `json:"deleted"`
 		}
-		body := map[string]string{"kind": string(k), "before": before.UTC().Format(time.RFC3339)}
+		body := map[string]string{"before": before.UTC().Format(time.RFC3339)}
+		if k != "" {
+			body["kind"] = string(k)
+		}
 		if err := c.DoJSON(contextOf(cmd), http.MethodPost, "/api/system/purge", body, &res); err != nil {
 			var se *client.StatusError
 			if errors.As(err, &se) && (se.Status == http.StatusBadRequest || se.Status == http.StatusUnprocessableEntity) {

@@ -70,16 +70,23 @@ const (
 	BlobErrorDetails         BlobKind = "error_details"
 	BlobCompactSummary       BlobKind = "compact_summary"
 	BlobCustomInstructions   BlobKind = "custom_instructions"
-	// BlobHookPayload is the redacted spool payload (no free text); it is not
-	// subject to prompt retention.
+	// BlobHookPayload is the redacted spool payload. The spool text fields
+	// are split out of it, but it still holds free text the hook does not
+	// split (tool_input.description, WebSearch/WebFetch/Grep query, url and
+	// pattern, Notification message and title, unknown future fields), so it
+	// is purged with the text kinds. Nothing reads it back: projections use
+	// the normalized fields in the claude.hook event data.
 	BlobHookPayload BlobKind = "hook_payload"
 )
 
-// TextBlobKinds are every free-text kind (one per spool text field). The
-// prompt_retention_days setting purges all of them (PLAN.md §5.5).
+// TextBlobKinds are every kind that may hold free text: one per spool text
+// field, plus [BlobHookPayload]. The prompt_retention_days setting and an
+// all-kinds purge (`tally purge --kind text`, POST /api/system/purge
+// without a kind) delete all of them (PLAN.md §5.5). The purge API's kind
+// enum (internal/api/system.PurgeBody) lists the same names.
 var TextBlobKinds = []BlobKind{
 	BlobPrompt, BlobCommand, BlobLastAssistantMessage, BlobError, BlobErrorDetails,
-	BlobCompactSummary, BlobCustomInstructions,
+	BlobCompactSummary, BlobCustomInstructions, BlobHookPayload,
 }
 
 // Blob is a stored, deletable payload referenced from event data by its id.
@@ -210,7 +217,9 @@ const TimeLayout = "2006-01-02T15:04:05.000000000Z07:00"
 
 // DSN returns the connection string for the database file at path, with the
 // pragmas of PLAN.md §5.1 (WAL, busy_timeout 5000, synchronous NORMAL,
-// foreign keys, immediate transactions) for the modernc.org/sqlite driver
+// foreign keys, immediate transactions) plus secure_delete, which zeroes
+// deleted content so purged text does not survive in free pages (PLAN.md
+// §5.5; it costs only on deletes), for the modernc.org/sqlite driver
 // ("sqlite"). The writer handle must use SetMaxOpenConns(1). Characters that
 // are special in SQLite URI file names (%, ?, #) are percent-escaped and
 // backslashes become slashes. WP B verifies Windows drive paths end to end.
@@ -219,7 +228,7 @@ func DSN(path string) string {
 	return "file:" + p + "?" + dsnPragmas
 }
 
-const dsnPragmas = "_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)&_txlock=immediate"
+const dsnPragmas = "_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)&_pragma=secure_delete(ON)&_txlock=immediate"
 
 // Migrate applies every pending goose migration in fsys (normally
 // migrations.FS) and returns the schema versions before and after.

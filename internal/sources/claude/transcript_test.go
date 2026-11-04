@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -258,7 +259,9 @@ func TestBackfillLearnsRootFromHooks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := NewBackfill(BackfillOptions{Appender: d, Read: d.ReadDB(), Write: d.WriteDB(), FallbackRoots: func() []string { return []string{"/nonexistent/fallback"} }})
+	b := NewBackfill(BackfillOptions{Appender: d, Read: d.ReadDB(), Write: d.WriteDB(),
+		FallbackRoots: func() []string { return []string{"/nonexistent/fallback"} },
+		AllowedRoots:  func() []string { return []string{filepath.Dir(learned), "/nonexistent/fallback"} }})
 	if r, _ := b.Roots(ctx); len(r) != 1 || r[0] != filepath.Clean("/nonexistent/fallback") {
 		t.Fatalf("roots before any hook %v", r)
 	}
@@ -267,6 +270,47 @@ func TestBackfillLearnsRootFromHooks(t *testing.T) {
 	}
 	if r, _ := b.Roots(ctx); len(r) != 1 || r[0] != learned {
 		t.Fatalf("roots %v, want %s", r, learned)
+	}
+	// L5: a transcript_path outside the allowed roots is never scanned,
+	// and is reported.
+	outside := filepath.Join(t.TempDir(), "etc")
+	h2 := events.ClaudeHookV1{HookEvent: "SessionStart", SessionID: "s10", TranscriptPath: filepath.Join(outside, "x", "s10.jsonl"), Cwd: "/src/x"}
+	dr2, err := events.NewDraft(events.SessionStream("s10"), h2, events.Meta{Source: events.SourceHook, OccurredAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Append(ctx, []events.Draft{dr2}); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := b.Roots(ctx); len(r) != 1 || r[0] != learned {
+		t.Fatalf("roots %v after an outside path, want %s", r, learned)
+	}
+	st, err := b.Pass(ctx)
+	if err != nil || len(st.IgnoredRoots) != 1 || st.IgnoredRoots[0] != outside {
+		t.Fatalf("pass %+v, %v", st, err)
+	}
+}
+
+// TestBackfillSkipsPanickingFile (M2): a transcript whose parse panics is
+// skipped up to its current end; lines appended later are read, and the
+// other files are read in the same pass.
+func TestBackfillSkipsPanickingFile(t *testing.T) {
+	ctx := context.Background()
+	d := openStore(t)
+	root := t.TempDir()
+	t0 := time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)
+	writeTranscript(t, root, []string{userLine("u1", "p1", "typed", t0)}, false)
+	b := NewBackfill(BackfillOptions{Appender: d, Read: d.ReadDB(), Write: d.WriteDB(), FallbackRoots: func() []string { return []string{root} }})
+	orig := parseTranscript
+	t.Cleanup(func() { parseTranscript = orig })
+	parseTranscript = func(context.Context, *TranscriptParser, io.Reader) (int64, error) { panic("prompt text") }
+	st, err := b.Pass(ctx)
+	if err != nil || st.Skipped != 1 || st.Errors != 1 || strings.Contains(st.LastError, "prompt text") {
+		t.Fatalf("panicking pass %+v, %v", st, err)
+	}
+	parseTranscript = orig
+	if st, err := b.Pass(ctx); err != nil || st.Files != 0 || st.Prompts != 0 {
+		t.Fatalf("the skipped content was read again: %+v, %v", st, err)
 	}
 }
 
