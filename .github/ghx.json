@@ -192,6 +192,14 @@
         "workflow": "CI"
       },
       {
+        "name": "e2e (1/2)",
+        "workflow": "CI"
+      },
+      {
+        "name": "e2e (2/2)",
+        "workflow": "CI"
+      },
+      {
         "name": "check (ubuntu-latest)",
         "workflow": "CI"
       },
