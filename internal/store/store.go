@@ -163,6 +163,7 @@ type VersionConflictError struct {
 	Actual   int64
 }
 
+// Error reports the stream with its actual and expected versions.
 func (e *VersionConflictError) Error() string {
 	return fmt.Sprintf("store: stream %s is at version %d, expected %d", e.Stream, e.Actual, e.Expected)
 }
