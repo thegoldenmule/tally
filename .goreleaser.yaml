@@ -2,12 +2,21 @@
 # then adapted by work package G.
 #
 # Environment:
-#   REPO_OWNER, REPO_NAME  repo coordinates (§12.5). With REPO_OWNER empty, or
-#                          in a snapshot, the baked-in update source is "off".
-#   MINISIGN_KEY_FILE      path of the minisign secret key that signs
-#                          checksums.txt (release builds only; the release
-#                          workflow writes the MINISIGN_SECRET_KEY secret to a
-#                          temp file). Snapshots never sign.
+#   REPO_OWNER, REPO_NAME  repo coordinates for the release section (§12.5).
+#                          They no longer choose the baked-in update source.
+#   TALLY_DEFAULT_UPDATE_SOURCE  the update source baked into release builds
+#                          (internal/update.DefaultSource): off,
+#                          github://<owner>/<repo>, https://... or file:///...
+#                          Unset or empty means "off", and snapshots are
+#                          always "off". The release workflow feeds it from
+#                          the TALLY_UPDATE_SOURCE repository variable
+#                          (docs/RELEASING.md).
+#   MINISIGN_KEY_FILE      path of the minisign secret key for the signs
+#                          step below: a local, manual release only. CI never
+#                          signs here: release-pipeline.yml builds with
+#                          --skip=sign,publish and signs checksums.txt in a
+#                          separate job (docs/RELEASING.md). Snapshots never
+#                          sign.
 #   TALLY_EXTRA_TRUSTED_KEYS  optional extra trusted public keys (rotation).
 #
 # The -X paths below name the Go module ("tally"). When the module is renamed
@@ -42,10 +51,14 @@ builds:
       - -X main.version={{ .Version }}
       - -X main.commit={{ .Commit }}
       - -X main.date={{ .Date }}
-      # Default update source (§12.5): GitHub Releases of the publishing repo,
-      # or "off" for snapshots and builds made before REPO_OWNER is set.
+      # Default update source (§12.5): $TALLY_DEFAULT_UPDATE_SOURCE, or "off"
+      # when it is unset or empty, and always "off" for snapshots. It is not
+      # derived from the repo coordinates: a private repo's releases cannot
+      # be read by installs, so updates stay off until someone opts in
+      # (docs/RELEASING.md). release/internal/manifest's
+      # TestDefaultSourceLdflag pins this template.
       - >-
-        -X tally/internal/update.DefaultSource={{ if and (not .IsSnapshot) (envOrDefault "REPO_OWNER" "") }}github://{{ envOrDefault "REPO_OWNER" "" }}/{{ envOrDefault "REPO_NAME" "tally" }}{{ else }}off{{ end }}
+        -X tally/internal/update.DefaultSource={{ if and (not .IsSnapshot) (envOrDefault "TALLY_DEFAULT_UPDATE_SOURCE" "") }}{{ envOrDefault "TALLY_DEFAULT_UPDATE_SOURCE" "" }}{{ else }}off{{ end }}
       # Extra trusted minisign public keys for rotation (§12.2), comma
       # separated base64 key lines. Every release/*.pub file is embedded and
       # trusted already; this adds keys that are not committed as files.
@@ -67,8 +80,10 @@ checksum:
 # minisign over checksums.txt (§12.2): checksums.txt.minisig. The updater
 # refuses releases without it. release/sign signs in-process with
 # aead.dev/minisign (no minisign binary needed), refuses keys the binaries do
-# not trust, and does nothing for snapshots, which are never signed (no key
-# in CI or for local packaging tests).
+# not trust and files that are not this version's checksums, and does
+# nothing for snapshots. The release workflow skips this step (--skip=sign)
+# and runs the same signer in a job that runs no build code; it stays for a
+# manual release from a trusted machine (docs/RELEASING.md).
 signs:
   - id: minisign
     cmd: go
