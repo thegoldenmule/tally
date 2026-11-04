@@ -9,6 +9,7 @@ import { isPathQuery } from '@/api/queryKeys'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 import { toast } from '@/lib/toast'
 import {
   emptyForm,
@@ -49,6 +50,25 @@ export function TextInput({ label, value, onChange, error, type = 'text', descri
 }
 
 const KINDS: CalendarKind[] = ['ics_url', 'ics_file', 'caldav']
+
+/** The CalDAV-only private-address opt-in (CCR K-1, PLAN.md §10.6), off by default. */
+export function AllowPrivateSwitch({ isSelected, onChange, isDisabled, label = 'Allow a private (LAN) address' }: {
+  isSelected: boolean
+  onChange: (on: boolean) => void
+  isDisabled?: boolean
+  label?: string
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      <Switch isSelected={isSelected} onChange={onChange} isDisabled={isDisabled} className="flex items-center gap-2 text-sm">
+        {label}
+      </Switch>
+      <span className="text-xs text-muted-foreground">
+        Only for a server you run at home or work whose name points to a local address; leave off otherwise.
+      </span>
+    </div>
+  )
+}
 
 /** The add-calendar form. */
 export function AddCalendar() {
@@ -156,6 +176,7 @@ export function AddCalendar() {
             error={errors.password}
             description="Use an app-specific password (iCloud, Fastmail)."
           />
+          <AllowPrivateSwitch isSelected={form.allowPrivate} onChange={(on) => set({ allowPrivate: on })} />
         </>
       )}
 
