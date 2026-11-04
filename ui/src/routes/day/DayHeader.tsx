@@ -9,12 +9,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Toggle } from '@/components/ui/toggle'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { addDays } from '@/lib/intervals'
-import { formatHours, formatLongDate, todayLocal } from '@/lib/time'
+import { formatHours, formatLongDate } from '@/lib/time'
 import { cn } from '@/lib/utils'
 import type { DayCommands } from '@/timeline/commands'
 import type { Zoom } from '@/timeline/geometry'
 import { keyLabel, type Catalog } from '@/timeline/model'
-import type { Unresolved } from '@/timeline/review'
+import { useLocalToday, type Unresolved } from '@/timeline/review'
 import type { DayActions } from './dayActions'
 
 /** Props of {@link DayHeader}. */
@@ -44,6 +44,8 @@ export function DayHeader(p: DayHeaderProps) {
   const approved = day.status === 'approved'
   const navClass = cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }))
   const projects = day.totals.by_project.filter((b) => b.entry_seconds > 0)
+  // "Today" is the date in the day's (settings) zone, not the browser's.
+  const today = useLocalToday(day.timezone)
 
   return (
     <div className="flex flex-col gap-2 border-b px-4 py-3">
@@ -52,7 +54,7 @@ export function DayHeader(p: DayHeaderProps) {
           <Link to="/day/$date" params={{ date: addDays(day.date, -1) }} className={navClass} aria-label="Previous day">
             <ChevronLeftIcon aria-hidden />
           </Link>
-          <Link to="/day/$date" params={{ date: todayLocal() }} className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}>
+          <Link to="/day/$date" params={{ date: today }} className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))} data-testid="day-today">
             Today
           </Link>
           <Link to="/day/$date" params={{ date: addDays(day.date, 1) }} className={navClass} aria-label="Next day">

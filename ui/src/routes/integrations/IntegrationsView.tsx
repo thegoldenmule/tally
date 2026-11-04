@@ -5,6 +5,7 @@ import { $api } from '@/api/client'
 import { isPathQuery } from '@/api/queryKeys'
 import type { ErrorModel } from '@/api/types'
 import { toast } from '@/lib/toast'
+import { useSettingsZone } from '@/timeline/review'
 import { IntegrationsPanel, type ActionFailure, type PluginAction } from './IntegrationsPanel'
 
 /** What an action's error body says, with the manual commands the daemon attached to a 424. */
@@ -21,6 +22,7 @@ export function actionFailure(err: unknown, fallback: string): ActionFailure {
 export function IntegrationsView() {
   const qc = useQueryClient()
   const q = $api.useQuery('get', '/api/integrations/claude')
+  const tz = useSettingsZone()
   const install = $api.useMutation('post', '/api/integrations/claude/install')
   const repair = $api.useMutation('post', '/api/integrations/claude/repair')
   const uninstall = $api.useMutation('post', '/api/integrations/claude/uninstall')
@@ -61,6 +63,7 @@ export function IntegrationsView() {
           busy={busy}
           failure={failure}
           onAction={onAction}
+          tz={tz}
           onRetention={(days) =>
             void run('retention', () => retention.mutateAsync({ body: { cleanup_period_days: days, confirm: true } }), `Claude keeps transcripts for ${days} days`)
           }

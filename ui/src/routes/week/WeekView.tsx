@@ -10,10 +10,10 @@ import { NativeSelect, problemText } from '@/components/form'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { addDays } from '@/lib/intervals'
-import { formatHours, formatLongDate, isoWeekOf, todayLocal } from '@/lib/time'
+import { formatHours, formatLongDate, isoWeekOf } from '@/lib/time'
 import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
-import { useTodayReview } from '@/timeline/review'
+import { useLocalToday, useSettingsZone, useTodayReview } from '@/timeline/review'
 import { buildMatrix, mondayOf, parseIsoWeek, shiftWeek } from './weekModel'
 
 const WEEKDAY = new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' })
@@ -26,13 +26,15 @@ function weekdayShort(date: string): string {
 /** The week screen. */
 export function WeekView({ isoWeek }: { isoWeek: string }) {
   const valid = parseIsoWeek(isoWeek) !== null
+  // This week is the week of today in the settings zone.
+  const thisWeek = isoWeekOf(useLocalToday(useSettingsZone()))
   if (!valid) {
     return (
       <section className="mx-auto w-full max-w-3xl p-6">
         <h1 className="font-heading text-xl font-semibold">Week</h1>
         <p className="mt-2" role="alert">
-          &ldquo;{isoWeek}&rdquo; is not an ISO week such as {isoWeekOf(todayLocal())}.{' '}
-          <Link to="/week/$isoWeek" params={{ isoWeek: isoWeekOf(todayLocal()) }} className="underline">
+          &ldquo;{isoWeek}&rdquo; is not an ISO week such as {thisWeek}.{' '}
+          <Link to="/week/$isoWeek" params={{ isoWeek: thisWeek }} className="underline">
             Go to this week
           </Link>
         </p>
@@ -77,7 +79,7 @@ function ValidWeek({ isoWeek }: { isoWeek: string }) {
           <Link to="/week/$isoWeek" params={{ isoWeek: shiftWeek(isoWeek, -1)! }} className={cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }))} aria-label="Previous week">
             <ChevronLeftIcon aria-hidden />
           </Link>
-          <Link to="/week/$isoWeek" params={{ isoWeek: isoWeekOf(todayLocal()) }} className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}>
+          <Link to="/week/$isoWeek" params={{ isoWeek: isoWeekOf(review.today) }} className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))} data-testid="this-week">
             This week
           </Link>
           <Link to="/week/$isoWeek" params={{ isoWeek: shiftWeek(isoWeek, 1)! }} className={cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }))} aria-label="Next week">
