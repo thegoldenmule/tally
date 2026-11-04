@@ -1,0 +1,330 @@
+// Vitest browser mode: WP L's parts of the day view against the in-memory mock daemon (MSW
+// service worker over MockDb): the gap quick-fill popover, the conflicts drawer (each
+// resolution, each one undo step), review mode, the header's approve / reopen / export, and the
+// "Remember this" dialog.
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { Outlet, RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router'
+import { http, HttpResponse } from 'msw'
+import { setupWorker } from 'msw/browser'
+import { act, useState } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { page, userEvent } from 'vitest/browser'
+import '@/index.css'
+import { Toaster } from '@/app/Toaster'
+import { MockDb } from '@/mocks/db'
+import { makeHandlers } from '@/mocks/handlers'
+import { toastQueue } from '@/lib/toast'
+import { resetCommandState } from '@/timeline/commands'
+import { emptyUndo, undoStore } from '@/timeline/undoStack'
+import { DayView } from './DayView'
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const D = '2026-11-02'
+const ENTRY = '01M6F4DGR04RE2FNA6Z78Y6YCF'
+let db: MockDb
+const worker = setupWorker()
+
+let root: Root
+let host: HTMLDivElement
+let reviewChanges: boolean[] = []
+
+function Harness() {
+  const [review, setReview] = useState(false)
+  return (
+    <DayView
+      date={D}
+      review={review}
+      onReview={(on) => {
+        reviewChanges.push(on)
+        setReview(on)
+      }}
+    />
+  )
+}
+
+beforeAll(async () => {
+  await worker.start({ onUnhandledFrame: 'error', quiet: true })
+})
+afterAll(() => worker.stop())
+
+beforeEach(() => {
+  db = new MockDb('sample:meeting-overlap')
+  worker.resetHandlers(...makeHandlers(db))
+  resetCommandState()
+  undoStore.set(emptyUndo)
+  toastQueue.clear()
+  reviewChanges = []
+  host = document.createElement('div')
+  host.style.width = '1400px'
+  document.body.append(host)
+  root = createRoot(host)
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const rootRoute = createRootRoute({ component: Outlet })
+  const dayRoute = createRoute({ getParentRoute: () => rootRoute, path: '/day/$date', component: Harness })
+  const router = createRouter({ routeTree: rootRoute.addChildren([dayRoute]), history: createMemoryHistory({ initialEntries: [`/day/${D}`] }) })
+  act(() =>
+    root.render(
+      <QueryClientProvider client={qc}>
+        <RouterProvider router={router} />
+        <Toaster />
+      </QueryClientProvider>,
+    ),
+  )
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+})
+
+const block = (id: string) => page.getByTestId('timeline').element().querySelector<HTMLElement>(`[data-block-id="${id}"]`)
+const day = () => db.getDay(D)
+const drawer = () => page.getByTestId('conflicts-drawer')
+const conflictItem = (id: string) => drawer().element().querySelector(`[data-conflict-id="${id}"]`)
+
+async function loaded() {
+  await expect.element(page.getByTestId('timeline')).toBeVisible()
+}
+
+async function openGap(start: string) {
+  await loaded()
+  const el = block(`gap:${start}`)!
+  act(() => el.focus())
+  await userEvent.keyboard('{Enter}')
+  await expect.element(page.getByTestId('gap-popover')).toBeVisible()
+}
+
+describe('gap quick-fill popover', () => {
+  it('opens from the keyboard and marks exactly the gap as a break', async () => {
+    const gap = day().gaps[0]
+    await openGap(gap.start)
+    expect(page.getByTestId('gap-popover').element().textContent).toContain('Fill the gap 8:00–9:00 (1 h)')
+    await userEvent.click(page.getByRole('button', { name: 'Break' }))
+    await vi.waitFor(() => expect(day().gap_marks.find((g) => g.kind === 'break' && g.start === gap.start)?.end).toBe(gap.end))
+    await vi.waitFor(() => expect(block(`gap:${gap.start}`)).toBeNull())
+    // Focus goes back to the timeline, not <body>.
+    expect(document.activeElement?.closest('[data-testid="timeline"]')).not.toBeNull()
+  })
+
+  it('books a recent project to exactly the gap, and Leave unknown acknowledges it', async () => {
+    const gap = day().gaps[1]
+    await openGap(gap.start)
+    const recent = page.getByRole('region', { name: 'Recent projects' }).getByRole('button')
+    await expect.element(recent.first()).toBeVisible()
+    await userEvent.click(recent.first())
+    await vi.waitFor(() => expect(day().entries.find((e) => e.start === gap.start)).toMatchObject({ end: gap.end, project_id: 'prj-acme-api' }))
+
+    const next = day().gaps[0]
+    await openGap(next.start)
+    await userEvent.click(page.getByRole('button', { name: 'Leave unknown' }))
+    await vi.waitFor(() => expect(day().gap_marks.find((g) => g.start === next.start)?.kind).toBe('unknown_ack'))
+  })
+
+  it('books another project from the list, and Escape closes without a change', async () => {
+    const gap = day().gaps[0]
+    await openGap(gap.start)
+    await userEvent.keyboard('{Escape}')
+    await expect.element(page.getByTestId('gap-popover')).not.toBeInTheDocument()
+    expect(day().entries).toHaveLength(1)
+    await openGap(gap.start)
+    await userEvent.selectOptions(page.getByLabelText('Another project'), 'prj-internal')
+    await userEvent.click(page.getByRole('button', { name: 'Book' }))
+    await vi.waitFor(() => expect(day().entries.find((e) => e.start === gap.start)?.project_id).toBe('prj-internal'))
+  })
+})
+
+describe('conflicts drawer', () => {
+  const standupProposal = () => day().proposals.some((p) => p.id === 'p-2')
+
+  it('lists each conflict with a red outline, hatch, icon and a text label', async () => {
+    await expect.element(drawer()).toBeVisible()
+    const item = conflictItem('c-1')!
+    expect(item.textContent).toContain('Conflict: Claude during a meeting, 9:30–10:00')
+    expect(item.className).toContain('border-conflict')
+    expect(item.querySelector('.tl-conflict-hatch')).not.toBeNull()
+    expect(item.querySelector('svg')).not.toBeNull()
+    // The unmapped meeting has nothing to choose between: only Ignore.
+    const other = conflictItem('c-2')!
+    expect(Array.from(other.querySelectorAll('button'), (b) => b.textContent)).toEqual(['Ignore'])
+  })
+
+  for (const [name, party] of [
+    ['Team standup', 0],
+    ['acme-api', 1],
+  ] as const) {
+    it(`gives the time to ${name}, and one undo restores the conflict`, async () => {
+      await expect.element(drawer()).toBeVisible()
+      await userEvent.click(page.getByRole('button', { name: `Give 9:30–10:00 to ${name}` }))
+      await vi.waitFor(() => expect(day().conflicts.map((c) => c.id)).not.toContain('c-1'))
+      const made = day().entries.find((e) => e.start === '2026-11-02T15:30:00Z')!
+      expect(made).toMatchObject({ end: '2026-11-02T16:00:00Z', project_id: party === 0 ? 'prj-internal' : 'prj-acme-api' })
+      await vi.waitFor(() => expect(conflictItem('c-1')).toBeNull())
+      expect(document.activeElement?.closest('[data-testid="conflicts-drawer"]')).not.toBeNull()
+      await userEvent.click(page.getByRole('button', { name: 'Undo' }))
+      await vi.waitFor(() => expect(day().entries).toHaveLength(1))
+      expect(standupProposal()).toBe(true)
+      await vi.waitFor(() => expect(conflictItem('c-1')).not.toBeNull())
+    })
+  }
+
+  it('splits the time evenly as one undo step', async () => {
+    await expect.element(drawer()).toBeVisible()
+    await userEvent.click(page.getByRole('button', { name: 'Split 9:30–10:00 evenly' }))
+    await vi.waitFor(() =>
+      expect(
+        day()
+          .entries.filter((e) => e.id !== ENTRY)
+          .map((e) => `${e.start}-${e.end} ${e.project_id}`)
+          .sort(),
+      ).toEqual(['2026-11-02T15:30:00Z-2026-11-02T15:45:00Z prj-internal', '2026-11-02T15:45:00Z-2026-11-02T16:00:00Z prj-acme-api']),
+    )
+    await userEvent.click(page.getByRole('button', { name: 'Undo' }))
+    await vi.waitFor(() => expect(day().entries).toHaveLength(1))
+  })
+
+  it('ignores a conflict, and undo shows it again', async () => {
+    await expect.element(drawer()).toBeVisible()
+    await userEvent.click(page.getByRole('button', { name: 'Ignore the conflict at 15:00–15:30' }))
+    await vi.waitFor(() => expect(conflictItem('c-2')).toBeNull())
+    expect(day().ignored_conflict_ids).toEqual(['c-2'])
+    await userEvent.click(page.getByRole('button', { name: 'Undo' }))
+    await vi.waitFor(() => expect(conflictItem('c-2')).not.toBeNull())
+  })
+
+  it('on an approved day only Ignore is enabled', async () => {
+    await loaded()
+    await userEvent.click(page.getByRole('button', { name: 'Approve day' }))
+    await expect.element(page.getByTestId('approved-banner')).toBeVisible()
+    await expect.element(page.getByRole('button', { name: 'Give 9:30–10:00 to Team standup' })).toBeDisabled()
+    await expect.element(page.getByRole('button', { name: 'Split 9:30–10:00 evenly' })).toBeDisabled()
+    await expect.element(page.getByRole('button', { name: 'Ignore the conflict at 9:30–10:00' })).toBeEnabled()
+  })
+})
+
+describe('review mode', () => {
+  it('the toggle filters the timeline to unresolved items and offers Approve day', async () => {
+    await loaded()
+    expect(block(`entry:${ENTRY}`)).not.toBeNull()
+    expect(block('proposal:p-4')).not.toBeNull()
+    await userEvent.click(page.getByTestId('review-toggle'))
+    expect(reviewChanges).toEqual([true])
+    await expect.element(page.getByTestId('review-bar')).toBeVisible()
+    // The entry has a project and no conflict; p-4 is high confidence: both hidden.
+    expect(block(`entry:${ENTRY}`)).toBeNull()
+    expect(block('proposal:p-4')).toBeNull()
+    expect(block('proposal:p-2')).not.toBeNull() // low confidence, in a conflict
+    expect(block('proposal:p-5')).not.toBeNull()
+    const gaps = day().gaps.length
+    expect(page.getByTestId('review-summary').element().textContent).toContain(`${gaps} gaps, 2 conflicts and 2 low-confidence suggestions left`)
+    await userEvent.click(page.getByTestId('review-bar').getByRole('button', { name: 'Approve anyway' }))
+    await vi.waitFor(() => expect(day().status).toBe('approved'))
+    await expect.element(page.getByTestId('day-status')).toHaveTextContent('Approved')
+    await userEvent.click(page.getByTestId('review-bar').getByRole('button', { name: 'Exit review' }))
+    expect(reviewChanges).toEqual([true, false])
+  })
+})
+
+describe('header actions', () => {
+  it('approves with the reviewed entries_hash, reopens, and exports', async () => {
+    let approveBody: unknown
+    worker.use(
+      http.post('/api/days/:date/approve', async ({ request }) => {
+        approveBody = await request.json()
+        return HttpResponse.json(db.approve(D, (approveBody as { entries_hash: string }).entries_hash).body as never)
+      }),
+    )
+    await loaded()
+    const hash = day().entries_hash
+    await userEvent.click(page.getByRole('button', { name: 'Approve day' }))
+    await expect.element(page.getByTestId('day-status')).toHaveTextContent('Approved')
+    expect(approveBody).toEqual({ entries_hash: hash })
+    await userEvent.click(page.getByTestId('approved-banner').getByRole('button', { name: 'Reopen day' }))
+    await expect.element(page.getByTestId('day-status')).toHaveTextContent('Open')
+    await userEvent.click(page.getByRole('button', { name: 'Export' }))
+    await expect.element(page.getByTestId('export-path')).toHaveTextContent('Exported to exports/mock.csv')
+  })
+
+  it('a stale entries_hash (409) refetches the day and says so', async () => {
+    await loaded()
+    // Another window edits the day after this one loaded it.
+    db.createEntry({ start: '2026-11-02T22:00:00Z', end: '2026-11-02T22:30:00Z' })
+    await userEvent.click(page.getByRole('button', { name: 'Approve day' }))
+    await expect.element(page.getByText(/The day changed since you reviewed it/)).toBeVisible()
+    expect(day().status).toBe('open')
+    await vi.waitFor(() => expect(block(`entry:${day().entries.find((e) => e.start === '2026-11-02T22:00:00Z')!.id}`)).not.toBeNull())
+    // Approving again sends the fresh hash.
+    await userEvent.click(page.getByRole('button', { name: 'Approve day' }))
+    await vi.waitFor(() => expect(day().status).toBe('approved'))
+  })
+
+  it("shows the daemon's message for a future date (422) and a reused export", async () => {
+    worker.use(
+      http.post('/api/days/:date/approve', () =>
+        HttpResponse.json({ status: 422, title: 'Unprocessable Entity', detail: '2026-11-02 is in the future; approve it once it has begun.' }, { status: 422 }),
+      ),
+      http.post('/api/export', () =>
+        HttpResponse.json({ artifact: '/data/exports/day.csv', reused: true, days: [D], entry_ids: [], exporter: 'csv', skipped: [], already_exported: [D] }),
+      ),
+    )
+    await loaded()
+    await userEvent.click(page.getByRole('button', { name: 'Approve day' }))
+    await expect.element(page.getByText('2026-11-02 is in the future; approve it once it has begun.')).toBeVisible()
+    await userEvent.click(page.getByRole('button', { name: 'Export' }))
+    await expect.element(page.getByTestId('export-path')).toHaveTextContent('Already exported: /data/exports/day.csv')
+  })
+})
+
+describe('Remember this', () => {
+  async function openDialog() {
+    await loaded()
+    const el = block(`entry:${ENTRY}`)!
+    act(() => el.focus())
+    await userEvent.keyboard(' ') // Space selects
+    await userEvent.click(page.getByRole('button', { name: 'Remember this' }))
+    await expect.element(page.getByTestId('remember-dialog')).toBeVisible()
+  }
+
+  it('shows the rule, lets the user edit the match, and shows the API problem text', async () => {
+    const bodies: unknown[] = []
+    let status = 409
+    worker.use(
+      http.post('/api/rules', async ({ request }) => {
+        bodies.push(await request.json())
+        if (status === 201) return HttpResponse.json({ id: 'r-new', ...(bodies.at(-1) as object) }, { status: 201 })
+        return HttpResponse.json({ status, title: 'Conflict', detail: 'An identical rule already exists.' }, { status })
+      }),
+    )
+    await openDialog()
+    expect(page.getByLabelText('When the evidence is').element()).toHaveProperty('value', 'repo')
+    const value = page.getByLabelText('Matching')
+    expect((value.element() as HTMLInputElement).value).not.toBe('')
+    expect(page.getByTestId('remember-target').element().textContent).toContain('Acme API')
+    expect(page.getByTestId('remember-priority').element().textContent).toMatch(/^100/)
+    await userEvent.click(page.getByRole('button', { name: 'Create rule' }))
+    await expect.element(page.getByRole('dialog').getByRole('alert')).toHaveTextContent('An identical rule already exists.')
+    // Edit the match: a branch regex instead; its default priority applies.
+    await userEvent.selectOptions(page.getByLabelText('When the evidence is'), 'branch_regex')
+    await userEvent.clear(value)
+    await userEvent.type(value, '^feature/ABC-')
+    status = 201
+    await userEvent.click(page.getByRole('button', { name: 'Create rule' }))
+    await expect.element(page.getByTestId('remember-dialog')).not.toBeInTheDocument()
+    expect(bodies.at(-1)).toMatchObject({ priority: 100, enabled: true, match: { kind: 'branch_regex', value: '^feature/ABC-' }, then: { project_id: 'prj-acme-api' } })
+    await expect.element(page.getByText(/Rule created/)).toBeVisible()
+  })
+
+  it('Cancel creates nothing', async () => {
+    let posted = false
+    worker.use(
+      http.post('/api/rules', () => {
+        posted = true
+        return HttpResponse.json({}, { status: 201 })
+      }),
+    )
+    await openDialog()
+    await userEvent.click(page.getByRole('button', { name: 'Cancel' }))
+    await expect.element(page.getByTestId('remember-dialog')).not.toBeInTheDocument()
+    expect(posted).toBe(false)
+  })
+})

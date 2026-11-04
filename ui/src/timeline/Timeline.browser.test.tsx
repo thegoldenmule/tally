@@ -34,6 +34,10 @@ function fakeCommands() {
     undo: ok,
     redo: ok,
     reopen: vi.fn(async () => true),
+    markGap: vi.fn(async () => true),
+    unmarkGap: vi.fn(async () => true),
+    ignoreConflict: vi.fn(async () => true),
+    resolveConflict: vi.fn(async () => true),
     canUndo: false,
     canRedo: false,
   } satisfies DayCommands

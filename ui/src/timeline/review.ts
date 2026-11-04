@@ -1,0 +1,144 @@
+// End-of-day review (PLAN.md §8.3): what is still unresolved on a day, and when the day becomes
+// "ready for review" (review_time on that day, in the day's zone).
+//
+// `unresolvedItems` is the one definition of "unresolved", the same as the daemon's
+// daymodel.Unresolved (which the week view's `unresolved` count uses): the day's gaps, its
+// conflicts (ignored ones are already left out), its own entries without a project, and its
+// low-confidence suggestions. Review mode's block filter shows exactly those items, plus every
+// block a conflict involves.
+import { useEffect, useState } from 'react'
+import { $api } from '@/api/client'
+import type { Conflict, DayModel, Entry, Gap, Proposal } from '@/api/types'
+import type { Instant } from '@/lib/intervals'
+import { fromWallClock, todayLocal } from '@/lib/time'
+import type { BlockFilter, TLBlock } from './model'
+
+/** The unresolved items of a day, by kind. */
+export interface Unresolved {
+  gaps: Gap[]
+  conflicts: Conflict[]
+  /** The day's own entries (not a neighbouring day's) that have no project. */
+  needsProject: Entry[]
+  lowConfidence: Proposal[]
+  /** The number of items (the week view's `unresolved`). */
+  count: number
+}
+
+/** The unresolved items of `day`; `entries` defaults to the day's (pass the optimistic list). */
+export function unresolvedItems(day: DayModel, entries: Entry[] = day.entries, hiddenProposals: ReadonlySet<string> = new Set()): Unresolved {
+  const needsProject = entries.filter((e) => e.date === day.date && !e.project_id)
+  const lowConfidence = day.proposals.filter((p) => p.confidence === 'low' && !hiddenProposals.has(p.id))
+  return {
+    gaps: day.gaps,
+    conflicts: day.conflicts,
+    needsProject,
+    lowConfidence,
+    count: day.gaps.length + day.conflicts.length + needsProject.length + lowConfidence.length,
+  }
+}
+
+/** Whether a timeline block is an unresolved item, or is involved in a conflict. */
+export function isUnresolvedBlock(b: TLBlock, day: DayModel): boolean {
+  if (b.kind === 'gap') return true
+  if (b.conflictIds.length > 0) return true
+  if (b.kind === 'entry') {
+    const e = b.ref as Entry
+    return !e.project_id && e.date === day.date
+  }
+  return b.kind === 'proposal' && (b.ref as Proposal).confidence === 'low'
+}
+
+/** Review mode's filter: only unresolved blocks are shown. */
+export const reviewFilter: BlockFilter = isUnresolvedBlock
+
+/** A short sentence of what is left, e.g. "2 gaps, 1 conflict and 1 entry without a project". */
+export function describeUnresolved(u: Unresolved): string {
+  const parts = [
+    plural(u.gaps.length, 'gap'),
+    plural(u.conflicts.length, 'conflict'),
+    u.needsProject.length ? `${u.needsProject.length} ${u.needsProject.length === 1 ? 'entry' : 'entries'} without a project` : '',
+    plural(u.lowConfidence.length, 'low-confidence suggestion'),
+  ].filter(Boolean)
+  if (parts.length === 0) return 'Nothing left to resolve'
+  return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
+}
+
+function plural(n: number, word: string): string {
+  return n === 0 ? '' : `${n} ${word}${n === 1 ? '' : 's'}`
+}
+
+/**
+ * The instant at which `date` becomes ready for review: `reviewTime` (`HH:MM`) on that day in
+ * `tz` (the daemon's daymodel.ReadyForReview). Undefined for a malformed time.
+ */
+export function reviewInstant(date: string, tz: string, reviewTime: string): Instant | undefined {
+  if (!/^\d{1,2}:\d{2}$/.test(reviewTime)) return undefined
+  try {
+    return fromWallClock(date, reviewTime, tz)
+  } catch {
+    return undefined
+  }
+}
+
+/** Whether `date` is ready for review at `now`. */
+export function isReadyForReview(date: string, tz: string, reviewTime: string, now: Instant): boolean {
+  const at = reviewInstant(date, tz, reviewTime)
+  return at !== undefined && now >= at
+}
+
+/** The longest delay setTimeout takes (about 24.8 days). */
+const MAX_TIMEOUT = 2 ** 31 - 1
+
+/**
+ * Re-renders at `at` (and returns whether it has passed), so a badge appears at the review_time
+ * boundary without a reload or a polling interval.
+ */
+export function usePassed(at: Instant | undefined): boolean {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (at === undefined || now >= at) return
+    // Short of the boundary: wait for it (in steps, past setTimeout's limit). At or past it
+    // already (the boundary moved, or the tab slept): update on the next tick.
+    const id = setTimeout(() => setNow(Date.now()), Math.min(MAX_TIMEOUT, Math.max(0, at - Date.now()) + 50))
+    return () => clearTimeout(id)
+  }, [at, now])
+  return at !== undefined && now >= at
+}
+
+/** What {@link useTodayReview} reports. */
+export interface TodayReview {
+  today: string
+  /** Today is ready for review and not approved (the nav badge). */
+  ready: boolean
+  /** Whether an open `date` is ready for review now (the week view's badge). */
+  readyOn(date: string): boolean
+}
+
+/**
+ * Today's review state from today's DayModel (the query the day view shares; SSE day.changed and
+ * days.changed refresh it, so approving or changing review_time updates every badge), with a
+ * re-render at today's review_time.
+ */
+export function useTodayReview(): TodayReview {
+  const today = todayLocal()
+  const q = $api.useQuery('get', '/api/days/{date}', { params: { path: { date: today } } })
+  const day = q.data
+  const ready = useReviewBadge(day)
+  const passed = usePassed(day ? reviewInstant(today, day.timezone, day.settings.review_time) : undefined)
+  return {
+    today,
+    ready,
+    readyOn: (date) => (day ? date < today || (date === today && (passed || day.ready_for_review)) : false),
+  }
+}
+
+/**
+ * Whether the "Ready for review" badge shows for a day: it is not approved, and either the daemon
+ * says so or review_time has passed since the day was fetched.
+ */
+export function useReviewBadge(day: Pick<DayModel, 'date' | 'timezone' | 'status' | 'ready_for_review'> & { settings: { review_time: string } } | undefined): boolean {
+  const at = day ? reviewInstant(day.date, day.timezone, day.settings.review_time) : undefined
+  const passed = usePassed(at)
+  if (!day || day.status === 'approved') return false
+  return day.ready_for_review || passed
+}

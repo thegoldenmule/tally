@@ -13,6 +13,7 @@ import { addDays } from '@/lib/intervals'
 import { formatHours, formatLongDate, isoWeekOf, todayLocal } from '@/lib/time'
 import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
+import { useTodayReview } from '@/timeline/review'
 import { buildMatrix, mondayOf, parseIsoWeek, shiftWeek } from './weekModel'
 
 const WEEKDAY = new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' })
@@ -44,6 +45,7 @@ export function WeekView({ isoWeek }: { isoWeek: string }) {
 function ValidWeek({ isoWeek }: { isoWeek: string }) {
   const qc = useQueryClient()
   const weekQ = $api.useQuery('get', '/api/weeks/{isoWeek}', { params: { path: { isoWeek } } })
+  const review = useTodayReview()
   const projectsQ = $api.useQuery('get', '/api/projects', { params: { query: { include_archived: true } } })
   const [format, setFormat] = useState<'csv' | 'json'>('csv')
   const [exporting, setExporting] = useState(false)
@@ -119,6 +121,11 @@ function ValidWeek({ isoWeek }: { isoWeek: string }) {
                       <Badge variant={d.status === 'approved' ? 'default' : 'outline'} data-testid="day-chip">
                         {d.status === 'approved' ? 'Approved' : 'Open'}
                       </Badge>
+                      {d.status === 'open' && review.readyOn(d.date) && (
+                        <Badge variant="outline" data-testid="week-ready">
+                          Ready for review
+                        </Badge>
+                      )}
                       {d.unresolved > 0 ? (
                         <Badge variant="secondary" data-testid="unresolved">
                           {d.unresolved} to resolve
