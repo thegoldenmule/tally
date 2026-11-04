@@ -221,7 +221,9 @@ func takeoverOpts(t *testing.T, p runtime.Paths, newMode string, relock func() (
 func TestIntegrationTakeoverLockHeldDefersRollback(t *testing.T) {
 	t.Parallel()
 	p := installRelease(t)
-	err := Takeover(context.Background(), takeoverOpts(t, p, "crash", func() (bool, error) { return false, nil }))
+	o := takeoverOpts(t, p, "crash", func() (bool, error) { return false, nil })
+	o.Timeout = 3 * time.Second // no daemon.json: the lock holder is never found healthy
+	err := Takeover(context.Background(), o)
 	var te *TakeoverError
 	if !errors.As(err, &te) || !te.Deferred || te.Relocked || te.RolledBack {
 		t.Fatalf("%#v", err)
@@ -269,11 +271,20 @@ func TestIntegrationTakeoverRunsRequestedRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	var spawned []string
+	var spawnArgs []string
 	o := takeoverOpts(t, p, "ok", relock)
+	o.DaemonFlags = []string{"--flag-only-1.1.0-knows"}
 	spawn := o.Spawn
-	o.Spawn = func(so runtime.SpawnOptions) (int, error) { spawned = append(spawned, so.Exe); return spawn(so) }
+	o.Spawn = func(so runtime.SpawnOptions) (int, error) {
+		spawned, spawnArgs = append(spawned, so.Exe), so.Args
+		return spawn(so)
+	}
 	if err := Takeover(context.Background(), o); err != nil {
 		t.Fatal(err)
+	}
+	// The restored older binary gets none of the newer daemon's flags.
+	if len(spawnArgs) != 5 {
+		t.Fatalf("rollback spawn args %q", spawnArgs)
 	}
 	if v := binVersion(t, p.Bin); v != "1.0.0" || len(spawned) != 1 || spawned[0] != p.Bin {
 		t.Fatalf("bin %s, spawned %v", v, spawned)
