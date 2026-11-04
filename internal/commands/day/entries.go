@@ -296,6 +296,16 @@ func (s *Service) Merge(ctx context.Context, ids []string, expected map[string]i
 		if err := c.lock(sts[0].Date); err != nil {
 			return err
 		}
+		// Entries of one stored date can lie on both sides of a local
+		// midnight after the timezone setting changed; the merged entry must
+		// not cross it (the no-crossing rule of patches and shifts).
+		_, loc, err := c.cfg()
+		if err != nil {
+			return err
+		}
+		if day := intervals.DayBounds(model.DateOf(start.In(loc)), loc); end.After(day.End) {
+			return invalid("entry_ids", "the merged entry would span local midnight in the current time zone; move the entries first")
+		}
 		var absorbed []string
 		for i := range sts {
 			if i != survivor {
@@ -318,11 +328,10 @@ func (s *Service) Merge(ctx context.Context, ids []string, expected map[string]i
 }
 
 // snapWithinDay snaps both edges of an entry to the nearest grid lines,
-// keeping at least one step, and clamped to the entry's own local day: a
-// snap never moves an entry to another date.
-func snapWithinDay(st *entryState, loc *time.Location, grid int) entryState {
+// keeping at least one step, and clamped to day, the local day the entry
+// lies on: a snap never moves an entry to another date.
+func snapWithinDay(st *entryState, day intervals.Interval, loc *time.Location, grid int) entryState {
 	next := *st
-	day := intervals.DayBounds(st.Date, loc)
 	start := intervals.Snap(st.Start, loc, grid, intervals.SnapNearest)
 	if !start.Before(day.End) {
 		start = intervals.Snap(st.Start, loc, grid, intervals.SnapFloor)
@@ -342,6 +351,23 @@ func snapWithinDay(st *entryState, loc *time.Location, grid int) entryState {
 	}
 	next.Start, next.End = start, end
 	return next
+}
+
+// snapDay is the local day, in the current zone, that a snap keeps st on:
+// the day its start lies on. That is st.Date unless the timezone setting
+// changed since the entry was placed; then the entry may lie on another
+// local date (or across a local midnight, reported as crosses), and
+// clamping it to st.Date's new bounds would move it there (WP P5-time).
+func snapDay(st *entryState, loc *time.Location) (date model.LocalDate, day intervals.Interval, crosses bool) {
+	date = model.DateOf(st.Start.In(loc))
+	day = intervals.DayBounds(date, loc)
+	return date, day, st.End.After(day.End)
+}
+
+// onGrid reports whether both edges of st are grid lines.
+func onGrid(st *entryState, loc *time.Location, grid int) bool {
+	return intervals.Snap(st.Start, loc, grid, intervals.SnapFloor).Equal(st.Start) &&
+		intervals.Snap(st.End, loc, grid, intervals.SnapFloor).Equal(st.End)
 }
 
 // Shift moves entries by delta (negative is earlier), keeping durations.
@@ -379,7 +405,10 @@ func (s *Service) Shift(ctx context.Context, ids []string, delta time.Duration, 
 
 // Snap moves both edges of each entry to the nearest grid line of
 // gridMinutes (0 means the grid_minutes setting); an entry keeps at least
-// one grid step. Entries already on the grid get no event.
+// one grid step. Entries already on the grid get no event. An entry that
+// spans local midnight in the current zone (after a timezone change) is
+// skipped when several are snapped, and refused (422) when it is the only
+// one and off the grid; the result lists only the entries that changed.
 func (s *Service) Snap(ctx context.Context, ids []string, gridMinutes int, expected map[string]int64) (Result, error) {
 	return s.run(ctx, func(c *tx) error {
 		if len(ids) == 0 {
@@ -403,7 +432,25 @@ func (s *Service) Snap(ctx context.Context, ids []string, gridMinutes int, expec
 			if err := c.lock(st.Date); err != nil {
 				return err
 			}
-			next := snapWithinDay(st, loc, gridMinutes)
+			date, day, crosses := snapDay(st, loc)
+			if crosses {
+				// An entry across local midnight (possible only after a
+				// timezone change) is left as it is: within a selection it
+				// is skipped, so the other entries still snap; alone and off
+				// the grid it is refused, so the user learns why nothing moved.
+				if len(ids) > 1 || onGrid(st, loc, gridMinutes) {
+					continue
+				}
+				return invalid("entry_ids", "entry %s spans local midnight in the current time zone; split it first", ids[i])
+			}
+			next := snapWithinDay(st, day, loc, gridMinutes)
+			if !next.Start.Equal(st.Start) || !next.End.Equal(st.End) {
+				// A moved entry is placed in the current zone, as a patch is.
+				next.Date = date
+				if err := c.lock(next.Date); err != nil {
+					return err
+				}
+			}
 			fs := diffFields(st, &next)
 			if !fs.any() {
 				continue

@@ -15,9 +15,9 @@ describe('wallClockCandidates', () => {
     expect(wallClockCandidates('2026-11-01', 'nonsense', CHI)).toEqual([])
   })
 
-  it('fromWallClock takes the first occurrence and steps past a gap', () => {
+  it('fromWallClock takes the first occurrence and the end of a gap', () => {
     expect(f(fromWallClock('2026-11-01', '01:30', CHI))).toBe('2026-11-01T06:30:00Z')
-    expect(f(fromWallClock('2026-03-08', '02:30', CHI))).toBe('2026-03-08T08:30:00Z')
+    expect(f(fromWallClock('2026-03-08', '02:30', CHI))).toBe('2026-03-08T08:00:00Z')
   })
 })
 
