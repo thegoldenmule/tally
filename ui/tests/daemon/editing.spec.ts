@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { freshDay, runDate } from './helpers'
-import { laneY, tracks, xAt } from '../app/helpers'
+import { announcements, laneY, tracks, xAt } from '../app/helpers'
 
 interface Entry {
   id: string
@@ -116,6 +116,9 @@ test('S splits, M merges, and undo/redo replay them on the server', async ({ pag
   await page.keyboard.press('s')
   const split = [`${date}T15:00:00Z/${date}T16:00:00Z`, `${date}T16:00:00Z/${date}T17:00:00Z`]
   await expect.poll(() => ranges(page, date)).toEqual(split)
+  // The server has the split before the UI has folded the reply into its cache (it announces then);
+  // an M pressed in between finds only a temporary id for the second half and sends nothing.
+  await expect.poll(() => announcements(page)).toContain('Entry split.')
 
   await block(page, e.id).focus()
   await page.keyboard.press('m')
