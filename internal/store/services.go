@@ -239,8 +239,9 @@ func PrunePreMigrateBackups(dir string, keep int) error {
 
 // RetentionService purges free-text blobs older than prompt_retention_days
 // (PLAN.md §5.5, Appendix B): every kind in [TextBlobKinds], by created_at
-// (the referencing event's occurred_at). Days < 0 keeps everything; 0
-// purges all of them. It is an app.Service.
+// (the referencing event's occurred_at), and the rollback artifacts older
+// than the same cutoff ([PruneRollbackArtifacts]). Days < 0 keeps
+// everything; 0 purges all of them. It is an app.Service.
 type RetentionService struct {
 	// Blobs is the store.
 	Blobs Blobs
@@ -279,7 +280,9 @@ func (r *RetentionService) Start(ctx context.Context) error {
 // Stop implements app.Service.
 func (r *RetentionService) Stop(ctx context.Context) error { return r.l.stop(ctx) }
 
-// RunOnce purges once and returns how many blobs it deleted.
+// RunOnce purges once and returns how many blobs it deleted. With the real
+// [DB] as Blobs the pass is a full [Purge]: the WAL is truncated after
+// deletes, and rollback artifacts older than the cutoff go too.
 func (r *RetentionService) RunOnce(ctx context.Context) (int64, error) {
 	days := r.Days(ctx)
 	if days < 0 {
@@ -289,18 +292,6 @@ func (r *RetentionService) RunOnce(ctx context.Context) (int64, error) {
 	if r.Now != nil {
 		now = r.Now
 	}
-	return PurgeText(ctx, r.Blobs, TextBlobKinds, now().Add(-time.Duration(days)*24*time.Hour))
-}
-
-// PurgeText deletes blobs of kinds created before cutoff and returns the total.
-func PurgeText(ctx context.Context, b Blobs, kinds []BlobKind, cutoff time.Time) (int64, error) {
-	var total int64
-	for _, k := range kinds {
-		n, err := b.PurgeBlobs(ctx, k, cutoff)
-		if err != nil {
-			return total, err
-		}
-		total += n
-	}
-	return total, nil
+	rec, err := Purge(ctx, r.Blobs, TextBlobKinds, now().Add(-time.Duration(days)*24*time.Hour), PurgeRetention)
+	return rec.Deleted, err
 }
