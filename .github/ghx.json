@@ -192,11 +192,35 @@
         "workflow": "CI"
       },
       {
+        "name": "e2e (1/2)",
+        "workflow": "CI"
+      },
+      {
+        "name": "e2e (2/2)",
+        "workflow": "CI"
+      },
+      {
         "name": "check (ubuntu-latest)",
         "workflow": "CI"
       },
       {
         "name": "check (windows-latest)",
+        "workflow": "CI"
+      },
+      {
+        "name": "check (windows-latest, shard 2)",
+        "workflow": "CI"
+      },
+      {
+        "name": "vet cross",
+        "workflow": "CI"
+      },
+      {
+        "name": "gates (ubuntu-latest)",
+        "workflow": "CI"
+      },
+      {
+        "name": "gates (windows-latest)",
         "workflow": "CI"
       },
       {

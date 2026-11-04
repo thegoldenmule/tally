@@ -46,8 +46,9 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
-  // CI: one worker. Locally: half the cores (the Vite dev server and the daemon build share the machine).
-  workers: process.env.CI ? 1 : Math.max(1, Math.floor(os.availableParallelism() / 2)),
+  // CI: three workers (the hosted runners have 2-4 cores). Locally: half the cores (the Vite dev
+  // server and the daemon build share the machine). The `daemon` project caps itself at one.
+  workers: process.env.CI ? 3 : Math.max(1, Math.floor(os.availableParallelism() / 2)),
   reporter: process.env.CI ? 'github' : 'list',
   use: { trace: 'on-first-retry' },
   projects: [
