@@ -13,6 +13,7 @@ type BackfillOffset struct {
 	Offset    int64
 	Size      int64
 	Mtime     string
+	HeadHash  string
 	PromptID  string
 	ScannedAt string
 }

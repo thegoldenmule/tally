@@ -116,13 +116,40 @@ func ics(t *testing.T) []byte {
 	return b
 }
 
+// hostCounter counts requests per Host name, so a test can assert that a
+// host was never contacted.
+type hostCounter struct {
+	mu sync.Mutex
+	n  map[string]int
+}
+
+func (c *hostCounter) add(r *http.Request) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.n == nil {
+		c.n = map[string]int{}
+	}
+	host, _, _ := strings.Cut(r.Host, ":")
+	c.n[strings.ToLower(host)]++
+}
+
+func (c *hostCounter) get(host string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.n[host]
+}
+
 // icsServer serves the ICS at /cal.ics on 127.0.0.1; /moved.ics redirects
 // to the same server under the name "localhost" (another host for egress).
-func icsServer(t *testing.T) *httptest.Server {
+// hits counts requests by Host.
+func icsServer(t *testing.T, hits *hostCounter) *httptest.Server {
 	t.Helper()
 	body := ics(t)
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits != nil {
+			hits.add(r)
+		}
 		switch r.URL.Path {
 		case "/cal.ics":
 			w.Header().Set("Content-Type", "text/calendar")
@@ -140,7 +167,8 @@ func icsServer(t *testing.T) *httptest.Server {
 
 func TestTestCalendarAndRedirectApproval(t *testing.T) {
 	e := setup(t)
-	srv := icsServer(t)
+	hits := &hostCounter{}
+	srv := icsServer(t, hits)
 
 	var res sources.CalendarTestResult
 	if code := e.do("POST", "/api/calendars/test", map[string]any{"kind": "ics_url", "display_name": "Work", "url": srv.URL + "/cal.ics"}, &res); code != 200 {
@@ -150,11 +178,16 @@ func TestTestCalendarAndRedirectApproval(t *testing.T) {
 		t.Fatalf("test result %+v", res)
 	}
 
-	// A redirect to another host is refused and reported, never followed.
+	// A redirect to another host is refused before it is followed: the
+	// unapproved host receives no request at all (the secret URL could leak
+	// in the path or Referer), and only that first hop is reported.
 	res = sources.CalendarTestResult{}
 	e.do("POST", "/api/calendars/test", map[string]any{"kind": "ics_url", "display_name": "Work", "url": srv.URL + "/moved.ics"}, &res)
 	if res.OK || len(res.HostsNeedingApproval) != 1 || res.HostsNeedingApproval[0] != "localhost" || strings.Contains(res.Error, "/moved.ics") {
 		t.Fatalf("redirect result %+v", res)
+	}
+	if n := hits.get("localhost"); n != 0 {
+		t.Fatalf("the unapproved host got %d requests", n)
 	}
 	// Once approved, the same test passes.
 	res = sources.CalendarTestResult{}
@@ -172,9 +205,40 @@ func TestTestCalendarAndRedirectApproval(t *testing.T) {
 	}
 }
 
+// CalDAV discovery that redirects to an unapproved host: the host is
+// reported and receives no request (so never the Basic credentials).
+func TestCalDAVRedirectNeverContactsUnapprovedHost(t *testing.T) {
+	e := setup(t)
+	hits := &hostCounter{}
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.add(r)
+		if r.URL.Path == "/.well-known/caldav" {
+			port := strings.TrimPrefix(srv.URL, "http://127.0.0.1:")
+			http.Redirect(w, r, "http://localhost:"+port+"/dav/", http.StatusMovedPermanently)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	var res sources.CalendarTestResult
+	code := e.do("POST", "/api/calendars/test", map[string]any{"kind": "caldav", "display_name": "Home", "url": srv.URL,
+		"username": "me", "password": "app-pass"}, &res)
+	if code != 200 || res.OK || len(res.HostsNeedingApproval) != 1 || res.HostsNeedingApproval[0] != "localhost" {
+		t.Fatalf("caldav redirect: %d %+v", code, res)
+	}
+	if n := hits.get("localhost"); n != 0 {
+		t.Fatalf("the unapproved host got %d requests", n)
+	}
+	if hits.get("127.0.0.1") == 0 {
+		t.Fatal("the source host was never asked")
+	}
+}
+
 func TestCalendarLifecycle(t *testing.T) {
 	e := setup(t)
-	srv := icsServer(t)
+	srv := icsServer(t, nil)
 	secretURL := srv.URL + "/cal.ics?token=s3cret"
 
 	var src model.CalendarSource

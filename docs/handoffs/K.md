@@ -20,8 +20,8 @@
   - Dedupe by `promptId` first; a transcript prompt without one is dropped when a hook prompt of the session lies within ±2 s. Both arrival orders are recomputed (a later hook prompt replaces the backfilled turn and removes its interaction); tested over every permutation.
 - **Git scanner** (`internal/sources/git`, service `git-scanner`, PLAN §7.4): per known repo, every `git_scan` and ~2 s after a Claude `Stop`/`StopFailure` in that repo (it observes the store's `OnAppend`), `git -C <root> log --all --since=… --fixed-strings --regexp-ignore-case --author=<e1> --author=<e2> … --name-only`. Emails = `identity.emails` ∪ `git -C <root> config user.email` (fallback: the repo's discovered email). No email → skipped with the reason, and `Args` refuses to build a command without `--author`. Ignored and missing repos are skipped too. First scan reaches back 30 days (or to the newest stored commit − 1 h); later scans from the last scan − 1 h. `git.commit_seen` ids are `git:<repo>:<sha>`.
 - **Commits projection** (`internal/sources/git/projector`, table `commits`, migration `00006_k_sources`), registered in `internal/app/projectors`. `daymodel.Builder.Snapshot` now reads the commits authored inside the padded day.
-- **Sources API** (`internal/api/sources`): calendars list/add/test/sync/patch/delete and repos list/ignore, over `sources.Calendars`. `internal/api/sources/calsvc` adapts WP F's `calendar.Manager`, `Repo` and `Poller` (the API cannot import `calendar`: calendar → app → api cycles). `testCalendar` fetches through `egress.New` with exactly the rules the source would get (its host + approved hosts); a redirect to another host comes back in `hosts_needing_approval` (probing continues down the chain, up to 5 hosts); secrets never appear in responses or errors. Add/patch/remove refresh the poller.
-- **Sources page** (`ui/src/routes/sources/**`): calendar list (sync status, Sync now, rename, revoke approved hosts, remove), the add form (kind, name, URL/path/CalDAV credentials, Test, explicit "Approve <host>" checkboxes, Save disabled until every reported host is approved), repo list with an "Ignore <repo>" switch, identity emails editor (GET/PUT `/api/settings`; shows a note while that endpoint is WP J's 501 stub).
+- **Sources API** (`internal/api/sources`): calendars list/add/test/sync/patch/delete and repos list/ignore, over `sources.Calendars`. `internal/api/sources/calsvc` adapts WP F's `calendar.Manager`, `Repo` and `Poller` (the API cannot import `calendar`: calendar → app → api cycles). `testCalendar` fetches through `egress.New` with exactly the rules the source would get (its host + approved hosts); a redirect to another host is refused before it is followed and only that first hop comes back in `hosts_needing_approval` (no request ever reaches a host outside the source host and the approved hosts; after approval the next Test finds the next hop); secrets never appear in responses or errors. Add/patch/remove refresh the poller.
+- **Sources page** (`ui/src/routes/sources/**`): calendar list (sync status, Sync now, rename, revoke approved hosts, remove), the add form (kind, name, URL/path/CalDAV credentials, Test, explicit "Approve <host>" checkboxes, Save disabled until every reported host is approved), repo list with an "Ignore <repo>" switch, identity emails editor (GET `/api/settings`, then a partial PUT of `{"identity": {"emails": […]}}`).
 - **Wiring** (`internal/app/compose`): both services registered after the calendar poller; the scanner gets the store's `OnAppend`; `sources.Deps` wired; `/control/diagnostics` gains `backfill` and `git`; the SSE bridge sends `day.changed` for `claude.transcript_seen`. In `go test` the backfill's fallback root is the scratch Claude config dir.
 - **doctor**: new checks `transcripts` (lines, prompts, heartbeats, unknown/oversized → warn, file errors) and `git_scanner` (repos skipped for no email → warn with the fix).
 - **P3 E2E smoke**: `scenario.Drafts` now appends each scenario's commits as `git.commit_seen`; `TestDaemonServesScenarioDays` and `TestScenariosFromProjections` compare **all 18 scenarios with `expected.json` byte for byte** (the commits exception list is gone).
@@ -58,8 +58,8 @@ Safety: tests use temp transcript roots, temp git repos with `GIT_CONFIG_GLOBAL`
 - **`calsvc` adapter package**: needed because of the import cycle; the handler slice only knows `sources.Calendars`.
 - **Outside-ownership edits**: daymodel (commits as engine inputs) and the scenario helpers/tests are what "make the P3 smoke match expected.json for all 18 scenarios" requires; bridge (SSE for backfilled days); doctorchecks (the brief asks for doctor reporting); `compose/e2e.go` + `playwright.config.ts` (keychain safety for the e2e Sources test); the builtin property test (replay = incremental now covers transcript events).
 - **"on Stop"** is read as the Claude `Stop`/`StopFailure` hook (PLAN §7.4), not the service's Stop.
-- **Backfilled turns carry no repo id** (transcript lines have `cwd` and `gitBranch` but no repo root), so the engine keys them `dir:<cwd>`; `dir` rules map them.
-- **A heartbeat without a `promptId`** (older Claude Code) joins the latest transcript prompt of its session at apply time. Backfill appends in file order, so this holds in practice, but it is the one order-dependent path.
+- **Backfilled turns get a repo id** from the known repo whose root is the longest path prefix of the line's cwd (case-folded on Windows/macOS). This reads the repos projection, so a turns-only rebuild can attribute a line to a repo discovered after it; everywhere else it matches incremental.
+- **Lines without a `promptId`** (older Claude Code) are stamped by backfill, in file order, with the key of the prompt before them (`turns.TranscriptKey(uuid)` for a prompt that had none; persisted per file in `backfill_offsets.prompt_id`), so the projection needs no lookup and is order-independent.
 - **Identity emails** use WP J's `GET/PUT /api/settings`; J has merged, so the editor is live; if the endpoint fails it shows a note instead of an error.
 - **Not done here**: the §7.2 retention action (`cleanupPeriodDays`, `/api/integrations/claude/retention`): it is WP J's endpoint and K.md does not list it.
 
@@ -70,9 +70,24 @@ Safety: tests use temp transcript roots, temp git repos with `GIT_CONFIG_GLOBAL`
 
 ## 6. Open questions
 
-1. CCR K-1 (AllowPrivate per source): approve and apply on main (events, model, API bodies, F's `Rules`/projector), then I add the switch and pass-through.
-2. Should backfilled turns get a repo id by matching `cwd` against known repo roots in the projector (deterministic from projection state, but order-dependent when the repo is discovered later)?
-3. The identity-emails editor PUTs the whole settings object; J may prefer a dedicated patch.
+1. Decided: CCR K-1 is approved, as a separate follow-up PR after #19 merges.
+2. Decided and done: backfilled turns match cwd to known repo roots.
+3. Decided and done: the identity-emails editor sends a partial PUT (`{"identity": {"emails": […]}}`).
+
+## 6b. Review fixes (PR #19 review)
+
+1. **(high) testCalendar no longer contacts unapproved hosts.** One fetch with {source host ∪ approved hosts}; the first refused hop is reported and nothing is sent to it (the old probe loop added it to the rules and retried, which leaked the ICS URL via Referer and CalDAV Basic auth and allowed SSRF). Tests assert zero requests to the unapproved host for ICS and for CalDAV discovery. `egress` CheckRedirect now strips `Referer` on every followed redirect, and `Authorization`/`Cookie` when the host changes (`internal/runtime/egress/redirect_test.go`).
+2. **(medium)** Promptless lines are stamped with their turn key in file order by the parser (persisted per file); the projector lookup is gone; `TestPromptlessHeartbeatsAnyOrder` checks every ingest order.
+3. **(medium)** The git log format is NUL-separated with `-z` and a `/tally-commit` marker token (no path starts with "/"); malformed records are skipped and counted (`RepoStatus.Malformed`); errors no longer echo git output or commit text. Tests: a subject with `\x1e`, `\x1f` and newlines (parser and real git), a truncated record, bad sha and dates.
+4. **(medium)** `--exclude=refs/stash --exclude=refs/notes/* --exclude=refs/prefetch/* --all`; test with a real stash.
+5. **(low)** Indexes `turn_facts(session_id, hook_event, at)` and `turn_facts(prompt_id)` in `00006_k_sources`.
+6. **(low)** Transcript prompts dedupe on promptId across sessions (a hook prompt anywhere wins; else the first by time, session id, event id), recomputed in both arrival orders; test with a forked session.
+7. **(low)** Backfill reads only regular files (`Lstat`, so no FIFOs or symlinked files), never a file whose real path leaves the root, checks ctx in `Parse`, and detects rewrites by a SHA-256 of the head (up to 4 KiB, `backfill_offsets.head_hash`) as well as by shrinking. Tests for all four (FIFO test unix-only).
+8. **(low)** UNC transcript roots are rejected; roots dedupe case-insensitively on Windows/macOS; the scanner's repo email lookup uses its own git binary and `gitEnv()`; git is resolved with `exec.LookPath` and a `.cmd`/`.bat` shim is refused on Windows.
+9. **(low)** When a repo's email set grows, its next scan reaches back the full 30-day lookback (test).
+10. **(low)** `NormalizeHosts` rejects wildcards over a TLD or a common public suffix (`*.com`, `*.co.uk`, `*.com.au`; fewer than two labels after `*.`, or a common second-level label under a two-letter TLD).
+
+Plus: backfilled turns get a repo id (decision above), and a Playwright step saves an identity email and resets it.
 
 ## 7. Suggested follow-ups
 

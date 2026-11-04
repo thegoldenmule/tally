@@ -123,7 +123,19 @@ func New(rules []AllowRule) *http.Client {
 			if prev := via[len(via)-1]; prev.URL.Scheme == "https" && req.URL.Scheme != "https" {
 				return &BlockedError{Host: req.URL.Hostname(), Source: sourceOf(rs, req.URL.Hostname()), Reason: ReasonDowngrade}
 			}
-			return check(rs, req)
+			if err := check(rs, req); err != nil {
+				return err
+			}
+			// net/http sets Referer to the previous URL, which for a calendar
+			// is the secret ICS URL; never send it. Credentials never follow
+			// a redirect to another host (net/http's own rule is laxer for
+			// subdomains).
+			req.Header.Del("Referer")
+			if !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+				req.Header.Del("Authorization")
+				req.Header.Del("Cookie")
+			}
+			return nil
 		},
 	}
 }

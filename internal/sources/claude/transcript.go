@@ -3,6 +3,7 @@ package claude
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -65,8 +66,8 @@ func (s *TranscriptStats) add(o TranscriptStats) {
 }
 
 // TranscriptState carries what a later read of the same file needs: the
-// promptId of the last user line (assistant lines carry none and belong to
-// the prompt before them).
+// turn key of the last prompt read (a promptId, or turns.TranscriptKey of a
+// prompt that had none). Lines without a promptId belong to it.
 type TranscriptState struct {
 	PromptID string
 }
@@ -138,10 +139,15 @@ type TranscriptParser struct {
 // Parse reads complete lines from r and returns the bytes consumed: up to
 // the end of the last complete line. A trailing partial line (Claude is
 // still writing it) is left for the next read.
-func (p *TranscriptParser) Parse(r io.Reader) (int64, error) {
+// It stops early, keeping what it read, when ctx ends.
+func (p *TranscriptParser) Parse(ctx context.Context, r io.Reader) (int64, error) {
 	br := bufio.NewReaderSize(r, 64<<10)
 	var consumed int64
 	for {
+		if p.Stats.Lines%256 == 0 && ctx.Err() != nil {
+			p.flush()
+			return consumed, ctx.Err()
+		}
 		line, n, complete, err := readLine(br)
 		if !complete {
 			if err == nil || errors.Is(err, io.EOF) {
@@ -230,15 +236,24 @@ func (p *TranscriptParser) line(raw []byte) {
 		PromptSource: l.PromptSource, TurnOrigin: l.TurnOrigin, PermissionMode: l.PermissionMode,
 		IsSidechain: l.IsSidechain, AgentID: l.AgentID, TranscriptPath: p.Path,
 	}
-	if l.PromptID != "" && l.PromptID != p.State.PromptID {
-		p.flush()
-		p.State.PromptID, p.lastHB = l.PromptID, time.Time{}
-	}
 	ev.PromptID = l.PromptID
-	if ev.PromptID == "" && l.Type == "assistant" {
+	human := turns.IsHumanPrompt(ev)
+	// The turn key this line opens or continues: its promptId, or for a
+	// human prompt without one (older Claude Code) turns.TranscriptKey of
+	// its uuid. Lines without a promptId are stamped, in file order, with
+	// the key of the prompt before them, so the projection needs no lookup.
+	key := l.PromptID
+	if key == "" && human {
+		key = turns.TranscriptKey(l.UUID)
+	}
+	if key != "" && key != p.State.PromptID {
+		p.flush()
+		p.State.PromptID, p.lastHB = key, time.Time{}
+	}
+	if ev.PromptID == "" && !human {
 		ev.PromptID = p.State.PromptID
 	}
-	if turns.IsHumanPrompt(ev) {
+	if human {
 		p.flush()
 		p.out = append(p.out, ev)
 		p.Stats.Prompts++

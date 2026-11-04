@@ -19,7 +19,7 @@ export function IdentityEmails() {
 
   if (q.isPending) return <p className="text-sm text-muted-foreground">Loading…</p>
   if (q.isError)
-    return <p className="text-sm text-muted-foreground">Identity emails are edited here once the settings API is available.</p>
+    return <p className="text-sm text-destructive">Identity emails are unavailable: {problemMessage(q.error, 'request failed')}</p>
 
   const current = q.data.identity.emails.join(', ')
   const value = text ?? current
@@ -31,7 +31,8 @@ export function IdentityEmails() {
     }
     setBusy(true)
     try {
-      const { error: err } = await api.PUT('/api/settings', { body: { ...q.data, identity: { ...q.data.identity, emails } } })
+      // A partial settings document: only identity.emails changes.
+      const { error: err } = await api.PUT('/api/settings', { body: { identity: { emails } } })
       if (err) toast(problemMessage(err, 'Could not save the emails.'), 'error')
       else {
         toast('Identity emails saved.', 'success')

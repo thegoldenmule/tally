@@ -32,15 +32,38 @@ func NormalizeHosts(in []string) ([]string, error) {
 		if h == "" {
 			continue
 		}
-		bare := strings.TrimPrefix(h, "*.")
-		if bare == "" || strings.ContainsAny(bare, "/:@?#*[] \\") || strings.Contains(bare, "..") {
+		bare, wildcard := strings.CutPrefix(h, "*.")
+		if bare == "" || strings.ContainsAny(bare, "/:@?#*[] \\") || strings.Contains(bare, "..") ||
+			strings.HasPrefix(bare, ".") || strings.HasSuffix(bare, ".") {
 			return nil, Invalid(fmt.Sprintf("approved_hosts: %q is not a host name", h))
+		}
+		if wildcard && publicSuffixLike(bare) {
+			return nil, Invalid(fmt.Sprintf("approved_hosts: %q is too broad; a wildcard needs a registered domain (*.example.com)", h))
 		}
 		if !slices.Contains(out, h) {
 			out = append(out, h)
 		}
 	}
 	return out, nil
+}
+
+// secondLevel are common second-level labels under country-code TLDs that
+// act as public suffixes (co.uk, com.au, ne.jp, …).
+var secondLevel = map[string]bool{
+	"co": true, "com": true, "net": true, "org": true, "gov": true, "edu": true, "ac": true,
+	"ne": true, "or": true, "go": true, "gob": true, "nic": true, "mil": true,
+}
+
+// publicSuffixLike reports whether a wildcard remainder is a TLD or a
+// public suffix: fewer than two labels (*.com), or a common second-level
+// label under a two-letter TLD (*.co.uk). Without a public-suffix list this
+// errs on the side of refusing.
+func publicSuffixLike(rest string) bool {
+	labels := strings.Split(rest, ".")
+	if len(labels) < 2 {
+		return true
+	}
+	return len(labels) == 2 && len(labels[1]) == 2 && secondLevel[labels[0]]
 }
 
 // apiErr maps adapter errors onto problem responses.
