@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Name** | `tally`: binary `tally` (`tally.exe` on Windows), data directory `tally`, Claude plugin `tally@tally-local` |
-| **Updated** | 2026-11-03 (Phase 1 contracts) |
-| **Status** | Phase 0 and C0 done; ready for Phase 1 contracts |
+| **Updated** | 2026-11-03 (Phase 4 and 5 catch-up) |
+| **Status** | Phases 0 to 4 merged. Phase 5 (hardening) in progress: perf, fuzz, lifecycle and docs merged or in review; security fixes, release and time correctness in flight. See the status notes in §15.3 |
 | **Scope** | Everything except the Bizinta integration, which gets a seam (§18) and nothing more |
 | **Audience** | Implementing agents and their orchestrator |
 
@@ -372,7 +372,7 @@ Package `internal/projections` (framework, owned by B). Each projector declares 
 `tally rebuild [--projection x]` does the same manually, with the daemon stopped or through `POST /api/system/rebuild`.
 
 **Where tables live.** Projection tables are created and changed **only by goose migrations**, because sqlc reads the schema from the migrations. Rebuild deletes rows; it never drops tables. File-level ownership keeps parallel tracks apart:
-- Each WP adds its own migration files, named `<timestamp>_<wp>_<name>.sql` (`goose create`, no `-s`), in `internal/store/migrations/`. The integrator renumbers them with `goose fix` into sequential `<NNNNN>_<wp>_<name>.sql` at merge; Phase 3 made the Phase 2 files `00002_f_calendar`, `00003_b_projections` and `00004_a_integration`. A migration is never renumbered after a release ships it.
+- Each WP adds its own migration files, named `<timestamp>_<wp>_<name>.sql` (`goose create`, no `-s`), in `internal/store/migrations/`. The integrator renumbers them with `goose fix` into sequential `<NNNNN>_<wp>_<name>.sql` at merge; Phase 3 made the Phase 2 files `00002_f_calendar`, `00003_b_projections` and `00004_a_integration`. A migration is never renumbered after a release ships it. Implemented as: `00001_init`, `00002_f_calendar`, `00003_b_projections`, `00004_a_integration`, `00005_h_undo_index` (partial indexes on `events.correlation_id` and `causation_id` for undo/redo), `00006_k_sources` (the `commits` and `backfill_offsets` tables, below), `00007_f_allow_private` (`calendar_sources.allow_private`) and `00008_p5perf_prompt_fact_indexes` (partial indexes over prompt facts in `turn_facts`).
 - Each WP keeps its own query file, `internal/store/queries/<wp>.sql`.
 - Each projector's Go code lives in its own package.
 - Trigger bodies need `-- +goose StatementBegin` / `-- +goose StatementEnd`.
@@ -380,15 +380,15 @@ Package `internal/projections` (framework, owned by B). Each projector declares 
 | Projection | Tables | Projector owner |
 |---|---|---|
 | sessions | `sessions(session_id, started_at, ended_at, last_seen_at, surface, first_cwd, plugin_version_last)` | B |
-| turns | `turns(session_id, prompt_id, started_at, ended_at NULL, last_heartbeat_at, repo_id, branch, tool_count, subagent_count, file_paths_json, cwd_changes_json)`. Facts only: `ended_at` is set only by a matching `Stop`/`StopFailure`; the engine closes the rest (§6.1 step 1) from the session's prompts, `SessionEnd` and `idle_prompt` interactions | B |
+| turns | `turns(session_id, prompt_id, started_at, ended_at NULL, end_kind, last_heartbeat_at, repo_id, branch, attended, tool_count, subagent_count, file_paths_json, cwd_changes_json, source)`. Facts only: `ended_at` is set only by a matching `Stop`/`StopFailure`; the engine closes the rest (§6.1 step 1) from the session's prompts, `SessionEnd` and `idle_prompt` interactions. **Implemented as:** a companion `turn_facts` table holds the hook and transcript events of each `(session_id, prompt_id)` and the `turns` row is recomputed from them, so the projection does not depend on ingest order; `interactions` holds the human-presence events. **Schema version 2** (WP K) adds the `transcript.prompt` and `transcript.heartbeat` facts: a transcript prompt starts a turn only when no hook `UserPromptSubmit` covers it (`source = backfill`), deduplicated by `promptId` first and by ±2 s on the same session otherwise. Appending a Stop or heartbeat that sorts after every fact of its turn updates the row incrementally (WP P5-perf); anything else recomputes | B, K |
 | repos | `repos(id, root, remote_url, name, user_email, first_seen, last_seen, ignored)` | B |
 | entries | `entries(id, version, date, start, end, project_id, task_id, description, billable, origin, deleted)` | B (projector); H (command handlers) |
 | days | `days(date, status, approved_at, entries_hash)`, `gap_marks(gap_id, date, start, end, kind, deleted)` | B |
 | catalog and rules | `clients`, `projects`, `tasks`, `rules` | B (projector); I (command handlers) |
 | settings | `settings(key, value)` | B |
 | calendar | `calendar_sources(…)`, `calendar_events(occurrence_key, source_id, start, end, all_day, title, status, my_rsvp, transparency, organizer_is_me, attendee_count, meeting_url, hash)` | F |
-| commits | `commits(repo_id, sha, author_time, subject, …)` | K |
-| backfill | `backfill_offsets(path, offset, size, mtime)` (bookkeeping, not event-derived) | K |
+| commits | `commits(repo_id, sha, author_time, committer_time, subject, files_changed_json, author_email)`, primary key `(repo_id, sha)`, index on `author_time` (`00006_k_sources`) | K |
+| backfill | `backfill_offsets(path, offset, size, mtime, head_hash, prompt_id, scanned_at)` (`00006_k_sources`; bookkeeping, not event-derived, so a rebuild keeps it). `head_hash` is the SHA-256 of the first (up to 4 KiB) bytes read and detects a rewritten file that did not get shorter; `prompt_id` is the turn key of the last prompt read, so lines after the offset still join their turn | K |
 | integration | `claude_integration(…)` (latest status snapshot) | A |
 
 Engine proposals are **not stored**. They are computed on demand (§6) and cached in memory, keyed by an inputs hash.
@@ -501,7 +501,7 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
 - On a new `repo_root`, emit `repo.discovered` (read `.git/config` for the remote URL and `user.email`).
 
 ### 7.2 Transcript backfill
-- **Source:** `~/.claude/projects/<encoded-cwd>/<session-id>.jsonl`, plus `<session-id>/subagents/*.jsonl`. **Learn the real root from `transcript_path` in hook payloads**, because `CLAUDE_CONFIG_DIR` may relocate it and the daemon's environment may differ from the user's shell. Fall back to `~/.claude/projects`.
+- **Source:** `~/.claude/projects/<encoded-cwd>/<session-id>.jsonl`, plus `<session-id>/subagents/*.jsonl`. **Learn the real root from `transcript_path` in hook payloads**, because `CLAUDE_CONFIG_DIR` may relocate it and the daemon's environment may differ from the user's shell. Fall back to `$CLAUDE_CONFIG_DIR/projects`, then `~/.claude/projects`. *Implemented as:* roots come from the `sessions.transcript_path` column (`<root>/<encoded cwd>/<session>.jsonl`); the fallback is used only when no hook has reported a root. Roots are deduplicated case-insensitively on Windows and macOS, UNC roots are rejected, and only regular files whose real path stays inside the root are read.
 - **Format is internal and changes between versions; parse defensively.** Observed fields per line: `timestamp` (ISO UTC), `type` (`user|assistant|…`), `sessionId`, `cwd`, `gitBranch`, `uuid`, `parentUuid`, `isSidechain`, `entrypoint`, `version`, `promptId` (joins the hook `prompt_id`; prefer it over the ±2 s tolerance below), `promptSource`, `turnOrigin`, `permissionMode`. Unknown lines are skipped and counted.
   - Human prompts are `type=user` with `promptSource: "typed"` / `turnOrigin: "human"`, while headless ones are `"sdk"`. Slash commands produce `user` lines with no `promptSource`.
   - Skip the non-message line types (`attachment`, `system`, `api-request*`, `cost-state`, `last-prompt`, `tools-used`, `atis-latch`, `queue-operation`, `mode`, `permission-mode`, `file-history-snapshot`, `ai-title`).
@@ -510,7 +510,7 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
   - Subagent files sit next to `agent-<id>.meta.json`.
 - **Algorithm:**
   - Per file, store the byte offset (`backfill_offsets` table). If the file got shorter, treat it as truncated and rescan.
-  - Turn `user` records with human text into synthetic `UserPromptSubmit`-equivalent interactions, and later `assistant` records into heartbeats.
+  - Turn `user` records with human text into synthetic `UserPromptSubmit`-equivalent interactions, and later `assistant` records into heartbeats. *Implemented as:* heartbeats are thinned to one per 30 s per prompt (plus the latest), and lines without a `promptId` (older Claude Code) are stamped with the key of the prompt before them, in file order.
   - Emit `claude.transcript_seen`.
   - The turns projection deduplicates: if hook events already cover a session's time range, transcript events only fill holes. The tolerance is ±2 s on the same `session_id`.
 - **Retention:** Claude deletes transcripts after `cleanupPeriodDays` (default 30). The Integrations page shows the current value and offers a one-click change to 365. That action makes a backup of `~/.claude/settings.json`, edits only that key, and requires an explicit confirmation. Nothing is changed automatically.
@@ -541,9 +541,10 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
   - On macOS, `go-keyring` shells out to `/usr/bin/security`, so the keychain item's trusted app is `security`, not our binary. Unsigned self-updates should therefore not trigger new keychain prompts. `[verify]` in F.
 
 ### 7.4 Git commits (package `internal/sources/git`)
-- For each known repo, every 15 minutes and on `Stop`: `git -C <root> log --all --since=<last_scan> --author=<email> --format=…`, running the git binary locally.
+- For each known repo, every `git_scan` (default 15 minutes) and about 2 s after a `Stop`/`StopFailure` in that repo: `git -C <root> log --all --since=<last_scan> --author=<email> --format=…`, running the git binary locally. *Implemented as:* `--exclude=refs/stash --exclude=refs/notes/* --exclude=refs/prefetch/* --all` (stash, notes and prefetch refs are not the user's commits), `--fixed-strings --regexp-ignore-case`, `-z` with a NUL-delimited format and a `/tally-commit` marker token so a subject can hold any character, and `--name-only` for the files. A malformed record is skipped and counted (shown in `doctor`).
 - `<email>` comes from the `identity.emails[]` setting plus `git -C <root> config user.email`. Repeat `--author` once per address. **If no email is known, skip the repo and say why in `doctor`. Never run with an empty `--author`, which matches every author.**
-- Emit `git.commit_seen`.
+- The first scan of a repo reaches back **30 days** (or to the newest stored commit minus 1 h); later scans start at the last scan minus 1 h. When a repo's email set grows (a new `identity.emails` entry), its next scan reaches back the full 30 days again, so earlier commits by the new address are found.
+- Emit `git.commit_seen` (id `git:<repo>:<sha>`).
 - Commits are point evidence. They do not create time on their own in v1, but they feed descriptions and confidence.
 
 ### 7.5 Sleep and suspend detection
@@ -614,8 +615,9 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
 - Undo sends `POST /api/undo {correlation_id}`, and the server appends compensating events. Redo sends `POST /api/redo {correlation_id}`, and the server re-applies them. The UI keeps the undo/redo stack of correlation ids per tab.
 
 ### 8.3 End-of-day review
-- At `review_time` (default 17:30 local), the daemon marks the day "ready for review": an in-app badge, plus an optional desktop notification (Phase 4 L3; evaluate a cross-platform notification library or skip it).
+- At `review_time` (default 17:30 local), the daemon marks the day "ready for review": an in-app badge, plus an optional desktop notification. **Implemented as:** the badge only ("Ready for review" in the day header, the week view and the nav). The L3 desktop notification was evaluated and **deferred to Phase 6**: a clean version needs a `notifications.review` setting (a contract change), a service that wakes at `review_time`, and per-OS notifiers.
 - Review mode filters the day view to unresolved items (gaps, conflicts, `needs_project`, low-confidence suggestions), then offers "Approve day".
+- **One definition of "unresolved":** `daymodel.Unresolved(dm)` in `internal/app/daymodel` = gaps + conflicts (`needs_project` included) + the day's own entries without a project + low-confidence proposals. The week view's `unresolved` count calls it, and review mode mirrors it in `ui/src/timeline/review.ts`.
 
 ### 8.4 Look and feel
 - Dense, calm and keyboard-first.
@@ -636,27 +638,35 @@ The API is code-first. `tally openapi > api/openapi.yaml` generates the spec, an
 | `POST /api/days/{date}/accept` | Accept proposals (`proposal_ids[]` or `all`, plus `inputs_hash`; a stale hash returns 409); one correlation id |
 | `POST /api/days/{date}/dismiss` · `/undismiss` | Dismiss or restore proposals (`proposal_ids[]`) |
 | `POST /api/days/{date}/conflicts/{id}/ignore` · `/unignore` | Ignore or restore a conflict |
+| `POST /api/days/{date}/conflicts/{id}/resolve` | Resolve a conflict in one command (one undo step): `{resolution: "give" \| "split_even", entry_id \| key + rule_id}`. Parties are named by value. 409 `conflict_gone` (no longer current or ignored) and `party_gone`; 422 when there is nothing to choose between; 423 on an approved day |
 | `POST /api/days/{date}/approve` · `/reopen` | Day status (approve sends the reviewed `entries_hash`; 409 if stale). Entry commands on approved days return 423 |
 | `POST /api/gaps` · `DELETE /api/gaps/{gap_id}` | Mark or unmark gaps |
 | `POST /api/undo` · `POST /api/redo` | Undo or redo by `correlation_id` |
 | `GET /api/weeks/{isoWeek}` | Week totals |
-| CRUD `/api/clients`, `/api/projects`, `/api/tasks`, `/api/rules` | Catalog and rules: list, create, get, `PATCH` (absent fields unchanged; a present `external_refs` replaces the map, `{}` clears), `DELETE` (archives; rules are deleted). `POST /api/rules/{id}/test?date=` |
+| CRUD `/api/clients`, `/api/projects`, `/api/tasks`, `/api/rules` | Catalog and rules: list, create, get, `PATCH` (absent fields unchanged; a present `external_refs` replaces the map, `{}` clears), `DELETE` (archives; rules are deleted). `PATCH` takes an optional `expected_version` (body) or `If-Match` (409 on a mismatch); `GET` and `PATCH` return the version as `ETag`. `POST /api/rules/{id}/test?date=` |
 | `GET /api/live` | Open sessions and current turns |
-| `GET/PUT /api/settings` | Settings |
+| `GET/PUT /api/settings` | Settings. `PUT` takes a **partial** document: only the keys present change, `null` resets a key to its default, work hours merge by weekday; unknown keys and invalid results are a 422 listing every problem |
 | `GET/POST /api/calendars`, `POST /api/calendars/{id}/sync`, `POST /api/calendars/test`, `PATCH`/`DELETE /api/calendars/{id}` | Calendar sources (PATCH renames or replaces `approved_hosts`; DELETE emits `calendar.source_removed`) |
 | `GET /api/repos`, `PATCH /api/repos/{id}` | Repos (ignore toggle, emits `repo.updated`) |
 | `GET /api/integrations/claude`, `POST …/install` · `…/repair` · `…/uninstall` · `…/retention` | §11 |
 | `GET /api/system`, `POST /api/system/update/check` · `…/apply` · `…/rollback` | §12 |
-| `POST /api/system/rebuild` · `POST /api/system/purge` · `POST /api/system/backup` | Rebuild projections, purge blobs per retention, take a backup now |
+| `GET /api/system/doctor` | The doctor report, run inside the daemon (the System page shows it) |
+| `POST /api/system/rebuild` · `POST /api/system/purge` · `POST /api/system/backup` | Rebuild projections (404 unknown projection, 409 while one runs), purge blobs (`before` is a required RFC 3339 instant; an empty `kind` means every text kind), take a backup now (`backups/manual-<ts>.db`) |
 | `GET /api/events?after_seq=&limit=` | Audit log viewer |
 | `POST /api/export` | `{from, to, format: csv|json}` → file in `exports/` (approved days only). Durations are exported as stored, with no extra rounding; the grid already governs them |
-| `GET /api/stream` (SSE) | Events: `day.changed {date}`, `live.changed`, `integration.changed`, `update.status`, `toast`; carries `Last-Event-ID` = seq |
+| `GET /api/stream` (SSE) | Events: `day.changed {date}`, `days.changed {at}` (every day and week query is stale: settings, rule, catalog and repo changes), `live.changed`, `integration.changed`, `update.status`, `toast`; carries `Last-Event-ID` = seq |
 
 **Layout (C4).** `internal/api/register.go` calls one `Register(api, deps)` per slice: `days/` (H: day model, entry commands, gaps, dismiss/ignore, undo/redo), `catalog/` (I: approve/reopen, weeks, catalog, rules, export), `system/` (J: integrations, system, settings, events), `sources/` (K: calendars, repos), `live/` (H0 + D: live and SSE). Shared types are in `apitypes/`. Each slice adds fields only to its own `Deps`. Spec `info.version` is the API contract version (`1`), the docs UI is off (CDN), arrays are never null (`huma.DefaultArrayNullable = false`; handlers return empty slices).
 
 **Phase 3 wiring.** The composition root is `internal/app/compose`; the read side shared by the handlers is `internal/app/daymodel` (`Builder.Day`, `Builder.Snapshot`, `Builder.Live`; engine inputs from the projections, DayModels cached by `engine.InputsHash`). `GET /api/days/{date}` returns **409** with a problem detail when `timezone` is `system` and the system zone has no IANA name (`engine.ErrSystemZoneUnknown`). The SSE bridge (`compose.Bridge`, fed by the store's `OnAppend`) sends `day.changed` for every local date an event affects (the day padded by `idle_threshold`; settings, rules, catalog and repo changes refresh the recently served days), `live.changed` for hook events, `integration.changed` for `integration.*`, and `update.status` from the update service. `POST /api/system/update/check|apply|rollback` are wired to `update.Service` (409 when busy, nothing to apply, or no previous binary).
 
-**Phase 4 H (day commands).** `internal/commands/day` runs every day command inside one `store.Command` (validation, the 423 lock and accept's `inputs_hash` check are atomic with the append); `internal/api/days` maps its errors: 422 (invalid, with the field as the detail location), 404, 409 (one detail per stale entry at `body.expected_versions.<id>` with the current version as value; `reason` for a stale `inputs_hash`; `stream` for a superseded undo), 423 (detail location `date`). Additive contract changes (pre-approved): `POST /api/entries/delete`, nullable PATCH ids, and `CommandResult.days[]` (`{date, inputs_hash}` of each changed day after the command, so the next accept is not stale). Every 409 carries a `reason` detail; the UI drops an undo step on any permanent refusal and keeps it only on 423 or a network error. A patch that keeps the range keeps the entry's date and re-checks only the references it changes; snap never leaves the entry's day; `expected_version` disagreeing with `If-Match` is 400; create takes only origin `user`. Merge keeps the earliest-starting entry. Snap moves both edges to the nearest line (at least one step). Patches and shifts may not cross local midnight (422); creates are split there. Dismiss/undismiss, gap mark/unmark and every entry command are locked on approved days; conflict ignore/unignore is not. A command that changes nothing appends nothing and returns an empty `correlation_id`. **Undo/redo**: the events of the target correlation id are compensated per stream (`undo.applied`/`redo.applied` marker, then `entry.deleted`/`entry.restored`/`entry.updated` back to the earlier fields, or the inverse day event), under a new correlation id whose `causation_id` is the target; only the fields the action changed are touched. It is refused with 409 when already undone / not undone, or when a later change that is not undone altered those fields (so undoing in reverse order works). Migration `00005_h_undo_index` indexes `correlation_id` and `causation_id`.
+**Phase 4 H (day commands).** `internal/commands/day` runs every day command inside one `store.Command` (validation, the 423 lock and accept's `inputs_hash` check are atomic with the append); `internal/api/days` maps its errors: 422 (invalid, with the field as the detail location), 404, 409 (one detail per stale entry at `body.expected_versions.<id>` with the current version as value; `reason` for a stale `inputs_hash`; `stream` for a superseded undo), 423 (detail location `date`). Additive contract changes (pre-approved): `POST /api/entries/delete`, nullable PATCH ids, and `CommandResult.days[]` (`{date, inputs_hash, entries_hash}` of each changed day after the command, so the next accept or approve is not stale). Every 409 carries a `reason` detail; the UI drops an undo step on any permanent refusal and keeps it only on 423 or a network error. A patch that keeps the range keeps the entry's date and re-checks only the references it changes; snap never leaves the entry's day; `expected_version` disagreeing with `If-Match` is 400; create takes only origin `user`. Merge keeps the earliest-starting entry. Snap moves both edges to the nearest line (at least one step). Patches and shifts may not cross local midnight (422); creates are split there. Dismiss/undismiss, gap mark/unmark and every entry command are locked on approved days; conflict ignore/unignore is not. A command that changes nothing appends nothing and returns an empty `correlation_id`. **Undo/redo**: the events of the target correlation id are compensated per stream (`undo.applied`/`redo.applied` marker, then `entry.deleted`/`entry.restored`/`entry.updated` back to the earlier fields, or the inverse day event), under a new correlation id whose `causation_id` is the target; only the fields the action changed are touched. It is refused with 409 when already undone / not undone, or when a later change that is not undone altered those fields (so undoing in reverse order works). Migration `00005_h_undo_index` indexes `correlation_id` and `causation_id`.
+
+**Phase 4 I, J, K, L (implemented as).**
+- **I (catalog, week, approve, export).** `entries_hash` is the digest (sha256 over the sorted `id:version`; `""` for none) of the entries **whose `date` is that day**, exposed on every DayModel (`daymodel.EntriesHash`); approve compares it inside the command and returns 409 when stale or already approved, and 422 for a date after today in the settings zone. Rule priority 0 means the default for the kind: 100 (activity) or 110 (meeting title/organizer). An identical rule (same match and priority) is a 409; other equal priorities are allowed and reported (`ties`). Export writes one file per request to `<data>/exports/tally-<from>_<to>-<UTC time>.csv|json` (mode 0600), skips non-approved days (`skipped` lists those with entries), is idempotent (an earlier export that covers every requested day and still exists is returned with `reused: true`), and refuses a range over 366 days.
+- **J (system).** Integration actions are a 424 problem with `code` `claude_cli_missing` or `claude_action_failed` and the commands to run by hand in `errors[]`; retention needs `confirm: true` and only raises `cleanupPeriodDays`. `GET /api/system/doctor` is an addition to the table above. `tally claude status|install|repair|uninstall` always run in the caller's environment (its PATH and `CLAUDE_CONFIG_DIR`); `update`, `rebuild` and `purge` go through the daemon when it is healthy.
+- **K (sources).** Calendar test fetches through `egress` with exactly the source's rules and reports only the first refused redirect hop in `hosts_needing_approval`; nothing is sent to an unapproved host. `allow_private` (add, test, `PATCH`; §10.6) is per source.
+- **L (conflicts).** `POST /api/days/{date}/conflicts/{id}/resolve` runs in one `store.Command`: the day lock, the conflict lookup in the in-transaction DayModel and every event, so a resolution is one undo step. An overlap gives A (B is trimmed, cut in two, or deleted) or splits evenly; a conflict with candidates (multitasking, fragmented, rule ties) turns the time no entry or gap mark covers into entries with the candidate's key. Parties are named by value (`entry_id`, or the candidate `key` plus `rule_id`), never by position.
 
 **Endpoints outside the OpenAPI spec** (WP D; plain mux handlers, CLI-facing): `GET /auth?code=` (one-time code → session cookie), `POST /auth/code` and `POST /auth/sign-out-all` (bearer only; the latter rotates `session.key`), `GET /control/health`, `POST /control/stop` and `GET /control/diagnostics` (bearer only; the last serves the daemon's ingester totals and projector skip counters to `tally doctor`).
 
@@ -740,8 +750,9 @@ What `tally install` does:
   - The GitHub update source needs `github.com`, `api.github.com` and the release-asset CDN hosts (`*.githubusercontent.com`; exact hosts `[verify]` in G).
   - iCloud CalDAV needs `caldav.icloud.com` plus `*.icloud.com` for the per-account `pNN-caldav` hosts returned by discovery.
   - ICS URLs allow their own host plus any redirect target the user approves the first time in the Sources UI.
+  - Every followed redirect drops the `Referer` header, and a redirect to another host also drops `Authorization` and `Cookie`.
 - The update check sends a plain GET with `User-Agent: tally/<version>` and no machine identifiers.
-- The dialer resolves names itself and refuses link-local, unspecified and multicast addresses, and loopback for a non-loopback name. Private (RFC 1918, ULA) addresses are allowed only for IP-literal or `.local`/`.lan` rule hosts, or when the rule sets `AllowRule.AllowPrivate` (a self-hosted CalDAV server on a normal DNS name). Environment proxies are ignored.
+- The dialer resolves names itself and refuses link-local, unspecified and multicast addresses, and loopback for a non-loopback name. Private (RFC 1918, ULA) addresses are allowed only for IP-literal or `.local`/`.lan` rule hosts, or when the rule sets `AllowRule.AllowPrivate` (a self-hosted CalDAV server on a normal DNS name). *Implemented as:* the Sources page has a per-source switch, "Allow a private (LAN) address" (`allow_private` on the calendar source), that sets `AllowPrivate` on **that source's own host rule only**. Approved redirect hosts and the `*.icloud.com` wildcard never get it. Environment proxies are ignored.
 - A unit test asserts that the transport rejects any other host.
 
 ### 10.7 Logging
@@ -1025,6 +1036,7 @@ minisign -G -W -p release/minisign.pub -s ~/.config/tally-release/minisign.key
   - `lint` (ubuntu): `task gen:check`, `task lint`, and `task vet:cross` (go vet for linux, windows and darwin, a cheap stand-in for the snapshot build);
   - `ui` (ubuntu): Playwright Chromium, `task test:ui`, `task e2e`;
   - `check (ubuntu-latest)` and `check (windows-latest)`: `task test -- -count=1` and `task bench:hook`. The names stay `check (<os>)` because they are the required checks.
+- *Implemented as (WP CI2):* the same gates run as `lint`, `vet cross`, `ui` (unit tests), `e2e (1/2)` and `e2e (2/2)` (Playwright `--shard`), `check (ubuntu-latest)`, `check (windows-latest)` plus `check (windows-latest, shard 2)` (Go tests, sharded because Windows runners have 2 cores) and `gates (<os>)` (the hook benchmark and the lifecycle test). Warm runs take about 70 s.
 - `.github/workflows/snapshot.yml` runs `goreleaser release --snapshot --clean` on pushes to main and on PRs that touch the packaging inputs; `release.yml` (WP G) publishes signed releases on `v*` tags.
 - **No hosted macOS runners** are available for this repo (decided 2026-11-03). macOS is verified on the developer's Mac instead: every WP runs `task check` (plus `task bench:hook` and any macOS-specific checks such as `plutil -lint`) locally on macOS before handing off and reports the results in its handoff. Wherever this plan says "all three CI OSes", read "ubuntu + windows in CI, macOS locally".
 - Hosted runners may not run a usable `systemctl --user` session `[verify]`. Test autostart there by generating the unit or plist and checking it (`systemd-analyze --user verify`, `plutil -lint`). Test the Windows Run key with a read-back. Real start/stop/restart belongs to the Phase 5 VM checklist.
@@ -1166,6 +1178,18 @@ Status (WP P3, docs/handoffs/P3.md): steps 2–6 are done. The start sequence is
 - **Conflict hotspots:** the shared nav/router file and `internal/api/register.go`. The orchestrator pre-creates per-slice registration stubs before launching this phase, so slices only append to their own files.
 - **Merge order:** H → I → K → J. L then runs as a fifth agent on the merged base and merges last.
 
+Status (Phase 4, done; handoffs in `docs/handoffs/`):
+
+| WP | Status | Notes |
+|---|---|---|
+| H Day editing | merged (#17) | Commands in `internal/commands/day`; undo/redo; 423 + reopen; `CommandResult.days[]` (§9) |
+| I Catalog, rules, week, approve, export | merged (#16) | `entries_hash` semantics, conditional PATCH, idempotent export (§9) |
+| J Integrations, system, settings | merged (#14) | `GET /api/system/doctor`, partial settings PUT, purge `before` (§9) |
+| K Backfill, git, sources UI | merged (#19) | §5.4 `commits` and `backfill_offsets`, §7.2, §7.4 |
+| K1 (CCR K-1) per-source `allow_private` | merged (#21) | §10.6 |
+| L Gaps, conflicts, review | merged (#25) | `resolve` endpoint, `daymodel.Unresolved` (§8.3); the L3 notification is deferred to Phase 6 |
+| V1, V2 verifier fixes for Phases 0 to 3 | merged (#18, V2) | SSE ordering, takeover flags, test stability |
+
 #### Phase 5: Hardening (serial, with parallel independent checks)
 These run in parallel as separate verifier agents, each with a fresh context:
 1. **Security review:** §10.5, §10.6, secrets and logs.
@@ -1176,6 +1200,17 @@ These run in parallel as separate verifier agents, each with a fresh context:
 6. **Fuzzing:** the spool parser, ICS parser and transcript parser (`go test -fuzz`).
 
 Then, serially: fix findings, write docs (README, user guide, `docs/OPERATIONS.md`), and cut `v0.1.0`.
+
+Status (Phase 5, in progress):
+
+| WP | Status | Notes |
+|---|---|---|
+| P5-life lifecycle run-throughs | merged (#22) | `task lifecycle` (part of `task check`) drives the real binaries through install, update with takeover, rollback and uninstall in a sandbox; `docs/VM-CHECKLIST.md` lists what CI cannot do |
+| P5-fuzz fuzzing | merged (#23) | Fuzz targets for the spool, ICS, transcript, git log and hook parsers |
+| CI2 CI speed | merged (#24) | Warm CI about 70 s: sharded e2e, unit tests in their own job |
+| P5-perf performance | merged (#26) | Synthetic year of 607,807 events; day load p95 under 10 ms, full rebuild 27 s; `task perf`, hidden `tally dev gen-year` |
+| P5-docs documentation and this catch-up | in review | README, `docs/USER-GUIDE.md`, `docs/OPERATIONS.md` |
+| P5-secfix, P5-release, P5-time | in flight | Security review fixes; the release procedure (`docs/RELEASING.md`); time correctness |
 
 #### Phase 6: Later (separate plans)
 - Google Calendar API (user-supplied Desktop OAuth client, loopback + PKCE, "In production" status to avoid 7-day tokens).
