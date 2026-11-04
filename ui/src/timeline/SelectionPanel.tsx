@@ -364,7 +364,7 @@ function EntryPanel(p: SelectionPanelProps & { block: TLBlock }) {
         onChange={(projectId, taskId) => {
           const label = keyLabel({ project_id: projectId, task_id: taskId, billable: entry.billable }, p.catalog)
           const clearTask = projectId !== entry.project_id && taskId === undefined && entry.task_id
-          void p.commands.patch(entry.id, { project_id: projectId, task_id: taskId ?? (clearTask ? '' : undefined) }, `Project set to ${label}.`)
+          void p.commands.patch(entry.id, { project_id: projectId, task_id: taskId ?? (clearTask ? null : undefined) }, `Project set to ${label}.`)
         }}
       />
       <DescriptionField
