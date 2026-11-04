@@ -224,13 +224,41 @@
         "workflow": "CI"
       },
       {
-        "name": "packaging snapshot",
+        "name": "packaging snapshot / build",
         "workflow": "Snapshot",
         "paths": [
           ".goreleaser.yaml",
           "release/**",
           "Taskfile.yml",
           ".github/workflows/snapshot.yml",
+          ".github/workflows/release.yml",
+          ".github/workflows/release-pipeline.yml",
+          ".github/actions/setup/**"
+        ]
+      },
+      {
+        "name": "packaging snapshot / sign",
+        "workflow": "Snapshot",
+        "paths": [
+          ".goreleaser.yaml",
+          "release/**",
+          "Taskfile.yml",
+          ".github/workflows/snapshot.yml",
+          ".github/workflows/release.yml",
+          ".github/workflows/release-pipeline.yml",
+          ".github/actions/setup/**"
+        ]
+      },
+      {
+        "name": "packaging snapshot / verify",
+        "workflow": "Snapshot",
+        "paths": [
+          ".goreleaser.yaml",
+          "release/**",
+          "Taskfile.yml",
+          ".github/workflows/snapshot.yml",
+          ".github/workflows/release.yml",
+          ".github/workflows/release-pipeline.yml",
           ".github/actions/setup/**"
         ]
       }
@@ -243,7 +271,9 @@
       "End-to-end tests",
       "Go tests",
       "Hook benchmark",
-      "Lifecycle (install, update, rollback, uninstall)"
+      "Lifecycle (install, update, rollback, uninstall)",
+      "Sign checksums.txt",
+      "Verify like an installed tally would"
     ],
     "ignore": []
   }

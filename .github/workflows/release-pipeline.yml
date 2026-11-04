@@ -1,0 +1,276 @@
+# Build, sign and verify a tally release (PLAN.md §12.2, §12.4), in three
+# jobs so that the signing key never shares a machine with third-party build
+# code (docs/RELEASING.md has the threat model):
+#
+#   build   checkout, codegen, the UI build (pnpm and its dependency
+#           scripts) and GoReleaser; no secrets, read-only token. Uploads the
+#           archives and checksums.txt.
+#   sign    a fresh runner with only actions/checkout, actions/setup-go and
+#           download-artifact: no node, pnpm, UI or tool installs, no Go
+#           cache. Builds release/sign (stdlib + minisign only) with the
+#           toolchain's absolute path, downloads ONLY checksums.txt, checks
+#           it lists exactly this version's archives, signs it, uploads
+#           checksums.txt.minisig. The key lives in a 0700 temp dir for the
+#           one step that needs it.
+#   verify  a fresh runner again: release/verify runs internal/update's own
+#           checks (trusted key, version-bound trusted comment, every
+#           archive's SHA-256) over the downloaded artifacts and outputs the
+#           SHA-256 of the two signed files for the publish job.
+#
+# Called by release.yml (a v* tag: real key from the `release` environment,
+# then publish) and by snapshot.yml (dry-run: snapshot build, a throwaway
+# key generated in the sign job and trusted only through
+# TALLY_EXTRA_TRUSTED_KEYS; the real key is never referenced). Third-party
+# actions are pinned by commit SHA.
+name: Release pipeline
+
+on:
+  workflow_call:
+    inputs:
+      dry-run:
+        description: Snapshot build signed with a throwaway key; never touches the release key
+        type: boolean
+        required: true
+    outputs:
+      signed:
+        description: "'true' when checksums.txt was signed (false: no MINISIGN_SECRET_KEY in the release environment)"
+        value: ${{ jobs.sign.outputs.signed }}
+      version:
+        description: The release version (tag without the v)
+        value: ${{ jobs.build.outputs.version }}
+      checksums-sha256:
+        description: SHA-256 of the verified checksums.txt
+        value: ${{ jobs.verify.outputs.checksums-sha256 }}
+      signature-sha256:
+        description: SHA-256 of the verified checksums.txt.minisig
+        value: ${{ jobs.verify.outputs.signature-sha256 }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Repo coordinates for the baked-in update source (DefaultSource =
+      # github://<owner>/<name>); a dry run (snapshot) bakes in "off".
+      REPO_OWNER: ${{ !inputs.dry-run && github.repository_owner || '' }}
+      REPO_NAME: ${{ github.event.repository.name }}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # A dry run starts from the lint job's module cache but never saves:
+      # six cross-compiled targets would add ~1 GiB to the cache quota. A
+      # release uses no cache at all.
+      - uses: ./.github/actions/setup
+        id: setup
+        with:
+          go-cache: ${{ inputs.dry-run && 'lint' || '' }}
+          go-cache-save: 'false'
+          tools: 'true'
+          node: 'true'
+
+      # GoReleaser's before hooks run `task gen:check build:ui`. Never sign
+      # or publish here: this job runs third-party build code.
+      - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6.4.0
+        with:
+          distribution: goreleaser
+          version: ${{ steps.setup.outputs.goreleaser-version }}
+          args: release --clean --skip=sign,publish ${{ inputs.dry-run && '--snapshot' || '' }}
+
+      - name: Release version
+        id: version
+        env:
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          version=$(jq -r .version dist/metadata.json)
+          if [[ "$DRY_RUN" != true && "$version" != "${GITHUB_REF_NAME#v}" ]]; then
+            echo "::error::GoReleaser built $version, but the tag is $GITHUB_REF_NAME"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          cat dist/checksums.txt
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-dist
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/checksums.txt
+            dist/CHANGELOG.md
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+      # All the sign job downloads.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-checksums
+          path: dist/checksums.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  sign:
+    name: sign
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    # The release key is an environment secret; a dry run uses no environment.
+    environment: ${{ !inputs.dry-run && 'release' || '' }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      DRY_RUN: ${{ inputs.dry-run }}
+      # Use exactly the toolchain setup-go installed; no proxy-fetched
+      # toolchain switch, no go.mod edits, no cgo.
+      GOTOOLCHAIN: local
+      GOFLAGS: -mod=readonly
+      CGO_ENABLED: '0'
+    outputs:
+      signed: ${{ steps.sign.outputs.signed }}
+      throwaway-public-key: ${{ steps.sign.outputs.throwaway-public-key }}
+    steps:
+      # Full history: the signer warns when the previous tag's release/*.pub
+      # does not trust the key (rotation slip, PLAN.md §12.2).
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # By the toolchain's absolute path, with fresh caches in the runner
+      # temp dir, into a directory that is not on PATH.
+      - name: Build the signer
+        run: |
+          go_bin="$(go env GOROOT)/bin/go"
+          test -x "$go_bin"
+          export GOCACHE="$RUNNER_TEMP/sign-gocache" GOMODCACHE="$RUNNER_TEMP/sign-gomod"
+          pkgs=(./release/sign)
+          if [[ "$DRY_RUN" == true ]]; then pkgs+=(./release/throwawaykey); fi
+          "$go_bin" build -trimpath -o "$RUNNER_TEMP/signer/" "${pkgs[@]}"
+          "$go_bin" version -m "$RUNNER_TEMP/signer/sign" | grep -E '^\s+(path|dep)\s'
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-checksums
+          path: ${{ runner.temp }}/release
+
+      - name: Sign checksums.txt
+        id: sign
+        env:
+          # Empty in a dry run, and wherever the environment lacks the secret.
+          MINISIGN_SECRET_KEY: ${{ !inputs.dry-run && secrets.MINISIGN_SECRET_KEY || '' }}
+        run: |
+          umask 077
+          keydir="$RUNNER_TEMP/minisign-key"
+          mkdir -m 700 "$keydir"
+          trap 'rm -rf "$keydir"' EXIT
+          key="$keydir/minisign.key"
+          prev_tag=""
+          if [[ "$DRY_RUN" == true ]]; then
+            pub=$("$RUNNER_TEMP/signer/throwawaykey" -o "$key")
+            export TALLY_EXTRA_TRUSTED_KEYS="$pub"
+            echo "throwaway-public-key=$pub" >> "$GITHUB_OUTPUT"
+            echo "Dry run: signing with throwaway public key $pub"
+          else
+            if [[ -z "$MINISIGN_SECRET_KEY" ]]; then
+              echo "::notice title=Release not signed::MINISIGN_SECRET_KEY is not set in the release environment, so nothing is signed or published (docs/RELEASING.md)."
+              echo "signed=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [[ "$VERSION" != "${GITHUB_REF_NAME#v}" ]]; then
+              echo "::error::build reported version $VERSION for tag $GITHUB_REF_NAME"
+              exit 1
+            fi
+            printf '%s\n' "$MINISIGN_SECRET_KEY" > "$key"
+            unset MINISIGN_SECRET_KEY TALLY_EXTRA_TRUSTED_KEYS
+            prev_tag=$(git describe --tags --abbrev=0 --match 'v*' "${GITHUB_SHA}^" 2>/dev/null || true)
+          fi
+          "$RUNNER_TEMP/signer/sign" -key "$key" -version "$VERSION" -prev-tag "$prev_tag" \
+            -m "$RUNNER_TEMP/release/checksums.txt" -x "$RUNNER_TEMP/release/checksums.txt.minisig"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Remove the signing key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/minisign-key"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.sign.outputs.signed == 'true'
+        with:
+          name: release-signature
+          path: ${{ runner.temp }}/release/checksums.txt.minisig
+          if-no-files-found: error
+          retention-days: 7
+
+  verify:
+    name: verify
+    needs: [build, sign]
+    if: needs.sign.outputs.signed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      GOTOOLCHAIN: local
+      GOFLAGS: -mod=readonly
+      CGO_ENABLED: '0'
+    outputs:
+      checksums-sha256: ${{ steps.verify.outputs.checksums-sha256 }}
+      signature-sha256: ${{ steps.verify.outputs.signature-sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build the verifier
+        run: |
+          export GOCACHE="$RUNNER_TEMP/verify-gocache" GOMODCACHE="$RUNNER_TEMP/verify-gomod"
+          "$(go env GOROOT)/bin/go" build -trimpath -o "$RUNNER_TEMP/verifier/" ./release/verify
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-dist
+          path: ${{ runner.temp }}/release
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-signature
+          path: ${{ runner.temp }}/release
+
+      # A release trusts release/*.pub only; a dry run adds its throwaway key.
+      - name: Verify like an installed tally would
+        id: verify
+        env:
+          TALLY_EXTRA_TRUSTED_KEYS: ${{ inputs.dry-run && needs.sign.outputs.throwaway-public-key || '' }}
+        run: |
+          dir="$RUNNER_TEMP/release"
+          "$RUNNER_TEMP/verifier/verify" -version "$VERSION" -dir "$dir"
+          echo "checksums-sha256=$(sha256sum "$dir/checksums.txt" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "signature-sha256=$(sha256sum "$dir/checksums.txt.minisig" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"

@@ -74,7 +74,25 @@ runs:
         } >> "$GITHUB_ENV"
         echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
         echo "gobin=$(go env GOPATH)/bin" >> "$GITHUB_OUTPUT"
+        echo "goroot=$(go env GOROOT)" >> "$GITHUB_OUTPUT"
         echo "goversion=$(go env GOVERSION)" >> "$GITHUB_OUTPUT"
+
+    # GOPATH/bin (above) is writable by every later step, including the UI
+    # build's dependency scripts, so it must not shadow the toolchain: a
+    # planted `go` there would run in place of the real one. Prepending
+    # GOROOT/bin in a later step puts it ahead again (docs/RELEASING.md).
+    - name: Keep the Go toolchain ahead of GOPATH/bin on PATH
+      shell: bash
+      env:
+        GOROOT_DIR: ${{ steps.goenv.outputs.goroot }}
+      run: echo "$GOROOT_DIR/bin" >> "$GITHUB_PATH"
+
+    - name: Check which go is on PATH
+      if: runner.os != 'Windows'
+      shell: bash
+      env:
+        GOROOT_DIR: ${{ steps.goenv.outputs.goroot }}
+      run: test "$(command -v go)" = "$GOROOT_DIR/bin/go"
 
     # Keyed on go.sum with a prefix fallback, so a PR that changes go.sum
     # still starts from the last cache instead of from nothing.
