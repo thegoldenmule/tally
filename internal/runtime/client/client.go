@@ -5,6 +5,7 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -58,30 +59,72 @@ func Connect(p runtime.Paths) (*Client, error) {
 // BaseURL is the daemon's canonical origin, http://127.0.0.1:<port>.
 func (c *Client) BaseURL() string { return "http://127.0.0.1:" + strconv.Itoa(c.Info.Port) }
 
-// Do sends an authenticated request and decodes a JSON response into out
-// (when non-nil). A non-2xx status is an error carrying the body's detail.
+// StatusError is a non-2xx answer from the daemon.
+type StatusError struct {
+	Method, Path string
+	Status       int
+	// Detail is the problem document's detail (or the status text) and
+	// Messages its errors[].message values (for example the manual
+	// commands of a 424).
+	Detail   string
+	Messages []string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("daemon: %s %s: %d %s", e.Method, e.Path, e.Status, e.Detail)
+}
+
+// SetTimeout replaces the per-request timeout (default 10 s); an apply or a
+// rebuild can take longer. Zero means no timeout beyond the context's.
+func (c *Client) SetTimeout(d time.Duration) { c.http.Timeout = d }
+
+// Do sends an authenticated request without a body and decodes a JSON
+// response into out (when non-nil). A non-2xx status is a [*StatusError].
 func (c *Client) Do(ctx context.Context, method, path string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL()+path, nil)
+	return c.DoJSON(ctx, method, path, nil, out)
+}
+
+// DoJSON is [Client.Do] with a JSON request body (when in is non-nil).
+func (c *Client) DoJSON(ctx context.Context, method, path string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL()+path, body)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if resp.StatusCode/100 != 2 {
-		var p struct{ Detail string }
-		_ = json.Unmarshal(body, &p)
+		var p struct {
+			Detail string
+			Errors []struct{ Message string }
+		}
+		_ = json.Unmarshal(data, &p)
 		if p.Detail == "" {
 			p.Detail = http.StatusText(resp.StatusCode)
 		}
-		return fmt.Errorf("daemon: %s %s: %d %s", method, path, resp.StatusCode, p.Detail)
+		se := &StatusError{Method: method, Path: path, Status: resp.StatusCode, Detail: p.Detail}
+		for _, e := range p.Errors {
+			se.Messages = append(se.Messages, e.Message)
+		}
+		return se
 	}
 	if out != nil {
-		return json.Unmarshal(body, out)
+		return json.Unmarshal(data, out)
 	}
 	return nil
 }
