@@ -59,14 +59,8 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 		if id == "" {
 			id = model.RepoIDForRoot(p.RepoRoot)
 		}
-		return upsert(ctx, q, id, env.OccurredAt, func(r *db.Repo) {
-			if r.Root == "" {
-				r.Root = p.RepoRoot
-			}
-			if r.Name == "" {
-				r.Name = baseName(p.RepoRoot)
-			}
-		})
+		// upsert's rules for a hook event in one statement (WP P5-perf).
+		return q.TouchRepo(ctx, db.TouchRepoParams{ID: id, Root: p.RepoRoot, Name: baseName(p.RepoRoot), Seen: pjutil.Time(env.OccurredAt)})
 	case events.RepoDiscoveredV1:
 		id, err := pjutil.StreamID(env, "repo")
 		if err != nil {
