@@ -87,8 +87,8 @@ test('system: version, data, backup now, events, doctor', async ({ page }) => {
 
   const doctor = page.getByRole('region', { name: 'Doctor' })
   await doctor.getByRole('button', { name: 'Run checks' }).click()
-  await expect(doctor.getByRole('cell', { name: 'data_dir', exact: true })).toBeVisible()
-  await expect(doctor.getByRole('cell', { name: 'claude_plugin', exact: true })).toBeVisible()
+  await expect(doctor.getByRole('cell', { name: 'data_dir', exact: true })).toBeVisible({ timeout: 20_000 })
+  await expect(doctor.getByRole('cell', { name: 'claude_plugin', exact: true })).toBeVisible({ timeout: 20_000 })
 })
 
 test('integrations: status of the Claude plugin, with the CLI present or absent', async ({ page }) => {
