@@ -19,7 +19,8 @@ import (
 )
 
 // SchemaVersion changes when the projection's output for the same events changes.
-const SchemaVersion = 1
+// Version 2 (CCR K-1) adds calendar_sources.allow_private.
+const SchemaVersion = 2
 
 // Projector implements [projections.Projector] for the calendar.
 type Projector struct{}
@@ -58,18 +59,19 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 	case events.TypeCalendarSourceAdded, events.TypeCalendarSourceUpdated:
 		var kind, name, ref, host string
 		var approved []string
+		var allowPrivate bool
 		if env.Type == events.TypeCalendarSourceAdded {
 			p, err := events.DecodeAs[events.CalendarSourceAddedV1](events.Default, env)
 			if err != nil {
 				return projections.Skip(err)
 			}
-			kind, name, ref, host, approved = string(p.Kind), p.DisplayName, p.SecretRef, p.Host, p.ApprovedHosts
+			kind, name, ref, host, approved, allowPrivate = string(p.Kind), p.DisplayName, p.SecretRef, p.Host, p.ApprovedHosts, p.AllowPrivate
 		} else {
 			p, err := events.DecodeAs[events.CalendarSourceUpdatedV1](events.Default, env)
 			if err != nil {
 				return projections.Skip(err)
 			}
-			kind, name, ref, host, approved = string(p.Kind), p.DisplayName, p.SecretRef, p.Host, p.ApprovedHosts
+			kind, name, ref, host, approved, allowPrivate = string(p.Kind), p.DisplayName, p.SecretRef, p.Host, p.ApprovedHosts, p.AllowPrivate
 		}
 		if approved == nil {
 			approved = []string{}
@@ -77,7 +79,7 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 		hosts, _ := json.Marshal(approved)
 		return q.UpsertCalendarSource(ctx, db.UpsertCalendarSourceParams{
 			ID: id, Kind: kind, DisplayName: name, SecretRef: ref, Host: host,
-			ApprovedHostsJson: string(hosts), AddedAt: ts(env.OccurredAt),
+			ApprovedHostsJson: string(hosts), AllowPrivate: b2i(allowPrivate), AddedAt: ts(env.OccurredAt),
 		})
 	case events.TypeCalendarSourceRemoved:
 		if _, err := events.DecodeAs[events.CalendarSourceRemovedV1](events.Default, env); err != nil {

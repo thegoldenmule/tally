@@ -325,7 +325,7 @@ func TestFetchErrorKeepsStateAndHidesURL(t *testing.T) {
 
 func TestICSURLFetcherConditionalGet(t *testing.T) {
 	srv := newICSServer(t, feed(single("a@x", "Alpha", fixtureNow)))
-	client := egress.New(Rules("t", "127.0.0.1", nil))
+	client := egress.New(Rules("t", "127.0.0.1", nil, false))
 	f := NewICSURLFetcher(client, srv.URL+"/x.ics")
 	first, err := f.Fetch(context.Background(), Window{})
 	if err != nil || first.NotModified || len(first.Docs) != 1 {
@@ -344,7 +344,7 @@ func TestICSURLFetcherConditionalGet(t *testing.T) {
 
 func TestICSURLFetcherEgressAllowlist(t *testing.T) {
 	secretURL := "http://calendar.example.com/private/secret-token/basic.ics"
-	f := NewICSURLFetcher(egress.New(Rules("1", "calendar.example.com", nil)), secretURL)
+	f := NewICSURLFetcher(egress.New(Rules("1", "calendar.example.com", nil, false)), secretURL)
 	_, err := f.Fetch(context.Background(), Window{})
 	var be *egress.BlockedError
 	if !errors.Is(err, egress.ErrBlocked) || !errors.As(err, &be) || be.Reason != egress.ReasonInsecureScheme {
@@ -353,7 +353,7 @@ func TestICSURLFetcherEgressAllowlist(t *testing.T) {
 	if strings.Contains(err.Error(), "secret-token") {
 		t.Fatalf("error leaks the URL: %v", err)
 	}
-	other := NewICSURLFetcher(egress.New(Rules("1", "calendar.example.com", nil)), "https://evil.example.net/x.ics")
+	other := NewICSURLFetcher(egress.New(Rules("1", "calendar.example.com", nil, false)), "https://evil.example.net/x.ics")
 	_, err = other.Fetch(context.Background(), Window{})
 	if !errors.As(err, &be) || be.Reason != egress.ReasonHostNotAllowed || be.Source != "calendar:1" {
 		t.Fatalf("other host: %v", err)
