@@ -85,7 +85,7 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.Close() })
-	h.store, h.svc = d, &daycmd.Service{Store: d}
+	h.store, h.svc = d, &daycmd.Service{Store: d, Read: d.ReadDB()}
 	h.append(events.SettingsStream, events.SettingsChangedV1{Key: "timezone", Value: json.RawMessage(`"` + tz + `"`)})
 	h.append(events.CatalogStream(projAcme), events.ProjectCreatedV1{Code: "ACME", Name: "Acme", BillableDefault: true})
 	h.append(events.CatalogStream(projInt), events.ProjectCreatedV1{Code: "INT", Name: "Internal"})

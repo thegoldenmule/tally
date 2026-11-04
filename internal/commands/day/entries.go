@@ -117,10 +117,10 @@ func (s *Service) Create(ctx context.Context, in NewEntry) (Result, error) {
 		if origin == "" {
 			origin = model.OriginUser
 		}
-		switch origin {
-		case model.OriginUser, model.OriginProposal, model.OriginImport:
-		default:
-			return invalid("origin", "unknown origin %q", origin)
+		if origin != model.OriginUser {
+			// proposal entries come from Accept (with their snapshot); import
+			// is for importers, not the API.
+			return invalid("origin", "origin must be %q (accept proposals with POST /api/days/{date}/accept)", model.OriginUser)
 		}
 		cat, err := c.checkRefs(in.ProjectID, in.TaskID)
 		if err != nil {
@@ -183,21 +183,29 @@ func (s *Service) Patch(ctx context.Context, id string, p Patch) (Result, error)
 		if p.Description != nil {
 			next.Description = *p.Description
 		}
-		cat, err := c.checkRefs(next.ProjectID, next.TaskID)
-		if err != nil {
-			return err
+		// Only what changes is validated: references that stay as they are
+		// are not re-checked against the catalog, and an entry whose range
+		// stays as it is keeps its date (a later time zone change must not
+		// move it, or make a description edit fail).
+		if next.ProjectID != st.ProjectID || next.TaskID != st.TaskID {
+			cat, err := c.checkRefs(next.ProjectID, next.TaskID)
+			if err != nil {
+				return err
+			}
+			if p.Billable == nil && next.ProjectID != st.ProjectID {
+				next.Billable = billableDefault(cat, next.ProjectID)
+			}
 		}
-		switch {
-		case p.Billable != nil:
+		if p.Billable != nil {
 			next.Billable = *p.Billable
-		case next.ProjectID != st.ProjectID:
-			next.Billable = billableDefault(cat, next.ProjectID)
 		}
-		if next.Date, err = c.placed(next.Start, next.End); err != nil {
-			return err
-		}
-		if err := c.lock(next.Date); err != nil {
-			return err
+		if !next.Start.Equal(st.Start) || !next.End.Equal(st.End) {
+			if next.Date, err = c.placed(next.Start, next.End); err != nil {
+				return err
+			}
+			if err := c.lock(next.Date); err != nil {
+				return err
+			}
 		}
 		fs := diffFields(st, &next)
 		if !fs.any() {
@@ -309,6 +317,33 @@ func (s *Service) Merge(ctx context.Context, ids []string, expected map[string]i
 	})
 }
 
+// snapWithinDay snaps both edges of an entry to the nearest grid lines,
+// keeping at least one step, and clamped to the entry's own local day: a
+// snap never moves an entry to another date.
+func snapWithinDay(st *entryState, loc *time.Location, grid int) entryState {
+	next := *st
+	day := intervals.DayBounds(st.Date, loc)
+	start := intervals.Snap(st.Start, loc, grid, intervals.SnapNearest)
+	if !start.Before(day.End) {
+		start = intervals.Snap(st.Start, loc, grid, intervals.SnapFloor)
+	}
+	if start.Before(day.Start) {
+		start = day.Start
+	}
+	end := intervals.Snap(st.End, loc, grid, intervals.SnapNearest)
+	if step := intervals.Snap(start.Add(time.Nanosecond), loc, grid, intervals.SnapCeil); end.Before(step) {
+		end = step
+	}
+	if end.After(day.End) {
+		end = day.End
+	}
+	if !end.After(start) { // an entry inside the last step of the day
+		start = intervals.Snap(end.Add(-time.Nanosecond), loc, grid, intervals.SnapFloor)
+	}
+	next.Start, next.End = start, end
+	return next
+}
+
 // Shift moves entries by delta (negative is earlier), keeping durations.
 func (s *Service) Shift(ctx context.Context, ids []string, delta time.Duration, expected map[string]int64) (Result, error) {
 	return s.run(ctx, func(c *tx) error {
@@ -368,18 +403,7 @@ func (s *Service) Snap(ctx context.Context, ids []string, gridMinutes int, expec
 			if err := c.lock(st.Date); err != nil {
 				return err
 			}
-			next := *st
-			next.Start = intervals.Snap(st.Start, loc, gridMinutes, intervals.SnapNearest)
-			next.End = intervals.Snap(st.End, loc, gridMinutes, intervals.SnapNearest)
-			if step := intervals.Snap(next.Start.Add(time.Nanosecond), loc, gridMinutes, intervals.SnapCeil); next.End.Before(step) {
-				next.End = step
-			}
-			if next.Date, err = c.placed(next.Start, next.End); err != nil {
-				return err
-			}
-			if err := c.lock(next.Date); err != nil {
-				return err
-			}
+			next := snapWithinDay(st, loc, gridMinutes)
 			fs := diffFields(st, &next)
 			if !fs.any() {
 				continue

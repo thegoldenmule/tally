@@ -49,9 +49,13 @@ func (h *handlers) command(op string, fn func(s *day.Service) (day.Result, error
 	if err != nil {
 		return nil, problem(err)
 	}
+	hashes := make([]apitypes.DayHash, 0, len(r.Days))
+	for _, d := range r.Days {
+		hashes = append(hashes, apitypes.DayHash{Date: d.Date, InputsHash: d.InputsHash})
+	}
 	return &apitypes.CommandOutput{Body: apitypes.CommandResult{
 		CorrelationID: r.CorrelationID, Entries: r.Entries, DeletedEntryIDs: r.DeletedEntryIDs,
-		GapMarks: r.GapMarks, Dates: r.Dates,
+		GapMarks: r.GapMarks, Dates: r.Dates, Days: hashes,
 	}}, nil
 }
 
@@ -79,7 +83,9 @@ func problem(err error) error {
 			fmt.Sprintf("%s is approved. Reopen the day to change it.", lock.Date),
 			&huma.ErrorDetail{Message: "approved day", Location: "date", Value: lock.Date.String()})
 	case errors.As(err, &conf):
-		var details []error
+		// The reason detail is always first, so a client can tell a stale
+		// version (refetch and retry) from an undo that can never apply.
+		details := []error{&huma.ErrorDetail{Message: string(conf.Reason), Location: "reason", Value: string(conf.Reason)}}
 		for _, m := range conf.Versions {
 			details = append(details, &huma.ErrorDetail{
 				Message:  fmt.Sprintf("entry %s is at version %d, not %d", m.EntryID, m.Actual, m.Expected),
@@ -89,9 +95,6 @@ func problem(err error) error {
 		for _, s := range conf.Streams {
 			details = append(details, &huma.ErrorDetail{Message: "changed since", Location: "stream", Value: s})
 		}
-		if len(details) == 0 {
-			details = append(details, &huma.ErrorDetail{Message: string(conf.Reason), Location: "reason", Value: string(conf.Reason)})
-		}
 		msg := conf.Message
 		if msg != "" {
 			msg = strings.ToUpper(msg[:1]) + msg[1:] + "."
@@ -100,6 +103,7 @@ func problem(err error) error {
 	case errors.As(err, &vc):
 		return huma.NewError(http.StatusConflict,
 			fmt.Sprintf("%s changed since you loaded it (version %d, not %d); refetch the day and try again.", vc.Stream, vc.Actual, vc.Expected),
+			&huma.ErrorDetail{Message: string(day.ConflictVersion), Location: "reason", Value: string(day.ConflictVersion)},
 			&huma.ErrorDetail{Message: "stale version", Location: "stream", Value: vc.Stream})
 	case errors.Is(err, engine.ErrSystemZoneUnknown):
 		return huma.NewError(http.StatusConflict, zoneUnknownMessage)
@@ -107,20 +111,23 @@ func problem(err error) error {
 	return err
 }
 
-// expectedVersion picks the body's expected_version, else If-Match ("5",
-// "\"5\"" or W/"5").
+// expectedVersion picks the body's expected_version or If-Match ("5",
+// "\"5\"" or W/"5"). Both may be sent only when they agree (else 400).
 func expectedVersion(body *int64, ifMatch string) (int64, error) {
-	if body != nil {
-		return *body, nil
-	}
 	v := strings.TrimSpace(ifMatch)
 	if v == "" {
+		if body != nil {
+			return *body, nil
+		}
 		return 0, nil
 	}
 	v = strings.Trim(strings.TrimPrefix(v, "W/"), `"`)
 	n, err := strconv.ParseInt(v, 10, 64)
 	if err != nil || n <= 0 {
 		return 0, huma.Error400BadRequest("If-Match must be an entry version, for example \"3\"")
+	}
+	if body != nil && *body != n {
+		return 0, huma.Error400BadRequest(fmt.Sprintf("expected_version %d and If-Match %d disagree; send one of them", *body, n))
 	}
 	return n, nil
 }
