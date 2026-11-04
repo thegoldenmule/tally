@@ -110,12 +110,12 @@ var devGenYearCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(p.DataDir, "gen-year.json"), b, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(p.DataDir, perf.ReportFile), b, 0o600); err != nil {
 			return err
 		}
 		fmt.Fprintf(out, "generated %d events (%d days from %s, seed %d, %s) into %s\n", rep.Events, o.Days, o.From, o.Seed, o.Zone, p.DB)
-		fmt.Fprintf(out, "busiest day %s (%d hook events), mid-year day %s; report in gen-year.json\n",
-			rep.Busiest, rep.HookEvents[rep.Busiest], rep.Mid)
+		fmt.Fprintf(out, "busiest day %s (%d hook events), mid-year day %s; report in %s\n",
+			rep.Busiest, rep.HookEvents[rep.Busiest], rep.Mid, perf.ReportFile)
 		if genYearSpool > 0 {
 			fmt.Fprintf(out, "%d hook records waiting in %s\n", genYearSpool, filepath.Join(p.Spool, spool.IncomingDir))
 		}
