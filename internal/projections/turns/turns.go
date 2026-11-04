@@ -89,7 +89,10 @@ const (
 )
 
 // Projector maintains the turns, turn_facts and interactions tables.
-type Projector struct{}
+type Projector struct {
+	// recomputeOnly disables the incremental path (tests compare both).
+	recomputeOnly bool
+}
 
 // New returns the turns projector.
 func New() Projector { return Projector{} }
@@ -110,7 +113,7 @@ func (Projector) Handles() []string {
 func (Projector) Tables() []string { return []string{"turns", "turn_facts", "interactions"} }
 
 // Apply implements projections.Projector.
-func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) error {
+func (p Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) error {
 	v, err := pjutil.Decode(env)
 	if err != nil {
 		return err
@@ -128,7 +131,7 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 		if err := interaction(ctx, q, env, h, model.InteractionPrompt, ""); err != nil {
 			return err
 		}
-		if err := fact(ctx, q, env, h, promptKey(env, h)); err != nil {
+		if err := p.fact(ctx, q, env, h, promptKey(env, h)); err != nil {
 			return err
 		}
 		if err := recomputeTranscriptNear(ctx, q, h.SessionID, env.OccurredAt); err != nil {
@@ -142,7 +145,7 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 		if h.PromptID == "" {
 			return nil // cannot join a turn
 		}
-		return fact(ctx, q, env, h, h.PromptID)
+		return p.fact(ctx, q, env, h, h.PromptID)
 	case hookSessionStart:
 		return interaction(ctx, q, env, h, model.InteractionSessionStart, h.Source)
 	case hookSessionEnd:
@@ -178,7 +181,7 @@ func promptKey(env events.Envelope, h events.ClaudeHookV1) string {
 // fact records the event under (session, key) and updates that turn:
 // incrementally when the fact comes after every fact the turn has (events
 // in time order, the common case), else by a full recompute.
-func fact(ctx context.Context, q *db.Queries, env events.Envelope, h events.ClaudeHookV1, key string) error {
+func (p Projector) fact(ctx context.Context, q *db.Queries, env events.Envelope, h events.ClaudeHookV1, key string) error {
 	f := db.InsertTurnFactParams{
 		EventID: env.ID, SessionID: h.SessionID, PromptID: key, At: pjutil.Time(env.OccurredAt),
 		HookEvent: h.HookEvent, Cwd: h.Cwd, RepoID: h.RepoID, RepoRoot: h.RepoRoot, Branch: h.Branch,
@@ -192,7 +195,7 @@ func fact(ctx context.Context, q *db.Queries, env events.Envelope, h events.Clau
 		return err
 	}
 	switch {
-	case !ok || forceRecompute:
+	case !ok || p.recomputeOnly:
 		return recompute(ctx, q, h.SessionID, key)
 	case next != nil:
 		return q.UpdateTurnProgress(ctx, db.UpdateTurnProgressParams{
@@ -203,9 +206,6 @@ func fact(ctx context.Context, q *db.Queries, env events.Envelope, h events.Clau
 	}
 	return nil
 }
-
-// forceRecompute disables the incremental path (tests compare both).
-var forceRecompute = false
 
 // appended derives the turns row after adding hook fact f (not yet
 // inserted) without re-reading the turn's facts (WP P5-perf: the full
