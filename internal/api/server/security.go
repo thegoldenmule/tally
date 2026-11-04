@@ -84,20 +84,30 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 			}
 			next.ServeHTTP(w, r)
 		case !isUIPath(p):
-			if !s.bearerOK(r) && !s.cookieOK(r) {
+			if !s.bearerOK(r) && !s.cookieSession(w, r) {
 				w.Header().Set("WWW-Authenticate", `Bearer realm="tally"`)
 				problem(w, http.StatusUnauthorized, "not signed in: run `tally open` to open the UI, or send the token from auth.token as a bearer token")
 				return
 			}
 			next.ServeHTTP(w, r)
 		default:
-			if !s.bearerOK(r) && !s.cookieOK(r) {
+			if !s.bearerOK(r) && !s.cookieSession(w, r) {
 				signInPage(w, http.StatusUnauthorized, "")
 				return
 			}
 			next.ServeHTTP(w, r)
 		}
 	})
+}
+
+// cookieSession reports whether r carries a valid session cookie and, if
+// so, renews it when due ([Server.renewCookie]).
+func (s *Server) cookieSession(w http.ResponseWriter, r *http.Request) bool {
+	exp, ok := s.cookieExpiry(r)
+	if ok {
+		s.renewCookie(w, exp)
+	}
+	return ok
 }
 
 func (s *Server) bearerOK(r *http.Request) bool {
