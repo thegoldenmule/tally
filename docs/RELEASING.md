@@ -4,13 +4,106 @@ This page covers how a signed release is built and published (PLAN.md §12.2, §
 
 **Current setup (v0.1.0):**
 - The repository is **private**, on **GitHub Free**.
-- The release key is a **repository secret**.
+- **GitHub Actions is unavailable** (account billing), so every workflow fails before a runner starts. Releases are cut **locally** by the owner with `task release:local` (next section). The [pipeline](#pipeline) below is the path once Actions is available again.
+- The release key lives on the owner's machine, at `~/.config/tally-release/minisign.key` by default. For the Actions path it is also a **repository secret**.
 - The baked-in update source is **off**: installs do not check for updates until someone opts in (see [Turning updates on](#turning-updates-on)).
-- The owner adds the secret and pushes the tag. No agent ever reads the key or runs those commands.
+- The owner pushes the tag and runs the release. No agent ever reads the key or runs those commands.
+
+## Cutting a release locally (current path: Actions unavailable)
+
+`task release:local` runs `release/local.sh`, which does on one machine what `release.yml` and `release-pipeline.yml` do in separate jobs. It runs on macOS (bash 3.2) and Linux. It needs the pinned tools from `task setup` (GoReleaser, minisign), plus `gh` logged in as the owner, `pnpm` and `jq`.
+
+### v0.1.0, step by step (the owner runs these)
+
+1. Start from an up-to-date `main` with nothing uncommitted, and install the pinned tools:
+
+   ```sh
+   git switch main && git pull --ff-only
+   task setup
+   ```
+
+2. Tag and push the tag:
+
+   ```sh
+   git tag -a v0.1.0 -m "tally v0.1.0"
+   git push origin v0.1.0
+   ```
+
+   Pushing the tag also starts `release.yml` on GitHub. While billing is off it fails within seconds without getting a runner: no step runs, `sign`, `verify` and `publish` are skipped, and nothing is created (no draft release, no upload, no use of the secret). Ignore it. Do **not** re-run it once Actions works again: its `publish` job would only fail, because the release already exists.
+
+3. Rehearse. The dry run builds the real `v0.1.0`, signs it with a throwaway key and verifies it, but never reads the release key and never publishes:
+
+   ```sh
+   task release:local -- --dry-run
+   ```
+
+   It must end with `READY: every precondition holds`. `NOT READY` lists each precondition a real run would stop at; fix those first.
+
+4. Release. The script asks before it publishes:
+
+   ```sh
+   task release:local
+   ```
+
+   Options: `--key <file>` (or `TALLY_RELEASE_KEY`) for a key elsewhere; `--out <dir>` to keep a copy of the exact files that were uploaded; `--yes` to skip the confirmation. If the key is encrypted (made without `-W`), the script asks for its password at the sign step, on the terminal, like `minisign` does.
+
+5. Verify a downloaded release, from the repository root:
+
+   ```sh
+   gh release download v0.1.0 --repo thegoldenmule/tally --dir /tmp/tally-v0.1.0
+   minisign -Vm /tmp/tally-v0.1.0/checksums.txt -p release/minisign.pub
+   (cd /tmp/tally-v0.1.0 && shasum -a 256 -c checksums.txt)
+   go run ./release/verify -version 0.1.0 -dir /tmp/tally-v0.1.0
+   ```
+
+   `minisign` must print `Trusted comment: tally 0.1.0`, every `shasum` line must say `OK`, and `release/verify` (the verify job's full check) must print `6 archives match checksums.txt`. On a machine where tally is installed, `tally update --from-file /tmp/tally-v0.1.0/tally_0.1.0_<os>_<arch>.tar.gz` installs that archive the way an update would. It refuses one that does not verify; `checksums.txt` and its `.minisig` must sit next to it.
+
+### What the script checks and does
+
+Each step is numbered in the output. When step N fails, the script names it and exits with code 10+N; nothing is published. Steps 1-10 are preconditions, all checked before anything is built.
+
+| Step | What | CI counterpart |
+|---|---|---|
+| 1 tools | `git`, `go`, `gh`, `goreleaser`, `pnpm`, `jq`; the exact Go toolchain `go.mod` names (`GOTOOLCHAIN=go<version>`, as setup-go does), put first on `PATH`; GoReleaser at the version `Taskfile.yml` pins | setup action |
+| 2 update source | `--update-source` or `TALLY_DEFAULT_UPDATE_SOURCE`, default `off`, with the build job's regex | build: Check the update source |
+| 3 repository | `owner/name` from the `origin` remote (or `--repo`), used as `REPO_OWNER`/`REPO_NAME` and for `gh` | `github.repository_owner` |
+| 4 tag at HEAD | one annotated `vX.Y.Z` (or `vX.Y.Z-pre`) tag pointing at HEAD (or `--tag`) | the `v*` tag push |
+| 5 clean tree | no changes and no untracked files (`git status --porcelain --untracked-files=all`) | fresh checkout |
+| 6 HEAD on origin/main | after `git fetch origin main`, HEAD is `origin/main` or an ancestor of it | |
+| 7 tag pushed | `origin` has the tag, with the same tag object | |
+| 8 gh | `gh auth status` | the job token |
+| 9 no release | `gh release view <tag>` finds nothing (a leftover draft counts) | `gh release create` refuses one |
+| 10 release key | the key file exists and is readable; warns if group or world can read it; notes if it is encrypted. Real run only | sign: a missing key fails the run |
+| 11 signer, verifier | `release/sign` and `release/verify` built with the toolchain's absolute path, `GOTOOLCHAIN=local`, `-mod=readonly`, `-trimpath`, `CGO_ENABLED=0` and fresh `GOCACHE`/`GOMODCACHE`, into a `0700` temp dir not on `PATH`; their SHA-256 is recorded | sign, verify: Build the signer/verifier |
+| 12 previous keys | the previous `v*` tag's `release/*.pub`, read with git before the key is read | sign: Previous release's public keys |
+| 13 build | `pnpm -C ui install --frozen-lockfile`, then `goreleaser release --clean --skip=sign,publish` with `REPO_OWNER`, `REPO_NAME`, `TALLY_DEFAULT_UPDATE_SOURCE` and `GORELEASER_CURRENT_TAG`, under `umask 022`; output in `dist/` | build: GoReleaser |
+| 14 version | `dist/metadata.json`'s version equals the tag without the `v` | build: Release version |
+| 15 update source | the host's binary reports the expected source in `tally update --help` (darwin on a Mac, where linux binaries do not run) | build: Check the baked-in update source (linux/amd64) |
+| 16 sign | the archives and `checksums.txt` are copied to a `0700` temp dir; the signer (hash re-checked) signs a copy of `checksums.txt` with `-version`, `-prev-tag` and `-prev-keys`, under `umask 077` | sign: Sign checksums.txt |
+| 17 verify | the verifier (hash re-checked) checks the signature and every archive, trusting `release/*.pub` only | verify |
+| 18 publish-check | `release/publish-check.sh` with the verified hashes; prints the 8 files | publish: Check the artifacts are the verified ones |
+| 19 publish | `gh release create <tag> --draft --verify-tag --title <tag> --generate-notes --repo <repo> [--prerelease] <files>`, then `gh release edit <tag> --draft=false` | publish: Publish the GitHub release |
+
+**Dry run** (`--dry-run`) runs every step except publishing, with these differences:
+- Precondition failures do not stop it. They are listed at the end (`NOT READY`), with the exit code a real run would have.
+- With a usable tag and a clean tree it builds that release, with the version and update source of the real run. Otherwise it builds a snapshot with update source `off`.
+- It never reads the release key: step 10 is skipped and `--key` is refused. Like the CI dry run, it generates a throwaway key with `release/throwawaykey` and trusts it through `TALLY_EXTRA_TRUSTED_KEYS` for the sign and verify steps only. It passes no previous tag to the signer.
+- Step 19 prints the `gh` commands and the files it would upload.
+
+`task release:local:test` runs the whole dry run (about a minute) in a throwaway clone of HEAD, tagged `v9.9.9`, with a local bare repository as `origin` and a stub `gh` that fails if anything but `auth status` or `release view` is called. `go test ./release` (part of `task test`) covers the precondition failures in throwaway repositories.
+
+**The key** reaches only the signer, as a file path (`-key`). It is never copied, printed, put on a command line or in an environment variable. `MINISIGN_PASSWORD`, `MINISIGN_SECRET_KEY`, `GH_TOKEN`, `GITHUB_TOKEN`, `TALLY_EXTRA_TRUSTED_KEYS` and `GOFLAGS` are removed from the environment at the start, so the build never sees them. `gh` gets the token back, and an encrypted key's password goes only into the signer's environment.
+
+**What one machine cannot reproduce:** CI keeps the key on a runner that never runs build code. Locally, the UI build's dependency scripts, vite and GoReleaser's hooks run as the owner, on the machine that holds the key, and anything running as the owner can read an unencrypted key file at any time, release or not. The script narrows the rest:
+- the signer and verifier are built before any build code runs, and checked by hash before use;
+- the build gets no secrets or tokens;
+- the signer still signs only a well-formed `checksums.txt` for the tag's version, with a key that `release/*.pub` trusts.
+
+An encrypted key (`minisign -G` without `-W`) cannot be read without its password, which the script asks for only at the sign step. The Actions secret must stay passwordless, though, because `release.yml` passes no password.
 
 ## Pipeline
 
-A pushed `v*` tag runs `.github/workflows/release.yml`. The three read-only jobs live in `.github/workflows/release-pipeline.yml`, a reusable workflow:
+This is the release path once GitHub Actions is available. A pushed `v*` tag runs `.github/workflows/release.yml`. The three read-only jobs live in `.github/workflows/release-pipeline.yml`, a reusable workflow:
 
 | Job | Runs | Holds | Permissions |
 |---|---|---|---|
@@ -44,7 +137,7 @@ A pushed `v*` tag runs `.github/workflows/release.yml`. The three read-only jobs
 
 ## One-time setup (GitHub Free, private repository)
 
-These are commands **for the owner to run**. Never paste the key anywhere else.
+Only the Actions path needs this; a local release needs only the key file on the owner's machine. These are commands **for the owner to run**. Never paste the key anywhere else.
 
 1. Add the release key as a **repository secret**. From a clone, with `gh` logged in as the owner:
 
@@ -70,7 +163,9 @@ Environments with deployment rules are not available for private repositories on
 5. Set the repository variable `TALLY_RELEASE_ENVIRONMENT` = `release`. The sign job then runs in that environment, and its secret takes precedence over a repository secret of the same name.
 6. **Settings → Rules → Rulesets → New ruleset → New tag ruleset**, targeting `v*`: restrict creations, updates and deletions to maintainers. Whoever can push a `v*` tag can get a commit signed.
 
-## Cutting a release (v0.1.0)
+## Cutting a release with GitHub Actions
+
+Once Actions is available. Until then, see [Cutting a release locally](#cutting-a-release-locally-current-path-actions-unavailable).
 
 1. Add the repository secret (one-time setup above; the owner runs the command).
 2. Confirm the dry run is green on `main`: the latest **Snapshot** run, with checks `packaging snapshot / build`, `/ sign`, `/ verify` and `/ publish-check`.
@@ -99,11 +194,7 @@ Environments with deployment rules are not available for private repositories on
 - If `publish` failed after `gh release create`, delete the draft release first (**Releases → the draft → Delete**), because `gh release create` refuses a tag that already has a release.
 - Re-running the workflow is better than signing by hand.
 
-**Manual fallback** (only from a trusted machine, for example when CI is unavailable). From a clean checkout of the tag:
-1. `goreleaser release --clean --skip=sign,publish`
-2. `go run ./release/sign -key <key file> -version <x.y.z> -prev-tag <previous tag> -m dist/checksums.txt -x dist/checksums.txt.minisig`
-3. `go run ./release/verify -version <x.y.z> -dir dist`
-4. Upload the archives, `checksums.txt` and the signature to a GitHub release.
+**Manual fallback:** when CI is unavailable, use [`task release:local`](#cutting-a-release-locally-current-path-actions-unavailable). It runs these steps with the pipeline's checks.
 
 ## Turning updates on
 
@@ -117,7 +208,7 @@ Only releases built after the variable is set carry the new default. Existing in
 
 ## Dry run
 
-`snapshot.yml` calls `release-pipeline.yml` with `dry-run: true` and passes no secret. The dry run:
+Locally, `task release:local -- --dry-run` rehearses the whole release on one machine ([above](#cutting-a-release-locally-current-path-actions-unavailable)). In CI, `snapshot.yml` calls `release-pipeline.yml` with `dry-run: true` and passes no secret. The dry run:
 - builds a GoReleaser snapshot (`0.0.1-snapshot+<sha>`, update source `off`);
 - signs it with a throwaway key generated in the sign job by `release/throwawaykey`;
 - verifies it, trusting the throwaway key only through `TALLY_EXTRA_TRUSTED_KEYS`;

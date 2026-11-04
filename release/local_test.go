@@ -285,6 +285,16 @@ func TestLocalReleasePreconditions(t *testing.T) {
 			}
 			s.extraEnv = append(s.extraEnv, "TALLY_RELEASE_KEY="+key)
 		}, code: 21, step: "11/19 (build the signer and the verifier)", reason: "building"},
+		// An encrypted key (minisign -G without -W) is recognised up front;
+		// its password is asked for at the sign step.
+		{name: "encrypted key", setup: func(s *sandbox) {
+			s.tag("v1.2.3")
+			key := filepath.Join(s.dir, "test.key")
+			if err := os.WriteFile(key, []byte("untrusted comment: minisign encrypted secret key\nRWRTY0Iytest\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			s.extraEnv = append(s.extraEnv, "TALLY_RELEASE_KEY="+key)
+		}, code: 21, step: "11/19 (build the signer and the verifier)", reason: "(encrypted; step 16 asks for its password)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -201,11 +201,12 @@ The release pipeline reads the repository's coordinates from one place. This che
 
 ## Release procedure
 
-The full procedure is in [RELEASING.md](RELEASING.md): the pipeline (build, sign, verify, publish, each in its own job), the one-time setup (repository secret on GitHub Free, a `release` environment on paid plans), cutting v0.1.0, turning updates on, the dry run and the threat model.
+The full procedure is in [RELEASING.md](RELEASING.md): cutting a release locally (the current path, because GitHub Actions is unavailable), the pipeline (build, sign, verify, publish, each in its own job), the one-time setup (repository secret on GitHub Free, a `release` environment on paid plans), turning updates on, the dry run and the threat model.
 
 In short:
 
-- Pushing a tag that matches `v*` runs `.github/workflows/release.yml`, which builds archives for darwin, linux and windows on amd64 and arm64, signs `checksums.txt` with minisign, verifies the result like an installed tally would, and publishes a GitHub release.
+- **Now:** the owner pushes a `v*` tag, rehearses with `task release:local -- --dry-run`, then runs `task release:local`, which builds, signs, verifies and publishes from their machine with the pipeline's checks ([RELEASING.md](RELEASING.md#cutting-a-release-locally-current-path-actions-unavailable)).
+- **Once Actions is available:** pushing a tag that matches `v*` runs `.github/workflows/release.yml`, which builds archives for darwin, linux and windows on amd64 and arm64, signs `checksums.txt` with minisign, verifies the result like an installed tally would, and publishes a GitHub release.
 - `task release:snapshot` (`goreleaser release --snapshot --clean`) tests packaging without signing or publishing. CI runs the pipeline as a dry run on pushes to `main` and on pull requests that touch the packaging inputs.
 - Archives are named `tally_<version>_<os>_<arch>.tar.gz` (`.zip` on Windows). The updater finds its asset by that suffix, so do not rename them.
 
