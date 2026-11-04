@@ -52,6 +52,17 @@ func TestChildEnv(t *testing.T) {
 	}
 }
 
+func TestDaemonEnvKeepsClaudeConfigDir(t *testing.T) {
+	in := []string{"HOME=/h", "CLAUDECODE=1", "CLAUDE_CONFIG_DIR=/cfg", "CLAUDE_PID=1", "TALLY_CHILD=1", "PATH=/bin"}
+	want := []string{"HOME=/h", "CLAUDE_CONFIG_DIR=/cfg", "PATH=/bin"}
+	if got := DaemonEnv(in); !slices.Equal(got, want) {
+		t.Fatalf("got %v", got)
+	}
+	if got := ChildEnv(in); slices.Contains(got, "CLAUDE_CONFIG_DIR=/cfg") {
+		t.Fatalf("ChildEnv kept CLAUDE_CONFIG_DIR: %v", got)
+	}
+}
+
 func TestResolveDataDirPrecedence(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv(EnvDataDir, filepath.Join(tmp, "env"))

@@ -240,7 +240,16 @@ func SpawnDetached(o SpawnOptions) (int, error) {
 
 // ChildEnv returns environ without CLAUDECODE, every CLAUDE_* variable and
 // TALLY_CHILD, for processes spawned from a hook (PLAN.md §4.3 step 6).
-func ChildEnv(environ []string) []string {
+// Use [DaemonEnv] for a daemon.
+func ChildEnv(environ []string) []string { return filterEnv(environ, false) }
+
+// DaemonEnv is [ChildEnv] for a daemon that is spawned lazily or by a
+// takeover: it keeps CLAUDE_CONFIG_DIR, which relocates Claude's config
+// and transcripts and which the daemon's plugin status needs. Only a
+// hook's children need that variable stripped.
+func DaemonEnv(environ []string) []string { return filterEnv(environ, true) }
+
+func filterEnv(environ []string, keepConfigDir bool) []string {
 	out := make([]string, 0, len(environ))
 	for _, kv := range environ {
 		k := kv
@@ -249,6 +258,10 @@ func ChildEnv(environ []string) []string {
 				k = kv[:i]
 				break
 			}
+		}
+		if keepConfigDir && k == "CLAUDE_CONFIG_DIR" {
+			out = append(out, kv)
+			continue
 		}
 		if k == "CLAUDECODE" || k == EnvChild || (len(k) >= 7 && k[:7] == "CLAUDE_") {
 			continue
