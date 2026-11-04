@@ -17,6 +17,7 @@ import (
 	"tally/internal/app/compose"
 	"tally/internal/app/scenario"
 	"tally/internal/claudeplugin/plugintest"
+	"tally/internal/engine"
 	"tally/internal/model"
 	"tally/internal/runtime"
 	"tally/internal/runtime/client"
@@ -171,8 +172,8 @@ func TestDaemonServesScenarioDays(t *testing.T) {
 }
 
 // TestDaemonLiveStreamAndErrors covers /api/live, the SSE bridge
-// (day.changed and live.changed after an ingest) and the empty-slice and
-// time-zone problem responses.
+// (day.changed and live.changed after an ingest) and the empty-slice
+// responses. The time-zone problem is TestDaemonDayWithoutTimezone.
 func TestDaemonLiveStreamAndErrors(t *testing.T) {
 	root, err := scenario.Root()
 	if err != nil {
@@ -260,6 +261,33 @@ func TestDaemonLiveStreamAndErrors(t *testing.T) {
 	}
 	if diag.Ingester == nil || diag.Ingester.Ingested == 0 {
 		t.Fatalf("diagnostics %+v", diag)
+	}
+}
+
+// TestDaemonDayWithoutTimezone: with the timezone setting left at "system"
+// on a host whose zone has no IANA name (Windows without TZ; the CI's
+// windows leg), GET /api/days/{date} through the composed server is the 409
+// problem asking for the setting. Where the system zone resolves (macOS,
+// Linux) the same request is a 200 day. Not parallel: it clears TZ.
+func TestDaemonDayWithoutTimezone(t *testing.T) {
+	t.Setenv("TZ", "")
+	_, zerr := engine.ResolveZone(model.TimezoneSystem)
+	p := runtime.NewPaths(t.TempDir(), "")
+	d := start(t, p, time.Now)
+	code, body := d.raw("/api/days/2026-11-02")
+	if !errors.Is(zerr, engine.ErrSystemZoneUnknown) {
+		if code != http.StatusOK {
+			t.Fatalf("system zone resolves (%v), but GET day: %d %s", zerr, code, body)
+		}
+		return
+	}
+	var problem struct {
+		Status int    `json:"status"`
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal(body, &problem); err != nil || code != http.StatusConflict || problem.Status != http.StatusConflict ||
+		!strings.Contains(problem.Detail, "Set the timezone setting") {
+		t.Fatalf("GET day without a zone: %d %s (%v)", code, body, err)
 	}
 }
 
