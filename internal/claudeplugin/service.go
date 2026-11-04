@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"tally/internal/app/safego"
+	"github.com/thegoldenmule/tally/internal/app/safego"
 )
 
 // StatusInterval is how often the daemon re-checks the plugin (PLAN.md

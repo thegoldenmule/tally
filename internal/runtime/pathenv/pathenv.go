@@ -19,7 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"tally/internal/runtime/winreg"
+	"github.com/thegoldenmule/tally/internal/runtime/winreg"
 )
 
 // Result describes what Add did.

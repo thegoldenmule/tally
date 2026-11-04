@@ -3,10 +3,10 @@ package projector_test
 import (
 	"testing"
 
-	"tally/internal/events"
-	"tally/internal/model"
-	"tally/internal/projections/projtest"
-	"tally/internal/sources/calendar/projector"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/projections/projtest"
+	"github.com/thegoldenmule/tally/internal/sources/calendar/projector"
 )
 
 // CCR K-1: allow_private follows added/updated (an absent field is false)

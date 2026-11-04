@@ -19,7 +19,7 @@ import (
 	"errors"
 	"time"
 
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // PluginID is the plugin id in Claude Code.

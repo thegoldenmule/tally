@@ -9,8 +9,8 @@ import (
 
 	"github.com/danielgtaylor/huma/v2/humatest"
 
-	"tally/internal/api/days"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/api/days"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // 2026-11-03 is a Tuesday (work hours 08:00–18:00 in Chicago).

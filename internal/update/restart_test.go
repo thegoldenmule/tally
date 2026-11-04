@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/events"
 )
 
 func TestStartupCountsAttemptsThenRollsBack(t *testing.T) {

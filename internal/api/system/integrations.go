@@ -11,8 +11,8 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/gofrs/flock"
 
-	"tally/internal/api/apitypes"
-	"tally/internal/claudeplugin"
+	"github.com/thegoldenmule/tally/internal/api/apitypes"
+	"github.com/thegoldenmule/tally/internal/claudeplugin"
 )
 
 func (h *handlers) manualCommands() ManualCommands {

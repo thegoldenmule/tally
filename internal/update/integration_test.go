@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/runtime"
-	"tally/internal/update/updatetest"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/update/updatetest"
 )
 
 // These tests install the stub daemon (testdata/stubdaemon, a test main

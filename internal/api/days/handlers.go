@@ -11,10 +11,10 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"tally/internal/api/apitypes"
-	"tally/internal/commands/day"
-	"tally/internal/engine"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/api/apitypes"
+	"github.com/thegoldenmule/tally/internal/commands/day"
+	"github.com/thegoldenmule/tally/internal/engine"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // zoneUnknownMessage is the problem detail when the timezone setting is

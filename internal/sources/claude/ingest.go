@@ -13,11 +13,11 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 
-	"tally/internal/app/safego"
-	"tally/internal/events"
-	"tally/internal/spool"
-	"tally/internal/store"
-	"tally/internal/store/db"
+	"github.com/thegoldenmule/tally/internal/app/safego"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/spool"
+	"github.com/thegoldenmule/tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/store/db"
 )
 
 // ServiceName is the ingester's app.Service name.

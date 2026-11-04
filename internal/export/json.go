@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // JSON writes approved entries as a JSON document in Options.Dir.

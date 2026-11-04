@@ -14,17 +14,17 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/spf13/pflag"
 
-	"tally/internal/api"
-	"tally/internal/api/apitypes"
-	"tally/internal/api/server"
-	"tally/internal/api/system"
-	"tally/internal/app/projectors"
-	"tally/internal/claudeplugin"
-	"tally/internal/claudeplugin/plugintest"
-	"tally/internal/model"
-	"tally/internal/projections/settings"
-	"tally/internal/runtime"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/api"
+	"github.com/thegoldenmule/tally/internal/api/apitypes"
+	"github.com/thegoldenmule/tally/internal/api/server"
+	"github.com/thegoldenmule/tally/internal/api/system"
+	"github.com/thegoldenmule/tally/internal/app/projectors"
+	"github.com/thegoldenmule/tally/internal/claudeplugin"
+	"github.com/thegoldenmule/tally/internal/claudeplugin/plugintest"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/projections/settings"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 type fakeUpdater struct{ calls []string }

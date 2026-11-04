@@ -5,15 +5,15 @@
 package builtin
 
 import (
-	"tally/internal/projections"
-	"tally/internal/projections/catalog"
-	"tally/internal/projections/days"
-	"tally/internal/projections/entries"
-	"tally/internal/projections/repos"
-	"tally/internal/projections/rules"
-	"tally/internal/projections/sessions"
-	"tally/internal/projections/settings"
-	"tally/internal/projections/turns"
+	"github.com/thegoldenmule/tally/internal/projections"
+	"github.com/thegoldenmule/tally/internal/projections/catalog"
+	"github.com/thegoldenmule/tally/internal/projections/days"
+	"github.com/thegoldenmule/tally/internal/projections/entries"
+	"github.com/thegoldenmule/tally/internal/projections/repos"
+	"github.com/thegoldenmule/tally/internal/projections/rules"
+	"github.com/thegoldenmule/tally/internal/projections/sessions"
+	"github.com/thegoldenmule/tally/internal/projections/settings"
+	"github.com/thegoldenmule/tally/internal/projections/turns"
 )
 
 // Projectors returns a new instance of every WP B projector.

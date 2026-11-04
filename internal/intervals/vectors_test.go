@@ -11,7 +11,7 @@ import (
 
 	_ "time/tzdata" // the vectors use zones that a bare Windows runner lacks
 
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 const vectorsDir = "../../testdata/vectors/intervals"

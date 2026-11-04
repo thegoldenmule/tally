@@ -8,7 +8,7 @@ import (
 	"slices"
 	"sync"
 
-	"tally/internal/claudeplugin"
+	"github.com/thegoldenmule/tally/internal/claudeplugin"
 )
 
 // Fake is an in-memory [claudeplugin.Manager]. It models the three version

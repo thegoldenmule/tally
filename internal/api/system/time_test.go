@@ -3,7 +3,7 @@ package system_test
 import (
 	"testing"
 
-	"tally/internal/api/system"
+	"github.com/thegoldenmule/tally/internal/api/system"
 )
 
 // TestSettingsResolvedTimezone (WP P5-time): GET /api/settings carries the

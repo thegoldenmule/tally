@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/app/daymodel"
-	"tally/internal/app/projectors"
-	"tally/internal/app/scenario"
-	"tally/internal/engine"
-	"tally/internal/model"
-	"tally/internal/sources/claude"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/app/daymodel"
+	"github.com/thegoldenmule/tally/internal/app/projectors"
+	"github.com/thegoldenmule/tally/internal/app/scenario"
+	"github.com/thegoldenmule/tally/internal/engine"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/sources/claude"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // load builds a database from a scenario the way the daemon would: the

@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // plannedMeeting is one occurrence as first synced, plus what happens to

@@ -10,15 +10,15 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/app/doctorchecks"
-	"tally/internal/app/projectors"
-	"tally/internal/claudeplugin"
-	"tally/internal/claudeplugin/plugintest"
-	"tally/internal/events"
-	"tally/internal/runtime"
-	"tally/internal/runtime/doctor"
-	"tally/internal/sources/calendar"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/app/doctorchecks"
+	"github.com/thegoldenmule/tally/internal/app/projectors"
+	"github.com/thegoldenmule/tally/internal/claudeplugin"
+	"github.com/thegoldenmule/tally/internal/claudeplugin/plugintest"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime/doctor"
+	"github.com/thegoldenmule/tally/internal/sources/calendar"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 func run(t *testing.T, env doctor.Env) map[string]doctor.Result {

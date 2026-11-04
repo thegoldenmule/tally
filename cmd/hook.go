@@ -26,7 +26,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"tally/internal/hook"
+	"github.com/thegoldenmule/tally/internal/hook"
 )
 
 // hookCmd is the hook fast path that Claude Code execs on every hook event

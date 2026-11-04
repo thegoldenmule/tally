@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"testing"
 
-	"tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/events"
 )
 
 // Review fixes for PR #17.

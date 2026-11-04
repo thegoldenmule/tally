@@ -8,9 +8,9 @@ import (
 	"encoding/json"
 	"slices"
 
-	"tally/internal/events"
-	"tally/internal/model"
-	"tally/internal/spool"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/spool"
 )
 
 // Normalize maps a spool record to the claude.hook payload, without blob

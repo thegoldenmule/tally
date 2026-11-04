@@ -1,6 +1,6 @@
 package git
 
-import "tally/internal/model"
+import "github.com/thegoldenmule/tally/internal/model"
 
 // SetParseLog replaces the log parser for a test and returns the restore
 // function.

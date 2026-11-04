@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // DefaultCleanupPeriodDays is Claude Code's transcript retention default.

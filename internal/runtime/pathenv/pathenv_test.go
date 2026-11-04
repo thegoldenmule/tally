@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"tally/internal/runtime/winreg"
+	"github.com/thegoldenmule/tally/internal/runtime/winreg"
 )
 
 func TestSymlink(t *testing.T) {

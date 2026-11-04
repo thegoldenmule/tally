@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/intervals"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/intervals"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 var t0 = time.Date(2026, 11, 3, 15, 0, 0, 0, time.UTC)

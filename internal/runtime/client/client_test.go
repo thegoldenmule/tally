@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/api/server"
-	"tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/api/server"
+	"github.com/thegoldenmule/tally/internal/runtime"
 )
 
 func TestClientAgainstServer(t *testing.T) {

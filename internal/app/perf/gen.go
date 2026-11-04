@@ -36,11 +36,11 @@ import (
 
 	"github.com/oklog/ulid/v2"
 
-	"tally/internal/events"
-	"tally/internal/model"
-	"tally/internal/sources/claude"
-	"tally/internal/spool"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/sources/claude"
+	"github.com/thegoldenmule/tally/internal/spool"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // Defaults of [Options].
@@ -129,9 +129,9 @@ type Generator struct {
 	idRNG *rand.Rand
 	now   time.Time // the store clock: the end of the batch being written
 
-	repos    []*repo
-	state    yearState
-	rep      Report
+	repos []*repo
+	state yearState
+	rep   Report
 }
 
 // New returns a generator for opts.

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/spool"
+	"github.com/thegoldenmule/tally/internal/spool"
 )
 
 // TestFindGitFIFO: a FIFO named .git or HEAD must not block the hook.

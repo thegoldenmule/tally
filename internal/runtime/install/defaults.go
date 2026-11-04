@@ -7,10 +7,10 @@ import (
 	"os"
 	"time"
 
-	"tally/internal/claudeplugin"
-	"tally/internal/runtime"
-	"tally/internal/runtime/client"
-	"tally/internal/runtime/lock"
+	"github.com/thegoldenmule/tally/internal/claudeplugin"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime/client"
+	"github.com/thegoldenmule/tally/internal/runtime/lock"
 )
 
 // ErrPluginUnavailable is returned by [UnavailablePlugin]: this build has no

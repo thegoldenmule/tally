@@ -9,13 +9,13 @@ import (
 	"path/filepath"
 	"time"
 
-	"tally/internal/app/daymodel"
-	"tally/internal/app/projectors"
-	"tally/internal/engine"
-	"tally/internal/model"
-	"tally/internal/runtime"
-	"tally/internal/spool"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/app/daymodel"
+	"github.com/thegoldenmule/tally/internal/app/projectors"
+	"github.com/thegoldenmule/tally/internal/engine"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/spool"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // Stage prepares a data directory for a daemon: it creates the database

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/model"
-	"tally/internal/spool"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/spool"
 )
 
 // HookVersion is the hook and plugin version stamped on generated records.

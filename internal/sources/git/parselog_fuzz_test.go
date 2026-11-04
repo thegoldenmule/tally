@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	gitsrc "tally/internal/sources/git"
+	gitsrc "github.com/thegoldenmule/tally/internal/sources/git"
 )
 
 // FuzzParseLog feeds arbitrary bytes to ParseLog: no panic, malformed

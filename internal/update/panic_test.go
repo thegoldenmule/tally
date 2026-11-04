@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/app/safego"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/app/safego"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // TestServiceLoopRecoversPanic (M2): a periodic check that panics (here

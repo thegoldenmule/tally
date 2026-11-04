@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/model"
-	"tally/internal/projections"
-	"tally/internal/projections/projtest"
-	"tally/internal/sources/calendar/projector"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/projections"
+	"github.com/thegoldenmule/tally/internal/projections/projtest"
+	"github.com/thegoldenmule/tally/internal/sources/calendar/projector"
 )
 
 func draft(t *testing.T, stream string, data any) events.Draft {

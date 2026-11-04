@@ -10,10 +10,10 @@ import (
 	"testing/fstest"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/model"
-	"tally/internal/projections"
-	"tally/internal/store/migrations"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/projections"
+	"github.com/thegoldenmule/tally/internal/store/migrations"
 )
 
 // gapsProjector is a toy projector over gap.marked / gap.unmarked.

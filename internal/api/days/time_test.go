@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // Phase 5 time correctness (WP P5-time): day commands and GET /api/days on

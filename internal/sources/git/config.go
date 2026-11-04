@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"tally/internal/runtime/safefile"
+	"github.com/thegoldenmule/tally/internal/runtime/safefile"
 )
 
 // Size caps for the git files read without running git (all through

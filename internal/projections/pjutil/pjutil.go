@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/projections"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/projections"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // Decode decodes env with events.Default. Every failure (unknown type or

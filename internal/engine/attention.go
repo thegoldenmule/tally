@@ -5,8 +5,8 @@ import (
 	"slices"
 	"time"
 
-	"tally/internal/intervals"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/intervals"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // fullWeight is the coverage weight of undivided attention. split_even gives

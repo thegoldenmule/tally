@@ -48,9 +48,9 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"tally/internal/api"
-	"tally/internal/api/live"
-	"tally/internal/web"
+	"github.com/thegoldenmule/tally/internal/api"
+	"github.com/thegoldenmule/tally/internal/api/live"
+	"github.com/thegoldenmule/tally/internal/web"
 )
 
 // Paths of the non-API endpoints.

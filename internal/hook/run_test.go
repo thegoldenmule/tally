@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/runtime"
-	"tally/internal/spool"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/spool"
 )
 
 func noGit(string) *spool.Git { return nil }

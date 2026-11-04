@@ -4,10 +4,10 @@ import (
 	"context"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/intervals"
-	"tally/internal/model"
-	"tally/internal/projections/catalog"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/intervals"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/projections/catalog"
 )
 
 // MaxCreateDays bounds how many local days one created entry may span (it

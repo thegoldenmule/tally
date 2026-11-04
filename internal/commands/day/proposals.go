@@ -7,13 +7,13 @@ import (
 	"strings"
 	"time"
 
-	"tally/internal/app/daymodel"
-	"tally/internal/engine"
-	"tally/internal/events"
-	"tally/internal/intervals"
-	"tally/internal/model"
-	"tally/internal/projections/pjutil"
-	"tally/internal/store/db"
+	"github.com/thegoldenmule/tally/internal/app/daymodel"
+	"github.com/thegoldenmule/tally/internal/engine"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/intervals"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/projections/pjutil"
+	"github.com/thegoldenmule/tally/internal/store/db"
 )
 
 // Accept turns proposals of date into entries (origin "proposal", with a

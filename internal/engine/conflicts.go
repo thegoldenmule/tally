@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"tally/internal/intervals"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/intervals"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // conflictDraft is a conflict before ids, proposal links and ignoring.

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/projections/turns"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/projections/turns"
 )
 
 // Transcript parsing (WP K, PLAN.md §7.2). The transcript format is internal

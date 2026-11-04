@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"tally/internal/update"
-	"tally/internal/update/updatetest"
-	"tally/release/internal/manifest"
+	"github.com/thegoldenmule/tally/internal/update"
+	"github.com/thegoldenmule/tally/internal/update/updatetest"
+	"github.com/thegoldenmule/tally/release/internal/manifest"
 )
 
 // writeRelease writes a signed release of version into a new directory.

@@ -7,7 +7,7 @@ import (
 	"testing/fstest"
 )
 
-// e2eProbe, set with -ldflags "-X tally/internal/store/migrations.e2eProbe=1"
+// e2eProbe, set with -ldflags "-X github.com/thegoldenmule/tally/internal/store/migrations.e2eProbe=1"
 // in a binary built with the tally_e2e tag, adds the probe migration
 // [E2EProbeVersion]. The Phase 3 real-update test (internal/app/compose)
 // builds vN without it and vN+1 with it, so the update migrates the

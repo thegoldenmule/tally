@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // poisonAppender panics for one source's events, like a parser or diff bug

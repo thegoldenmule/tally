@@ -17,14 +17,14 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/app/projectors"
-	"tally/internal/app/scenario"
-	"tally/internal/events"
-	"tally/internal/runtime"
-	"tally/internal/runtime/client"
-	"tally/internal/store"
-	"tally/internal/update"
-	"tally/internal/update/updatetest"
+	"github.com/thegoldenmule/tally/internal/app/projectors"
+	"github.com/thegoldenmule/tally/internal/app/scenario"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime/client"
+	"github.com/thegoldenmule/tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/update"
+	"github.com/thegoldenmule/tally/internal/update/updatetest"
 )
 
 // The Phase 3 real-update test (PLAN.md §15.3 Phase 3 step 5): two real
@@ -77,9 +77,9 @@ func binaries(t *testing.T) (key updatetest.Key, n, next []byte) {
 		}
 		defer os.RemoveAll(dir)
 		build := func(version string, probe bool) ([]byte, error) {
-			ld := "-X main.version=" + version + " -X tally/internal/update.TrustedKeys=" + buildKey.PublicLine()
+			ld := "-X main.version=" + version + " -X github.com/thegoldenmule/tally/internal/update.TrustedKeys=" + buildKey.PublicLine()
 			if probe {
-				ld += " -X tally/internal/store/migrations.e2eProbe=1"
+				ld += " -X github.com/thegoldenmule/tally/internal/store/migrations.e2eProbe=1"
 			}
 			out := filepath.Join(dir, version, exeName())
 			cmd := exec.Command("go", "build", "-tags", "tally_e2e", "-ldflags", ld, "-o", out, ".")

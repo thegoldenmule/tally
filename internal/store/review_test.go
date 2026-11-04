@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/projections"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/projections"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // A database migrated by a newer binary is refused before projections run.

@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/runtime/egress"
-	"tally/internal/sources/calendar"
+	"github.com/thegoldenmule/tally/internal/runtime/egress"
+	"github.com/thegoldenmule/tally/internal/sources/calendar"
 )
 
 var errDialed = errors.New("test: dialed the vetted address")

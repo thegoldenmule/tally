@@ -8,7 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"tally/internal/spool"
+	"github.com/thegoldenmule/tally/internal/spool"
 )
 
 // validRecord wraps a redaction result in a record and validates it.

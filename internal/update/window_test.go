@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/api/apitypes"
-	"tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/api/apitypes"
+	"github.com/thegoldenmule/tally/internal/runtime"
 )
 
 // fakeClock is a clock that tests move and the service's goroutines read.

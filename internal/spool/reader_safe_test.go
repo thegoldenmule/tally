@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"tally/internal/runtime/safefile"
+	"github.com/thegoldenmule/tally/internal/runtime/safefile"
 )
 
 // TestReadRefusesOddFiles (L6): a symlink or an oversized file in

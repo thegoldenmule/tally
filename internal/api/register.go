@@ -3,11 +3,11 @@ package api
 import (
 	"github.com/danielgtaylor/huma/v2"
 
-	"tally/internal/api/catalog"
-	"tally/internal/api/days"
-	"tally/internal/api/live"
-	"tally/internal/api/sources"
-	"tally/internal/api/system"
+	"github.com/thegoldenmule/tally/internal/api/catalog"
+	"github.com/thegoldenmule/tally/internal/api/days"
+	"github.com/thegoldenmule/tally/internal/api/live"
+	"github.com/thegoldenmule/tally/internal/api/sources"
+	"github.com/thegoldenmule/tally/internal/api/system"
 )
 
 // Deps bundles each slice's dependencies. Slices add fields to their own

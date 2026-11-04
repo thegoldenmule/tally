@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/store/storetest"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/store/storetest"
 )
 
 // onceAppender panics on its first append, then appends to the memory store.

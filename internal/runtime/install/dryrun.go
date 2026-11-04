@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 
-	"tally/internal/runtime"
-	"tally/internal/runtime/autostart"
-	"tally/internal/runtime/pathenv"
-	"tally/internal/runtime/winreg"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime/autostart"
+	"github.com/thegoldenmule/tally/internal/runtime/pathenv"
+	"github.com/thegoldenmule/tally/internal/runtime/winreg"
 )
 
 // EnvDryRun names a directory. When set, `tally install` and `tally

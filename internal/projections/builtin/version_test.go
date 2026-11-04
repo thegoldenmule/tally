@@ -6,12 +6,12 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/model"
-	"tally/internal/projections/catalog"
-	"tally/internal/projections/days"
-	"tally/internal/projections/entries"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/projections/catalog"
+	"github.com/thegoldenmule/tally/internal/projections/days"
+	"github.com/thegoldenmule/tally/internal/projections/entries"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // Row versions equal stream versions for every event on the stream: types

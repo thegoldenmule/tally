@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"strings"
 
-	"tally/internal/events"
-	"tally/internal/model"
-	"tally/internal/store"
-	"tally/internal/store/db"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/store/db"
 )
 
 // Undo reverts the user action with correlation id cid (PLAN.md §8.2):

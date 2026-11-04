@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // The database and its -wal and -shm are private whatever the umask, and

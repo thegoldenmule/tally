@@ -6,11 +6,11 @@ import (
 	"strings"
 	"time"
 
-	"tally/internal/app/daymodel"
-	"tally/internal/engine"
-	"tally/internal/events"
-	"tally/internal/intervals"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/app/daymodel"
+	"github.com/thegoldenmule/tally/internal/engine"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/intervals"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // ResolutionKind is how [Service.ResolveConflict] settles a conflict.

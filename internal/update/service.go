@@ -11,11 +11,11 @@ import (
 
 	"aead.dev/minisign"
 
-	"tally/internal/api/apitypes"
-	"tally/internal/app"
-	"tally/internal/app/safego"
-	"tally/internal/model"
-	"tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/api/apitypes"
+	"github.com/thegoldenmule/tally/internal/app"
+	"github.com/thegoldenmule/tally/internal/app/safego"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/runtime"
 )
 
 // ErrBusy is returned while an apply or rollback is already running

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // canaryFiles reports which of the database's files contain canary.
