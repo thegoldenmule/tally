@@ -48,11 +48,13 @@ test.describe('fixture day', () => {
     await fixtureEntry(page).click()
     await page.keyboard.press('Enter')
     await page.keyboard.press('ArrowRight')
+    const firstWrite = page.waitForResponse((r) => r.request().method() !== 'GET' && new URL(r.url()).pathname.startsWith('/api/'))
     await page.keyboard.press('Enter')
     // Grab again while the first write is in flight, and drop only after it has returned: the
     // version seen at grab time predates our own write, which must not count as a conflict.
     await page.keyboard.press('Enter')
-    await page.waitForTimeout(600)
+    await firstWrite
+    await expectServerEntry(page, '2026-11-02T19:15:00Z', '2026-11-02T20:15:00Z')
     await page.keyboard.press('ArrowRight')
     await page.keyboard.press('Enter')
     await expectServerEntry(page, '2026-11-02T19:30:00Z', '2026-11-02T20:30:00Z')

@@ -3,6 +3,7 @@ package install
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -292,6 +293,89 @@ func TestInstallUninstallRoundTrip(t *testing.T) {
 				t.Fatal("data dir not purged")
 			}
 		})
+	}
+}
+
+// TestRoundTripWithRealCLIManager composes the real claudeplugin.CLIManager
+// (not plugintest.Fake) with the installer. The claude CLI is a fake
+// executable on PATH that logs its argv; CLAUDE_CONFIG_DIR is a temp dir.
+func TestRoundTripWithRealCLIManager(t *testing.T) {
+	s := newSetup(t, "supervised")
+	p := s.in.Paths
+	cfgDir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", cfgDir)
+	_, calls := installFakeClaude(t, p.Bin)
+	m, err := claudeplugin.New(claudeplugin.Config{
+		DataDir: p.DataDir, Version: "0.0.0-test", Exe: s.in.Source,
+		ClaudeConfigDir: cfgDir, ManagedSettingsDir: filepath.Join(cfgDir, "no-managed"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.in.Plugin = m
+	ctx := context.Background()
+	if err := s.in.Install(ctx); err != nil {
+		t.Fatalf("install: %v\n%s", err, s.out)
+	}
+	log := strings.Join(calls(), "\n")
+	// The marketplace is registered only after the binary was copied and the
+	// plugin rendered; the plugin install follows.
+	if !strings.Contains(log, "plugin marketplace add "+m.MarketplaceDir()) || !strings.Contains(log, "bin=true rendered=true") {
+		t.Fatalf("marketplace add before copy/render:\n%s", log)
+	}
+	if !strings.Contains(log, "plugin install "+claudeplugin.PluginID) {
+		t.Fatalf("plugin not installed:\n%s", log)
+	}
+	// hooks.json points at <data>/bin/tally(.exe), not the downloaded copy.
+	hooks, err := os.ReadFile(filepath.Join(m.PluginFolder(), "hooks", "hooks.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Hooks map[string][]struct {
+			Hooks []struct{ Command string } `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(hooks, &doc); err != nil || len(doc.Hooks) == 0 {
+		t.Fatalf("hooks.json: %v\n%s", err, hooks)
+	}
+	want := filepath.Join(p.DataDir, "bin", "tally"+exeSuffix())
+	if p.Bin != want {
+		t.Fatalf("paths.Bin %q, want %q", p.Bin, want)
+	}
+	for ev, groups := range doc.Hooks {
+		for _, g := range groups {
+			for _, h := range g.Hooks {
+				if h.Command != want {
+					t.Errorf("%s hook command %q, want %q", ev, h.Command, want)
+				}
+			}
+		}
+	}
+	if st, err := m.Status(ctx); err != nil || !st.Plugin.Installed || !st.MarketplaceRegistered {
+		t.Fatalf("status %+v, %v", st, err)
+	}
+
+	before := len(calls())
+	if err := s.in.Uninstall(ctx, false); err != nil {
+		t.Fatalf("uninstall: %v\n%s", err, s.out)
+	}
+	var uninst []string
+	for _, c := range calls()[before:] {
+		if strings.HasPrefix(c, "plugin uninstall") || strings.HasPrefix(c, "plugin marketplace remove") {
+			uninst = append(uninst, c)
+		}
+	}
+	// The plugin goes first, while the binary its hooks run still exists.
+	if len(uninst) != 2 || !strings.HasPrefix(uninst[0], "plugin uninstall "+claudeplugin.PluginID) || !strings.HasSuffix(uninst[0], "bin=true") ||
+		!strings.HasPrefix(uninst[1], "plugin marketplace remove") {
+		t.Fatalf("uninstall calls: %v", uninst)
+	}
+	if _, err := os.Stat(p.Bin); !os.IsNotExist(err) {
+		t.Fatal("binary left behind")
+	}
+	if st, _ := m.Status(ctx); st.Plugin.Installed || st.MarketplaceRegistered {
+		t.Fatalf("plugin still registered: %+v", st)
 	}
 }
 
