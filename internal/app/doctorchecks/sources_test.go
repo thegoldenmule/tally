@@ -32,10 +32,10 @@ func TestGitResult(t *testing.T) {
 		t.Fatalf("no scanner: %+v", r)
 	}
 	rep := &gitsrc.Report{Repos: []gitsrc.RepoStatus{
-		{Name: "api"}, {Name: "web", Skipped: gitsrc.SkipIgnored},
+		{Name: "api", NoFileNames: true}, {Name: "web", Skipped: gitsrc.SkipIgnored},
 	}}
 	if r := doctorchecks.GitResult(compose.Diagnostics{Git: rep}); r.Status != doctor.OK || !strings.Contains(r.Detail, "1 repos scanned") ||
-		!strings.Contains(r.Detail, "web (ignored by the user)") {
+		!strings.Contains(r.Detail, "web (ignored by the user)") || !strings.Contains(r.Detail, "without changed files (listing them would fetch from the remote): api") {
 		t.Fatalf("ok: %+v", r)
 	}
 	rep.Repos = append(rep.Repos, gitsrc.RepoStatus{Name: "scratch", Skipped: gitsrc.SkipNoEmail})

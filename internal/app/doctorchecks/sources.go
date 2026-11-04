@@ -76,9 +76,12 @@ func GitResult(dg compose.Diagnostics) doctor.Result {
 	if g == nil {
 		return doctor.Result{Status: doctor.Skip, Detail: "git scanner not running"}
 	}
-	var noEmail, failed, other []string
+	var noEmail, failed, other, noFiles []string
 	scanned := 0
 	for _, r := range g.Repos {
+		if r.NoFileNames {
+			noFiles = append(noFiles, r.Name)
+		}
 		switch {
 		case r.Skipped == gitsrc.SkipNoEmail:
 			noEmail = append(noEmail, r.Name)
@@ -96,6 +99,10 @@ func GitResult(dg compose.Diagnostics) doctor.Result {
 	detail := fmt.Sprintf("%d repos scanned", scanned)
 	if len(other) > 0 {
 		detail += "; skipped: " + strings.Join(other, ", ")
+	}
+	if len(noFiles) > 0 {
+		sort.Strings(noFiles)
+		detail += "; partial clones scanned without changed files (listing them would fetch from the remote): " + strings.Join(noFiles, ", ")
 	}
 	switch {
 	case len(noEmail) > 0:
