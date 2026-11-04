@@ -66,6 +66,13 @@ type DayChangedEvent struct {
 	Date model.LocalDate `json:"date"`
 }
 
+// DaysChangedEvent is the SSE "days.changed" event: a change that affects
+// every day (settings, mapping rules, the catalog, a repo toggle) happened;
+// refetch every day and week the page shows.
+type DaysChangedEvent struct {
+	At time.Time `json:"at"`
+}
+
 // LiveChangedEvent is the SSE "live.changed" event: refetch /api/live.
 type LiveChangedEvent struct {
 	At time.Time `json:"at"`

@@ -264,7 +264,6 @@ components:
       required:
         - code
         - name
-        - billable_default
       type: object
     ClientPatch:
       additionalProperties: false
@@ -273,6 +272,10 @@ components:
           type: boolean
         code:
           type: string
+        expected_version:
+          description: Reject with 409 unless the item is at this version (also accepted as If-Match)
+          format: int64
+          type: integer
         external_refs:
           additionalProperties:
             type: string
@@ -581,6 +584,15 @@ components:
         - entries_hash
         - correlation_id
       type: object
+    DaysChangedEvent:
+      additionalProperties: false
+      properties:
+        at:
+          format: date-time
+          type: string
+      required:
+        - at
+      type: object
     Entry:
       additionalProperties: false
       properties:
@@ -787,6 +799,11 @@ components:
     ExportResult:
       additionalProperties: false
       properties:
+        already_exported:
+          description: Approved days an earlier export had already covered (unchanged since approval)
+          items:
+            type: string
+          type: array
         artifact:
           description: File path under exports/
           type: string
@@ -801,8 +818,10 @@ components:
           type: array
         exporter:
           type: string
+        reused:
+          type: boolean
         skipped:
-          description: Days in range that are not approved
+          description: Days in range that are not approved but have entries
           items:
             type: string
           type: array
@@ -812,6 +831,8 @@ components:
         - entry_ids
         - days
         - skipped
+        - already_exported
+        - reused
       type: object
     Gap:
       additionalProperties: false
@@ -1230,7 +1251,6 @@ components:
       required:
         - code
         - name
-        - billable_default
       type: object
     ProjectKey:
       additionalProperties: false
@@ -1253,6 +1273,10 @@ components:
           type: string
         code:
           type: string
+        expected_version:
+          description: Reject with 409 unless the item is at this version (also accepted as If-Match)
+          format: int64
+          type: integer
         external_refs:
           additionalProperties:
             type: string
@@ -1546,11 +1570,16 @@ components:
           items:
             type: string
           type: array
+        ties:
+          items:
+            type: string
+          type: array
       required:
         - date
         - matches
         - seconds
         - shadowed_by
+        - ties
       type: object
     RuleThen:
       additionalProperties: false
@@ -1565,6 +1594,28 @@ components:
           type: string
       required:
         - project_id
+      type: object
+    RuleUpdateBody:
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
+        expected_version:
+          description: Reject with 409 unless the item is at this version (also accepted as If-Match)
+          format: int64
+          type: integer
+        match:
+          $ref: "#/components/schemas/RuleMatch"
+        priority:
+          format: int64
+          type: integer
+        then:
+          $ref: "#/components/schemas/RuleThen"
+      required:
+        - priority
+        - enabled
+        - match
+        - then
       type: object
     ServerSettings:
       additionalProperties: false
@@ -1909,7 +1960,6 @@ components:
         - project_id
         - code
         - name
-        - billable_default
       type: object
     TaskPatch:
       additionalProperties: false
@@ -1918,6 +1968,10 @@ components:
           type: boolean
         code:
           type: string
+        expected_version:
+          description: Reject with 409 unless the item is at this version (also accepted as If-Match)
+          format: int64
+          type: integer
         external_refs:
           additionalProperties:
             type: string
@@ -2487,6 +2541,10 @@ paths:
               schema:
                 $ref: "#/components/schemas/Client"
           description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
         "400":
           content:
             application/problem+json:
@@ -2522,6 +2580,12 @@ paths:
           required: true
           schema:
             type: string
+        - description: Item version; alternative to expected_version
+          in: header
+          name: If-Match
+          schema:
+            description: Item version; alternative to expected_version
+            type: string
       requestBody:
         content:
           application/json:
@@ -2535,6 +2599,10 @@ paths:
               schema:
                 $ref: "#/components/schemas/Client"
           description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
         "400":
           content:
             application/problem+json:
@@ -3976,6 +4044,10 @@ paths:
               schema:
                 $ref: "#/components/schemas/Project"
           description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
         "400":
           content:
             application/problem+json:
@@ -4011,6 +4083,12 @@ paths:
           required: true
           schema:
             type: string
+        - description: Item version; alternative to expected_version
+          in: header
+          name: If-Match
+          schema:
+            description: Item version; alternative to expected_version
+            type: string
       requestBody:
         content:
           application/json:
@@ -4024,6 +4102,10 @@ paths:
               schema:
                 $ref: "#/components/schemas/Project"
           description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
         "400":
           content:
             application/problem+json:
@@ -4305,6 +4387,10 @@ paths:
               schema:
                 $ref: "#/components/schemas/Rule"
           description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
         "400":
           content:
             application/problem+json:
@@ -4340,11 +4426,17 @@ paths:
           required: true
           schema:
             type: string
+        - description: Item version; alternative to expected_version
+          in: header
+          name: If-Match
+          schema:
+            description: Item version; alternative to expected_version
+            type: string
       requestBody:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/RuleBody"
+              $ref: "#/components/schemas/RuleUpdateBody"
         required: true
       responses:
         "200":
@@ -4353,6 +4445,10 @@ paths:
               schema:
                 $ref: "#/components/schemas/Rule"
           description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
         "400":
           content:
             application/problem+json:
@@ -4539,6 +4635,26 @@ paths:
                       type: object
                     - properties:
                         data:
+                          $ref: "#/components/schemas/DaysChangedEvent"
+                        event:
+                          const: days.changed
+                          description: The event name.
+                          type: string
+                        id:
+                          description: The event ID.
+                          oneOf:
+                            - type: integer
+                            - type: string
+                        retry:
+                          description: The retry time in milliseconds.
+                          type: integer
+                      required:
+                        - data
+                        - event
+                      title: Event days.changed
+                      type: object
+                    - properties:
+                        data:
                           $ref: "#/components/schemas/IntegrationChangedEvent"
                         event:
                           const: integration.changed
@@ -4626,7 +4742,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorModel"
           description: Error
-      summary: "Server-sent events: day.changed, live.changed, integration.changed, update.status, toast"
+      summary: "Server-sent events: day.changed, days.changed, live.changed, integration.changed, update.status, toast"
       tags:
         - live
   /api/system:
@@ -4939,6 +5055,10 @@ paths:
               schema:
                 $ref: "#/components/schemas/Task"
           description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
         "400":
           content:
             application/problem+json:
@@ -4974,6 +5094,12 @@ paths:
           required: true
           schema:
             type: string
+        - description: Item version; alternative to expected_version
+          in: header
+          name: If-Match
+          schema:
+            description: Item version; alternative to expected_version
+            type: string
       requestBody:
         content:
           application/json:
@@ -4987,6 +5113,10 @@ paths:
               schema:
                 $ref: "#/components/schemas/Task"
           description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
         "400":
           content:
             application/problem+json:
