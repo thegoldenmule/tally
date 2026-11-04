@@ -98,8 +98,9 @@ func (s *Service) ReopenDay(ctx context.Context, date model.LocalDate) (DayStatu
 }
 
 // Week returns the totals of the seven days of w, Monday first, from each
-// day's DayModel. Unresolved counts the gaps, the conflicts (needs_project
-// included) and the low-confidence proposals the user still has to settle.
+// day's DayModel. Unresolved is [daymodel.Unresolved]: the gaps, the
+// conflicts (needs_project included), the day's entries without a project
+// and the low-confidence proposals the user still has to settle.
 func (s *Service) Week(ctx context.Context, w model.ISOWeek) (model.WeekModel, error) {
 	out := model.WeekModel{Week: w, Days: make([]model.WeekDay, 0, 7)}
 	totals := map[string]*model.ProjectTotal{}
@@ -112,12 +113,7 @@ func (s *Service) Week(ctx context.Context, w model.ISOWeek) (model.WeekModel, e
 		}
 		wd := model.WeekDay{Date: date, Status: dm.Status, EntrySeconds: dm.Totals.EntrySeconds,
 			ByProject: append([]model.ProjectTotal{}, dm.Totals.ByProject...)}
-		wd.Unresolved = len(dm.Gaps) + len(dm.Conflicts)
-		for _, p := range dm.Proposals {
-			if p.Confidence == model.ConfidenceLow {
-				wd.Unresolved++
-			}
-		}
+		wd.Unresolved = daymodel.Unresolved(dm)
 		out.Days = append(out.Days, wd)
 		out.Totals.EntrySeconds += dm.Totals.EntrySeconds
 		out.Totals.ProposedSeconds += dm.Totals.ProposedSeconds

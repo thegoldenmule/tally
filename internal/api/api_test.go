@@ -22,7 +22,7 @@ var planOps = []string{
 	"POST /api/entries/delete", // WP H: batched delete (pre-approved additive contract change)
 	"POST /api/days/{date}/accept", "POST /api/days/{date}/approve", "POST /api/days/{date}/reopen",
 	"POST /api/days/{date}/dismiss", "POST /api/days/{date}/undismiss",
-	"POST /api/days/{date}/conflicts/{id}/ignore", "POST /api/days/{date}/conflicts/{id}/unignore",
+	"POST /api/days/{date}/conflicts/{id}/ignore", "POST /api/days/{date}/conflicts/{id}/unignore", "POST /api/days/{date}/conflicts/{id}/resolve",
 	"POST /api/gaps", "DELETE /api/gaps/{gap_id}",
 	"POST /api/undo", "POST /api/redo",
 	"GET /api/weeks/{isoWeek}",

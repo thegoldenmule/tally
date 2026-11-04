@@ -74,6 +74,8 @@ func Register(api huma.API, d Deps) {
 		Summary: "Ignore a conflict (conflict.ignored)", Errors: apitypes.ErrsCommand}, h.ignoreConflict)
 	huma.Register(api, huma.Operation{OperationID: "unignoreConflict", Method: http.MethodPost, Path: "/api/days/{date}/conflicts/{id}/unignore", Tags: tag,
 		Summary: "Show an ignored conflict again (conflict.unignored)", Errors: apitypes.ErrsCommand}, h.unignoreConflict)
+	huma.Register(api, huma.Operation{OperationID: "resolveConflict", Method: http.MethodPost, Path: "/api/days/{date}/conflicts/{id}/resolve", Tags: tag,
+		Summary: "Resolve a conflict: give its time to one party or split it evenly (one correlation id)", Errors: apitypes.ErrsCommand}, h.resolveConflict)
 	huma.Register(api, huma.Operation{OperationID: "markGap", Method: http.MethodPost, Path: "/api/gaps", Tags: tag, DefaultStatus: http.StatusCreated,
 		Summary: "Mark a gap (break, personal, non-billable, unknown)", Errors: apitypes.ErrsCommand}, h.markGap)
 	huma.Register(api, huma.Operation{OperationID: "unmarkGap", Method: http.MethodDelete, Path: "/api/gaps/{gap_id}", Tags: tag,
@@ -279,6 +281,26 @@ type ProposalIDsInput struct {
 type ConflictInput struct {
 	DateInput
 	ID string `path:"id" doc:"Conflict.id"`
+}
+
+// ResolveConflictBody settles a conflict in one command (one undo step).
+// The parties of an overlap conflict are its entry_ids (in that order); the
+// parties of every other conflict are its candidates. "give" gives the
+// conflict's time to the party at index party: for an overlap the other
+// entry loses the overlap; otherwise the time no entry or gap mark covers
+// becomes entries with the candidate's key. "split_even" divides the time
+// evenly among the parties (an overlap: the earlier entry keeps the first
+// half). A conflict that is no longer current is a 409 (reason
+// conflict_gone); one with no parties is a 422.
+type ResolveConflictBody struct {
+	Resolution day.ResolutionKind `json:"resolution" enum:"give,split_even"`
+	Party      int                `json:"party,omitempty" minimum:"0" doc:"Index of the party that gets the time (give)"`
+}
+
+// ResolveConflictInput is the resolveConflict request.
+type ResolveConflictInput struct {
+	ConflictInput
+	Body ResolveConflictBody
 }
 
 // MarkGapBody marks [start, end) on a day.

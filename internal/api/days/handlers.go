@@ -235,6 +235,12 @@ func (h *handlers) unignoreConflict(ctx context.Context, in *ConflictInput) (*ap
 	})
 }
 
+func (h *handlers) resolveConflict(ctx context.Context, in *ResolveConflictInput) (*apitypes.CommandOutput, error) {
+	return h.command("resolveConflict", func(s *day.Service) (day.Result, error) {
+		return s.ResolveConflict(ctx, in.Date, in.ID, day.Resolution{Kind: in.Body.Resolution, Party: in.Body.Party})
+	})
+}
+
 func (h *handlers) markGap(ctx context.Context, in *MarkGapInput) (*apitypes.CommandOutput, error) {
 	b := in.Body
 	return h.command("markGap", func(s *day.Service) (day.Result, error) {
