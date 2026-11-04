@@ -5,7 +5,7 @@
 | Branch | `wp/P5-secfix`, from `origin/main` at `f3123bc`, `origin/main` merged in after P5-perf (#26) landed (`fb84c4e`) |
 | Date | 2026-11-03 |
 | Machine | macOS 26.3 (Darwin 25.3.0 arm64), Go 1.27.0, git 2.50.1 (Apple Git-155) |
-| Status | Done: every finding fixed with a test, or explicitly deferred below |
+| Status | Done: every finding fixed with a test, or explicitly deferred below; PR #30 review fixes in §8 |
 
 Findings come from the independent security review of `main` at `f3123bc` (M1, M2, L1–L12) and the privacy/egress audit (P-H1, P-M1, P-M2, P-L1, P-L2). L4 needs no code (docs note below); M3 belongs to WP P5-release.
 
@@ -33,6 +33,11 @@ Findings come from the independent security review of `main` at `f3123bc` (M1, M
 | **P-L2** tally.db created 0644 | `Open` pre-creates a missing `tally.db` 0600 (SQLite gives `-wal`/`-shm` the same mode) and tightens existing `tally.db`, `-wal`, `-shm` to 0600 before and after opening. | `TestDBFileModes` (new DB and one created 0644; skipped on Windows) |
 
 **For docs (no code):**
+- **Known limitations** (from review, by design of the safe readers):
+  - Windows OneDrive/cloud placeholder files (reparse points) are not regular files to `safefile`, so a repo, record or config kept as a cloud placeholder is refused (no branch/remote; a record is quarantined).
+  - A symlinked `.git` file, `HEAD` or `config` yields no branch or remote (symlinks are never followed); a `.git` directory symlink still works.
+  - yarn classic's global bin lives under a `node_modules` path and is dropped from a spawned daemon's PATH (`runtime.SanitizePath`), so a claude installed only with `yarn global add` is not found by a lazily spawned daemon (it is not one of the well-known locations either).
+- **L5 and PLAN.md §7.2:** transcript roots are still learned from the hooks' `transcript_path`, but only accepted inside a Claude Code projects directory: the daemon's `<CLAUDE_CONFIG_DIR or ~/.claude>/projects`, the `projects` dir of a `CLAUDE_CONFIG_DIR` a hook record reported (in memory; relearned from the next hook after a restart), or any non-shallow directory named `projects` (transcripts two levels below). §7.2 should say so.
 - **L3:** sessions now last 7 days after the last use. `tally open --sign-out-all` rotates `session.key` and signs every browser out at once (use it if a cookie may have leaked, e.g. another local web server on 127.0.0.1 saw it: cookies are not port-scoped).
 - **L4:** `tally open` passes the one-time code in the URL it hands to the browser opener, so on a multi-user host another local user can see it in the process list for the moment the opener runs. The code is single-use and valid 60 s, and the cookie it yields is bound to `session.key`; on shared machines, sign in and then run `tally open --sign-out-all` if in doubt.
 
@@ -71,10 +76,22 @@ None open from this WP.
 
 ## 6. Open questions
 
-- Should doctor's `background_panics` fail (not warn) above some count? Kept at warn: the offending input is already skipped.
+- Resolved in review: `background_panics` stays a warning.
 
 ## 7. Suggested follow-ups
 
 - Windows: set an explicit DACL on a data dir created outside the profile (L9).
 - `tally doctor` could also check `tally.db`/`session.key` modes on unix (P-L2 now creates them 0600; older installs are tightened on the next open).
 - The doctor check runner reports a crashing check's panic value (`check crashed: %v`); route it through safego too.
+
+## 8. PR #30 review fixes
+
+| # | Fix | Tests |
+|---|---|---|
+| 1 (medium, L5 vs §7.2) | `Ingester.OnConfigDir` passes each record's `CLAUDE_CONFIG_DIR` to `Backfill.AllowConfigDir` (compose), which accepts `<dir>/projects`. A learned root named `projects` is accepted when not shallow (≥ 2 elements below the volume, not home or an ancestor of home, not UNC). Ignored roots are logged only when the set changes; `ignored_roots` (and doctor's warning) cover only sessions seen in the last 30 days (new query `ListTranscriptPathsSeen`, `internal/store/queries/p5secfix.sql`), so the warning clears. | `TestBackfillRootRules`, `TestBackfillIgnoredRootsWindow`, `TestIngestReportsConfigDir` |
+| 2 (L7 across OSes) | `DefaultGitInfo` returns nothing for a root that is not absolute on the running OS or is UNC (`safefile.LocalAbs`); the git scanner skips such repos (`SkipNotLocal`). The hook's `readGitdirFile` and the daemon's `GitDir` never follow a `gitdir:` (or `commondir`) pointer to a UNC path. The string validation in `spool.Record.Validate` stays for fixtures. | `TestDefaultGitInfoNonLocal`, `TestScannerSkipsNonLocalRoots`, `TestGitDirRefusesUNC`, `TestFindGitRefusesUNCGitdir` |
+| 3 (egress `capped.Read`) | At the cap it probes one byte at a time until a byte (`ErrResponseTooLarge`) or an error (EOF: exactly at the cap) and never passes the caller's buffer through. | `TestCappedZeroReads` (a reader that returns `(0, nil)`; fails on the old code) |
+| 4 (lookup budget) | Repo-details lookups run 4 at a time under a 10 s budget per pass; repos not looked up in time get no `repo.discovered` in that pass and are not marked known, so a later record discovers them; their records still ingest. `GitInfoFunc` must now be safe for concurrent use (documented). | `TestIngestGitInfoPassBudget` (three hanging repos, 200 ms budget) |
+| 5 (hook_payload doc) | `ClaudeHookV1.RawBlob` doc and `doc:` tag say the blob is purged with text retention (approved doc-only contract edit); `docs/EVENTS.md` regenerated. | `task gen` (no other drift) |
+| 6 (purge UI) | The purge notice shows the rollback recovery copies removed (`artifacts`; `purgeNotice`); the confirmation shows "Also removes rollback recovery copies (failed-*.db, rollback-*.jsonl) from before the cutoff." and the help text mentions them. | `format.test.ts` (`purgeNotice`), `SystemPanel.browser.test.tsx` |
+| 7/8 | Known limitations noted under "For docs" above. | n/a |
