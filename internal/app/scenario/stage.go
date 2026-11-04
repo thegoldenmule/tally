@@ -82,15 +82,14 @@ func StageSpool(sc Scenario, p runtime.Paths) error {
 }
 
 // Want returns the DayModel a daemon must serve for the staged scenario:
-// the engine run on inputs.json without commits (no commit source exists
-// before WP K), as of now (ReadyForReview). For scenarios without commits
-// it equals expected.json apart from ReadyForReview, which the tests check.
+// the engine run on inputs.json, as of now (ReadyForReview). It equals
+// expected.json apart from ReadyForReview, which the tests check.
 func (sc Scenario) Want(now time.Time) (model.DayModel, error) {
 	loc, err := sc.Zone()
 	if err != nil {
 		return model.DayModel{}, err
 	}
-	dm := engine.Propose(sc.Date, loc, sc.InputsWithoutCommits(), sc.Settings)
+	dm := engine.Propose(sc.Date, loc, sc.Inputs, sc.Settings)
 	dm.ReadyForReview = daymodel.ReadyForReview(sc.Date, loc, sc.Settings, now)
 	return dm, nil
 }

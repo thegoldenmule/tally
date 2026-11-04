@@ -54,6 +54,9 @@ export default defineConfig({
     {
       name: 'daemon',
       testMatch: /daemon\/.*\.spec\.ts/,
+      // One daemon, one settings document: specs that change settings (Settings page, Sources
+      // identity emails) must not run at the same time, so this project runs one test at a time.
+      workers: 1,
       use: { ...devices['Desktop Chrome'], baseURL: daemonURL },
     },
     {
@@ -72,12 +75,14 @@ export default defineConfig({
       // The data dir is first staged from the single-repo C5 scenario (its events, and its spool
       // records for the daemon to ingest; PLAN.md §15.3 Phase 3 step 6). `go run ..` then builds
       // the module root, embedding the UI built by `task build:ui`. Claude Code's config is a
-      // scratch dir, so the daemon's plugin status check never reads the developer's real one.
+      // scratch dir, so the daemon's plugin status check and transcript backfill never read the
+      // developer's real one. The tally_e2e tag with TALLY_E2E_MOCK_KEYRING=1 keeps the Sources
+      // tests' calendar secrets in memory instead of the OS keychain (WP K).
       command:
         `go run ../internal/app/scenario/stagecmd -scenario single-repo -data-dir "${process.env.E2E_DATA_DIR}"` +
-        ` && go run .. daemon --port ${daemonPort} --data-dir "${process.env.E2E_DATA_DIR}"`,
+        ` && go run -tags tally_e2e .. daemon --port ${daemonPort} --data-dir "${process.env.E2E_DATA_DIR}"`,
       url: `${daemonURL}/`,
-      env: { CLAUDE_CONFIG_DIR: path.join(process.env.E2E_DATA_DIR, 'claude-config') },
+      env: { CLAUDE_CONFIG_DIR: path.join(process.env.E2E_DATA_DIR, 'claude-config'), TALLY_E2E_MOCK_KEYRING: '1' },
       reuseExistingServer: false,
       timeout: 180_000,
     },
