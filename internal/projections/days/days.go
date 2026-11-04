@@ -14,6 +14,7 @@ import (
 
 	"tally/internal/events"
 	"tally/internal/model"
+	"tally/internal/projections"
 	"tally/internal/projections/pjutil"
 	"tally/internal/store/db"
 )
@@ -58,7 +59,7 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 	if err != nil {
 		return err
 	}
-	q := db.New(tx)
+	q := projections.Queries(ctx, tx)
 	day, err := q.GetDay(ctx, date)
 	switch {
 	case pjutil.NotFound(err):
@@ -86,7 +87,7 @@ func (Projector) StreamPrefixes() []string { return []string{"day:"} }
 // (created open if needed) follows every event on the day stream.
 func (Projector) SetStreamVersion(ctx context.Context, tx *sql.Tx, env events.Envelope) error {
 	date := strings.TrimPrefix(env.Stream, "day:")
-	return db.New(tx).SetDayVersion(ctx, db.SetDayVersionParams{Date: date, Version: env.StreamVersion})
+	return projections.Queries(ctx, tx).SetDayVersion(ctx, db.SetDayVersionParams{Date: date, Version: env.StreamVersion})
 }
 
 func apply(ctx context.Context, q *db.Queries, day *db.Day, env events.Envelope, v any) error {

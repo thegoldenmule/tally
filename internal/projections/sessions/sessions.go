@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"tally/internal/events"
+	"tally/internal/projections"
 	"tally/internal/projections/pjutil"
 	"tally/internal/store/db"
 )
@@ -46,7 +47,7 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 	if !ok || h.SessionID == "" {
 		return nil
 	}
-	q := db.New(tx)
+	q := projections.Queries(ctx, tx)
 	at := env.OccurredAt
 	s, err := q.GetSession(ctx, h.SessionID)
 	switch {

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"tally/internal/events"
@@ -20,12 +21,57 @@ import (
 // version, undecodable data) is returned wrapped as a [projections.ErrSkip],
 // so the framework counts it instead of aborting: projectors must never fail
 // on an event they cannot interpret (PLAN.md §5.2 forward compatibility).
+//
+// claude.hook events (the bulk of the log) are decoded by three projectors
+// in a row; the last one decoded is remembered, so each is decoded once per
+// append or replay (WP P5-perf). Callers must not modify the slices or
+// pointers inside the returned value.
 func Decode(env events.Envelope) (any, error) {
+	if env.Type == events.TypeClaudeHook && len(env.Data) > 0 {
+		if v, ok, err := lastHook.get(env); ok {
+			return v, err
+		}
+	}
 	v, _, err := events.Decode(env)
 	if err != nil {
-		return nil, projections.Skip(err)
+		err = projections.Skip(err)
+		v = nil
 	}
-	return v, nil
+	if env.Type == events.TypeClaudeHook && len(env.Data) > 0 {
+		lastHook.put(env, v, err)
+	}
+	return v, err
+}
+
+// hookMemo remembers the last decoded claude.hook event, keyed by the
+// envelope's identity and its data buffer (projectors of one event share
+// the envelope, so the same backing array).
+type hookMemo struct {
+	mu   sync.Mutex
+	id   string
+	seq  int64
+	ver  int
+	data *byte
+	n    int
+	v    any
+	err  error
+}
+
+var lastHook hookMemo
+
+func (m *hookMemo) get(env events.Envelope) (any, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.data == &env.Data[0] && m.n == len(env.Data) && m.id == env.ID && m.seq == env.Seq && m.ver == env.TypeVersion {
+		return m.v, true, m.err
+	}
+	return nil, false, nil
+}
+
+func (m *hookMemo) put(env events.Envelope, v any, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.id, m.seq, m.ver, m.data, m.n, m.v, m.err = env.ID, env.Seq, env.TypeVersion, &env.Data[0], len(env.Data), v, err
 }
 
 // Time formats t for a TEXT column ([store.FormatTime]).
