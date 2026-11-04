@@ -10,10 +10,14 @@ package daymodel
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -182,8 +186,30 @@ func (b *Builder) Day(ctx context.Context, date model.LocalDate) (model.DayModel
 		b.store(snap.Hash, dm)
 	}
 	b.markServed(date)
+	dm.EntriesHash = EntriesHash(date, dm.Entries)
 	dm.ReadyForReview = ReadyForReview(date, snap.Zone, snap.Settings, b.now())
 	return dm, nil
+}
+
+// EntriesHash is the DayModel entries_hash: a digest of the entries whose
+// Date is date (id and stream version each, so any edit changes it; entries
+// of neighbouring days that overlap the day's window are ignored), or "" when
+// there are none. Builder.Day and approve both use this one function. Approve compares the hash the client reviewed with the
+// current one and answers 409 when they differ (PLAN.md section 9). The
+// Builder sets it on every DayModel; it is not part of the engine output.
+func EntriesHash(date model.LocalDate, entries []model.Entry) string {
+	var keys []string
+	for _, e := range entries {
+		if e.Date == date {
+			keys = append(keys, e.ID+":"+strconv.FormatInt(e.Version, 10))
+		}
+	}
+	if len(keys) == 0 {
+		return ""
+	}
+	slices.Sort(keys)
+	sum := sha256.Sum256([]byte("tally/entries/v1\n" + strings.Join(keys, "\n")))
+	return hex.EncodeToString(sum[:16])
 }
 
 // ReadyForReview reports whether review_time on date has passed at now.

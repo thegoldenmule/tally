@@ -7,7 +7,7 @@ import type { DayChangedEvent, ToastEvent } from '@/api/types'
 import { toast } from './toast'
 
 /** SSE event names served by `GET /api/stream` (internal/api/live StreamEvents). */
-export const STREAM_EVENTS = ['day.changed', 'live.changed', 'integration.changed', 'update.status', 'toast'] as const
+export const STREAM_EVENTS = ['day.changed', 'days.changed', 'live.changed', 'integration.changed', 'update.status', 'toast'] as const
 
 /** One stream event name. */
 export type StreamEventName = (typeof STREAM_EVENTS)[number]
@@ -21,6 +21,11 @@ export function handleStreamEvent(qc: QueryClient, name: StreamEventName, data: 
       void qc.invalidateQueries({ predicate: isPathQuery('/api/weeks/{isoWeek}') })
       return
     }
+    case 'days.changed':
+      // Settings, rules or the catalog changed: every day and week may now look different.
+      void qc.invalidateQueries({ predicate: isPathQuery('/api/days/{date}') })
+      void qc.invalidateQueries({ predicate: isPathQuery('/api/weeks/{isoWeek}') })
+      return
     case 'live.changed':
       void qc.invalidateQueries({ predicate: isPathQuery('/api/live') })
       return

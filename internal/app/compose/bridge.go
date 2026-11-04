@@ -126,6 +126,7 @@ func (b *Bridge) Handle(ctx context.Context, envs []events.Envelope) {
 		seq       int64
 		dates     []model.LocalDate
 		all       bool
+		every     bool // the change affects every day: one days.changed
 		liveMsg   bool
 		integ     bool
 		integSeen string
@@ -205,6 +206,8 @@ func (b *Bridge) Handle(ctx context.Context, envs []events.Envelope) {
 			strings.HasPrefix(e.Stream, "rule:"),
 			strings.HasPrefix(e.Stream, "catalog:"):
 			all = true
+			every = every || e.Type == events.TypeSettingsChanged || e.Type == events.TypeRepoUpdated ||
+				strings.HasPrefix(e.Stream, "rule:") || strings.HasPrefix(e.Stream, "catalog:")
 		}
 	}
 	if all {
@@ -215,12 +218,13 @@ func (b *Bridge) Handle(ctx context.Context, envs []events.Envelope) {
 	for _, d := range dates {
 		b.publish(seq, apitypes.DayChangedEvent{Date: d})
 	}
+	if every {
+		// Settings, rules, the catalog and repo toggles change every day and
+		// every week: one event tells the UI to refetch them all.
+		b.publish(seq, apitypes.DaysChangedEvent{At: b.clock().UTC()})
+	}
 	if liveMsg {
-		now := time.Now
-		if b.Now != nil {
-			now = b.Now
-		}
-		b.publish(0, apitypes.LiveChangedEvent{At: now().UTC()})
+		b.publish(0, apitypes.LiveChangedEvent{At: b.clock().UTC()})
 	}
 	if integ {
 		h := integSeen
@@ -229,6 +233,13 @@ func (b *Bridge) Handle(ctx context.Context, envs []events.Envelope) {
 		}
 		b.publish(seq, apitypes.IntegrationChangedEvent{Health: h})
 	}
+}
+
+func (b *Bridge) clock() time.Time {
+	if b.Now != nil {
+		return b.Now()
+	}
+	return time.Now()
 }
 
 func (b *Bridge) integrationHealth(ctx context.Context) string {
