@@ -35,6 +35,7 @@ import (
 
 	"tally/internal/api"
 	"tally/internal/api/apitypes"
+	"tally/internal/api/catalog"
 	"tally/internal/api/days"
 	"tally/internal/api/live"
 	"tally/internal/api/system"
@@ -42,6 +43,7 @@ import (
 	"tally/internal/app/daymodel"
 	"tally/internal/app/projectors"
 	"tally/internal/claudeplugin"
+	catcmd "tally/internal/commands/catalog"
 	"tally/internal/events"
 	"tally/internal/model"
 	"tally/internal/projections"
@@ -325,6 +327,8 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 		Services: services,
 		Deps: api.Deps{
 			Days: days.Deps{Model: builder},
+			Catalog: catalog.Deps{Service: &catcmd.Service{Store: d, DB: d.ReadDB(), Builder: builder,
+				ExportDir: filepath.Join(p.DataDir, "exports"), Now: now}},
 			Live: live.Deps{Hub: hub, Live: func(ctx context.Context) (model.LiveModel, error) { return builder.Live(ctx, d) }},
 			System: system.Deps{
 				Updates: updates{dm.Updates}, Plugin: plugin, Store: d, Settings: builder.Settings, UpdateSource: source, Paths: p,
