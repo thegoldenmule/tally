@@ -108,20 +108,33 @@ func newInstaller(cmd *cobra.Command, p runtime.Paths) (*install.Installer, erro
 	if err != nil {
 		return nil, err
 	}
-	m, err := autostart.For(env)
-	if err != nil {
-		return nil, err
-	}
-	var editor pathenv.Editor = pathenv.Symlink{Home: env.Home, PATH: os.Getenv("PATH")}
-	if goruntime.GOOS == "windows" {
-		editor = pathenv.Registry{Open: winreg.OpenCurrentUser, Broadcast: winreg.BroadcastEnvironmentChange, Expand: expandWindowsEnv}
+	var (
+		m      autostart.Manager
+		all    []autostart.Manager
+		editor pathenv.Editor
+	)
+	if dir := os.Getenv(install.EnvDryRun); dir != "" {
+		// Dry run (lifecycle test, manual rehearsal): render the autostart
+		// registration and the Windows Path edit into dir, touch nothing real.
+		if m, all, editor, err = install.DryRun(dir, env.Home, os.Getenv("PATH")); err != nil {
+			return nil, err
+		}
+	} else {
+		if m, err = autostart.For(env); err != nil {
+			return nil, err
+		}
+		all = autostart.All(env)
+		editor = pathenv.Symlink{Home: env.Home, PATH: os.Getenv("PATH")}
+		if goruntime.GOOS == "windows" {
+			editor = pathenv.Registry{Open: winreg.OpenCurrentUser, Broadcast: winreg.BroadcastEnvironmentChange, Expand: expandWindowsEnv}
+		}
 	}
 	out := cmd.OutOrStdout()
 	in := &install.Installer{
 		Paths:        p,
 		Source:       currentExe(),
 		Autostart:    m,
-		AutostartAll: autostart.All(env),
+		AutostartAll: all,
 		PathEditor:   editor,
 		Plugin:       newPluginManager(p),
 		Out:          out,

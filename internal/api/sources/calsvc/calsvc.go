@@ -144,7 +144,7 @@ func (s *Service) Add(ctx context.Context, b sources.CalendarSourceBody) (string
 		return "", err
 	}
 	id, err := s.Manager.Add(ctx, calendar.SourceSpec{Kind: b.Kind, DisplayName: b.DisplayName, Secret: secret,
-		ApprovedHosts: b.ApprovedHosts})
+		ApprovedHosts: b.ApprovedHosts, AllowPrivate: b.AllowPrivate})
 	if err != nil {
 		return "", err
 	}
@@ -153,12 +153,12 @@ func (s *Service) Add(ctx context.Context, b sources.CalendarSourceBody) (string
 }
 
 // Update implements sources.Calendars. The secret is kept.
-func (s *Service) Update(ctx context.Context, id, displayName string, approvedHosts []string) error {
+func (s *Service) Update(ctx context.Context, id, displayName string, approvedHosts []string, allowPrivate bool) error {
 	cur, err := s.source(ctx, id)
 	if err != nil {
 		return err
 	}
-	if err := s.Manager.Update(ctx, cur, calendar.SourceSpec{Kind: cur.Kind, DisplayName: displayName, ApprovedHosts: approvedHosts}); err != nil {
+	if err := s.Manager.Update(ctx, cur, calendar.SourceSpec{Kind: cur.Kind, DisplayName: displayName, ApprovedHosts: approvedHosts, AllowPrivate: allowPrivate}); err != nil {
 		return err
 	}
 	s.refresh()
@@ -216,7 +216,7 @@ func (s *Service) Test(ctx context.Context, b sources.CalendarSourceBody) (sourc
 		newClient = egress.New
 	}
 	w := calendar.WindowAt(s.now())
-	client := newClient(calendar.Rules(testSourceID, host, b.ApprovedHosts))
+	client := newClient(calendar.Rules(testSourceID, host, b.ApprovedHosts, b.AllowPrivate))
 	var f calendar.Fetcher
 	switch b.Kind {
 	case model.CalendarICSURL:

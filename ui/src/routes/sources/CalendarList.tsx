@@ -8,7 +8,7 @@ import { isPathQuery } from '@/api/queryKeys'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { toast } from '@/lib/toast'
-import { TextInput } from './AddCalendar'
+import { AllowPrivateSwitch, TextInput } from './AddCalendar'
 import { KIND_LABELS, problemMessage, syncStatus, toggleHost, type CalendarSource } from './model'
 
 function CalendarRow({ src }: { src: CalendarSource }) {
@@ -75,6 +75,14 @@ function CalendarRow({ src }: { src: CalendarSource }) {
             Cancel
           </Button>
         </form>
+      )}
+      {src.kind === 'caldav' && (
+        <AllowPrivateSwitch
+          label={`Allow a private (LAN) address for ${src.display_name}`}
+          isSelected={src.allow_private}
+          isDisabled={busy}
+          onChange={(on) => void act('Change', () => api.PATCH('/api/calendars/{id}', { ...path, body: { allow_private: on } }))}
+        />
       )}
       {src.approved_hosts.length > 0 && (
         <div className="flex flex-wrap items-center gap-1 text-sm">

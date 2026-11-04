@@ -106,6 +106,17 @@ tasks:
     cmds:
       - go test {{.CLI_ARGS}} ./...
 
+  fuzz:
+    desc: Run each Go fuzzer for FUZZTIME (default 60s); local use only, CI never runs it
+    vars:
+      FUZZTIME: '{{.FUZZTIME | default "60s"}}'
+    cmds:
+      - go test ./internal/spool -run ^$ -fuzz ^FuzzParse$ -fuzztime {{.FUZZTIME}}
+      - go test ./internal/sources/calendar -run ^$ -fuzz ^FuzzExpand$ -fuzztime {{.FUZZTIME}}
+      - go test ./internal/sources/claude -run ^$ -fuzz ^FuzzTranscriptParse$ -fuzztime {{.FUZZTIME}}
+      - go test ./internal/sources/git -run ^$ -fuzz ^FuzzParseLog$ -fuzztime {{.FUZZTIME}}
+      - go test ./internal/hook -run ^$ -fuzz ^FuzzHookRun$ -fuzztime {{.FUZZTIME}}
+
   test:ui:
     desc: UI unit tests
     cmds:
@@ -139,6 +150,13 @@ tasks:
     cmds:
       - go test ./internal/hook -run '^(TestColdStartBudget|TestColdStartBudgetWithDaemon|TestBinaryNeverPrints)$' -bench '^BenchmarkHookColdStart$' -benchtime 100x -count 1 -v
 
+  lifecycle:
+    desc: Install, update (takeover), rollback and uninstall with the real binaries in an isolated sandbox (see docs/VM-CHECKLIST.md for what this cannot cover)
+    env:
+      TALLY_LIFECYCLE: '1'
+    cmds:
+      - go test ./internal/e2e/lifecycle -run '^TestLifecycle$' -count=1 -v
+
   release:snapshot:
     desc: Test packaging with a GoReleaser snapshot build
     cmds:
@@ -150,4 +168,5 @@ tasks:
       - task: gen:check
       - task: lint
       - task: test
+      - task: lifecycle
       - task: test:ui

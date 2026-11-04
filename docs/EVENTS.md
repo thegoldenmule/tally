@@ -50,6 +50,7 @@ A calendar source was configured. Secrets live in the keyring; only the referenc
 | `secret_ref` | string | keyring key holding the URL/credentials |
 | `host?` | string | non-secret host for display and egress rules |
 | `approved_hosts?` | []string | extra egress hosts the user approved |
+| `allow_private?` | boolean | user opted in: the source's host may resolve to a private (RFC 1918/ULA) address |
 
 ### `calendar.source_removed` v1, latest
 
@@ -72,6 +73,7 @@ A calendar source's configuration was replaced.
 | `secret_ref` | string |  |
 | `host?` | string |  |
 | `approved_hosts` | []string |  |
+| `allow_private?` | boolean | user opted in: the source's host may resolve to a private (RFC 1918/ULA) address |
 
 ### `claude.hook` v1, latest
 

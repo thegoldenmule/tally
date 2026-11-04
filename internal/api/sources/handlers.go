@@ -186,7 +186,11 @@ func (h *handlers) patchCalendar(ctx context.Context, in *CalendarPatchInput) (*
 			return nil, apiErr(err, "")
 		}
 	}
-	if err := h.d.Calendars.Update(ctx, in.ID, name, hosts); err != nil {
+	allowPrivate := cur.AllowPrivate
+	if in.Body.AllowPrivate != nil {
+		allowPrivate = *in.Body.AllowPrivate
+	}
+	if err := h.d.Calendars.Update(ctx, in.ID, name, hosts, allowPrivate); err != nil {
 		return nil, apiErr(err, "calendar source "+in.ID)
 	}
 	s, err := h.calendar(ctx, in.ID)

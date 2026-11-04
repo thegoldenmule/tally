@@ -135,16 +135,22 @@ type CalendarSourceAddedV1 struct {
 	SecretRef     string                   `json:"secret_ref" doc:"keyring key holding the URL/credentials"`
 	Host          string                   `json:"host,omitempty" doc:"non-secret host for display and egress rules"`
 	ApprovedHosts []string                 `json:"approved_hosts,omitempty" doc:"extra egress hosts the user approved"`
+	// AllowPrivate is the user's per-source opt-in (CCR K-1): the source's
+	// own host may resolve to a private address. Absent in older events,
+	// which means false.
+	AllowPrivate bool `json:"allow_private,omitempty" doc:"user opted in: the source's host may resolve to a private (RFC 1918/ULA) address"`
 }
 
 // CalendarSourceUpdatedV1 replaces a source's whole configuration (not a
-// patch): an empty ApprovedHosts means none are approved.
+// patch): an empty ApprovedHosts means none are approved, an absent
+// AllowPrivate means false.
 type CalendarSourceUpdatedV1 struct {
 	Kind          model.CalendarSourceKind `json:"kind" enum:"ics_url,ics_file,caldav"`
 	DisplayName   string                   `json:"display_name"`
 	SecretRef     string                   `json:"secret_ref"`
 	Host          string                   `json:"host,omitempty"`
 	ApprovedHosts []string                 `json:"approved_hosts"`
+	AllowPrivate  bool                     `json:"allow_private,omitempty" doc:"user opted in: the source's host may resolve to a private (RFC 1918/ULA) address"`
 }
 
 // CalendarSourceRemovedV1 removes a source; its past occurrences stay in the
