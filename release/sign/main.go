@@ -1,21 +1,35 @@
-// Command sign is GoReleaser's minisign step (PLAN.md §12.4): it signs
-// checksums.txt with the secret key at -key and writes checksums.txt.minisig.
+// Command sign signs a release's checksums.txt with the minisign secret key
+// at -key and writes checksums.txt.minisig (PLAN.md §12.2, §12.4). The
+// release workflow runs it in its own job, which holds the key and nothing
+// else (docs/RELEASING.md):
 //
-//	go run ./release/sign -snapshot=false -key "$MINISIGN_KEY_FILE" -version 1.2.0 -prev-tag v1.1.0 -m checksums.txt -x checksums.txt.minisig
+//	sign -key "$KEY_FILE" -version 1.2.0 -prev-tag v1.1.0 -m checksums.txt -x checksums.txt.minisig
 //
 // It signs in-process with aead.dev/minisign (the library the updater
-// verifies with), so the release job needs no minisign binary. The trusted
-// comment is always "tally <version>" (update.TrustedComment): the updater
-// refuses a signature whose comment does not name the release's version, so
-// an old signed release cannot be replayed under a newer tag.
+// verifies with), so no minisign binary is needed. The trusted comment is
+// always "tally <version>" (update.TrustedComment): the updater refuses a
+// signature whose comment does not name the release's version, so an old
+// signed release cannot be replayed under a newer tag.
 //
-// It refuses to sign with a key whose public half the binaries do not trust
-// (every release/*.pub plus $TALLY_EXTRA_TRUSTED_KEYS). It warns (and still
-// signs) when the key is not in the release/*.pub of -prev-tag: binaries
-// built from that tag would refuse this release, which is only right after
-// a planned rotation (PLAN.md §12.2). It checks the signature after writing
-// it. With -snapshot=true it does nothing: snapshots are not signed. It
-// never prints key material.
+// It refuses to sign:
+//   - with a key whose public half the binaries do not trust (every
+//     release/*.pub plus $TALLY_EXTRA_TRUSTED_KEYS);
+//   - a file that is not exactly the checksums.txt of -version: one
+//     "<sha256>  tally_<version>_<os>_<arch>.<ext>" line per release target
+//     and nothing else (package release/internal/manifest).
+//
+// It warns (and still signs) when the key is not in the release/*.pub of
+// -prev-tag: binaries built from that tag would refuse this release, which
+// is only right after a planned rotation (PLAN.md §12.2). It checks the
+// signature after writing it. It never prints key material. With
+// -snapshot=true it does nothing (the .goreleaser.yaml signs step, which
+// the release workflow skips, passes it for snapshot builds).
+//
+// The key is in this process's memory, so it links only the standard
+// library, aead.dev/minisign (and its golang.org/x/crypto) and the
+// stdlib-only packages tally/release and release/internal/manifest; it
+// deliberately does not import tally/internal/update and its dependency
+// tree. TestMatchesUpdater keeps the duplicated helpers in step with it.
 package main
 
 import (
@@ -30,7 +44,8 @@ import (
 
 	"aead.dev/minisign"
 
-	"tally/internal/update"
+	"tally/release"
+	"tally/release/internal/manifest"
 )
 
 func main() {
@@ -38,7 +53,7 @@ func main() {
 	keyFile := flag.String("key", "", "minisign secret key file (unencrypted, or encrypted with $MINISIGN_PASSWORD)")
 	version := flag.String("version", "", "release version (the trusted comment is \"tally <version>\")")
 	prevTag := flag.String("prev-tag", "", "previous release tag; warn if its release/*.pub does not trust the key")
-	msg := flag.String("m", "", "file to sign")
+	msg := flag.String("m", "", "checksums.txt to sign")
 	out := flag.String("x", "", "signature file to write (default <file>.minisig)")
 	flag.Parse()
 	if *snapshot {
@@ -56,17 +71,29 @@ type pubKeysAt func(tag string) ([]minisign.PublicKey, error)
 
 func run(keyFile, msg, out, version, prevTag string, prevKeys pubKeysAt, warn io.Writer) error {
 	if keyFile == "" {
-		return fmt.Errorf("no secret key: set MINISIGN_KEY_FILE")
+		return fmt.Errorf("no secret key: pass -key")
 	}
 	if msg == "" {
 		return fmt.Errorf("-m is required")
 	}
-	if version == "" || strings.ContainsAny(version, " \t\r\n") {
+	if version == "" {
 		return fmt.Errorf("-version is required (the release version, e.g. 1.2.0)")
+	}
+	if err := manifest.CheckVersion(version); err != nil {
+		return err
 	}
 	if out == "" {
 		out = msg + ".minisig"
 	}
+	// Check what is to be signed before the key is even read.
+	data, err := os.ReadFile(msg)
+	if err != nil {
+		return err
+	}
+	if _, err := manifest.Check(data, version); err != nil {
+		return fmt.Errorf("refusing to sign %s: %w", msg, err)
+	}
+
 	raw, err := os.ReadFile(keyFile)
 	if err != nil {
 		return fmt.Errorf("read secret key: %w", err)
@@ -87,13 +114,13 @@ func run(keyFile, msg, out, version, prevTag string, prevKeys pubKeysAt, warn io
 	if !ok {
 		return fmt.Errorf("unexpected public key type")
 	}
-	id := update.KeyID(pub.ID())
+	id := keyID(pub.ID())
 
-	keys, err := update.TrustedPublicKeys()
+	keys, err := trustedPublicKeys()
 	if err != nil {
 		return err
 	}
-	extra, err := update.ParsePublicKeys(os.Getenv("TALLY_EXTRA_TRUSTED_KEYS"))
+	extra, err := parsePublicKeys(os.Getenv("TALLY_EXTRA_TRUSTED_KEYS"))
 	if err != nil {
 		return err
 	}
@@ -110,17 +137,13 @@ func run(keyFile, msg, out, version, prevTag string, prevKeys pubKeysAt, warn io
 		}
 	}
 
-	data, err := os.ReadFile(msg)
-	if err != nil {
-		return err
-	}
 	// Pre-hashed (BLAKE2b) signature, the default format of minisign 0.10+.
 	r := minisign.NewReader(bytes.NewReader(data))
 	if _, err := io.Copy(io.Discard, r); err != nil {
 		return err
 	}
-	sig := r.SignWithComments(priv, update.TrustedComment(version), "signature from tally release key "+id)
-	if err := update.VerifyReleaseSignature([]minisign.PublicKey{pub}, version, data, sig); err != nil {
+	sig := r.SignWithComments(priv, trustedComment(version), "signature from tally release key "+id)
+	if err := selfCheck(pub, version, data, sig); err != nil {
 		return fmt.Errorf("self-check: %w", err)
 	}
 	if err := os.WriteFile(out, sig, 0o644); err != nil {
@@ -128,6 +151,61 @@ func run(keyFile, msg, out, version, prevTag string, prevKeys pubKeysAt, warn io
 	}
 	fmt.Fprintf(warn, "sign: %s signed with key %s for tally %s\n", msg, id, strings.TrimPrefix(version, "v"))
 	return nil
+}
+
+// selfCheck is update.VerifyReleaseSignature for one key: the signature
+// verifies and its trusted comment names version.
+func selfCheck(pub minisign.PublicKey, version string, data, sig []byte) error {
+	var s minisign.Signature
+	if err := s.UnmarshalText(sig); err != nil {
+		return err
+	}
+	if s.KeyID != pub.ID() || !minisign.Verify(pub, data, sig) {
+		return fmt.Errorf("signature does not verify")
+	}
+	if s.TrustedComment != trustedComment(version) {
+		return fmt.Errorf("trusted comment %q, want %q", s.TrustedComment, trustedComment(version))
+	}
+	return nil
+}
+
+// trustedComment is update.TrustedComment.
+func trustedComment(version string) string { return "tally " + strings.TrimPrefix(version, "v") }
+
+// keyID is update.KeyID.
+func keyID(id uint64) string { return fmt.Sprintf("%016X", id) }
+
+// trustedPublicKeys is update.TrustedPublicKeys without the ldflag keys:
+// every embedded release/*.pub.
+func trustedPublicKeys() ([]minisign.PublicKey, error) {
+	var all []minisign.PublicKey
+	for _, f := range release.PublicKeyFiles() {
+		ks, err := parsePublicKeys(string(f))
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, ks...)
+	}
+	return all, nil
+}
+
+// parsePublicKeys is update.ParsePublicKeys: whole .pub files and bare
+// base64 key lines, separated by new lines, commas or spaces.
+func parsePublicKeys(text string) ([]minisign.PublicKey, error) {
+	var out []minisign.PublicKey
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "untrusted comment:") {
+			continue
+		}
+		for _, tok := range strings.FieldsFunc(line, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
+			var k minisign.PublicKey
+			if err := k.UnmarshalText([]byte(tok)); err != nil {
+				return nil, fmt.Errorf("trusted key %q: %w", tok, err)
+			}
+			out = append(out, k)
+		}
+	}
+	return out, nil
 }
 
 // gitPubKeys reads release/*.pub at tag with git.
@@ -145,7 +223,7 @@ func gitPubKeys(tag string) ([]minisign.PublicKey, error) {
 		if err != nil {
 			return nil, fmt.Errorf("git show %s:%s: %w", tag, f, err)
 		}
-		ks, err := update.ParsePublicKeys(string(b))
+		ks, err := parsePublicKeys(string(b))
 		if err != nil {
 			return nil, err
 		}
