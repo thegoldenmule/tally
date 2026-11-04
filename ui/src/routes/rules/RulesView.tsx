@@ -3,11 +3,11 @@
 // priority wins, and equal priorities that both match are a configuration error.
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowDownIcon, ArrowUpIcon, FlaskConicalIcon, PencilIcon, PlusIcon, Trash2Icon, TriangleAlertIcon } from 'lucide-react'
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { $api, api } from '@/api/client'
 import { isPathQuery } from '@/api/queryKeys'
 import type { Project, Rule, RuleBody, Task } from '@/api/types'
-import { FieldRow, NativeSelect, TextInput, problemText } from '@/components/form'
+import { FieldRow, NativeSelect, TextInput, fetchVersion, problemText, useItemVersion } from '@/components/form'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -36,6 +36,20 @@ export function RulesView() {
   const repoName = (id: string) => repos.find((r) => r.id === id)?.name
   const ties = samePriority(rules)
   const refresh = () => void qc.invalidateQueries({ predicate: isPathQuery('/api/rules') })
+  // Versions of the rows as listed, so reorder and the enable switch are conditional too.
+  const versions = useRef(new Map<string, number>())
+  useEffect(() => {
+    let live = true
+    versions.current = new Map()
+    for (const r of rulesQ.data ?? []) {
+      void fetchVersion('rule', r.id).then((v) => {
+        if (live && v !== undefined) versions.current.set(r.id, v)
+      })
+    }
+    return () => {
+      live = false
+    }
+  }, [rulesQ.data])
 
   async function move(rule: Rule, direction: -1 | 1) {
     const changes = moveRule(rules, rule.id, direction)
@@ -44,10 +58,10 @@ export function RulesView() {
       const r = rules.find((x) => x.id === c.id)!
       const { response, error } = await api.PATCH('/api/rules/{id}', {
         params: { path: { id: c.id } },
-        body: { priority: c.priority, enabled: r.enabled, match: r.match, then: r.then },
+        body: { priority: c.priority, enabled: r.enabled, match: r.match, then: r.then, expected_version: versions.current.get(c.id) },
       })
       if (!response.ok) {
-        toast(problemText(error, `Could not reorder (${response.status}).`), 'error')
+        toast(response.status === 409 ? 'The rules changed elsewhere: reloaded. Try again.' : problemText(error, `Could not reorder (${response.status}).`), response.status === 409 ? 'warning' : 'error')
         break
       }
     }
@@ -58,9 +72,10 @@ export function RulesView() {
   async function toggle(rule: Rule, enabled: boolean) {
     const { response, error } = await api.PATCH('/api/rules/{id}', {
       params: { path: { id: rule.id } },
-      body: { priority: rule.priority, enabled, match: rule.match, then: rule.then },
+      body: { priority: rule.priority, enabled, match: rule.match, then: rule.then, expected_version: versions.current.get(rule.id) },
     })
-    if (!response.ok) toast(problemText(error, `Could not update the rule (${response.status}).`), 'error')
+    if (response.status === 409) toast('This rule changed elsewhere: reloaded. Try again.', 'warning')
+    else if (!response.ok) toast(problemText(error, `Could not update the rule (${response.status}).`), 'error')
     refresh()
   }
 
@@ -186,6 +201,7 @@ function RuleDialog({ rule, projects, tasks, repos, onClose, onSaved }: RuleDial
   const [enabled, setEnabled] = useState(rule?.enabled ?? true)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const version = useItemVersion('rule', rule?.id)
   const info = MATCH_KINDS.find((k) => k.kind === kind)!
   const projectTasks = tasks.filter((t) => t.project_id === projectId)
 
@@ -210,11 +226,14 @@ function RuleDialog({ rule, projects, tasks, repos, onClose, onSaved }: RuleDial
     setBusy(true)
     setError('')
     const res = rule
-      ? await api.PATCH('/api/rules/{id}', { params: { path: { id: rule.id } }, body })
+      ? await api.PATCH('/api/rules/{id}', { params: { path: { id: rule.id } }, body: { ...body, expected_version: version } })
       : await api.POST('/api/rules', { body })
     setBusy(false)
     if (res.response.ok) {
       toast(rule ? 'Rule saved.' : 'Rule created.', 'success')
+      onSaved()
+    } else if (res.response.status === 409 && rule) {
+      toast('This rule changed elsewhere: reloaded. Open it again to edit.', 'warning')
       onSaved()
     } else setError(problemText(res.error, `Could not save the rule (${res.response.status}).`))
   }

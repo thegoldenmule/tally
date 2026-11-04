@@ -32,13 +32,13 @@ type ExportOutcome struct {
 	EntryIDs []string
 	// Days are the approved days the artifact covers.
 	Days []model.LocalDate
-	// Skipped are the days in range that are not approved.
+	// Skipped are the days in range that are not approved but have entries.
 	Skipped []model.LocalDate
-	// AlreadyExported are approved days left out because an earlier export
-	// by the same exporter covers them (unchanged since their approval).
+	// AlreadyExported are approved days an earlier export by the same
+	// exporter already covered (unchanged since their approval).
 	AlreadyExported []model.LocalDate
-	// Reused is true when every approved day was already exported and the
-	// artifact returned is the earlier one: nothing was written or appended.
+	// Reused is true when one earlier export covers every requested approved
+	// day and its file still exists: nothing was written or appended.
 	Reused bool
 }
 
@@ -69,10 +69,11 @@ func lastExport(evs []events.Envelope, exporter string) (priorExport, bool) {
 
 // Export writes the approved days of [from, to] with the exporter named
 // format into <data>/exports and appends one export.completed per exported
-// day. Re-exporting is idempotent: days already exported by the same
-// exporter since their last approval are not written again (and when that is
-// every approved day, the earlier artifact is returned and nothing is
-// appended). Reopening and re-approving a day makes it exportable again.
+// day. Re-exporting is idempotent: when one earlier export by the same
+// exporter (made since each day's last approval) covers every requested
+// approved day and its file still exists, that file is returned and nothing is
+// appended. Otherwise a full file of all approved days is written, including
+// ones exported before.
 func (s *Service) Export(ctx context.Context, from, to model.LocalDate, format string) (ExportOutcome, error) {
 	exps := s.Exporters
 	if exps == nil {
@@ -109,23 +110,24 @@ func (s *Service) Export(ctx context.Context, from, to model.LocalDate, format s
 		AlreadyExported: []model.LocalDate{}, EntryIDs: []string{}}
 	type dayExport struct {
 		date    model.LocalDate
-		version int64
 		entries []export.ApprovedEntry
 	}
-	var todo []dayExport
-	var latest priorExport
+	var all []dayExport
+	priors := map[string]priorExport{}
 	for _, date := range dates {
 		st, err := pdays.Load(ctx, s.DB, date)
 		if err != nil {
 			return ExportOutcome{}, err
 		}
-		if st.Status != model.DayApproved {
-			out.Skipped = append(out.Skipped, date)
-			continue
-		}
 		es, err := entries.ForDate(ctx, s.DB, date)
 		if err != nil {
 			return ExportOutcome{}, err
+		}
+		if st.Status != model.DayApproved {
+			if len(es) > 0 {
+				out.Skipped = append(out.Skipped, date)
+			}
+			continue
 		}
 		evs, err := s.Store.ReadStream(ctx, events.DayStream(date), 0)
 		if err != nil {
@@ -134,41 +136,56 @@ func (s *Service) Export(ctx context.Context, from, to model.LocalDate, format s
 		out.Days = append(out.Days, date)
 		if prior, done := lastExport(evs, exp.Name()); done {
 			out.AlreadyExported = append(out.AlreadyExported, date)
-			latest = prior
-			continue
+			priors[date.String()] = prior
 		}
-		todo = append(todo, dayExport{date: date, version: st.Version, entries: resolve(es, cat)})
+		all = append(all, dayExport{date: date, entries: resolve(es, cat)})
 	}
 	if len(out.Days) == 0 {
 		return ExportOutcome{}, invalid("no approved days between %s and %s: approve a day first", from, to)
 	}
-	if len(todo) == 0 {
-		out.Reused = true
-		out.Artifact = filepath.Join(s.ExportDir, latest.artifact)
-		out.EntryIDs = latest.entryIDs
-		return out, nil
+	// Reuse an earlier file only when one export covers every requested
+	// approved day and the file still exists; otherwise write a full file.
+	if len(priors) == len(all) {
+		first := priors[all[0].date.String()]
+		same := true
+		for _, p := range priors {
+			same = same && p.artifact == first.artifact
+		}
+		path := filepath.Join(s.ExportDir, first.artifact)
+		if _, err := os.Stat(path); same && err == nil {
+			out.Reused, out.Artifact, out.EntryIDs = true, path, first.entryIDs
+			return out, nil
+		}
 	}
 
-	var all []export.ApprovedEntry
-	for _, d := range todo {
-		all = append(all, d.entries...)
+	var rows []export.ApprovedEntry
+	for _, d := range all {
+		rows = append(rows, d.entries...)
 	}
-	slices.SortStableFunc(all, func(a, b export.ApprovedEntry) int { return a.Start.Compare(b.Start) })
-	res, err := exp.Export(ctx, all, export.Options{From: from, To: to, Dir: s.ExportDir, Location: loc, Now: s.now()})
+	slices.SortStableFunc(rows, func(a, b export.ApprovedEntry) int { return a.Start.Compare(b.Start) })
+	res, err := exp.Export(ctx, rows, export.Options{From: from, To: to, Dir: s.ExportDir, Location: loc, Now: s.now()})
 	if err != nil {
 		return ExportOutcome{}, err
 	}
 	name := filepath.Base(res.Artifact)
 	corr := newID()
 	_, err = s.run(ctx, func(ctx context.Context, tx store.Tx) ([]events.Draft, error) {
-		drafts := make([]events.Draft, 0, len(todo))
-		for _, d := range todo {
+		drafts := make([]events.Draft, 0, len(all))
+		for _, d := range all {
+			// Still approved? Checked in this transaction; a concurrent export of
+			// another format appends to the same stream, so no version is pinned.
+			st, err := pdays.Load(ctx, tx.DB(), d.date)
+			if err != nil {
+				return nil, err
+			}
+			if st.Status != model.DayApproved {
+				return nil, conflict("%s was reopened while exporting", d.date)
+			}
 			ids := make([]string, len(d.entries))
 			for i, e := range d.entries {
 				ids[i] = e.ID
 			}
-			// The day must be as exported: a reopen since the read is a conflict.
-			dr, err := s.draft(events.DayStream(d.date), events.ExportCompletedV1{Exporter: exp.Name(), EntryIDs: ids, Artifact: name}, d.version, corr)
+			dr, err := s.draft(events.DayStream(d.date), events.ExportCompletedV1{Exporter: exp.Name(), EntryIDs: ids, Artifact: name}, events.ExpectAny, corr)
 			if err != nil {
 				return nil, err
 			}

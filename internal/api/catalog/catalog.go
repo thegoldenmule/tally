@@ -8,6 +8,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -145,6 +147,7 @@ type ClientBody struct {
 
 // ClientPatch patches a client; absent fields are unchanged.
 type ClientPatch struct {
+	ExpectedVersion *int64             `json:"expected_version,omitempty" doc:"Reject with 409 unless the item is at this version (also accepted as If-Match)"`
 	Code            *string            `json:"code,omitempty"`
 	Name            *string            `json:"name,omitempty"`
 	BillableDefault *bool              `json:"billable_default,omitempty"`
@@ -162,6 +165,7 @@ type ProjectBody struct {
 
 // ProjectPatch patches a project.
 type ProjectPatch struct {
+	ExpectedVersion *int64             `json:"expected_version,omitempty" doc:"Reject with 409 unless the item is at this version (also accepted as If-Match)"`
 	ClientID        *string            `json:"client_id,omitempty"`
 	Code            *string            `json:"code,omitempty"`
 	Name            *string            `json:"name,omitempty"`
@@ -180,6 +184,7 @@ type TaskBody struct {
 
 // TaskPatch patches a task.
 type TaskPatch struct {
+	ExpectedVersion *int64             `json:"expected_version,omitempty" doc:"Reject with 409 unless the item is at this version (also accepted as If-Match)"`
 	ProjectID       *string            `json:"project_id,omitempty"`
 	Code            *string            `json:"code,omitempty"`
 	Name            *string            `json:"name,omitempty"`
@@ -193,6 +198,26 @@ type RuleBody struct {
 	Enabled  bool            `json:"enabled"`
 	Match    model.RuleMatch `json:"match"`
 	Then     model.RuleThen  `json:"then"`
+}
+
+// RuleUpdateBody replaces a rule; ExpectedVersion makes it conditional.
+type RuleUpdateBody struct {
+	RuleBody
+	ExpectedVersion *int64 `json:"expected_version,omitempty" doc:"Reject with 409 unless the item is at this version (also accepted as If-Match)"`
+}
+
+// IDPatch is a conditional PATCH: a path id, an optional If-Match (the item's
+// version, as returned in ETag) and a body.
+type IDPatch[T any] struct {
+	ID      string `path:"id"`
+	IfMatch string `header:"If-Match" required:"false" doc:"Item version; alternative to expected_version"`
+	Body    T
+}
+
+// Versioned is a response whose ETag header is the item's version.
+type Versioned[T any] struct {
+	ETag string `header:"ETag"`
+	Body T
 }
 
 // Body wraps a request body.
@@ -247,10 +272,10 @@ type ExportResult struct {
 	Artifact string            `json:"artifact" doc:"File path under exports/"`
 	EntryIDs []string          `json:"entry_ids"`
 	Days     []model.LocalDate `json:"days" doc:"Approved days included"`
-	Skipped  []model.LocalDate `json:"skipped" doc:"Days in range that are not approved"`
+	Skipped  []model.LocalDate `json:"skipped" doc:"Days in range that are not approved but have entries"`
 	// AlreadyExported lists approved days left out because an earlier export
 	// by the same exporter covers them.
-	AlreadyExported []model.LocalDate `json:"already_exported" doc:"Approved days an earlier export already covers (unchanged since approval)"`
+	AlreadyExported []model.LocalDate `json:"already_exported" doc:"Approved days an earlier export had already covered (unchanged since approval)"`
 	// Reused is true when every approved day was already exported: the
 	// artifact is the earlier file and nothing was written.
 	Reused bool `json:"reused"`
@@ -366,29 +391,33 @@ func (h *handlers) createClient(ctx context.Context, in *Body[ClientBody]) (*Out
 	return &Out[model.Client]{Body: c}, nil
 }
 
-func (h *handlers) getClient(ctx context.Context, in *IDInput) (*Out[model.Client], error) {
+func (h *handlers) getClient(ctx context.Context, in *IDInput) (*Versioned[model.Client], error) {
 	s, err := h.svc("getClient")
 	if err != nil {
 		return nil, err
 	}
-	c, err := s.GetClient(ctx, in.ID)
+	v, err := s.GetClient(ctx, in.ID)
 	if err != nil {
 		return nil, mapErr(err)
 	}
-	return &Out[model.Client]{Body: c}, nil
+	return etagged(ctx, s, "client", in.ID, v)
 }
 
-func (h *handlers) patchClient(ctx context.Context, in *IDBody[ClientPatch]) (*Out[model.Client], error) {
+func (h *handlers) patchClient(ctx context.Context, in *IDPatch[ClientPatch]) (*Versioned[model.Client], error) {
 	s, err := h.svc("patchClient")
 	if err != nil {
 		return nil, err
 	}
 	b := in.Body
-	c, err := s.PatchClient(ctx, in.ID, events.ClientUpdatedV1{Code: b.Code, Name: b.Name, BillableDefault: b.BillableDefault, ExternalRefs: b.ExternalRefs})
+	exp, err := expectedVersion(in.IfMatch, b.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.PatchClient(ctx, in.ID, events.ClientUpdatedV1{Code: b.Code, Name: b.Name, BillableDefault: b.BillableDefault, ExternalRefs: b.ExternalRefs}, exp)
 	if err != nil {
 		return nil, mapErr(err)
 	}
-	return &Out[model.Client]{Body: c}, nil
+	return etagged(ctx, s, "client", in.ID, v)
 }
 
 func (h *handlers) archiveClient(ctx context.Context, in *IDInput) (*struct{}, error) {
@@ -427,29 +456,33 @@ func (h *handlers) createProject(ctx context.Context, in *Body[ProjectBody]) (*O
 	return &Out[model.Project]{Body: p}, nil
 }
 
-func (h *handlers) getProject(ctx context.Context, in *IDInput) (*Out[model.Project], error) {
+func (h *handlers) getProject(ctx context.Context, in *IDInput) (*Versioned[model.Project], error) {
 	s, err := h.svc("getProject")
 	if err != nil {
 		return nil, err
 	}
-	p, err := s.GetProject(ctx, in.ID)
+	v, err := s.GetProject(ctx, in.ID)
 	if err != nil {
 		return nil, mapErr(err)
 	}
-	return &Out[model.Project]{Body: p}, nil
+	return etagged(ctx, s, "project", in.ID, v)
 }
 
-func (h *handlers) patchProject(ctx context.Context, in *IDBody[ProjectPatch]) (*Out[model.Project], error) {
+func (h *handlers) patchProject(ctx context.Context, in *IDPatch[ProjectPatch]) (*Versioned[model.Project], error) {
 	s, err := h.svc("patchProject")
 	if err != nil {
 		return nil, err
 	}
 	b := in.Body
-	p, err := s.PatchProject(ctx, in.ID, events.ProjectUpdatedV1{ClientID: b.ClientID, Code: b.Code, Name: b.Name, BillableDefault: b.BillableDefault, ExternalRefs: b.ExternalRefs})
+	exp, err := expectedVersion(in.IfMatch, b.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.PatchProject(ctx, in.ID, events.ProjectUpdatedV1{ClientID: b.ClientID, Code: b.Code, Name: b.Name, BillableDefault: b.BillableDefault, ExternalRefs: b.ExternalRefs}, exp)
 	if err != nil {
 		return nil, mapErr(err)
 	}
-	return &Out[model.Project]{Body: p}, nil
+	return etagged(ctx, s, "project", in.ID, v)
 }
 
 func (h *handlers) archiveProject(ctx context.Context, in *IDInput) (*struct{}, error) {
@@ -488,29 +521,33 @@ func (h *handlers) createTask(ctx context.Context, in *Body[TaskBody]) (*Out[mod
 	return &Out[model.Task]{Body: t}, nil
 }
 
-func (h *handlers) getTask(ctx context.Context, in *IDInput) (*Out[model.Task], error) {
+func (h *handlers) getTask(ctx context.Context, in *IDInput) (*Versioned[model.Task], error) {
 	s, err := h.svc("getTask")
 	if err != nil {
 		return nil, err
 	}
-	t, err := s.GetTask(ctx, in.ID)
+	v, err := s.GetTask(ctx, in.ID)
 	if err != nil {
 		return nil, mapErr(err)
 	}
-	return &Out[model.Task]{Body: t}, nil
+	return etagged(ctx, s, "task", in.ID, v)
 }
 
-func (h *handlers) patchTask(ctx context.Context, in *IDBody[TaskPatch]) (*Out[model.Task], error) {
+func (h *handlers) patchTask(ctx context.Context, in *IDPatch[TaskPatch]) (*Versioned[model.Task], error) {
 	s, err := h.svc("patchTask")
 	if err != nil {
 		return nil, err
 	}
 	b := in.Body
-	t, err := s.PatchTask(ctx, in.ID, events.TaskUpdatedV1{ProjectID: b.ProjectID, Code: b.Code, Name: b.Name, BillableDefault: b.BillableDefault, ExternalRefs: b.ExternalRefs})
+	exp, err := expectedVersion(in.IfMatch, b.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.PatchTask(ctx, in.ID, events.TaskUpdatedV1{ProjectID: b.ProjectID, Code: b.Code, Name: b.Name, BillableDefault: b.BillableDefault, ExternalRefs: b.ExternalRefs}, exp)
 	if err != nil {
 		return nil, mapErr(err)
 	}
-	return &Out[model.Task]{Body: t}, nil
+	return etagged(ctx, s, "task", in.ID, v)
 }
 
 func (h *handlers) archiveTask(ctx context.Context, in *IDInput) (*struct{}, error) {
@@ -552,28 +589,32 @@ func (h *handlers) createRule(ctx context.Context, in *Body[RuleBody]) (*Out[mod
 	return &Out[model.Rule]{Body: r}, nil
 }
 
-func (h *handlers) getRule(ctx context.Context, in *IDInput) (*Out[model.Rule], error) {
+func (h *handlers) getRule(ctx context.Context, in *IDInput) (*Versioned[model.Rule], error) {
 	s, err := h.svc("getRule")
 	if err != nil {
 		return nil, err
 	}
-	r, err := s.GetRule(ctx, in.ID)
+	v, err := s.GetRule(ctx, in.ID)
 	if err != nil {
 		return nil, mapErr(err)
 	}
-	return &Out[model.Rule]{Body: r}, nil
+	return etagged(ctx, s, "rule", in.ID, v)
 }
 
-func (h *handlers) updateRule(ctx context.Context, in *IDBody[RuleBody]) (*Out[model.Rule], error) {
+func (h *handlers) updateRule(ctx context.Context, in *IDPatch[RuleUpdateBody]) (*Versioned[model.Rule], error) {
 	s, err := h.svc("updateRule")
 	if err != nil {
 		return nil, err
 	}
-	r, err := s.UpdateRule(ctx, in.ID, ruleOf(in.Body))
+	exp, err := expectedVersion(in.IfMatch, in.Body.ExpectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	r, err := s.UpdateRule(ctx, in.ID, ruleOf(in.Body.RuleBody), exp)
 	if err != nil {
 		return nil, mapErr(err)
 	}
-	return &Out[model.Rule]{Body: r}, nil
+	return etagged(ctx, s, "rule", in.ID, r)
 }
 
 func (h *handlers) deleteRule(ctx context.Context, in *IDInput) (*struct{}, error) {
@@ -614,4 +655,30 @@ func (h *handlers) exportEntries(ctx context.Context, in *Body[ExportBody]) (*Ou
 	}
 	return &Out[ExportResult]{Body: ExportResult{Exporter: o.Exporter, Artifact: o.Artifact, EntryIDs: o.EntryIDs, Days: o.Days,
 		Skipped: o.Skipped, AlreadyExported: o.AlreadyExported, Reused: o.Reused}}, nil
+}
+
+// expectedVersion picks the version a conditional PATCH carries: the body
+// field, else If-Match (a decimal, optionally quoted).
+func expectedVersion(ifMatch string, body *int64) (*int64, error) {
+	if body != nil {
+		return body, nil
+	}
+	v := strings.Trim(strings.TrimSpace(ifMatch), `"`)
+	if v == "" {
+		return nil, nil
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil {
+		return nil, huma.Error400BadRequest("If-Match must be the item version as a decimal number")
+	}
+	return &n, nil
+}
+
+// etagged wraps v with the item's current version as ETag.
+func etagged[T any](ctx context.Context, s *catcmd.Service, kind, id string, v T) (*Versioned[T], error) {
+	ver, err := s.Version(ctx, kind, id)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &Versioned[T]{ETag: strconv.FormatInt(ver, 10), Body: v}, nil
 }

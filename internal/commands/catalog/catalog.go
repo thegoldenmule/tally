@@ -2,12 +2,15 @@ package catalog
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"strings"
 
 	"tally/internal/events"
 	"tally/internal/model"
 	pcatalog "tally/internal/projections/catalog"
 	"tally/internal/store"
+	"tally/internal/store/db"
 )
 
 // Catalog returns the catalog, without archived items unless
@@ -146,7 +149,7 @@ func (s *Service) CreateClient(ctx context.Context, in events.ClientCreatedV1) (
 // PatchClient patches a client; nil fields are unchanged and a present
 // external_refs replaces the whole map. A patch that changes nothing
 // appends nothing.
-func (s *Service) PatchClient(ctx context.Context, id string, in events.ClientUpdatedV1) (model.Client, error) {
+func (s *Service) PatchClient(ctx context.Context, id string, in events.ClientUpdatedV1, expected *int64) (model.Client, error) {
 	var err error
 	if in.Code != nil {
 		v, err := required("code", *in.Code)
@@ -180,6 +183,9 @@ func (s *Service) PatchClient(ctx context.Context, id string, in events.ClientUp
 		cur, ok := findClient(cat, id)
 		if !ok {
 			return nil, notFound("client %s not found", id)
+		}
+		if err := checkVersion(ctx, tx, "client", id, expected); err != nil {
+			return nil, err
 		}
 		if in.Code != nil {
 			for _, x := range cat.Clients {
@@ -289,7 +295,7 @@ func projectCodeFree(cat model.Catalog, self, clientID, code string) error {
 
 // PatchProject patches a project (see [Service.PatchClient]). An empty
 // client_id detaches the project from its client.
-func (s *Service) PatchProject(ctx context.Context, id string, in events.ProjectUpdatedV1) (model.Project, error) {
+func (s *Service) PatchProject(ctx context.Context, id string, in events.ProjectUpdatedV1, expected *int64) (model.Project, error) {
 	if in.Code != nil {
 		v, err := required("code", *in.Code)
 		if err != nil {
@@ -322,6 +328,9 @@ func (s *Service) PatchProject(ctx context.Context, id string, in events.Project
 		cur, ok := findProject(cat, id)
 		if !ok {
 			return nil, notFound("project %s not found", id)
+		}
+		if err := checkVersion(ctx, tx, "project", id, expected); err != nil {
+			return nil, err
 		}
 		clientID, code := cur.ClientID, cur.Code
 		if in.ClientID != nil {
@@ -426,7 +435,7 @@ func taskCodeFree(cat model.Catalog, self, projectID, code string) error {
 }
 
 // PatchTask patches a task (see [Service.PatchClient]).
-func (s *Service) PatchTask(ctx context.Context, id string, in events.TaskUpdatedV1) (model.Task, error) {
+func (s *Service) PatchTask(ctx context.Context, id string, in events.TaskUpdatedV1, expected *int64) (model.Task, error) {
 	if in.Code != nil {
 		v, err := required("code", *in.Code)
 		if err != nil {
@@ -459,6 +468,9 @@ func (s *Service) PatchTask(ctx context.Context, id string, in events.TaskUpdate
 		cur, ok := findTask(cat, id)
 		if !ok {
 			return nil, notFound("task %s not found", id)
+		}
+		if err := checkVersion(ctx, tx, "task", id, expected); err != nil {
+			return nil, err
 		}
 		projectID, code := cur.ProjectID, cur.Code
 		if in.ProjectID != nil {
@@ -511,4 +523,55 @@ func (s *Service) ArchiveTask(ctx context.Context, id string) error {
 		return []events.Draft{d}, err
 	})
 	return err
+}
+
+// Version returns the stream version of a client, project, task or rule
+// (kind "client", "project", "task" or "rule"): the value PATCH accepts as
+// expected_version or If-Match and the API returns as ETag.
+func (s *Service) Version(ctx context.Context, kind, id string) (int64, error) {
+	return versionOf(ctx, s.DB, kind, id)
+}
+
+func versionOf(ctx context.Context, q db.DBTX, kind, id string) (int64, error) {
+	qs := db.New(q)
+	var v int64
+	var err error
+	switch kind {
+	case "client":
+		var r db.Client
+		r, err = qs.GetClient(ctx, id)
+		v = r.Version
+	case "project":
+		var r db.Project
+		r, err = qs.GetProject(ctx, id)
+		v = r.Version
+	case "task":
+		var r db.Task
+		r, err = qs.GetTask(ctx, id)
+		v = r.Version
+	default:
+		var r db.Rule
+		r, err = qs.GetRule(ctx, id)
+		v = r.Version
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, notFound("%s %s not found", kind, id)
+	}
+	return v, err
+}
+
+// checkVersion answers a conflict when expected is set and is not the
+// item's current version (a lost update).
+func checkVersion(ctx context.Context, tx store.Tx, kind, id string, expected *int64) error {
+	if expected == nil {
+		return nil
+	}
+	cur, err := versionOf(ctx, tx.DB(), kind, id)
+	if err != nil {
+		return err
+	}
+	if cur != *expected {
+		return conflict("%s %s changed since you loaded it (version %d, you sent %d); reload and try again", kind, id, cur, *expected)
+	}
+	return nil
 }
