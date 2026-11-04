@@ -72,7 +72,7 @@ The release key no longer shares a runner with third-party build code.
 | `task check` (macOS, the macOS leg of CI) after merging origin/main | pass |
 | `ghx doctor` | config valid |
 | `ghx ci wait 27 --foreground` (revision 1) | green, exit 0 (13/13) |
-| `ghx ci wait 27 --foreground` (revision 2) | CI_RESULT |
+| `ghx ci wait 27 --foreground` (revision 2) | exit 15 once, re-ran: green, exit 0 (14/14) at debe9b6. Snapshot run 41768729725: build 9m14s, sign 36s, verify 1m11s, publish-check 13s |
 
 The local dry-run equivalent:
 1. Builds a snapshot with `REPO_OWNER` set; the binary still reports `off`.
