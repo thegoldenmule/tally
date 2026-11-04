@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"tally/internal/events"
 	"tally/internal/runtime"
+	"tally/internal/runtime/client"
 )
 
 // Restart strategies (PLAN.md §12.3 step 3).
@@ -207,6 +209,7 @@ type TakeoverError struct {
 	Deferred bool
 }
 
+// Error describes the cause and what became of the rollback.
 func (e *TakeoverError) Error() string {
 	s := "update: takeover failed: " + e.Cause.Error()
 	switch {
@@ -238,14 +241,27 @@ type TakeoverOptions struct {
 	// otherwise defers the rollback.
 	Spawn func(runtime.SpawnOptions) (int, error)
 	// Env is the new process's environment; default
-	// runtime.ChildEnv(os.Environ()).
+	// runtime.DaemonEnv(os.Environ()) (a daemon keeps CLAUDE_CONFIG_DIR).
 	Env []string
+	// DaemonFlags are the running daemon's own flags, passed on to the new
+	// process so it comes back the way it was started (--port, --dev,
+	// --vite-port, …); default [DaemonFlags](os.Args). --data-dir and
+	// --takeover are always set by Takeover itself. The spawn of a
+	// restored older binary after a rollback gets none of them.
+	DaemonFlags []string
+	// LockHolder reports the version of the daemon that holds daemon.lock
+	// when a failed takeover cannot take the lock back, and an error when
+	// none answers healthily. Default: GET /control/health of the daemon
+	// daemon.json names (runtime/client).
+	LockHolder func(ctx context.Context) (version string, err error)
 	// Timeout defaults to [TakeoverTimeout]; Poll (state file polling) to
 	// 250 ms; LockTimeout to 10 s; KillWait (how long a killed child may
 	// take to exit) to 10 s.
 	Timeout, Poll, LockTimeout, KillWait time.Duration
 	// Now is the clock (default time.Now).
 	Now func() time.Time
+
+	deadline time.Time // Timeout after the spawn, on the real clock
 }
 
 func (o *TakeoverOptions) defaults() error {
@@ -256,7 +272,20 @@ func (o *TakeoverOptions) defaults() error {
 		o.Spawn = runtime.SpawnDetached
 	}
 	if o.Env == nil {
-		o.Env = runtime.ChildEnv(os.Environ())
+		o.Env = runtime.DaemonEnv(os.Environ())
+	}
+	if o.DaemonFlags == nil {
+		o.DaemonFlags = DaemonFlags(os.Args)
+	}
+	if o.LockHolder == nil {
+		o.LockHolder = func(ctx context.Context) (string, error) {
+			c, err := client.Connect(o.Paths)
+			if err != nil {
+				return "", err
+			}
+			h, err := c.Health(ctx)
+			return h.Version, err
+		}
 	}
 	if o.Timeout <= 0 {
 		o.Timeout = TakeoverTimeout
@@ -280,14 +309,18 @@ func (o *TakeoverOptions) defaults() error {
 // holds daemon.lock and has stopped its services and closed the database.
 //
 // With a pending switch it releases the lock, spawns `<data>/bin/tally
-// daemon --data-dir <data> --takeover <pid>` and waits up to Timeout for
-// update-ok. It returns nil on success; the old process should then exit 0.
-// If the new process exits or the timeout passes without update-ok, it kills
-// the new process, waits until it is gone, takes the lock back
-// (ReacquireLock, retried for LockTimeout) and rolls back. If the child
-// cannot be proven gone or the lock is held by someone else, it requests
-// the rollback for the next start instead of touching the database. Either
-// way it returns a [*TakeoverError]. If ctx ends first, Takeover returns
+// daemon --data-dir <data> --takeover <pid>` (plus DaemonFlags) and waits
+// up to Timeout for update-ok. It returns nil on success; the old process
+// should then exit 0. If the new process exits or the timeout passes
+// without update-ok, it kills the new process, waits until it is gone,
+// takes the lock back (ReacquireLock, retried for LockTimeout) and rolls
+// back. If the lock is held by someone else (typically a SessionStart hook
+// lazily spawned bin/tally in the moment the lock was free, and the child
+// exited "already running"), it waits until Timeout for that daemon:
+// healthy and running the new version means the update took after all, so
+// Takeover returns nil. Otherwise, or if the child cannot be proven gone,
+// it requests the rollback for the next start instead of touching the
+// database. Failures return a [*TakeoverError]. If ctx ends first, Takeover returns
 // ctx's error and leaves the new process running: a cancelled wait is not a
 // failed update (the attempts counter still guards it).
 //
@@ -309,7 +342,9 @@ func Takeover(ctx context.Context, o TakeoverOptions) error {
 		if err := o.ReleaseLock(); err != nil {
 			return fmt.Errorf("update: release lock: %w", err)
 		}
-		if _, err := o.spawn(); err != nil {
+		// The restored binary is older: it may not know this daemon's
+		// flags, so it starts with --data-dir only.
+		if _, err := o.spawnWith(nil); err != nil {
 			return &TakeoverError{Cause: err, RolledBack: true}
 		}
 		return nil
@@ -320,6 +355,7 @@ func Takeover(ctx context.Context, o TakeoverOptions) error {
 	if err := o.ReleaseLock(); err != nil {
 		return fmt.Errorf("update: release lock: %w", err)
 	}
+	o.deadline = time.Now().Add(o.Timeout) // wall clock: o.Now may be fake
 	pid, err := o.spawn()
 	if err != nil {
 		return o.fail(ctx, nil, fmt.Errorf("spawn %s: %w", o.Paths.Bin, err))
@@ -437,19 +473,85 @@ func (c *child) stopByIdentity(d time.Duration) error {
 	return nil
 }
 
-func (o *TakeoverOptions) spawn() (int, error) {
+func (o *TakeoverOptions) spawn() (int, error) { return o.spawnWith(o.DaemonFlags) }
+
+func (o *TakeoverOptions) spawnWith(flags []string) (int, error) {
+	args := []string{"daemon", "--data-dir", o.Paths.DataDir, "--takeover", strconv.Itoa(os.Getpid())}
 	return o.Spawn(runtime.SpawnOptions{
 		Exe:  o.Paths.Bin,
-		Args: []string{"daemon", "--data-dir", o.Paths.DataDir, "--takeover", strconv.Itoa(os.Getpid())},
+		Args: append(args, flags...),
 		Dir:  o.Paths.DataDir,
 		Env:  o.Env,
 	})
+}
+
+// DaemonFlags returns the flags of a `tally daemon` command line (args is
+// os.Args) without --data-dir and --takeover, which [Takeover] sets itself:
+// everything after the "daemon" subcommand, in order. A command line that
+// is not `tally daemon …` (a test binary) has none.
+//
+// The new binary of an update parses the old binary's flags, so `tally
+// daemon` flags must stay append-only: never remove, rename or change the
+// meaning of one (hide it instead). The reverse direction is not needed:
+// the restored older binary after a rollback gets none of these flags.
+func DaemonFlags(args []string) []string {
+	if len(args) < 2 || args[1] != "daemon" {
+		return []string{}
+	}
+	out := []string{}
+	for i := 2; i < len(args); i++ {
+		a := args[i]
+		name, _, hasValue := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		if strings.HasPrefix(a, "-") && (name == "data-dir" || name == "takeover") {
+			if !hasValue {
+				i++ // the value is the next argument
+			}
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// holderTookOver waits until the deadline for the daemon that holds
+// daemon.lock to answer healthily, and reports whether it runs version.
+// A healthy holder on another version is a definite no. When ctx ends first
+// it returns ctx's error.
+func (o *TakeoverOptions) holderTookOver(ctx context.Context, version string) (bool, error) {
+	deadline := time.NewTimer(time.Until(o.deadline))
+	defer deadline.Stop()
+	tick := time.NewTicker(o.Poll)
+	defer tick.Stop()
+	var last error
+	for {
+		if s, err := ReadState(o.Paths.UpdateState); err == nil && s.UpdateOK {
+			return true, nil // it even wrote update-ok already
+		}
+		hctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		v, err := o.LockHolder(hctx)
+		cancel()
+		switch {
+		case err == nil && sameVersion(v, version):
+			return true, nil
+		case err == nil:
+			return false, fmt.Errorf("the daemon holding daemon.lock runs %s, not %s", v, version)
+		}
+		last = err
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-deadline.C:
+			return false, fmt.Errorf("no healthy daemon holds daemon.lock: %w", last)
+		case <-tick.C:
+		}
+	}
 }
 
 // fail ends a failed takeover: stop the child (if it may still run), take
 // the lock back and roll back, or defer the rollback when the child cannot
 // be proven gone or the lock is held by someone else.
 func (o *TakeoverOptions) fail(ctx context.Context, c *child, cause error) error {
+	waitCtx := ctx // waiting for a lock holder may be cancelled; the rollback may not
 	ctx = context.WithoutCancel(ctx)
 	deferRollback := func(why error) error {
 		err := RequestRollback(o.Paths.UpdateState)
@@ -462,7 +564,27 @@ func (o *TakeoverOptions) fail(ctx context.Context, c *child, cause error) error
 	}
 	ok, err := retryLock(o.ReacquireLock, o.LockTimeout, 100*time.Millisecond)
 	if err != nil || !ok {
-		return deferRollback(errors.Join(errors.New("daemon.lock is held by another process"), err))
+		why := errors.Join(errors.New("daemon.lock is held by another process"), err)
+		if err == nil {
+			// Someone else took the lock while it was free. If that is the
+			// new binary and it is healthy, the update took: rolling back
+			// at its next start would undo a working update.
+			st, serr := ReadState(o.Paths.UpdateState)
+			if serr != nil {
+				return deferRollback(errors.Join(why, serr))
+			}
+			took, herr := o.holderTookOver(waitCtx, st.To)
+			if took {
+				return nil
+			}
+			if cerr := waitCtx.Err(); cerr != nil {
+				// A cancelled wait is not a failed update: request nothing
+				// (the holder's attempts counter still guards it).
+				return cerr
+			}
+			why = errors.Join(why, herr)
+		}
+		return deferRollback(why)
 	}
 	if _, err := Rollback(ctx, RollbackOptions{Paths: o.Paths, Now: o.Now}); err != nil {
 		return &TakeoverError{Cause: errors.Join(cause, err), Relocked: true}
