@@ -20,7 +20,7 @@ export interface DaySearch {
 async function today(): Promise<string> {
   try {
     const { data } = await api.GET('/api/settings')
-    if (data) return localDateOf(Date.now(), zoneOf(data.timezone))
+    if (data) return localDateOf(Date.now(), zoneOf(data.timezone, data.resolved_timezone))
   } catch {
     // unreachable daemon: fall through
   }

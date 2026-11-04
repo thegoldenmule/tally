@@ -155,14 +155,20 @@ export function useTodayReview(): TodayReview {
   }
 }
 
-/** The IANA zone of the timezone setting; "system" (or not loaded yet) is the browser's. */
-export function zoneOf(setting: string | undefined): string {
+/**
+ * The IANA zone days are computed in: the daemon's `resolved_timezone` when it sent one (for
+ * "system" that is the daemon's own zone), else an explicit timezone setting, else (not loaded
+ * yet, or a daemon that cannot name its system zone) the browser's.
+ */
+export function zoneOf(setting: string | undefined, resolved?: string): string {
+  if (resolved) return resolved
   return setting && setting !== 'system' ? setting : Intl.DateTimeFormat().resolvedOptions().timeZone
 }
 
-/** The settings zone ({@link zoneOf} of the timezone setting), for screens without a DayModel. */
+/** The settings zone ({@link zoneOf} of GET /api/settings), for screens without a DayModel. */
 export function useSettingsZone(): string {
-  return zoneOf($api.useQuery('get', '/api/settings').data?.timezone)
+  const s = $api.useQuery('get', '/api/settings').data
+  return zoneOf(s?.timezone, s?.resolved_timezone)
 }
 
 /** Today's date in `tz`, re-evaluated at each local midnight. */
