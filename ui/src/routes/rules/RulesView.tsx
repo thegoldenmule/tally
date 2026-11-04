@@ -12,8 +12,10 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Switch } from '@/components/ui/switch'
-import { formatDuration, todayLocal } from '@/lib/time'
+import { localDateOf } from '@/lib/intervals'
+import { formatDuration } from '@/lib/time'
 import { toast } from '@/lib/toast'
+import { useSettingsZone } from '@/timeline/review'
 import { MATCH_KINDS, describeMatch, describeTarget, moveRule, samePriority } from './ruleModel'
 
 /** The rules screen. */
@@ -349,7 +351,8 @@ interface TestResult {
 }
 
 function TestDialog({ rule, rules, describe, onClose }: { rule: Rule; rules: Rule[]; describe: (r: Rule) => string; onClose: () => void }) {
-  const [date, setDate] = useState(todayLocal())
+  const zone = useSettingsZone()
+  const [date, setDate] = useState(() => localDateOf(Date.now(), zone)) // today in the settings zone
   const [result, setResult] = useState<TestResult | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)

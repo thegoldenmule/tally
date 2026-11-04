@@ -5,6 +5,7 @@ import { useState } from 'react'
 import type { components } from '@/api/schema'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { formatDateTime } from '@/lib/time'
 
 /** The integration status as the API serves it. */
 export type ClaudeIntegration = components['schemas']['ClaudeIntegration']
@@ -31,6 +32,8 @@ export interface IntegrationsPanelProps {
   failure?: ActionFailure
   onAction: (a: PluginAction) => void
   onRetention: (days: number) => void
+  /** The settings zone, for timestamps (default: the browser's). */
+  tz?: string
 }
 
 const HEALTH_VARIANT = { ok: 'secondary', degraded: 'outline', broken: 'destructive' } as const
@@ -55,13 +58,10 @@ function Commands({ commands, intro }: { commands: string[]; intro: string }) {
   )
 }
 
-function formatAt(iso: string): string {
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString()
-}
 
 /** The integrations screen's content. */
-export function IntegrationsPanel({ status: s, busy, failure, onAction, onRetention }: IntegrationsPanelProps) {
+export function IntegrationsPanel({ status: s, busy, failure, onAction, onRetention, tz = Intl.DateTimeFormat().resolvedOptions().timeZone }: IntegrationsPanelProps) {
+  const formatAt = (iso: string) => formatDateTime(iso, tz)
   const [confirmUninstall, setConfirmUninstall] = useState(false)
   const [retentionOpen, setRetentionOpen] = useState(false)
   const [understood, setUnderstood] = useState(false)
