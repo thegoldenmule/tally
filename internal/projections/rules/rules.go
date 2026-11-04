@@ -10,6 +10,7 @@ import (
 
 	"tally/internal/events"
 	"tally/internal/model"
+	"tally/internal/projections"
 	"tally/internal/projections/pjutil"
 	"tally/internal/store/db"
 )
@@ -49,7 +50,7 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 	if err != nil {
 		return err
 	}
-	q := db.New(tx)
+	q := projections.Queries(ctx, tx)
 	var r model.Rule
 	switch p := v.(type) {
 	case events.RuleCreatedV1:
@@ -76,7 +77,7 @@ func (Projector) StreamPrefixes() []string { return []string{"rule:"} }
 // SetStreamVersion implements projections.StreamVersioner.
 func (Projector) SetStreamVersion(ctx context.Context, tx *sql.Tx, env events.Envelope) error {
 	id := strings.TrimPrefix(env.Stream, "rule:")
-	return db.New(tx).SetRuleVersion(ctx, db.SetRuleVersionParams{ID: id, Version: env.StreamVersion})
+	return projections.Queries(ctx, tx).SetRuleVersion(ctx, db.SetRuleVersionParams{ID: id, Version: env.StreamVersion})
 }
 
 // List returns every rule (enabled or not) in descending priority, then id.

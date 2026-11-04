@@ -54,7 +54,7 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 	if p.Key == "" || !json.Valid(p.Value) {
 		return projections.Skip(fmt.Errorf("settings.changed %s: empty key or invalid value", env.ID))
 	}
-	return db.New(tx).UpsertSetting(ctx, db.UpsertSettingParams{Key: p.Key, Value: string(p.Value)})
+	return projections.Queries(ctx, tx).UpsertSetting(ctx, db.UpsertSettingParams{Key: p.Key, Value: string(p.Value)})
 }
 
 // Load returns model.DefaultSettings(updateSource) with every stored key
