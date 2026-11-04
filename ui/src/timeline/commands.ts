@@ -280,7 +280,10 @@ async function refreshWithin(qc: QueryClient, date: string, go: () => Promise<un
     return true
   } catch {
     await qc.cancelQueries(dayPredicate(date))
-    queueOf(date).dirty.add(date)
+    // Inside the queue, the drain refetches it. Outside (reopen), nothing would drain: refetch
+    // now, so RELOAD_LATE's "loaded again shortly" holds.
+    if (queueOf(date).active > 0) queueOf(date).dirty.add(date)
+    else void invalidateDays(qc, [date])
     return false
   }
 }
@@ -309,6 +312,8 @@ function schedule<T>(qc: QueryClient, date: string, fn: (q: DayQueue) => Promise
       return await fn(q)
     } finally {
       q.active--
+      // Drained: no precondition can be waiting on the failure log, so it starts over.
+      if (q.active === 0) q.failed = []
       if (q.active === 0 && q.dirty.size) {
         const dates = [...q.dirty]
         q.dirty.clear()
@@ -445,6 +450,11 @@ export const ENTRY_GONE = 'Edit not saved: its entry no longer exists (it was re
 /** Records a failed command with the entry ids it touched or made (as given and resolved). */
 function logFailure(q: DayQueue, cmdSeq: number, ids: string[]) {
   q.failed.push({ seq: cmdSeq, ids: new Set(ids.flatMap((id) => [id, resolveId(id)])) })
+}
+
+/** How many failed commands the queue of `date` remembers (tests only). */
+export function failureLogSize(date: string): number {
+  return queues.get(date)?.failed.length ?? 0
 }
 
 /** Whether a command after `since` that touched or made entry `id` has failed. */

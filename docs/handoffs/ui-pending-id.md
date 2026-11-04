@@ -85,7 +85,10 @@ None.
 2. The reset refetch and reopen's POST and refetch now have the same 30 s deadline (`refreshWithin`, `RELOAD_LATE`), and the forgotten-undo refetch is no longer awaited inside the queue. Tests: "a hung refetch after a 409 reset gives up…" and "reopen() with a hung refetch gives up…". Both hang on 788d2cb.
 3. `DUPLICATE_STALE` now counts only failures of commands that touched or made the copied entry, and skips the settled-conflict 409. Test: "DUPLICATE_STALE only for a failure of an edit on the copied entry…". It fails on 788d2cb.
 - The request mock now honours `signal`: a held request rejects with AbortError when it is aborted. Test: "a timeout aborts the request through its signal…" asserts the abort reached the request and was reported as a timeout. It passes on 788d2cb too: the race already won there. It is a regression test for `thrown(e, ctrl)`, which now classifies our own abort as a timeout whichever promise settles first.
-- Results: `pnpm exec vitest run` 546 passed. `local-gate.sh`: see the PR.
+- Review of #37 (merge, two small issues):
+  1. reopen() runs outside the queue, so a refetch that timed out with no edit to retry was only marked dirty, and nothing ever drained it. The reload RELOAD_LATE promises never happened, and the banner could stay "Approved". `refreshWithin` now refetches at once when the queue is idle. Test: "reopen() whose refetch timed out, with no edit to retry, still reloads the day". It fails on d46a6a5.
+  2. `q.failed` was never pruned. It is now cleared when the queue drains, which is safe because no precondition can be waiting then. Test: "forgets the failure log once the queue drains" (via the test helper `failureLogSize`). It fails on d46a6a5.
+- Results: `pnpm exec vitest run` 548 passed. `local-gate.sh`: see the PR.
 
 ## Follow-ups
 - Approve is not queued behind in-flight edits. Pressed right after an edit, it sends the entries_hash from before the edit and gets a 409 with a toast. It could join the day queue.
