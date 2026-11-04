@@ -19,7 +19,7 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { announce } from '@react-aria/live-announcer'
 import { api } from '@/api/client'
 import { dayQueryKey, isPathQuery } from '@/api/queryKeys'
-import type { CommandResult, CreateEntryBody, DayModel, Entry, ErrorModel, GridMinutes, PatchEntryBody } from '@/api/types'
+import type { CommandResult, CreateEntryBody, DayModel, Entry, ErrorModel, GapMark, GridMinutes, PatchEntryBody, ProjectKey } from '@/api/types'
 import { formatInstant, parseInstant, type Instant, type Interval } from '@/lib/intervals'
 import { toast } from '@/lib/toast'
 import { duplicateRange, entryInterval, mergeEntries, shiftEntries, snapEntries, splitEntry, withRange, type SnapContext } from './entryOps'
@@ -141,10 +141,12 @@ export function mergeResult(day: DayModel, r: CommandResult): DayModel {
   const mine = r.entries.filter((e) => e.date === day.date)
   // The day's inputs changed, so its inputs_hash did: take the fresh one, so the next accept
   // queued behind this command is not refused as stale.
-  const hash = r.days?.find((d) => d.date === day.date)?.inputs_hash
+  // Its entries_hash changed too: take it, so an approve right after this edit is not stale.
+  const fresh = r.days?.find((d) => d.date === day.date)
   return {
     ...day,
-    ...(hash ? { inputs_hash: hash } : {}),
+    ...(fresh?.inputs_hash ? { inputs_hash: fresh.inputs_hash } : {}),
+    ...(fresh && fresh.entries_hash !== undefined ? { entries_hash: fresh.entries_hash } : {}),
     entries: [...kept, ...mine].sort((a, b) => parseInstant(a.start) - parseInstant(b.start)),
   }
 }
@@ -200,6 +202,14 @@ async function handleFailure(qc: QueryClient, date: string, q: DayQueue, reply: 
     return
   }
   const { response, error } = reply
+  if (response.status === 409 && SETTLED_REASONS.has(conflictReason(error) ?? '')) {
+    // Someone (another tab, or this one a moment ago) already settled it. Only this command
+    // failed: refetch the day without dropping queued commands or optimistic edits.
+    toast('That conflict was already resolved. Showing the latest version.', 'info')
+    announce('That conflict was already resolved.', 'polite')
+    q.dirty.add(date) // refetched when the queue drains
+    return
+  }
   if (response.status === 409 || response.status === 423) {
     q.generation++
     overlayStore.clear(date)
@@ -351,6 +361,25 @@ function runUndoRedo(qc: QueryClient, date: string, dir: 'undo' | 'redo'): Promi
 /** Fields of a new entry besides its range. */
 export type NewEntryFields = Omit<CreateEntryBody, 'start' | 'end'>
 
+/** How a conflict is resolved (POST /api/days/{date}/conflicts/{id}/resolve). */
+export type ConflictResolution = 'give' | 'split_even'
+
+/**
+ * Who gets a conflict's time (`give`), by value, never by position: the entry of an overlap, or
+ * a candidate's key (and rule, for a rule tie). Live capture can reorder the candidates.
+ */
+export type ConflictParty = { entry_id: string } | { key: ProjectKey; rule_id?: string }
+
+/** 409 reasons that mean the conflict (or its party) was already settled: refetch, keep the queue. */
+const SETTLED_REASONS = new Set(['conflict_gone', 'party_gone'])
+
+/** The `reason` detail of a 409 problem, if any. */
+function conflictReason(error: unknown): string | undefined {
+  const errs = (error as { errors?: { location?: string; value?: unknown }[] } | undefined)?.errors
+  const v = errs?.find((e) => e.location === 'reason')?.value
+  return typeof v === 'string' ? v : undefined
+}
+
 /** The command API of one day. `base` carries the versions seen when the gesture started. */
 export interface DayCommands {
   create(range: Interval, fields?: NewEntryFields): Promise<string | undefined>
@@ -366,6 +395,17 @@ export interface DayCommands {
   dismiss(ids: string[]): Promise<void>
   undo(): Promise<void>
   redo(): Promise<void>
+  /** Marks [range) of the day as a break, personal, non-billable or left-unknown time (WP L). */
+  markGap(range: Interval, kind: GapMark['kind'], done?: string): Promise<boolean>
+  /** Removes a gap mark. */
+  unmarkGap(gapId: string): Promise<boolean>
+  /** Ignores a conflict (allowed on approved days too). */
+  ignoreConflict(id: string): Promise<boolean>
+  /**
+   * Resolves a conflict in one command (one undo step): `give` its time to `party`, or
+   * `split_even`.
+   */
+  resolveConflict(id: string, resolution: ConflictResolution, party?: ConflictParty, done?: string): Promise<boolean>
   /** Reopens the (approved) day, then retries the edit it refused with 423, if any. */
   reopen(): Promise<boolean>
   canUndo: boolean
@@ -618,6 +658,26 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
     })
   }
 
+  // Day-stream commands: nothing to apply optimistically to entries; the day is refetched when
+  // the queue drains (gap marks and conflicts come from the DayModel).
+  const dayCommand = async (request: Request, done: string) =>
+    (await run({ op: { apply: (es) => es }, touches: [], requests: [request], done })) !== undefined
+
+  const markGap: DayCommands['markGap'] = (range, kind, done = 'Gap marked.') =>
+    dayCommand(() => api.POST('/api/gaps', { body: { date, start: formatInstant(range.start), end: formatInstant(range.end), kind } }), done)
+
+  const unmarkGap: DayCommands['unmarkGap'] = (gapId) =>
+    dayCommand(() => api.DELETE('/api/gaps/{gap_id}', { params: { path: { gap_id: gapId } } }), 'Gap mark removed.')
+
+  const ignoreConflict: DayCommands['ignoreConflict'] = (id) =>
+    dayCommand(() => api.POST('/api/days/{date}/conflicts/{id}/ignore', { params: { path: { date, id } } }), 'Conflict ignored.')
+
+  const resolveConflict: DayCommands['resolveConflict'] = (id, resolution, party, done = 'Conflict resolved.') =>
+    dayCommand(
+      () => api.POST('/api/days/{date}/conflicts/{id}/resolve', { params: { path: { date, id } }, body: { resolution, ...(resolution === 'give' ? party : {}) } }),
+      done,
+    )
+
   const reopen: DayCommands['reopen'] = async () => {
     // Taken first: the refetch below shows the day open, which forgets refused edits.
     const retry = refused.get(date)
@@ -662,6 +722,10 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
     redo: async () => {
       await runUndoRedo(qc, date, 'redo')
     },
+    markGap,
+    unmarkGap,
+    ignoreConflict,
+    resolveConflict,
     reopen,
   }
 }

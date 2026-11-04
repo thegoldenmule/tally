@@ -80,16 +80,17 @@ type Result struct {
 	DeletedEntryIDs []string
 	GapMarks        []model.GapMark
 	Dates           []model.LocalDate
-	// Days is the DayModel inputs_hash of each of Dates after the commit
+	// Days is the DayModel inputs_hash and entries_hash of each of Dates after the commit
 	// (empty without [Service.Read]). It is read right after the commit, so
 	// a change that commits in between is already included.
 	Days []DayHash
 }
 
-// DayHash is a day's inputs_hash after a command.
+// DayHash is a day's inputs_hash and entries_hash after a command.
 type DayHash struct {
-	Date       model.LocalDate
-	InputsHash string
+	Date        model.LocalDate
+	InputsHash  string
+	EntriesHash string
 }
 
 // InvalidError is a request the command cannot carry out as given (HTTP 422).
@@ -241,7 +242,7 @@ func (s *Service) hashes(ctx context.Context, dates []model.LocalDate) []DayHash
 		if err != nil {
 			continue
 		}
-		out = append(out, DayHash{Date: d, InputsHash: snap.Hash})
+		out = append(out, DayHash{Date: d, InputsHash: snap.Hash, EntriesHash: daymodel.EntriesHash(d, snap.Inputs.Entries)})
 	}
 	return out
 }
