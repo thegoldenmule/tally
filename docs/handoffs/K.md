@@ -87,7 +87,9 @@ Safety: tests use temp transcript roots, temp git repos with `GIT_CONFIG_GLOBAL`
 9. **(low)** When a repo's email set grows, its next scan reaches back the full 30-day lookback (test).
 10. **(low)** `NormalizeHosts` rejects wildcards over a TLD or a common public suffix (`*.com`, `*.co.uk`, `*.com.au`; fewer than two labels after `*.`, or a common second-level label under a two-letter TLD).
 
-Plus: backfilled turns get a repo id (decision above), and a Playwright step saves an identity email and resets it.
+Plus: backfilled turns get a repo id (decision above), and a Playwright step saves an identity email and resets it. Because the daemon specs share one daemon and one settings document, that step collided with WP J's settings spec ("Unsaved changes" after J's save); the `daemon` Playwright project now runs with `workers: 1` (`ui/playwright.config.ts`).
+
+Review-fix runs (local macOS): Go tests for app, sources, projections, api and egress pass; `GOOS=windows go vet` and `staticcheck` clean; **`task check` green**; **`task e2e` 45 passed**; `playwright test --project daemon --repeat-each 2`: K's specs pass both times (WP I's `catalog.spec.ts` fails on the repeat only, because it creates the same project code twice: "a project with code "E2E" already exists").
 
 ## 7. Suggested follow-ups
 
