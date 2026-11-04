@@ -15,6 +15,7 @@ import (
 
 	"tally/internal/api/apitypes"
 	"tally/internal/claudeplugin"
+	"tally/internal/engine"
 	"tally/internal/events"
 	"tally/internal/model"
 	"tally/internal/projections"
@@ -288,7 +289,27 @@ type EventsOutput struct {
 
 // SettingsOutput is the settings response.
 type SettingsOutput struct {
-	Body model.Settings
+	Body SettingsBody
+}
+
+// SettingsBody is the settings document plus read-only facts the daemon
+// derives from it (WP P5-time, additive).
+type SettingsBody struct {
+	model.Settings
+	// ResolvedTimezone is the IANA zone the daemon computes days in: the
+	// timezone setting, or for "system" the zone engine.ResolveZone finds.
+	// It is empty when that zone is unknown (GET /api/days answers 409).
+	// PUT ignores it.
+	ResolvedTimezone string `json:"resolved_timezone" doc:"The IANA zone days are computed in (the timezone setting, or the system zone for \"system\"); empty when the system zone is unknown. Read-only."`
+}
+
+// settingsBody adds the derived facts to s.
+func settingsBody(s model.Settings) SettingsBody {
+	b := SettingsBody{Settings: s}
+	if loc, err := engine.ResolveZone(s.Timezone); err == nil {
+		b.ResolvedTimezone = loc.String()
+	}
+	return b
 }
 
 // SettingsInput is the putSettings request.

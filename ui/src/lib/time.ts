@@ -88,8 +88,10 @@ export function wallClockCandidates(date: LocalDate, hhmm: string, tz: string): 
 
 /**
  * The instant at which the wall clock in `tz` reads `hhmm` (`HH:MM`, `24:00` allowed) on `date`.
- * A wall time inside a spring-forward gap maps to the instant after the gap; one inside a
- * fall-back overlap maps to its first occurrence.
+ * A wall time inside a spring-forward gap maps to the end of the gap (the transition: 02:30 on a
+ * US spring-forward day is 03:00 daylight time); one inside a fall-back overlap maps to its first
+ * occurrence. This is the daemon's `intervals.WallTime` (work hours, review_time), checked against
+ * the shared testdata/time/days.json.
  */
 export function fromWallClock(date: LocalDate, hhmm: string, tz: string): Instant {
   const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm)
@@ -106,13 +108,37 @@ export function fromWallClock(date: LocalDate, hhmm: string, tz: string): Instan
     .sort((a, b) => a - b)
   const exact = candidates.find((c) => wallTime(c, tz) === w)
   if (exact !== undefined) return exact
-  // Inside a gap: the first instant whose wall time is past w.
-  return candidates.find((c) => wallTime(c, tz) > w) ?? candidates[candidates.length - 1]
+  // Inside a gap: the transition, i.e. the first instant whose wall time is past w. The wall clock
+  // only rises between the candidate before the gap and the one after it, so bisect.
+  const after = candidates.find((c) => wallTime(c, tz) > w)
+  if (after === undefined) return candidates[candidates.length - 1]
+  let hi: number = after
+  let lo: number = candidates.filter((c) => c < after && wallTime(c, tz) < w).pop() ?? after - 26 * 3600e3
+  while (hi - lo > 1) {
+    const mid: number = lo + Math.floor((hi - lo) / 2)
+    if (wallTime(mid, tz) > w) hi = mid
+    else lo = mid
+  }
+  return hi
 }
 
-/** Today's date in the browser's zone (used for `#/` before any day model is loaded). */
+/**
+ * Today's date in the browser's zone: only the fallback of `#/` when the daemon cannot tell the
+ * settings zone. Every screen uses today in the settings zone instead
+ * (`useLocalToday(useSettingsZone())`, timeline/review.ts).
+ */
 export function todayLocal(now: Instant = Date.now()): LocalDate {
   return localDateOf(now, Intl.DateTimeFormat().resolvedOptions().timeZone)
+}
+
+/**
+ * `2026-11-03 17:45 GMT+5:45`: a timestamp in `tz` (the settings zone), for logs and system
+ * screens. A string that is not an instant is returned as it is.
+ */
+export function formatDateTime(iso: string, tz: string): string {
+  const t = Date.parse(iso)
+  if (Number.isNaN(t)) return iso
+  return `${localDateOf(t, tz)} ${formatInputTime(t, tz)} ${zoneAbbrev(t, tz)}`
 }
 
 /** ISO week `YYYY-Www` of a local date. */

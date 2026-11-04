@@ -33,8 +33,11 @@ func (h *handlers) getSettings(ctx context.Context, _ *struct{}) (*SettingsOutpu
 	if err != nil {
 		return nil, huma.Error500InternalServerError("settings", err)
 	}
-	return &SettingsOutput{Body: s}, nil
+	return &SettingsOutput{Body: settingsBody(s)}, nil
 }
+
+// resolvedTimezoneKey is SettingsBody.ResolvedTimezone's JSON name.
+const resolvedTimezoneKey = "resolved_timezone"
 
 // putSettings applies a partial settings document atomically: inside one
 // store.Command it loads the effective settings, applies the patch, validates
@@ -114,11 +117,12 @@ func (h *handlers) putSettings(ctx context.Context, in *SettingsInput) (*Setting
 	if err != nil {
 		return nil, huma.Error500InternalServerError("settings", err)
 	}
-	return &SettingsOutput{Body: next}, nil
+	return &SettingsOutput{Body: settingsBody(next)}, nil
 }
 
 // flattenPatch maps each dotted setting key present in p to its value (nil
-// for null). Unknown keys are an error.
+// for null). Unknown keys are an error, except the read-only
+// resolved_timezone of GET's response, which is ignored.
 func flattenPatch(p SettingsPatch) (map[string]any, error) {
 	out := map[string]any{}
 	var errs []error
@@ -129,6 +133,9 @@ func flattenPatch(p SettingsPatch) (map[string]any, error) {
 		}
 	}
 	for top, v := range p {
+		if top == resolvedTimezoneKey {
+			continue
+		}
 		if groups[top] {
 			m, ok := v.(map[string]any)
 			if !ok {
