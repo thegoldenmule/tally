@@ -13,6 +13,7 @@ import (
 
 	"tally/internal/api/apitypes"
 	"tally/internal/app"
+	"tally/internal/app/safego"
 	"tally/internal/model"
 	"tally/internal/runtime"
 )
@@ -142,16 +143,20 @@ func (s *Service) loop(ctx context.Context, done chan struct{}) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		marked, err := WatchHealth(ctx, s.o.Paths.UpdateState, s.o.Version, s.o.HealthyAfter, s.o.Healthy)
-		switch {
-		case err != nil && !errors.Is(err, context.Canceled):
-			s.o.Logger.Warn("update: health watch", "err", err)
-		case marked:
-			s.o.Logger.Info("update: update-ok written", "version", s.o.Version)
-		}
+		_ = safego.Do(s.o.Logger, s.Name(), func() {
+			marked, err := WatchHealth(ctx, s.o.Paths.UpdateState, s.o.Version, s.o.HealthyAfter, s.o.Healthy)
+			switch {
+			case err != nil && !errors.Is(err, context.Canceled):
+				s.o.Logger.Warn("update: health watch", "err", err)
+			case marked:
+				s.o.Logger.Info("update: update-ok written", "version", s.o.Version)
+			}
+		})
 	}()
 
-	s.prune()
+	// Every iteration runs under safego: a panic (an odd release index)
+	// is recovered, logged and counted, and the next check runs on time.
+	_ = safego.Do(s.o.Logger, s.Name(), s.prune)
 	next := time.NewTimer(s.o.FirstCheck)
 	defer next.Stop()
 	for {
@@ -159,11 +164,17 @@ func (s *Service) loop(ctx context.Context, done chan struct{}) {
 		case <-ctx.Done():
 			return
 		case <-next.C:
-			s.prune()
-			if _, err := s.Check(ctx); err != nil && !errors.Is(err, ErrDisabled) {
+			interval := model.DefaultSettings(DefaultSource).Update.CheckInterval.Std()
+			err := safego.DoErr(s.o.Logger, s.Name(), func() error {
+				s.prune()
+				_, err := s.Check(ctx)
+				interval = s.o.Settings().CheckInterval.Std()
+				return err
+			})
+			if err != nil && !errors.Is(err, ErrDisabled) {
 				s.o.Logger.Warn("update: check failed", "err", err)
 			}
-			next.Reset(jitter(s.o.Settings().CheckInterval.Std()))
+			next.Reset(jitter(interval))
 		}
 	}
 }
@@ -174,8 +185,10 @@ func (s *Service) prune() {
 	if !s.begin() {
 		return
 	}
-	pruned, err := PrunePrevious(s.o.Paths, s.o.Now())
-	s.end()
+	pruned, err := func() (bool, error) {
+		defer s.end() // also when PrunePrevious panics (recovered by the loop)
+		return PrunePrevious(s.o.Paths, s.o.Now())
+	}()
 	switch {
 	case err != nil && !errors.Is(err, ErrBusy):
 		s.o.Logger.Warn("update: prune previous binary", "err", err)

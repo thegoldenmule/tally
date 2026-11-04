@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"tally/internal/app/safego"
 	"tally/internal/events"
 	"tally/internal/store"
 )
@@ -100,7 +101,9 @@ func (d *Detector) Start(ctx context.Context) error {
 				if !ok {
 					return
 				}
-				d.tick(runCtx)
+				// A panic in one tick is recovered (logged, counted); the
+				// detector keeps ticking.
+				_ = safego.Do(d.Logger, ServiceName, func() { d.tick(runCtx) })
 			}
 		}
 	}()

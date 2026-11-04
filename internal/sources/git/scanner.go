@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"tally/internal/app"
+	"tally/internal/app/safego"
 	"tally/internal/events"
 	"tally/internal/model"
 	"tally/internal/projections/repos"
@@ -223,7 +224,7 @@ func (s *Scanner) run(ctx context.Context, done chan struct{}) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			if err := s.ScanAll(ctx); err != nil && ctx.Err() == nil {
+			if err := safego.DoErr(s.opts.Logger, ServiceName, func() error { return s.ScanAll(ctx) }); err != nil && ctx.Err() == nil {
 				s.opts.Logger.Warn("git scan", "err", err)
 			}
 			tick.Reset(s.opts.Interval())
@@ -240,7 +241,7 @@ func (s *Scanner) run(ctx context.Context, done chan struct{}) {
 			}
 			clear(s.pending)
 			s.mu.Unlock()
-			if err := s.ScanRepos(ctx, ids...); err != nil && ctx.Err() == nil {
+			if err := safego.DoErr(s.opts.Logger, ServiceName, func() error { return s.ScanRepos(ctx, ids...) }); err != nil && ctx.Err() == nil {
 				s.opts.Logger.Warn("git scan after stop", "err", err)
 			}
 		}
@@ -316,7 +317,13 @@ func (s *Scanner) scan(ctx context.Context, only []string) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err := s.scanRepo(ctx, r); err != nil {
+		// A panic in one repo's scan (output that trips a parser bug) is
+		// recovered and recorded as that repo's error; the others go on.
+		err := safego.DoErr(s.opts.Logger, ServiceName, func() error { return s.scanRepo(ctx, r) })
+		if safego.IsPanic(err) {
+			s.setStatus(r, func(st *RepoStatus) { st.Skipped, st.Error = "", err.Error() })
+		}
+		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", r.Name, err))
 		}
 	}
@@ -510,7 +517,7 @@ func (s *Scanner) Log(ctx context.Context, git string, r model.Repo, since time.
 		// git's output is not echoed: errors carry no repository content.
 		return nil, 0, fmt.Errorf("git log failed: %w", err)
 	}
-	commits, malformed := ParseLog(r.ID, out)
+	commits, malformed := parseLog(r.ID, out)
 	return commits, malformed, nil
 }
 
@@ -563,6 +570,9 @@ func Env() []string {
 	}
 	return append(env, "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "LC_ALL=C")
 }
+
+// parseLog is the log parser; tests replace it to inject a panic.
+var parseLog = ParseLog
 
 var shaRe = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
