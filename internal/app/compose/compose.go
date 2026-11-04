@@ -8,10 +8,11 @@
 //  2. [WP G hook point] check update-state.json (update.Startup);
 //  3. register every projector from the shared list (internal/app/projectors);
 //  4. render the Claude plugin (claudeplugin.Manager.Render);
-//  5. build the services (spool ingester, calendar poller, sleep detector,
-//     daily backup, blob retention, Claude plugin status; [WP G hook point]
-//     the update checker) and the API dependencies (H0: day model, live
-//     view, SSE hub fed by the store's OnAppend through [Bridge]).
+//  5. build the services (spool ingester, calendar poller, transcript
+//     backfill, git scanner, sleep detector, daily backup, blob retention,
+//     Claude plugin status; [WP G hook point] the update checker) and the
+//     API dependencies (H0: day model, live view, SSE hub fed by the
+//     store's OnAppend through [Bridge]; K: calendars and repos).
 //
 // app.RunDaemon then starts the services and the HTTP server and writes
 // daemon.json; Wiring.Ready is the [WP G hook point] for marking update-ok
@@ -28,6 +29,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,6 +39,8 @@ import (
 	"tally/internal/api/apitypes"
 	"tally/internal/api/days"
 	"tally/internal/api/live"
+	"tally/internal/api/sources"
+	"tally/internal/api/sources/calsvc"
 	"tally/internal/api/system"
 	"tally/internal/app"
 	"tally/internal/app/daymodel"
@@ -49,6 +53,7 @@ import (
 	"tally/internal/runtime/sleep"
 	"tally/internal/sources/calendar"
 	"tally/internal/sources/claude"
+	gitsrc "tally/internal/sources/git"
 	"tally/internal/store"
 	"tally/internal/store/migrations"
 	"tally/internal/update"
@@ -94,6 +99,8 @@ type Daemon struct {
 	Plugin   claudeplugin.Manager
 	Ingester *claude.Ingester
 	Poller   *calendar.Poller
+	Backfill *claude.Backfill
+	Scanner  *gitsrc.Scanner
 	Updates  *update.Service
 }
 
@@ -165,7 +172,16 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 	if err != nil {
 		return nil, err
 	}
-	d, err := store.Open(ctx, p.DB, store.Options{Projections: reg, BackupDir: p.Backups, OnAppend: bridge.OnAppend, Logger: log})
+	// The git scanner (built below, after the store) watches committed
+	// hook events for Claude Stops.
+	var scanner atomic.Pointer[gitsrc.Scanner]
+	onAppend := func(envs []events.Envelope) {
+		bridge.OnAppend(envs)
+		if s := scanner.Load(); s != nil {
+			s.Observe(envs)
+		}
+	}
+	d, err := store.Open(ctx, p.DB, store.Options{Projections: reg, BackupDir: p.Backups, OnAppend: onAppend, Logger: log})
 	if err != nil {
 		if errors.Is(err, store.ErrSchemaNewer) {
 			return nil, err
@@ -220,20 +236,20 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 		return nil, fmt.Errorf("settings: %w", err)
 	}
 
+	cfgDir, cli := o.ClaudeConfigDir, o.ClaudeCLI
+	if testing.Testing() && cfgDir == "" && os.Getenv("CLAUDE_CONFIG_DIR") == "" {
+		// A daemon inside `go test` never reads the developer's real
+		// Claude config or transcripts, or runs their claude CLI.
+		cfgDir = filepath.Join(p.DataDir, "claude-config-test")
+		if cli == "" {
+			cli = filepath.Join(p.DataDir, "no-claude-cli-in-tests")
+		}
+	}
 	plugin := o.Plugin
 	if plugin == nil {
 		exe := o.Exe
 		if exe == "" {
 			exe = InvokedExe()
-		}
-		cfgDir, cli := o.ClaudeConfigDir, o.ClaudeCLI
-		if testing.Testing() && cfgDir == "" && os.Getenv("CLAUDE_CONFIG_DIR") == "" {
-			// A daemon inside `go test` never reads the developer's real
-			// Claude config or runs their claude CLI.
-			cfgDir = filepath.Join(p.DataDir, "claude-config-test")
-			if cli == "" {
-				cli = filepath.Join(p.DataDir, "no-claude-cli-in-tests")
-			}
 		}
 		m, err := claudeplugin.New(claudeplugin.Config{DataDir: p.DataDir, Version: env.Version, Exe: exe,
 			ClaudeConfigDir: cfgDir, CLI: cli, Appender: d, DB: d.ReadDB(), Now: now})
@@ -272,27 +288,40 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 		// Apply and rollback end in a restart: shut down, then OnRestart.
 		Restart: func(context.Context) error { env.Restart(); return nil },
 	})
+	identityEmails := func() []string { c, cancel := bg(); defer cancel(); return settingsNow(c).Identity.Emails }
+	zone := func() *time.Location {
+		c, cancel := bg()
+		defer cancel()
+		if loc, err := daymodel.Zone(settingsNow(c)); err == nil {
+			return loc
+		}
+		return time.Local
+	}
+	secrets := calendar.NewSecretStore(p.DataDir)
 	services := app.NewRegistry()
 	if !o.SkipServices {
 		dm.Ingester = claude.New(claude.Options{Store: d, Spool: p.Spool, Logger: log,
 			StoreText: func(ctx context.Context) bool { return settingsNow(ctx).PromptRetentionDays != 0 }})
 		dm.Poller = calendar.NewPoller(calendar.Config{
 			Appender: d, Repo: calendar.NewRepo(d.ReadDB()), SyncState: calendar.NewSyncStateStore(d.WriteDB()),
-			Secrets: calendar.NewSecretStore(p.DataDir), Logger: log, Now: now,
-			Emails:   func() []string { c, cancel := bg(); defer cancel(); return settingsNow(c).Identity.Emails },
+			Secrets: secrets, Logger: log, Now: now,
+			Emails:   identityEmails,
 			Interval: func() time.Duration { c, cancel := bg(); defer cancel(); return settingsNow(c).CalendarPoll.Std() },
-			Location: func() *time.Location {
-				c, cancel := bg()
-				defer cancel()
-				if loc, err := daymodel.Zone(settingsNow(c)); err == nil {
-					return loc
-				}
-				return time.Local
-			},
+			Location: zone,
 		})
+		// WP K: transcript backfill (roots learned from the hooks'
+		// transcript_path, else <Claude config>/projects) and the git
+		// scanner (every git_scan and after a Claude Stop).
+		dm.Backfill = claude.NewBackfill(claude.BackfillOptions{Appender: d, Read: d.ReadDB(), Write: d.WriteDB(), Logger: log, Now: now,
+			FallbackRoots: func() []string { return []string{claude.DefaultTranscriptRoot(cfgDir)} }})
+		dm.Scanner = gitsrc.New(gitsrc.Options{Appender: d, Read: d.ReadDB(), Logger: log, Now: now, Emails: identityEmails,
+			Interval: func() time.Duration { c, cancel := bg(); defer cancel(); return settingsNow(c).GitScan.Std() }})
+		scanner.Store(dm.Scanner)
 		for _, svc := range []app.Service{
 			dm.Ingester,
 			dm.Poller,
+			dm.Backfill,
+			dm.Scanner,
 			&sleep.Detector{Appender: d, Logger: log},
 			&store.BackupService{DB: d, Dir: p.Backups, Logger: log,
 				Keep: func(ctx context.Context) int { return settingsNow(ctx).Backups.DailyKeep }},
@@ -309,13 +338,19 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 	if o.OnWired != nil {
 		o.OnWired(dm)
 	}
+	cals := &calsvc.Service{Manager: &calendar.Manager{Appender: d, Secrets: secrets}, Repo: calendar.NewRepo(d.ReadDB()),
+		Emails: identityEmails, Location: zone, Now: now}
+	if dm.Poller != nil {
+		cals.Poller = dm.Poller
+	}
 
 	return &app.Wiring{
 		Services: services,
 		Deps: api.Deps{
-			Days:   days.Deps{Model: builder},
-			Live:   live.Deps{Hub: hub, Live: func(ctx context.Context) (model.LiveModel, error) { return builder.Live(ctx, d) }},
-			System: system.Deps{Updates: updates{dm.Updates}},
+			Days:    days.Deps{Model: builder},
+			Live:    live.Deps{Hub: hub, Live: func(ctx context.Context) (model.LiveModel, error) { return builder.Live(ctx, d) }},
+			System:  system.Deps{Updates: updates{dm.Updates}},
+			Sources: sources.Deps{Calendars: cals, Read: d.ReadDB(), Appender: d, Now: now},
 		},
 		PreferredPort: s.Server.PreferredPort,
 		// update-ok after 30 s of health is written by the update service
@@ -351,6 +386,10 @@ type Diagnostics struct {
 	Skipped   []Skip                 `json:"skipped"`
 	Migration store.MigrationResult  `json:"migration"`
 	Sync      projections.SyncReport `json:"projection_sync"`
+	// Backfill counts transcript lines read, unknown lines included (WP K).
+	Backfill *claude.BackfillStats `json:"backfill,omitempty"`
+	// Git is the git scanner's per-repo state, with skip reasons (WP K).
+	Git *gitsrc.Report `json:"git,omitempty"`
 }
 
 // Skip is one projections skip counter.
@@ -366,6 +405,14 @@ func (dm *Daemon) diagnostics(context.Context) any {
 		t := dm.Ingester.Totals()
 		out.Ingester = &t
 		out.Quarantine, _ = dm.Ingester.QuarantineCount()
+	}
+	if dm.Backfill != nil {
+		b := dm.Backfill.Totals()
+		out.Backfill = &b
+	}
+	if dm.Scanner != nil {
+		r := dm.Scanner.Report()
+		out.Git = &r
 	}
 	for k, n := range dm.Store.Skipped() {
 		out.Skipped = append(out.Skipped, Skip{Projector: k.Projector, Type: k.Type, Count: n})
