@@ -21,7 +21,7 @@ const (
 	minTools      = 4  // tool calls per turn: uniform in [minTools, maxTools]
 	maxTools      = 40 //
 	minToolGap    = 4  // seconds between tool calls: uniform in [minToolGap, maxToolGap]
-	maxToolGap    = 28
+	maxToolGap    = 21
 	calendarAhead = 7 // days between a calendar sync and the occurrences it upserts
 )
 
