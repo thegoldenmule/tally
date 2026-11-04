@@ -1,0 +1,390 @@
+# tally user guide
+
+This guide covers every screen of the web UI, how tally decides what to suggest, how it handles time zones, the command line, and what to do when something is wrong. For installation and a short tour, see the [README](../README.md). For the data directory, backups, updates and the security model, see [OPERATIONS.md](OPERATIONS.md).
+
+Contents: [Opening the UI](#opening-the-ui) · [Day](#day) · [Week](#week) · [Projects](#projects) · [Rules](#rules) · [Sources](#sources) · [Integrations](#integrations) · [Live](#live) · [System](#system) · [Settings](#settings) · [How inference works](#how-inference-works) · [Time zones and DST](#time-zones-and-dst) · [Command reference](#command-reference) · [Troubleshooting](#troubleshooting)
+
+## Opening the UI
+
+Run `tally open`. It starts the daemon if it is not running, asks it for a one-time sign-in link (valid for 60 seconds, usable once) and opens your browser on it. The daemon answers with a session cookie that lasts 30 days, so you rarely need `tally open` again: bookmark `http://127.0.0.1:47615/` and it keeps working across restarts and updates. (If port 47615 was busy the daemon picked another port; see [port in use](#the-port-is-in-use).)
+
+- `tally open --print` prints the link instead of opening a browser.
+- `tally open --sign-out-all` signs every browser out by rotating the session key.
+- A browser without a session sees a small page that says to run `tally open`.
+
+The UI lives at `http://127.0.0.1:<port>/` and only answers to the host names `127.0.0.1` and `localhost` (`localhost` is redirected to `127.0.0.1`). Screens are addressed with hash routes, such as `#/day/2026-11-03`. The top bar has Day, Week, Live, Projects, Rules, Sources, Integrations, Settings and System, plus a light/dark theme switch. Day and Week show a "ready for review" mark when the review time has passed and the day is not approved.
+
+## Day
+
+Route `#/day/<date>`. The home page is today.
+
+### Header
+
+| Control | What it does |
+|---|---|
+| Previous day, Today, Next day | Move between days |
+| Open / Approved badge | The day's status |
+| Ready for review badge | Shown once the `review_time` setting (17:30 by default) has passed on an open day |
+| Undo, Redo | Undo or redo the last action (also Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z) |
+| Keyboard shortcuts | Opens the shortcut list (also `?`) |
+| Zoom: Work hours / 24 h | Show the work-hours window (widened to fit any block outside it) or the whole day |
+| Snap grid | 5, 6, 10, 15, 30 or 60 minutes. This is a view choice for the open day; the default comes from the `grid_minutes` setting. Changing it never moves existing entries |
+| Totals | Tracked time, suggested time and gap time, plus tracked time per project |
+| Review | Review mode (below), with the number of unresolved items |
+| Accept all suggestions | Turns every suggestion on the day into an entry |
+| Approve day / Reopen day | Lock or unlock the day |
+| Export | Exports this day (needs the day to be approved) |
+
+### Lanes
+
+From top to bottom:
+
+1. **Calendar**: meetings from your calendar sources.
+2. **Claude: `<repo>`**: one lane per repo (or directory, for work outside git), showing turns and the attention bridged between them.
+3. **Commits**: git commits as point markers.
+4. **Suggested**: what tally proposes, as ghost blocks. Each has an accept (check mark) and a dismiss (cross) button. The border style shows confidence.
+5. **Timesheet**: your entries, as solid editable blocks. Hatched regions inside work hours are **gaps**.
+
+A conflict is drawn with a red outline, a hatch pattern and an icon, never by colour alone. The line for the current time moves live on today's view, and the day refreshes when new activity arrives.
+
+### Pointer gestures
+
+| Gesture | Result |
+|---|---|
+| Drag a timesheet block | Move it, snapped to the grid. Hold **Alt** for 1-minute precision |
+| Drag a block's edge | Resize it (snapped) |
+| Drag on empty timesheet space | Create an entry and pick its project |
+| Drag a meeting, a Claude turn or a suggestion onto the timesheet lane | Create an entry from it, with its mapped project |
+| Shift-click | Add or remove a block from the selection |
+| Shift-drag on empty space | Marquee selection |
+| Right-click | Split at the cursor, merge with the next, duplicate, delete |
+| Click a gap | Open the gap popover (below) |
+
+With several entries selected, the arrow keys shift all of them by one grid step.
+
+### Keyboard
+
+Every action works from the keyboard. Each lane is one tab stop.
+
+| Keys | Action |
+|---|---|
+| Tab | Next lane |
+| Left, Right | Previous or next block in the lane |
+| Up, Down | Lane above or below |
+| Home, End | First or last block |
+| Space | Add the block to, or remove it from, the selection |
+| Esc | Clear the selection (or cancel a grab) |
+| Enter | On an entry: grab it. While grabbed, Left/Right move it one grid step, Shift+Left/Right resize the end, Alt+Left/Right resize the start, Enter saves and Esc cancels. On a meeting, a turn or a suggestion: create an entry from it |
+| S | Split at the midpoint (or at the pointer) |
+| M | Merge with the next entry |
+| D | Duplicate |
+| Delete | Delete an entry, or dismiss a suggestion |
+| G | Snap the selected entries to the grid |
+| N | New entry (on the timesheet lane) |
+| A | Accept the selected suggestion |
+| Shift+F10 | Context menu |
+| Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z | Undo, redo |
+| ? | Shortcut list |
+
+The side panel's start and end fields are the non-drag alternative for changing times. Results are announced in a polite live region for screen readers, and each block has a full label such as "acme-api, 9:00 to 10:15, overlaps Standup".
+
+### Side panel
+
+- **With nothing selected:** a day summary (time by project) and the **conflicts drawer** (below).
+- **With an entry selected:** project and task pickers, the description, a Billable switch, start and end times in the day's time zone, the evidence that explains the block, and **Remember this** (below).
+- **With a suggestion, meeting or turn selected:** what it maps to and with what confidence, and buttons to accept or dismiss a suggestion. The evidence list shows the exact minutes each turn, meeting and commit contributed.
+- **With several entries selected:** Snap to grid and Delete.
+
+An entry created from a suggestion remembers where it came from (its origin and the evidence snapshot).
+
+### Gaps and the gap popover
+
+A gap is time inside your work hours with no entry, no suggestion and no gap mark. Click it (or press Enter on it) for a popover:
+
+- recent projects (the latest entries on the days you have viewed, one per project and task),
+- **Another project**, a picker of the catalog,
+- **Break**, **Personal**, **Non-billable** (marks, not entries),
+- **Leave unknown** (acknowledge the gap and keep it unbilled).
+
+Each choice fills exactly the gap and is one undoable step. Break, Personal and Non-billable create a gap mark; the others create an entry.
+
+### Conflicts drawer
+
+One card per conflict, with the parties and the actions **Give to A**, **Give to B**, **Split evenly** and **Ignore**. Button names say what they do, such as "Give 9:30 to 10:00 to Team standup". The kinds are:
+
+| Kind (as shown) | Meaning |
+|---|---|
+| Claude during a meeting | You prompted Claude while a meeting was on |
+| Overlapping entries | Two of your entries overlap |
+| Fragmented time | Three or more projects competed inside one grid cell |
+| Unattended turn capped | A turn ran longer than `max_unattended_turn` and was cut |
+| Needs a project | Activity that no rule maps to a project |
+| Meeting without a project | A meeting no rule maps to a project |
+
+Give and split work on overlaps and on conflicts with candidate projects; for the last three kinds there is nothing to choose between, so fix them by assigning a project or adding a rule. A resolution is one command and one undo step. Give and split are disabled on an approved day; Ignore is not. If the conflict was already resolved elsewhere, the day refreshes with a message.
+
+### Review mode
+
+The **Review** toggle (header) shows only unresolved blocks and a review bar. "Unresolved" means gaps, conflicts (including needs-a-project), your entries that have no project, and low-confidence suggestions. The bar offers **Approve day** (labelled **Approve anyway** while items remain) and **Exit review**. The mode is kept in the address as `?review=1`.
+
+### Approve, reopen, export
+
+- **Approve day** locks the day. It approves exactly the entries you are looking at: if anything changed meanwhile, the approve is refused with a refresh, and you press it again. Future days cannot be approved (an empty past day can).
+- On an approved day every edit is refused (the timeline is read-only with a banner) until **Reopen day**. If you try to edit, the UI offers to reopen and retries the edit.
+- **Export** writes the day to `<data>/exports/` and shows the file path under the header. Exporting the same approved day again reuses the existing file ("Already exported").
+
+### Remember this
+
+Assigning a project to a block offers **Remember this**, which creates a rule. A dialog shows the rule (match kind, value, target, priority), lets you change the kind and value, and shows the rules API's problem text if the rule is refused (for example an identical rule). The default priority is 100 for activity and 110 for meetings.
+
+## Week
+
+Route `#/week/<ISO week>`, for example `#/week/2026-W45`. A table of hours per project and day, a status chip (open or approved), the unresolved count and the ready-for-review mark for each day, with a link into each day. Previous, next and "this week" buttons move between weeks. **Export** exports the week's approved days as CSV or JSON; days that are not approved are skipped and listed, and exporting again reuses the existing file.
+
+## Projects
+
+Route `#/projects`. The catalog is a tree of clients, projects and tasks, each with a code and a name, and a "billable by default" flag. Internal non-billable work (admin, learning) is an ordinary project with billable off.
+
+- Codes are unique among active items (case-insensitive): per client for projects, per project for tasks. A duplicate is refused with the server's message.
+- Items are archived, not deleted, so old entries keep their project, and an archived client or project is not offered for new work. There is no way to unarchive in the UI yet.
+- **External ids** are `exporter=id` lines (for example `bizinta=123`), kept for future exporters. A more specific item overrides its parent when a key appears at several levels.
+- If someone else changed an item while your dialog was open, you get a conflict toast and the list reloads.
+
+## Rules
+
+Route `#/rules`. Rules map activity and meetings to a project. They are evaluated in descending priority, and the first match wins.
+
+| Match kind | Matches |
+|---|---|
+| Repository | Claude activity in that git repository |
+| Directory | Activity in that directory or below (for work outside git) |
+| Branch (regex) | A Go regular expression against the branch name, optionally scoped to one repo |
+| File path (glob) | Files touched in a turn; `**` crosses folders. Optionally scoped to one repo |
+| Meeting title (regex) | A Go regular expression against the meeting title |
+| Meeting organizer | The organizer's email, case-insensitive |
+
+The page lists rules in priority order with an enable switch and raise and lower buttons. Create, edit and delete are in dialogs. Two rules at the same priority that both match are a configuration error: the list shows a warning badge, and the day shows a conflict until you separate them (raising or lowering a rule repairs ties).
+
+**Test on a day** runs a rule against a past day and shows which turns and meetings it maps and how many seconds, which higher-priority rule shadows it, and which equal-priority rules tie with it. A rule whose project was archived can still be disabled or reprioritised.
+
+## Sources
+
+Route `#/sources`: calendars, repositories and your identity emails.
+
+### Calendars
+
+Add a calendar with the **Add a calendar** form: choose a kind, give it a name, fill in its location, press **Test**, then save.
+
+| Kind | Location | Notes |
+|---|---|---|
+| ICS URL | A Google "secret address", an Outlook published link or any `webcal` or `https` ICS feed | Polled at the `calendar_poll` interval (10 minutes by default). The URL is a secret and is kept in the keychain |
+| Local .ics file | A file path | Watched for changes |
+| CalDAV | The server URL, a user name and a password | For iCloud use `https://caldav.icloud.com` and an app-specific password; Fastmail and Nextcloud also work. The password is kept in the keychain |
+
+tally reads from 21 days back to 2 days ahead. Past meetings never disappear from approved days when they age out of that window.
+
+**Redirect hosts.** A calendar may only connect to its own host. If the server redirects to another host, **Test** reports it, and you must tick **Approve `<host>`** for each one before you can save. Test again after approving, because a second redirect may name another host. Approved hosts are listed on the calendar and can be revoked there. tally never sends a request to a host you have not approved, and it strips `Referer`, `Authorization` and cookies on redirects.
+
+**Allow a private (LAN) address.** CalDAV sources have a switch for servers on a private address with a normal DNS name (a self-hosted server). It is off by default and applies to the source's own host only, never to approved redirect hosts.
+
+Each calendar shows its sync status and has **Sync now**, **Rename** and **Remove** (past meetings stay on approved days).
+
+### Repositories
+
+Repos appear when Claude Code is used in them. Each has an **Ignore** switch: an ignored repo is not scanned for commits. (Its Claude activity is still captured; map or leave it with rules.)
+
+### Identity emails
+
+Extra email addresses (one per line, **Save emails**) that tally uses to find your commits (`git log --author`) and your RSVP in calendar invitations. Each repo's `git config user.email` is added automatically. **If tally knows no email for a repo it skips the repo** instead of matching every author; `tally doctor` says which repos were skipped.
+
+## Integrations
+
+Route `#/integrations`. The state of the Claude Code plugin:
+
+- health (`ok`, `degraded`, `broken`) and advice,
+- the Claude CLI (found, path, version), the marketplace and the plugin (installed, enabled, scope, version),
+- three version signals: **rendered** (the plugin on disk), **installed** (what `claude plugin list` reports) and **observed** (the version the hooks actually reported), with sessions still running an older plugin,
+- policy blockers (managed settings such as `allowManagedHooksOnly`, `disableAllHooks`, or `tally@tally-local` disabled) and plugin errors,
+- **Install**, **Repair** and **Uninstall** (uninstall asks to confirm). If the `claude` CLI cannot be found, an action shows the exact commands to run by hand,
+- **Transcript retention**: Claude Code deletes transcripts after `cleanupPeriodDays` (30 by default). The page shows the current value and offers a one-click raise to 365. It backs up `~/.claude/settings.json`, edits only that key and needs explicit confirmation; it only raises the value.
+
+A daemon follows one Claude profile for life: the `CLAUDE_CONFIG_DIR` of whatever started it. If you use several profiles, the advice on this page names the one tally tracks.
+
+## Live
+
+Route `#/live`. What is being tracked right now: each open Claude session with its repo, branch, a ticking turn timer, the last hook event, and the plugin version (flagged when older than the daemon). It updates as events arrive.
+
+## System
+
+Route `#/system`.
+
+- **Version and updates:** the running version, the update source and channel, whether a newer release exists, its release notes, and **Check for updates**, **Apply** and **Roll back** (each asks to confirm, and each restarts the daemon).
+- **Data:** the data directory, database size, schema version, event count, spool backlog and quarantine count, plus **Rebuild projections** and **Purge old prompts and commands** (confirmed). Rebuild replays the event log into every projection; nothing is lost. Purge deletes prompt and command text older than the retention in Settings; events stay.
+- **Backups:** the list, newest first, and **Back up now**.
+- **Event log:** the audit log, with First, Older, Newer and Latest paging.
+- **Doctor:** the same checks as `tally doctor`, run on demand.
+
+## Settings
+
+Route `#/settings`. Change fields, then **Save settings** (or **Discard changes**). Each field shows its range, a **Reset** to the default, and the server's message if a value is refused. Only the keys you changed are sent. The daemon reloads settings as they change and every day view is refreshed (a poll interval applies from its next cycle); the preferred port applies at the next start.
+
+| Group | Setting (key) | Default | Range or options |
+|---|---|---|---|
+| Grid and inference | Grid (`grid_minutes`) | 15 | 5, 6, 10, 15, 30, 60 |
+| | Minimum cell fill (`min_cell_fill`) | 0.34 | 0.1 to 1 |
+| | Lead-in (`lead_in`) | 2m | 0 to 10m |
+| | Tail after stop (`tail_after_stop`) | 3m | 0 to 15m |
+| | Idle threshold (`idle_threshold`) | 10m | 2m to 60m |
+| | Longest unattended turn (`max_unattended_turn`) | 30m | 5m to 4h |
+| | Parallel sessions (`parallel_attribution`) | `last_prompt` | `last_prompt`, `split_even`, `longest` |
+| | Meeting precedence (`meeting_precedence`) | `meeting_over_claude` | `meeting_over_claude`, `claude_over_meeting`, `conflict` |
+| | Count tentative meetings (`count_tentative`) | on | on or off |
+| Work week | Time zone (`timezone`) | `system` | An IANA name such as `Europe/Berlin`, or `system` |
+| | Review time (`review_time`) | 17:30 | HH:MM |
+| | Work hours (`work_hours`) | Mon to Fri 08:00 to 18:00 | Per weekday, any number of sorted, non-overlapping ranges (24:00 allowed as an end) |
+| Descriptions and identity | Ticket pattern (`ticket_regex`) | `[A-Z][A-Z0-9]+-\d+` | A regular expression |
+| | Your emails (`identity.emails`) | none | One email per line |
+| | Description template (`description_template`) | `{repo} · {branch_ticket\|branch} — {top_commit_subjects\|top_paths}` | Not empty |
+| Privacy | Keep prompts and commands (`prompt_retention_days`) | 90 | -1 (forever), 0 (store none) or a number of days |
+| Sources | Calendar poll interval (`calendar_poll`) | 10m | 5m to 1h |
+| | Git scan interval (`git_scan`) | 15m | 5m to 1h |
+| Updates | Update source (`update.source`) | The build's default (GitHub Releases of the publishing repo in a release build; `off` in dev and snapshot builds) | `github://owner/repo`, `https://host/path/`, `file:///abs/dir` or `off` |
+| | Update channel (`update.channel`) | `stable` | `stable`, `beta` |
+| | Check for updates every (`update.check_interval`) | 24h | 1h to 7d |
+| Server and backups | Preferred port (`server.preferred_port`) | 47615 | 1024 to 65535 (next start) |
+| | Daily backups to keep (`backups.daily_keep`) | 7 | 1 to 60 |
+
+Durations are written like `90s`, `10m`, `1h30m` or `7d`. Setting the retention to 0 means new prompts and commands are not stored at all; lowering it purges older text within hours.
+
+## How inference works
+
+For each local day, tally combines four kinds of evidence and proposes blocks of time. Nothing is booked until you accept it, and what you enter always wins.
+
+1. **Turns.** A turn starts when you submit a prompt to Claude Code and ends at Claude's `Stop`. tally counts the time from `lead_in` (2 minutes) before the prompt to `tail_after_stop` (3 minutes) after the end. If the next prompt of the same session comes within `idle_threshold` (10 minutes), the gap is bridged, because you were probably reading or thinking. An interrupted turn (Esc) leaves no end event, so tally ends it at the earliest of your next prompt, the session end, Claude's idle notification, or a minute after the last activity. No turn is ever counted for longer than `max_unattended_turn` (30 minutes), and a capped turn is flagged.
+2. **Attention.** You cannot attend to two sessions at once. When sessions overlap, the `parallel_attribution` setting decides who gets the time: `last_prompt` (the session you prompted most recently), `split_even`, or `longest`. Sleep and suspend periods that the daemon detected are removed.
+3. **Meetings.** A meeting counts as busy time when it is not all-day, not cancelled, not declined, not marked free, and not an unanswered invitation from someone else. Tentative meetings count only if `count_tentative` is on, and with low confidence. If you prompted Claude during a meeting, `meeting_precedence` decides: the meeting wins (default, and a "Claude during a meeting" conflict is raised), Claude wins, or neither wins and you decide.
+4. **Commits.** Commits you authored are point evidence. They do not create time by themselves; they feed descriptions and confidence.
+
+**Projects.** Each piece of activity and each meeting is mapped to a project by your [rules](#rules). Anything unmapped becomes "needs project".
+
+**The grid.** The day is cut into `grid_minutes` cells. In each cell, the project with the most coverage wins if it covers at least `min_cell_fill` (34%) of the cell. Adjacent cells with the same project merge into one suggestion. Time already covered by one of your entries or gap marks is left alone, so a suggestion edge is either a grid line or the edge of something you entered.
+
+**Confidence.** *High*: one source (only Claude, or only a meeting), at least 80% average cell coverage, no conflicts. *Low*: a tentative meeting, a capped turn, a fragmented cell, or no project. *Medium*: everything else. Open a suggestion to see its evidence, with the exact minutes each source contributed.
+
+**Descriptions** come from a template, never from an LLM, so no text leaves your machine. The default is the repo, then the branch's ticket id (or the branch name), then the top commit subjects (or the top touched paths). Meetings use their title.
+
+**Gaps and conflicts.** A gap is a stretch of work hours with nothing in it. Conflicts are listed in the [conflicts drawer](#conflicts-drawer).
+
+The result is deterministic: the same evidence and settings always give the same suggestions, and changing a setting only changes suggestions, never your entries.
+
+## Time zones and DST
+
+- Everything is stored as UTC instants. Days, cells and work hours are computed in the `timezone` setting. `system` follows the operating system's zone; set an IANA name to pin it (for example when travelling).
+- On a daylight-saving change the day is 23 or 25 hours long, and grid cells follow the wall clock.
+- An entry that crosses local midnight is split at midnight when you create it. Moving or resizing an entry cannot carry it across midnight; split it first.
+- Changing the time zone does not edit existing entries. Each stores its instants and the date it was booked on, and is shown in the zone you have set now.
+- `tally purge --before 2026-10-01` means midnight of that date in the `timezone` setting.
+- If `timezone` is `system` and the operating system's zone has no IANA name (this happens on some Windows machines), the day cannot be built, and the Day screen says to set the time zone. Set it in Settings, Work week, Time zone. See [troubleshooting](#windows-the-day-screen-asks-for-a-time-zone).
+
+## Command reference
+
+The commands below are the user-facing ones; `tally <command> --help` shows every flag. Almost every command takes `--data-dir <dir>` (or the `TALLY_DATA_DIR` environment variable) to use a data directory other than the default. `tally --version` prints the version. `tally completion` generates shell completions.
+
+**Install and lifecycle**
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `tally install` | Copy the binary to `<data>/bin`, put it on PATH, register autostart, start the daemon, render (and optionally install) the Claude plugin, open the UI | `--claude`, `--no-claude`, `--no-open` |
+| `tally uninstall` | Reverse install: Claude plugin first, then autostart, daemon, PATH and `<data>/bin` | `--purge-data` (also delete the data directory), `-y` (do not ask) |
+| `tally start`, `stop`, `restart` | Start, stop or restart the daemon. `stop` exits cleanly, so launchd and systemd leave it stopped until the next login, `tally start` or Claude session | |
+| `tally status` | Daemon status | `--json` |
+| `tally open` | Open the UI with a one-time sign-in link | `--print`, `--sign-out-all`, `--dev`, `--vite-port` |
+| `tally doctor` | Check the installation (data directory, token, daemon, lock, autostart, binary and PATH, spool, logs, clock and time zone, database, settings, ingest counters, calendar secrets, Claude plugin, transcripts, git scanner) | `--json`, `--bundle <file.zip>` |
+| `tally daemon` | Run the daemon in the foreground (what the service managers run) | `--port`, `--dev`, `--vite-port` |
+
+**Claude plugin**
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `tally claude status` | Show the plugin state (health, versions, errors, advice) | `--json` |
+| `tally claude install` | Register the local marketplace and install `tally@tally-local` at user scope | |
+| `tally claude repair` | Re-render the plugin, re-add the marketplace, reinstall and enable | |
+| `tally claude uninstall` | Uninstall the plugin and remove the marketplace | |
+
+These run in your shell's environment (your PATH and `CLAUDE_CONFIG_DIR`).
+
+**Updates**
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `tally update check` | Look for a newer signed release (reads release metadata only) | `--json`, `--source`, `--channel` |
+| `tally update apply` | Download, verify and install the newest release. Restart the daemon afterwards if it was not restarted for you | `--source`, `--channel` |
+| `tally update rollback` | Return to the previous binary and the pre-migration database, keeping newer events (the daemon must be stopped) | `--backup <file>`, `--db-only` |
+| `tally update --from-file <archive>` | Install a downloaded release archive (offline); `checksums.txt` and `checksums.txt.minisig` must sit next to it | |
+
+**Data**
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `tally rebuild` | Delete the rows of every projection (or those named) and replay the event log into them. Run it with the daemon stopped; while it runs, use System, Rebuild instead | `--projection <name>` (repeatable) |
+| `tally purge` | Delete stored free text older than a date. Events stay | `--kind <kind>` (repeatable, or `text` for every text kind), `--before <date or RFC 3339>` |
+| `tally export-events` | Write every event as JSON lines. Free text is not included (events carry only blob ids) | `--format jsonl`, `-o <file>` (`-` for stdout) |
+| `tally events tail` | Print the newest events as JSON lines | `-n <count>`, `-f` (follow), `--interval` |
+| `tally events types` | Print the event catalog (the same content as [EVENTS.md](EVENTS.md)) | `--format md\|json` |
+
+**Internal and developer commands**
+
+`tally hook` is what Claude Code runs on each hook event; it never prints and always exits 0. `tally openapi` prints the OpenAPI 3.1 specification of the daemon's API. `tally dev gen-year` (hidden) generates a synthetic year of events for performance work.
+
+## Troubleshooting
+
+Start with `tally doctor`. Each check shows ok, warn, fail or skip, with a fix. `tally doctor --bundle report.zip` writes a local zip of the report and the logs to attach to a bug report; nothing is uploaded and the bundle holds no database, token or prompts.
+
+### The Claude plugin is broken
+
+`tally claude status` (or the Integrations page) says why. Then `tally claude repair`. Common causes:
+
+- *The plugin folder is missing* (`cache-miss`): the folder `<data>/claude-marketplace` was removed or is being rewritten. Repair re-renders it.
+- *The plugin is not installed or is disabled*: `tally claude install`, or enable it in Claude Code.
+- *A policy blocks it*: managed settings with `allowManagedHooksOnly`, `disableAllHooks` or similar. The page names the setting. tally still reads transcripts, so you get suggestions, but without live capture.
+- *The CLI cannot be found*: see [below](#the-claude-cli-is-not-found-by-the-daemon).
+- After an install or update, **sessions that were already open keep the old hooks**; they pick up the new plugin when they next start.
+
+### No events are arriving
+
+1. `tally doctor`: is the daemon running, and is the spool backlog or quarantine count growing?
+2. `tally events tail -f`, then use Claude Code. A `claude.hook` line should appear for each event.
+3. `tally claude status`: is the plugin installed and enabled? Is its `last_event` recent?
+4. Remember what is not captured: Claude Code on the web, the desktop app in WSL, and anything run by an account whose user hooks are blocked by policy. Headless sessions (`claude -p`) are recorded but marked unattended.
+5. If the daemon was down, nothing is lost: hooks write to the spool and the daemon ingests it at its next start. Transcripts fill the rest (Claude keeps them for 30 days unless you raise it on the Integrations page).
+
+### Windows: the Day screen asks for a time zone
+
+The operating system's zone has no IANA name, so `timezone = system` cannot be resolved (the API answers 409). Open Settings, Work week, Time zone, and enter an IANA name such as `America/Chicago`.
+
+### The port is in use
+
+tally prefers `127.0.0.1:47615`. If that port is taken it binds a random free port and records it in `daemon.json`; `tally open` always finds it, but a bookmark to the old port will not work. To choose another preferred port, set it in Settings (applies at the next start), or run `tally daemon --port <n>` (or `TALLY_PORT`). To see who holds the default port: `lsof -i :47615` (macOS, Linux) or `netstat -ano | findstr 47615` (Windows).
+
+### The `claude` CLI is not found by the daemon
+
+A daemon started by launchd or systemd has a minimal PATH. Besides PATH, tally looks in fixed places: `~/.claude/local`, `~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `/opt/homebrew/bin`, `/usr/local/bin` and `/usr/bin` (on Windows `%APPDATA%\npm`, `%LOCALAPPDATA%\Programs\claude`, WinGet links and `~/.claude/local`). If Claude is installed elsewhere, run `tally claude install` or `tally claude repair` from your own shell instead; those commands use your PATH. The Integrations page also lists the commands to run by hand.
+
+### The browser says "Run tally open"
+
+Your session cookie is missing or expired (or you signed out everywhere). Run `tally open`.
+
+### Suggestions are missing or odd
+
+- No suggestions at all: check **Live** and `tally events tail`, and that the day is in the `timezone` you expect.
+- Commits are missing: the repo may have no known email (add yours under Sources, Identity emails; `tally doctor` lists skipped repos), or the repo is ignored.
+- Meetings are missing: open Sources and press **Sync now**; check that the meeting is accepted and not marked free.
+- Everything says "needs project": add [rules](#rules).
+
+### macOS or Windows refuses to run the download
+
+Binaries are unsigned. On macOS clear the quarantine attribute (`xattr -d com.apple.quarantine ./tally`). On Windows, SmartScreen or Defender may warn about an unsigned download; allow it, or install with a tool that does not set the Mark of the Web.
+
+### Linux: tally stops when I log out
+
+systemd stops user services at logout. Run `loginctl enable-linger $USER` to keep tally running; otherwise it restarts at your next login or Claude Code session.
