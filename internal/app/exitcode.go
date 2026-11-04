@@ -10,6 +10,7 @@ type ExitCodeError struct {
 	Err  error
 }
 
+// Error reports the wrapped error, or just the exit code when there is none.
 func (e *ExitCodeError) Error() string {
 	if e.Err == nil {
 		return fmt.Sprintf("exit %d", e.Code)
