@@ -155,3 +155,44 @@ func TestRepeatedHourEastOfUTCAndUntil(t *testing.T) {
 	data = vcal(vevent("UID:e@x", "DTSTART;TZID=Europe/Berlin:20261024T023000", "DURATION:PT15M", "RRULE:FREQ=DAILY;COUNT=3", "EXDATE;TZID=Europe/Berlin:20261025T023000", "SUMMARY:E"))
 	wantStarts(t, expand(t, data, utc(2026, 10, 1, 0, 0), utc(2026, 11, 1, 0, 0), time.UTC), utc(2026, 10, 24, 0, 30), utc(2026, 10, 26, 1, 30))
 }
+
+// TestAllDayBeforeASkippedMidnight: Santiago skips 2026-09-06 00:00 (to
+// 01:00). An all-day event on 2026-09-05 ends at the start of the 6th
+// (01:00 −03), not an hour early, and one on the 6th starts there.
+func TestAllDayBeforeASkippedMidnight(t *testing.T) {
+	loc := mustLoc(t, "America/Santiago")
+	data := vcal(
+		vevent("UID:a@x", "DTSTART;VALUE=DATE:20260905", "DTEND;VALUE=DATE:20260906", "SUMMARY:Sat"),
+		vevent("UID:b@x", "DTSTART;VALUE=DATE:20260905", "DURATION:P1D", "SUMMARY:SatDur"),
+		vevent("UID:c@x", "DTSTART;VALUE=DATE:20260905", "SUMMARY:SatNoEnd"),
+		vevent("UID:d@x", "DTSTART;VALUE=DATE:20260906", "SUMMARY:Sun"),
+	)
+	res := expand(t, data, utc(2026, 9, 1, 0, 0), utc(2026, 9, 10, 0, 0), loc)
+	sixth := utc(2026, 9, 6, 4, 0) // 01:00 −03, the first instant of the 6th
+	for _, o := range res.Occurrences {
+		switch o.Title {
+		case "Sat", "SatDur", "SatNoEnd":
+			if !o.Start.Equal(utc(2026, 9, 5, 4, 0)) || !o.End.Equal(sixth) || o.End.Sub(o.Start) != 24*time.Hour {
+				t.Errorf("%s: %v–%v, want 2026-09-05T04:00Z–%v", o.Title, o.Start, o.End, sixth)
+			}
+		case "Sun":
+			if !o.Start.Equal(sixth) || !o.End.Equal(utc(2026, 9, 7, 3, 0)) {
+				t.Errorf("Sun: %v–%v", o.Start, o.End)
+			}
+		}
+	}
+	if len(res.Occurrences) != 4 {
+		t.Fatalf("%d occurrences", len(res.Occurrences))
+	}
+}
+
+// TestHourlyAcrossSpringForward documents a known limitation: an hourly
+// series across the skipped hour yields one instance for the wall times
+// 02:00 (skipped, read as 03:00 CDT) and 03:00, not two. That matches
+// RFC 5545 §3.3.10 (instances at nonexistent local times are ignored),
+// though the series is not extended to make up the COUNT.
+func TestHourlyAcrossSpringForward(t *testing.T) {
+	data := vcal(vevent("UID:h@x", "DTSTART;TZID=America/Chicago:20260308T010000", "DURATION:PT15M", "RRULE:FREQ=HOURLY;COUNT=4", "SUMMARY:H"))
+	wantStarts(t, expand(t, data, utc(2026, 3, 7, 0, 0), utc(2026, 3, 9, 0, 0), time.UTC),
+		utc(2026, 3, 8, 7, 0), utc(2026, 3, 8, 8, 0), utc(2026, 3, 8, 9, 0)) // 01:00 CST, 03:00 CDT, 04:00 CDT
+}
