@@ -43,7 +43,11 @@ type Options struct {
 	NewID func() string
 	// OnAppend, when set, is called after every commit with the envelopes
 	// the commit created (duplicates skipped by idempotency are left out),
-	// for example to wake the SSE hub. It must not block.
+	// for example to wake the SSE hub. It runs on the committing goroutine
+	// after the writer connection is released, so commits from concurrent
+	// writers may be delivered out of seq order (and concurrently); a
+	// receiver must not assume each batch's seqs follow the previous one's.
+	// It must not block: it delays the committing caller.
 	OnAppend func([]events.Envelope)
 	// Logger receives operational messages (default slog.Default()).
 	Logger *slog.Logger
@@ -69,6 +73,7 @@ type SchemaNewerError struct {
 	Binary int64 // the newest migration this binary has
 }
 
+// Error names both schema versions.
 func (e *SchemaNewerError) Error() string {
 	return fmt.Sprintf("store: database schema version %d is newer than this binary's %d", e.DB, e.Binary)
 }
