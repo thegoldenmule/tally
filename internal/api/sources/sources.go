@@ -51,8 +51,9 @@ type Calendars interface {
 	Add(ctx context.Context, b CalendarSourceBody) (string, error)
 	// Test fetches a source without saving it.
 	Test(ctx context.Context, b CalendarSourceBody) (CalendarTestResult, error)
-	// Update renames a source and replaces its approved hosts.
-	Update(ctx context.Context, id, displayName string, approvedHosts []string) error
+	// Update renames a source, replaces its approved hosts and sets its
+	// private-address opt-in.
+	Update(ctx context.Context, id, displayName string, approvedHosts []string, allowPrivate bool) error
 	// Remove appends calendar.source_removed and deletes the secret.
 	Remove(ctx context.Context, id string) error
 	// Sync syncs one source now. A failed fetch is recorded in the source's
@@ -108,6 +109,9 @@ type CalendarSourceBody struct {
 	Password    string                   `json:"password,omitempty" doc:"Secret: stored in the keyring, never returned"`
 	// ApprovedHosts pre-approves redirect or discovery hosts reported by testCalendar.
 	ApprovedHosts []string `json:"approved_hosts,omitempty"`
+	// AllowPrivate lets the source's own host resolve to a private address
+	// (a self-hosted CalDAV server on the LAN); off by default.
+	AllowPrivate bool `json:"allow_private,omitempty" doc:"The source's own host may resolve to a private (RFC 1918/ULA) address"`
 }
 
 // CalendarSourceInput is the addCalendar/testCalendar request.
@@ -129,6 +133,7 @@ type CalendarTestResult struct {
 type CalendarPatchBody struct {
 	DisplayName   *string   `json:"display_name,omitempty"`
 	ApprovedHosts *[]string `json:"approved_hosts,omitempty" doc:"When present, replaces the list; [] clears it"`
+	AllowPrivate  *bool     `json:"allow_private,omitempty" doc:"When present, sets whether the source's own host may resolve to a private address"`
 }
 
 // IDInput selects a source or repo.

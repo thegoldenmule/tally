@@ -70,8 +70,12 @@ type CalendarSource struct {
 	Host string `json:"host,omitempty"`
 	// ApprovedHosts are extra egress hosts the user approved (redirect targets,
 	// CalDAV per-account hosts; PLAN.md §10.6).
-	ApprovedHosts []string   `json:"approved_hosts"`
-	LastSyncAt    *time.Time `json:"last_sync_at,omitempty"`
-	LastError     string     `json:"last_error,omitempty"`
-	EventCount    int        `json:"event_count"`
+	ApprovedHosts []string `json:"approved_hosts"`
+	// AllowPrivate: the user opted in to the source's own host resolving to
+	// a private (RFC 1918/ULA) address, for a self-hosted CalDAV server on
+	// the LAN (PLAN.md §10.6, CCR K-1). Never applies to approved hosts.
+	AllowPrivate bool       `json:"allow_private"`
+	LastSyncAt   *time.Time `json:"last_sync_at,omitempty"`
+	LastError    string     `json:"last_error,omitempty"`
+	EventCount   int        `json:"event_count"`
 }

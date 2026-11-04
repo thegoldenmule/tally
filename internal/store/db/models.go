@@ -50,6 +50,7 @@ type CalendarSource struct {
 	Host              string
 	ApprovedHostsJson string
 	AddedAt           string
+	AllowPrivate      int64
 }
 
 type CalendarSyncState struct {
