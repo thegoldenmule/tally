@@ -69,6 +69,28 @@ jobs:
 
       - uses: ./.github/actions/setup
         with:
+          node: 'true'
+
+      - name: UI unit tests
+        run: task test:ui
+
+  # Playwright against the real daemon and the MSW dev server, in two shards
+  # that run beside the unit tests (the daemon project is serial inside a shard).
+  e2e:
+    name: e2e (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/2', '2/2']
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: ./.github/actions/setup
+        with:
           go-cache: ui
           node: 'true'
 
@@ -89,11 +111,8 @@ jobs:
         if: steps.pw-cache.outputs.cache-hit != 'true'
         run: pnpm -C ui exec playwright install --with-deps chromium
 
-      - name: UI unit tests
-        run: task test:ui
-
       - name: End-to-end tests
-        run: task e2e
+        run: task e2e -- --shard=${{ matrix.shard }}
 
   # The Go tests per OS. The display names stay `check (<os>)` so the required
   # checks in .github/ghx.json (and any branch already open against them) keep
