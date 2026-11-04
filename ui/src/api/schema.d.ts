@@ -704,7 +704,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Server-sent events: day.changed, live.changed, integration.changed, update.status, toast */
+        /** Server-sent events: day.changed, days.changed, live.changed, integration.changed, update.status, toast */
         get: operations["stream"];
         put?: never;
         post?: never;
@@ -1008,7 +1008,7 @@ export interface components {
             name: string;
         };
         ClientBody: {
-            billable_default: boolean;
+            billable_default?: boolean;
             code: string;
             external_refs?: {
                 [key: string]: string;
@@ -1018,6 +1018,11 @@ export interface components {
         ClientPatch: {
             billable_default?: boolean;
             code?: string;
+            /**
+             * Format: int64
+             * @description Reject with 409 unless the item is at this version (also accepted as If-Match)
+             */
+            expected_version?: number;
             /** @description When present, replaces the whole map; {} clears it */
             external_refs?: {
                 [key: string]: string;
@@ -1130,6 +1135,10 @@ export interface components {
             entries_hash: string;
             /** @enum {string} */
             status: "open" | "approved";
+        };
+        DaysChangedEvent: {
+            /** Format: date-time */
+            at: string;
         };
         DeleteEntriesBody: {
             entry_ids: string[];
@@ -1244,13 +1253,16 @@ export interface components {
             to: string;
         };
         ExportResult: {
+            /** @description Approved days an earlier export had already covered (unchanged since approval) */
+            already_exported: string[];
             /** @description File path under exports/ */
             artifact: string;
             /** @description Approved days included */
             days: string[];
             entry_ids: string[];
             exporter: string;
-            /** @description Days in range that are not approved */
+            reused: boolean;
+            /** @description Days in range that are not approved but have entries */
             skipped: string[];
         };
         Gap: {
@@ -1414,7 +1426,7 @@ export interface components {
             name: string;
         };
         ProjectBody: {
-            billable_default: boolean;
+            billable_default?: boolean;
             client_id?: string;
             code: string;
             external_refs?: {
@@ -1431,6 +1443,11 @@ export interface components {
             billable_default?: boolean;
             client_id?: string;
             code?: string;
+            /**
+             * Format: int64
+             * @description Reject with 409 unless the item is at this version (also accepted as If-Match)
+             */
+            expected_version?: number;
             /** @description When present, replaces the whole map; {} clears it */
             external_refs?: {
                 [key: string]: string;
@@ -1555,12 +1572,25 @@ export interface components {
             /** Format: int64 */
             seconds: number;
             shadowed_by: string[];
+            ties: string[];
         };
         RuleThen: {
             billable?: boolean;
             description_template?: string;
             project_id: string;
             task_id?: string;
+        };
+        RuleUpdateBody: {
+            enabled: boolean;
+            /**
+             * Format: int64
+             * @description Reject with 409 unless the item is at this version (also accepted as If-Match)
+             */
+            expected_version?: number;
+            match: components["schemas"]["RuleMatch"];
+            /** Format: int64 */
+            priority: number;
+            then: components["schemas"]["RuleThen"];
         };
         ServerSettings: {
             /** Format: int64 */
@@ -1700,7 +1730,7 @@ export interface components {
             project_id: string;
         };
         TaskBody: {
-            billable_default: boolean;
+            billable_default?: boolean;
             code: string;
             external_refs?: {
                 [key: string]: string;
@@ -1711,6 +1741,11 @@ export interface components {
         TaskPatch: {
             billable_default?: boolean;
             code?: string;
+            /**
+             * Format: int64
+             * @description Reject with 409 unless the item is at this version (also accepted as If-Match)
+             */
+            expected_version?: number;
             /** @description When present, replaces the whole map; {} clears it */
             external_refs?: {
                 [key: string]: string;
@@ -2214,6 +2249,7 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -2317,7 +2353,10 @@ export interface operations {
     patchClient: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Item version; alternative to expected_version */
+                "If-Match"?: string;
+            };
             path: {
                 id: string;
             };
@@ -2332,6 +2371,7 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4256,6 +4296,7 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4359,7 +4400,10 @@ export interface operations {
     patchProject: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Item version; alternative to expected_version */
+                "If-Match"?: string;
+            };
             path: {
                 id: string;
             };
@@ -4374,6 +4418,7 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4708,6 +4753,7 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4811,7 +4857,10 @@ export interface operations {
     updateRule: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Item version; alternative to expected_version */
+                "If-Match"?: string;
+            };
             path: {
                 id: string;
             };
@@ -4819,13 +4868,14 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RuleBody"];
+                "application/json": components["schemas"]["RuleUpdateBody"];
             };
         };
         responses: {
             /** @description OK */
             200: {
                 headers: {
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -5054,6 +5104,17 @@ export interface operations {
                          * @constant
                          */
                         event: "day.changed";
+                        /** @description The event ID. */
+                        id?: number | string;
+                        /** @description The retry time in milliseconds. */
+                        retry?: number;
+                    } | {
+                        data: components["schemas"]["DaysChangedEvent"];
+                        /**
+                         * @description The event name.
+                         * @constant
+                         */
+                        event: "days.changed";
                         /** @description The event ID. */
                         id?: number | string;
                         /** @description The retry time in milliseconds. */
@@ -5496,6 +5557,7 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -5599,7 +5661,10 @@ export interface operations {
     patchTask: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Item version; alternative to expected_version */
+                "If-Match"?: string;
+            };
             path: {
                 id: string;
             };
@@ -5614,6 +5679,7 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
