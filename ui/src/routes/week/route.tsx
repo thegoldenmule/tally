@@ -1,17 +1,14 @@
-// `#/week/$isoWeek` (PLAN.md §8.1). Placeholder until work package I builds the screen.
+// `#/week/$isoWeek` (PLAN.md §8.1): days × projects totals, status chips and export (WP I).
 import { createRoute } from '@tanstack/react-router'
 import { rootRoute } from '../root'
-import { Placeholder } from '../Placeholder'
+import { WeekView } from './WeekView'
 
 /** The week screen route. */
 export const weekRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/week/$isoWeek',
-  component: () => (
-    <Placeholder
-      title="Week"
-      purpose="Days by projects totals, day status chips and unresolved counts; click through to a day."
-      owner="I"
-    />
-  ),
+  component: function WeekRouteComponent() {
+    const { isoWeek } = weekRoute.useParams()
+    return <WeekView key={isoWeek} isoWeek={isoWeek} />
+  },
 })

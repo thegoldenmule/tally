@@ -1,0 +1,4 @@
+entry_id,date,start,end,duration_seconds,client_code,project_code,task_code,description,billable,external_refs
+01A,2026-11-02,2026-11-02T04:00:00-05:00,2026-11-02T05:30:00-05:00,5400,ACME,WEB,DEV,"Fix the ""login"" bug, again",true,bizinta=p-7;other=x
+01B,2026-11-02,2026-11-02T05:30:00-05:00,2026-11-02T05:50:07-05:00,1207,,ADMIN,,'=SUM(A1) looks like a formula,false,
+01C,2026-11-02,2026-11-02T08:00:00-05:00,2026-11-02T08:07:30.5-05:00,450.5,,,,,false,
