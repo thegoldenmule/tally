@@ -43,9 +43,12 @@ func (s *StatusService) Start(ctx context.Context) error {
 		interval = StatusInterval
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	s.cancel, s.done = cancel, make(chan struct{})
+	done := make(chan struct{})
+	s.cancel, s.done = cancel, done
+	// The goroutine closes its own channel: Stop clears s.done under the
+	// mutex, so the field must not be read here.
 	go func() {
-		defer close(s.done)
+		defer close(done)
 		t := time.NewTicker(interval)
 		defer t.Stop()
 		for {

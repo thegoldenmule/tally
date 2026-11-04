@@ -9,16 +9,17 @@ import (
 	"tally/internal/projections"
 	"tally/internal/projections/builtin"
 	calprojector "tally/internal/sources/calendar/projector"
+	commitsprojector "tally/internal/sources/git/projector"
 )
 
 // All returns a new instance of every projector: WP B's builtin set, then
-// the calendar projector (WP F) and the Claude integration projector (WP A).
-// WP K adds its commits projector here.
+// the calendar projector (WP F), the Claude integration projector (WP A)
+// and the commits projector (WP K).
 func All() []projections.Projector {
-	return append(builtin.Projectors(), calprojector.New(), integrationproj.New())
+	return append(builtin.Projectors(), calprojector.New(), integrationproj.New(), commitsprojector.New())
 }
 
 // Registry returns a fresh, unfrozen registry holding [All].
 func Registry() (*projections.Registry, error) {
-	return builtin.Registry(calprojector.New(), integrationproj.New())
+	return builtin.Registry(calprojector.New(), integrationproj.New(), commitsprojector.New())
 }
