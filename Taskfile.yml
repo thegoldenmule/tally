@@ -143,6 +143,13 @@ tasks:
       - for: [linux, windows, darwin]
         cmd: GOOS={{.ITEM}} go vet ./...
 
+  perf:
+    desc: Phase 5 performance run on a synthetic year (~600k events; fails on a missed target). TALLY_PERF_DIR=<dir> keeps and reuses the generated year, TALLY_PERF_PROFILE=<dir> writes pprof files
+    env:
+      TALLY_PERF: '1'
+    cmds:
+      - go test ./internal/app/perf -run '^TestYear$' -count 1 -v -timeout 60m
+
   bench:hook:
     desc: Hook cold-start gate (exec p95 < 30 ms macOS/Linux, < 60 ms Windows; fails over budget), also SessionStart with a running daemon, plus inittrace and a Go benchmark
     env:

@@ -143,6 +143,7 @@ func (q *Queries) ListCommitsAuthoredBetween(ctx context.Context, arg ListCommit
 }
 
 const listPromptFactsByPromptID = `-- name: ListPromptFactsByPromptID :many
+
 SELECT event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch, attended,
        file_paths_json
 FROM turn_facts
@@ -150,6 +151,7 @@ WHERE prompt_id = ?1 AND hook_event IN ('UserPromptSubmit', 'transcript.prompt')
 ORDER BY at, session_id, event_id
 `
 
+// ---------------------------------------------------------------- turns: transcript dedupe
 // Prompt facts (hook or transcript) of one prompt id in every session:
 // promptId is a global UUID, and a forked session's transcript repeats the
 // parent's prompts.
@@ -188,33 +190,6 @@ func (q *Queries) ListPromptFactsByPromptID(ctx context.Context, promptID string
 	return items, nil
 }
 
-const listSessionsWithPromptID = `-- name: ListSessionsWithPromptID :many
-SELECT DISTINCT session_id FROM turn_facts WHERE prompt_id = ?1 ORDER BY session_id
-`
-
-func (q *Queries) ListSessionsWithPromptID(ctx context.Context, promptID string) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listSessionsWithPromptID, promptID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var session_id string
-		if err := rows.Scan(&session_id); err != nil {
-			return nil, err
-		}
-		items = append(items, session_id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listTranscriptPaths = `-- name: ListTranscriptPaths :many
 SELECT DISTINCT transcript_path FROM sessions WHERE transcript_path <> '' ORDER BY transcript_path
 `
@@ -232,64 +207,6 @@ func (q *Queries) ListTranscriptPaths(ctx context.Context) ([]string, error) {
 			return nil, err
 		}
 		items = append(items, transcript_path)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listTurnFactsOfKindNear = `-- name: ListTurnFactsOfKindNear :many
-
-SELECT event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch, attended,
-       file_paths_json
-FROM turn_facts
-WHERE session_id = ?1 AND hook_event = ?2
-  AND at >= ?3 AND at <= ?4
-ORDER BY at, event_id
-`
-
-type ListTurnFactsOfKindNearParams struct {
-	SessionID string
-	HookEvent string
-	FromAt    string
-	ToAt      string
-}
-
-// ---------------------------------------------------------------- turns: transcript dedupe
-func (q *Queries) ListTurnFactsOfKindNear(ctx context.Context, arg ListTurnFactsOfKindNearParams) ([]TurnFact, error) {
-	rows, err := q.db.QueryContext(ctx, listTurnFactsOfKindNear,
-		arg.SessionID,
-		arg.HookEvent,
-		arg.FromAt,
-		arg.ToAt,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []TurnFact
-	for rows.Next() {
-		var i TurnFact
-		if err := rows.Scan(
-			&i.EventID,
-			&i.SessionID,
-			&i.PromptID,
-			&i.At,
-			&i.HookEvent,
-			&i.Cwd,
-			&i.RepoID,
-			&i.RepoRoot,
-			&i.Branch,
-			&i.Attended,
-			&i.FilePathsJson,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
