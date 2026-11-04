@@ -31,6 +31,9 @@ type SourceSpec struct {
 	Secret string
 	// ApprovedHosts are extra egress hosts the user approved.
 	ApprovedHosts []string
+	// AllowPrivate lets the source's own host resolve to a private address
+	// (CCR K-1; a self-hosted CalDAV server on the LAN).
+	AllowPrivate bool
 }
 
 func (s SourceSpec) host() string {
@@ -79,6 +82,7 @@ func (m *Manager) Add(ctx context.Context, spec SourceSpec) (string, error) {
 	}
 	d, err := events.NewDraft(events.CalendarStream(id), events.CalendarSourceAddedV1{
 		Kind: spec.Kind, DisplayName: spec.DisplayName, SecretRef: ref, Host: spec.host(), ApprovedHosts: spec.ApprovedHosts,
+		AllowPrivate: spec.AllowPrivate,
 	}, events.Meta{Source: events.SourceCalendar, Actor: events.ActorUser, ExpectedVersion: events.ExpectNew})
 	if err == nil {
 		_, err = m.Appender.Append(ctx, []events.Draft{d})
@@ -107,6 +111,7 @@ func (m *Manager) Update(ctx context.Context, current Source, spec SourceSpec) e
 	d, err := events.NewDraft(events.CalendarStream(current.ID), events.CalendarSourceUpdatedV1{
 		Kind: spec.Kind, DisplayName: spec.DisplayName, SecretRef: current.SecretRef, Host: host,
 		ApprovedHosts: append([]string{}, spec.ApprovedHosts...),
+		AllowPrivate:  spec.AllowPrivate,
 	}, events.Meta{Source: events.SourceCalendar, Actor: events.ActorUser})
 	if err != nil {
 		return err

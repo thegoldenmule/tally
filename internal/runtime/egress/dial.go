@@ -13,6 +13,12 @@ import (
 // lookupIPAddr resolves host names; tests replace it.
 var lookupIPAddr = net.DefaultResolver.LookupIPAddr
 
+// dialVetted dials an address whose IP passed the checks; tests replace it
+// so private-address cases need no real network.
+var dialVetted = func(ctx context.Context, d *net.Dialer, network, addr string) (net.Conn, error) {
+	return d.DialContext(ctx, network, addr)
+}
+
 // baseTransport is the transport under the allowlist: like
 // http.DefaultTransport, but with no proxy, TLS 1.2+, and a dialer that
 // re-checks the rules and the resolved address.
@@ -75,7 +81,7 @@ func guardedDial(ctx context.Context, d *net.Dialer, rules []AllowRule, network,
 			continue
 		}
 		tried = true
-		conn, err := d.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		conn, err := dialVetted(ctx, d, network, net.JoinHostPort(ip.String(), port))
 		if err == nil {
 			return conn, nil
 		}

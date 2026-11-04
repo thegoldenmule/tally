@@ -102,7 +102,7 @@ func xmlEscape(s string) string {
 
 func calDAVFetcher(srv *fakeCalDAV, user, pass string, now func() time.Time) *CalDAVFetcher {
 	cfg := CalDAVSecret{URL: srv.URL, Username: user, Password: pass}
-	return NewCalDAVFetcher(egress.New(Rules("cd", "127.0.0.1", nil)), cfg, now)
+	return NewCalDAVFetcher(egress.New(Rules("cd", "127.0.0.1", nil, false)), cfg, now)
 }
 
 func TestCalDAVDiscoveryQueryAndChangeTag(t *testing.T) {
