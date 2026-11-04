@@ -1,7 +1,7 @@
 # WP CI2 handoff: PR CI back to about two minutes
 
 ## 1. Summary
-The slowest PR job went from 4 m 31 s (ui) to about 2 m 0 s - 2 m 20 s (Windows Go tests, e2e shard 2). No test was dropped, skipped or weakened, and `retries` is unchanged.
+The slowest PR job went from 4 m 31 s (ui) to about 2 m 20 s (e2e shard 2, Windows Go tests). No test was dropped, skipped or weakened, and `retries` is unchanged.
 
 - `ui` job split: `ui` (unit tests only) plus `e2e (1/2)` and `e2e (2/2)` (Playwright `--shard`, passed through `task e2e -- --shard=N/M`).
 - Playwright Chromium cached in `~/.cache/ms-playwright`, keyed on the resolved `@playwright/test` version; install runs only on a miss (was 84 s every run).
@@ -28,7 +28,7 @@ The slowest PR job went from 4 m 31 s (ui) to about 2 m 0 s - 2 m 20 s (Windows 
 | check (windows, shard 2) | - | 173 s | 108 s | 138 s |
 | gates (windows) | (in check) | 209 s | 114 s | 117 s |
 
-Slowest job per run: 4m31 before, 2m08 and 2m18 warm (warm run 1 measured on commit 7050fde, run 2 on 28748b1). Remaining time is dominated by the composite setup (30-50 s on Windows: cache restore) and runner variance.
+Slowest job per run: 4m31 before, 143 s and 138 s warm (warm run 1 measured on commit 7050fde, run 2 on 28748b1). Remaining time is dominated by the composite setup (30-50 s on Windows: cache restore) and runner variance.
 
 ## 4. Deviations
 - Did not give each daemon spec its own daemon; sharding plus `workers: 3` was enough and avoids touching spec files WP L is editing.
