@@ -112,16 +112,18 @@ describe('handleStreamEvent', () => {
     expect(qc.getQueryState(dayQueryKey('2026-11-03'))?.isInvalidated).toBe(false)
   })
 
-  it('days.changed invalidates every day and week, and nothing else', () => {
+  it('days.changed invalidates every day, week and the settings, and nothing else', () => {
     const qc = new QueryClient()
     qc.setQueryData(dayQueryKey('2026-11-02'), { x: 1 })
     qc.setQueryData(dayQueryKey('2026-11-03'), { x: 1 })
     qc.setQueryData(['get', '/api/weeks/{isoWeek}', { params: { path: { isoWeek: '2026-W45' } } }], { x: 1 })
     qc.setQueryData(['get', '/api/live'], { x: 1 })
+    qc.setQueryData(['get', '/api/settings'], { x: 1 })
     handleStreamEvent(qc, 'days.changed', { at: '2026-11-02T16:00:00Z' })
     expect(qc.getQueryState(dayQueryKey('2026-11-02'))?.isInvalidated).toBe(true)
     expect(qc.getQueryState(dayQueryKey('2026-11-03'))?.isInvalidated).toBe(true)
     expect(qc.getQueryState(['get', '/api/weeks/{isoWeek}', { params: { path: { isoWeek: '2026-W45' } } }])?.isInvalidated).toBe(true)
+    expect(qc.getQueryState(['get', '/api/settings'])?.isInvalidated).toBe(true)
     expect(qc.getQueryState(['get', '/api/live'])?.isInvalidated).toBe(false)
   })
 })

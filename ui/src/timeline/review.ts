@@ -9,8 +9,8 @@
 import { useEffect, useState } from 'react'
 import { $api } from '@/api/client'
 import type { Conflict, DayModel, Entry, Gap, Proposal } from '@/api/types'
-import type { Instant } from '@/lib/intervals'
-import { fromWallClock, todayLocal } from '@/lib/time'
+import { addDays, dayStart, localDateOf, type Instant } from '@/lib/intervals'
+import { fromWallClock } from '@/lib/time'
 import type { BlockFilter, TLBlock } from './model'
 
 /** The unresolved items of a day, by kind. */
@@ -120,7 +120,9 @@ export interface TodayReview {
  * re-render at today's review_time.
  */
 export function useTodayReview(): TodayReview {
-  const today = todayLocal()
+  // "Today" is in the configured zone (the daemon's), not necessarily the browser's.
+  const settingsQ = $api.useQuery('get', '/api/settings')
+  const today = useLocalToday(zoneOf(settingsQ.data?.timezone))
   const q = $api.useQuery('get', '/api/days/{date}', { params: { path: { date: today } } })
   const day = q.data
   const ready = useReviewBadge(day)
@@ -130,6 +132,23 @@ export function useTodayReview(): TodayReview {
     ready,
     readyOn: (date) => (day ? date < today || (date === today && (passed || day.ready_for_review)) : false),
   }
+}
+
+/** The IANA zone of the timezone setting; "system" (or not loaded yet) is the browser's. */
+export function zoneOf(setting: string | undefined): string {
+  return setting && setting !== 'system' ? setting : Intl.DateTimeFormat().resolvedOptions().timeZone
+}
+
+/** Today's date in `tz`, re-evaluated at each local midnight. */
+export function useLocalToday(tz: string): string {
+  const [now, setNow] = useState(() => Date.now())
+  const today = localDateOf(now, tz)
+  useEffect(() => {
+    const next = dayStart(addDays(today, 1), tz)
+    const id = setTimeout(() => setNow(Date.now()), Math.min(MAX_TIMEOUT, Math.max(0, next - Date.now()) + 50))
+    return () => clearTimeout(id)
+  }, [today, tz])
+  return today
 }
 
 /**

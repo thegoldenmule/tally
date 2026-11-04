@@ -4,7 +4,7 @@ import type { DayModel, Entry } from '@/api/types'
 import { parseInstant } from '@/lib/intervals'
 import { scenarios } from '@/mocks/fixtures'
 import { buildLanes } from './model'
-import { describeUnresolved, isReadyForReview, isUnresolvedBlock, reviewInstant, unresolvedItems } from './review'
+import { describeUnresolved, isReadyForReview, isUnresolvedBlock, reviewInstant, unresolvedItems, zoneOf } from './review'
 
 const sample = scenarios['sample:meeting-overlap']
 const day: DayModel = sample.day
@@ -63,5 +63,14 @@ describe('review_time', () => {
     const at = parseInstant('2026-11-02T23:30:00Z')
     expect(isReadyForReview('2026-11-02', 'America/Chicago', '17:30', at - 1)).toBe(false)
     expect(isReadyForReview('2026-11-02', 'America/Chicago', '17:30', at)).toBe(true)
+  })
+})
+
+describe('zoneOf', () => {
+  it('is the timezone setting, or the browser zone for system (or before settings load)', () => {
+    const browser = Intl.DateTimeFormat().resolvedOptions().timeZone
+    expect(zoneOf('America/Chicago')).toBe('America/Chicago')
+    expect(zoneOf('system')).toBe(browser)
+    expect(zoneOf(undefined)).toBe(browser)
   })
 })

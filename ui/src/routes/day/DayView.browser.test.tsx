@@ -28,6 +28,7 @@ const worker = setupWorker()
 let root: Root
 let host: HTMLDivElement
 let reviewChanges: boolean[] = []
+let qc: QueryClient
 
 function Harness() {
   const [review, setReview] = useState(false)
@@ -59,7 +60,7 @@ beforeEach(() => {
   host.style.width = '1400px'
   document.body.append(host)
   root = createRoot(host)
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const rootRoute = createRootRoute({ component: Outlet })
   const dayRoute = createRoute({ getParentRoute: () => rootRoute, path: '/day/$date', component: Harness })
   const router = createRouter({ routeTree: rootRoute.addChildren([dayRoute]), history: createMemoryHistory({ initialEntries: [`/day/${D}`] }) })
@@ -167,6 +168,23 @@ describe('conflicts drawer', () => {
       await vi.waitFor(() => expect(conflictItem('c-1')).not.toBeNull())
     })
   }
+
+  it('waits while a resolve runs: every action is disabled until it settles', async () => {
+    await expect.element(drawer()).toBeVisible()
+    db.latencyMs = 400
+    await userEvent.click(page.getByRole('button', { name: 'Give 9:30–10:00 to Team standup' }))
+    await expect.element(page.getByRole('button', { name: 'Ignore the conflict at 15:00–15:30' })).toBeDisabled()
+    await vi.waitFor(() => expect(conflictItem('c-1')).toBeNull(), { timeout: 3000 })
+    await expect.element(page.getByRole('button', { name: 'Ignore the conflict at 15:00–15:30' })).toBeEnabled()
+  })
+
+  it('a conflict another window already resolved says so and shows the latest day', async () => {
+    await expect.element(drawer()).toBeVisible()
+    db.ignoreConflict(D, 'c-1') // elsewhere, after this view loaded
+    await userEvent.click(page.getByRole('button', { name: 'Split 9:30–10:00 evenly' }))
+    await expect.element(page.getByText('That conflict was already resolved. Showing the latest version.')).toBeVisible()
+    await vi.waitFor(() => expect(conflictItem('c-1')).toBeNull())
+  })
 
   it('splits the time evenly as one undo step', async () => {
     await expect.element(drawer()).toBeVisible()
@@ -276,6 +294,11 @@ describe('header actions', () => {
 })
 
 describe('Remember this', () => {
+  const REPO = 'd3bcb7a418f29e5d' // the sample's acme-api lane
+  beforeEach(() => {
+    worker.use(http.get('/api/repos', () => HttpResponse.json([{ id: REPO, name: 'acme-api', root: '/src/acme-api', ignored: false }])))
+  })
+
   async function openDialog() {
     await loaded()
     const el = block(`entry:${ENTRY}`)!
@@ -297,21 +320,35 @@ describe('Remember this', () => {
     )
     await openDialog()
     expect(page.getByLabelText('When the evidence is').element()).toHaveProperty('value', 'repo')
+    // A repo match shows the repo's name; the id stays under the hood.
     const value = page.getByLabelText('Matching')
-    expect((value.element() as HTMLInputElement).value).not.toBe('')
+    await vi.waitFor(() => expect(value.element().tagName).toBe('SELECT')) // once the repo list loads
+    await expect.element(value).toHaveValue(REPO)
+    expect((value.element() as HTMLSelectElement).selectedOptions[0].textContent).toBe('acme-api (/src/acme-api)')
     expect(page.getByTestId('remember-target').element().textContent).toContain('Acme API')
     expect(page.getByTestId('remember-priority').element().textContent).toMatch(/^100/)
     await userEvent.click(page.getByRole('button', { name: 'Create rule' }))
     await expect.element(page.getByRole('dialog').getByRole('alert')).toHaveTextContent('An identical rule already exists.')
     // Edit the match: a branch regex instead; its default priority applies.
     await userEvent.selectOptions(page.getByLabelText('When the evidence is'), 'branch_regex')
-    await userEvent.clear(value)
-    await userEvent.type(value, '^feature/ABC-')
+    await userEvent.clear(page.getByLabelText('Matching'))
+    await userEvent.type(page.getByLabelText('Matching'), '^feature/ABC-')
     status = 201
     await userEvent.click(page.getByRole('button', { name: 'Create rule' }))
     await expect.element(page.getByTestId('remember-dialog')).not.toBeInTheDocument()
     expect(bodies.at(-1)).toMatchObject({ priority: 100, enabled: true, match: { kind: 'branch_regex', value: '^feature/ABC-' }, then: { project_id: 'prj-acme-api' } })
     await expect.element(page.getByText(/Rule created/)).toBeVisible()
+  })
+
+  it('stays open while a live refetch replaces or deselects the block', async () => {
+    await openDialog()
+    // Another window deletes the entry: the refetch drops it, and with it the selection.
+    const e = day().entries.find((x) => x.id === ENTRY)!
+    db.deleteEntry(ENTRY, e.version)
+    await act(() => qc.invalidateQueries())
+    await vi.waitFor(() => expect(block(`entry:${ENTRY}`)).toBeNull())
+    await expect.element(page.getByTestId('remember-dialog')).toBeVisible()
+    expect(page.getByTestId('remember-target').element().textContent).toContain('Acme API')
   })
 
   it('Cancel creates nothing', async () => {

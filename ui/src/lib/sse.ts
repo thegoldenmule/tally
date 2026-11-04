@@ -22,9 +22,11 @@ export function handleStreamEvent(qc: QueryClient, name: StreamEventName, data: 
       return
     }
     case 'days.changed':
-      // Settings, rules or the catalog changed: every day and week may now look different.
+      // Settings, rules or the catalog changed: every day and week may now look different, and the
+      // settings themselves (the zone "today" is in, WP L's review badges).
       void qc.invalidateQueries({ predicate: isPathQuery('/api/days/{date}') })
       void qc.invalidateQueries({ predicate: isPathQuery('/api/weeks/{isoWeek}') })
+      void qc.invalidateQueries({ predicate: isPathQuery('/api/settings') })
       return
     case 'live.changed':
       void qc.invalidateQueries({ predicate: isPathQuery('/api/live') })
