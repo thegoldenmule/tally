@@ -57,8 +57,8 @@ func TranscriptsResult(dg compose.Diagnostics) doctor.Result {
 	switch {
 	case len(b.IgnoredRoots) > 0:
 		return doctor.Result{Status: doctor.Warn,
-			Detail: detail + "; ignored transcript roots outside Claude Code's projects directory: " + strings.Join(b.IgnoredRoots, ", "),
-			Fix:    "only <CLAUDE_CONFIG_DIR or ~/.claude>/projects is read; start the daemon with the CLAUDE_CONFIG_DIR those sessions use"}
+			Detail: detail + "; ignored transcript roots of sessions in the last 30 days, outside Claude Code's projects directories: " + strings.Join(b.IgnoredRoots, ", "),
+			Fix:    "transcripts are read only from a <Claude config dir>/projects directory (the daemon's, a session's CLAUDE_CONFIG_DIR, or a non-shallow directory named projects); the warning clears 30 days after the last such session"}
 	case b.Errors > 0:
 		return doctor.Result{Status: doctor.Warn, Detail: detail + "; last error: " + b.LastError, Fix: "check logs/daemon.log"}
 	case b.Unknown > 0 || b.Oversized > 0:

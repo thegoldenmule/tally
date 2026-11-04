@@ -198,12 +198,20 @@ type capped struct {
 
 func (c *capped) Read(p []byte) (int, error) {
 	if c.left <= 0 {
-		// One more byte tells a body of exactly the limit from a longer one.
+		// One more byte tells a body of exactly the limit from a longer
+		// one. p is never passed through here: a body may return (0, nil)
+		// and then more data, so probe until a byte (too large) or an
+		// error (EOF: exactly at the limit) comes back.
 		var one [1]byte
-		if n, _ := c.rc.Read(one[:]); n > 0 {
-			return 0, ErrResponseTooLarge
+		for {
+			n, err := c.rc.Read(one[:])
+			if n > 0 {
+				return 0, ErrResponseTooLarge
+			}
+			if err != nil {
+				return 0, err
+			}
 		}
-		return c.rc.Read(p)
 	}
 	if int64(len(p)) > c.left {
 		p = p[:c.left]

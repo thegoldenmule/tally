@@ -41,8 +41,9 @@ func ReadConfig(root string) ([]byte, error) {
 
 // GitDir resolves the directory holding the shared config of the
 // repository at root: <root>/.git, or what a ".git" file points at (then
-// that directory's commondir, for a linked worktree). It never runs git and
-// reads only small regular files.
+// that directory's commondir, for a linked worktree). It never runs git,
+// reads only small regular files and never follows a pointer to a UNC
+// path.
 func GitDir(root string) string {
 	dot := filepath.Join(root, ".git")
 	fi, err := os.Lstat(dot)
@@ -58,11 +59,17 @@ func GitDir(root string) string {
 		return dot
 	}
 	gd = filepath.FromSlash(strings.TrimSpace(gd))
+	if safefile.IsUNC(gd) {
+		return dot // a network gitdir is never followed
+	}
 	if !filepath.IsAbs(gd) {
 		gd = filepath.Join(root, gd)
 	}
 	if c, err := safefile.ReadFile(filepath.Join(gd, "commondir"), pointerLimit); err == nil {
 		cd := filepath.FromSlash(strings.TrimSpace(string(c)))
+		if safefile.IsUNC(cd) {
+			return gd
+		}
 		if !filepath.IsAbs(cd) {
 			cd = filepath.Join(gd, cd)
 		}

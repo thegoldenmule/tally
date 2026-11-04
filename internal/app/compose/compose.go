@@ -324,6 +324,13 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 	services := app.NewRegistry()
 	if !o.SkipServices {
 		dm.Ingester = claude.New(claude.Options{Store: d, Spool: p.Spool, Logger: log,
+			// A session's own CLAUDE_CONFIG_DIR makes its projects dir a
+			// transcript root (PLAN.md §7.2; dm.Backfill is set below).
+			OnConfigDir: func(dir string) {
+				if dm.Backfill != nil {
+					dm.Backfill.AllowConfigDir(dir)
+				}
+			},
 			StoreText: func(ctx context.Context) bool { return settingsNow(ctx).PromptRetentionDays != 0 }})
 		dm.Poller = calendar.NewPoller(calendar.Config{
 			Appender: d, Repo: calendar.NewRepo(d.ReadDB()), SyncState: calendar.NewSyncStateStore(d.WriteDB()),

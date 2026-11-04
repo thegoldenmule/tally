@@ -62,7 +62,8 @@ func FindGit(cwd string) *spool.Git {
 }
 
 // readGitdirFile parses a ".git" file ("gitdir: <path>") and returns the
-// absolute git directory, or "" when the file is malformed.
+// absolute git directory, or "" when the file is malformed or points at a
+// UNC path.
 func readGitdirFile(path, base string) string {
 	b, err := readLimited(path)
 	if err != nil {
@@ -74,7 +75,9 @@ func readGitdirFile(path, base string) string {
 		return ""
 	}
 	p := strings.TrimSpace(string(rest))
-	if p == "" {
+	if p == "" || safefile.IsUNC(p) {
+		// A network gitdir is never followed: reading it can block on the
+		// network or send the user's credentials to the server.
 		return ""
 	}
 	if !filepath.IsAbs(p) {

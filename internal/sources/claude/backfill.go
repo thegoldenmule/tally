@@ -48,11 +48,13 @@ type BackfillOptions struct {
 	// reported a transcript_path yet: <CLAUDE_CONFIG_DIR or ~/.claude>/projects
 	// (see [DefaultTranscriptRoot]). Nil means none.
 	FallbackRoots func() []string
-	// AllowedRoots are the only directories (with their subdirectories) a
-	// root learned from a hook's transcript_path may be in: Claude Code's
-	// projects directories (<CLAUDE_CONFIG_DIR or ~/.claude>/projects). A
-	// learned root elsewhere is ignored and reported in
-	// [BackfillStats.IgnoredRoots]. Nil means FallbackRoots.
+	// AllowedRoots are directories (with their subdirectories) a root
+	// learned from a hook's transcript_path is always accepted in: the
+	// daemon's <CLAUDE_CONFIG_DIR or ~/.claude>/projects. Nil means
+	// FallbackRoots. A learned root is also accepted when it is the
+	// projects directory of a session's own CLAUDE_CONFIG_DIR
+	// ([Backfill.AllowConfigDir]) or looks like one ([projectsRoot]); any
+	// other is ignored and reported in [BackfillStats.IgnoredRoots].
 	AllowedRoots func() []string
 	// Interval between passes (default [DefaultBackfillInterval]).
 	Interval time.Duration
@@ -81,7 +83,8 @@ type BackfillStats struct {
 	// LastError is the last file error (no transcript content).
 	LastError string `json:"last_error,omitempty"`
 	// IgnoredRoots are transcript roots learned from hooks that are not
-	// under an allowed root (last pass); they are never scanned.
+	// accepted (last pass), limited to those of sessions seen in the last
+	// [ignoredWindow], so the doctor warning clears. They are never scanned.
 	IgnoredRoots []string `json:"ignored_roots,omitempty"`
 	// Skipped counts files whose parse panicked; their unread content was
 	// skipped (the offset moved to the end of the file).
@@ -97,6 +100,10 @@ type Backfill struct {
 
 	mu    sync.Mutex
 	stats BackfillStats
+	// learned are <CLAUDE_CONFIG_DIR>/projects of sessions the ingester saw
+	// ([Backfill.AllowConfigDir]); lastIgnored is the last logged set.
+	learned     []string
+	lastIgnored []string
 
 	runMu  sync.Mutex
 	cancel context.CancelFunc
@@ -222,7 +229,7 @@ func (b *Backfill) Roots(ctx context.Context) ([]string, error) {
 
 // roots is [Backfill.Roots] plus the learned roots it ignored.
 func (b *Backfill) roots(ctx context.Context) (roots, ignored []string, err error) {
-	paths, err := db.New(b.opts.Read).ListTranscriptPaths(ctx)
+	rows, err := db.New(b.opts.Read).ListTranscriptPathsSeen(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -234,13 +241,21 @@ func (b *Backfill) roots(ctx context.Context) (roots, ignored []string, err erro
 	if allowedFn != nil {
 		allowed = allowedFn()
 	}
-	for _, p := range paths {
+	b.mu.Lock()
+	allowed = append(allowed, b.learned...)
+	b.mu.Unlock()
+	home, _ := os.UserHomeDir()
+	recent := b.opts.Now().Add(-ignoredWindow)
+	for _, row := range rows {
+		p := row.TranscriptPath
 		if !strings.EqualFold(filepath.Ext(p), ".jsonl") || !filepath.IsAbs(p) || isUNC(p) {
 			continue // a network share is never scanned
 		}
 		root := filepath.Clean(filepath.Dir(filepath.Dir(p)))
-		if !within(root, allowed) {
-			ignored = append(ignored, root)
+		if !within(root, allowed) && !projectsRoot(root, home) {
+			if seen, err := store.ParseTime(row.LastSeenAt); err != nil || !seen.Before(recent) {
+				ignored = append(ignored, root)
+			}
 			continue
 		}
 		roots = append(roots, root)
@@ -253,6 +268,52 @@ func (b *Backfill) roots(ctx context.Context) (roots, ignored []string, err erro
 		}
 	}
 	return dedupeRoots(roots), dedupeRoots(ignored), nil
+}
+
+// ignoredWindow bounds which ignored roots are reported: only those of
+// sessions seen this recently.
+const ignoredWindow = 30 * 24 * time.Hour
+
+// AllowConfigDir accepts <dir>/projects as a transcript root: the ingester
+// calls it with the CLAUDE_CONFIG_DIR a hook record reported, so a session
+// whose config dir differs from the daemon's (a shell that sets
+// CLAUDE_CONFIG_DIR, a daemon started by launchd, systemd or the Run key)
+// is still backfilled. Relative and UNC paths are ignored. The set lives in
+// memory; after a restart it is learned again from the next hook (and
+// [projectsRoot] accepts the usual layout anyway).
+func (b *Backfill) AllowConfigDir(dir string) {
+	if dir == "" || !filepath.IsAbs(dir) || isUNC(dir) {
+		return
+	}
+	root := filepath.Join(filepath.Clean(dir), "projects")
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !slices.Contains(b.learned, root) && len(b.learned) < 64 {
+		b.learned = append(b.learned, root)
+	}
+}
+
+// projectsRoot reports whether a learned root looks like a Claude Code
+// projects directory wherever its config dir is: its base name is
+// "projects" (transcripts sit at <root>/<encoded cwd>/<session>.jsonl, two
+// levels below, which is how the root was derived), and it is not shallow:
+// at least two path elements below the volume, not the home directory and
+// not one of its ancestors.
+func projectsRoot(root, home string) bool {
+	if !strings.EqualFold(filepath.Base(root), "projects") || isUNC(root) {
+		return false
+	}
+	rest := strings.Trim(filepath.ToSlash(strings.TrimPrefix(root, filepath.VolumeName(root))), "/")
+	if strings.Count(rest, "/") < 1 {
+		return false
+	}
+	if home != "" {
+		h := filepath.Clean(home)
+		if within(h, []string{root}) {
+			return false // root is home or an ancestor of it
+		}
+	}
+	return true
 }
 
 // within reports whether path is one of roots or inside one (compared
@@ -352,8 +413,12 @@ func (b *Backfill) Pass(ctx context.Context) (BackfillStats, error) {
 		return pass, err
 	}
 	pass.Roots, pass.IgnoredRoots = roots, ignored
-	if len(ignored) > 0 {
-		b.opts.Logger.Warn("transcript backfill: ignoring transcript roots outside Claude Code's projects directory", "count", len(ignored))
+	b.mu.Lock()
+	changed := !slices.Equal(ignored, b.lastIgnored)
+	b.lastIgnored = ignored
+	b.mu.Unlock()
+	if changed && len(ignored) > 0 {
+		b.opts.Logger.Warn("transcript backfill: ignoring transcript roots outside Claude Code's projects directories", "count", len(ignored))
 	}
 	for _, root := range roots {
 		if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
