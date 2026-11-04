@@ -6,6 +6,7 @@ import {
   FIELDS,
   WEEKDAYS,
   clockMinutes,
+  draftPatch,
   draftToSettings,
   formatDuration,
   isDirty,
@@ -169,6 +170,23 @@ describe('drafts', () => {
     expect(s.work_hours.sat).toEqual([{ start: '10:00', end: '12:00' }])
     expect(s.work_hours.mon).toEqual(base.work_hours.mon)
     expect(WEEKDAYS.every((w) => Array.isArray(s.work_hours[w]))).toBe(true)
+  })
+})
+
+describe('patches', () => {
+  it('is empty for an untouched draft and holds only changed keys, nested', () => {
+    expect(draftPatch(base, toDraft(base))).toEqual({})
+    const d = toDraft(base)
+    d.fields.grid_minutes = '30'
+    d.fields['update.channel'] = 'beta'
+    d.fields['identity.emails'] = 'a@b.co'
+    d.hours.sun = [{ start: '10:00', end: '11:00' }]
+    expect(draftPatch(base, d)).toEqual({
+      grid_minutes: 30,
+      update: { channel: 'beta' },
+      identity: { emails: ['a@b.co'] },
+      work_hours: { sun: [{ start: '10:00', end: '11:00' }] },
+    })
   })
 })
 

@@ -14,7 +14,6 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"tally/internal/api/apitypes"
-	"tally/internal/engine"
 	"tally/internal/events"
 	"tally/internal/projections"
 	"tally/internal/store"
@@ -217,30 +216,14 @@ func nonNil[T any](s []T) []T {
 }
 
 func (h *handlers) purgeBlobs(ctx context.Context, in *PurgeInput) (*PurgeOutput, error) {
-	if h.d.Store == nil || h.d.Settings == nil {
+	if h.d.Store == nil {
 		return nil, apitypes.NotImplemented("purgeBlobs")
 	}
-	var body PurgeBody
-	if in.Body != nil {
-		body = *in.Body
+	body := in.Body
+	if body.Before.IsZero() {
+		return nil, huma.Error422UnprocessableEntity("before is required: the instant blobs older than are purged")
 	}
-	s, err := h.d.Settings(ctx)
-	if err != nil {
-		return nil, huma.Error500InternalServerError("settings", err)
-	}
-	var cutoff time.Time
-	switch {
-	case body.Before != nil:
-		loc, err := engine.ResolveZone(s.Timezone)
-		if err != nil {
-			loc = time.Local // a system zone without an IANA name (Windows): purge by the OS's local midnight, as the CLI does
-		}
-		cutoff = body.Before.Start(loc)
-	case s.PromptRetentionDays < 0:
-		return &PurgeOutput{Body: PurgeResult{}}, nil // keep forever: nothing to apply
-	default:
-		cutoff = h.now().Add(-time.Duration(s.PromptRetentionDays) * 24 * time.Hour)
-	}
+	cutoff := body.Before
 	kinds := slices.Clone(store.TextBlobKinds)
 	if body.Kind != "" {
 		k := store.BlobKind(body.Kind)

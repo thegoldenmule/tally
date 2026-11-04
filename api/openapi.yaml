@@ -1448,6 +1448,8 @@ components:
       additionalProperties: false
       properties:
         before:
+          description: RFC 3339 instant; blobs created before it are purged
+          format: date-time
           type: string
         kind:
           enum:
@@ -1459,6 +1461,8 @@ components:
             - compact_summary
             - custom_instructions
           type: string
+      required:
+        - before
       type: object
     PurgeResult:
       additionalProperties: false
@@ -4533,7 +4537,8 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/Settings"
+              additionalProperties: {}
+              type: object
         required: true
       responses:
         "200":
@@ -4758,6 +4763,7 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/PurgeBody"
+        required: true
       responses:
         "200":
           content:

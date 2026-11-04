@@ -5,13 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
+	"github.com/gofrs/flock"
 	"github.com/spf13/cobra"
 
 	"tally/internal/api/apitypes"
-	"tally/internal/claudeplugin"
+	"tally/internal/api/system"
 	"tally/internal/runtime"
 	"tally/internal/runtime/client"
 	"tally/internal/store"
@@ -46,35 +48,34 @@ func claudePaths() (runtime.Paths, error) {
 	return runtime.NewPaths(dir, exeSuffix()), nil
 }
 
-// claudeDaemon returns the running daemon's client for the claude commands,
-// or nil.
-func claudeDaemon(cmd *cobra.Command) *client.Client {
+// claudeLocked runs one plugin action under <data>/claude-plugin.lock, the
+// lock the daemon takes for a UI action, so the two never run the claude CLI
+// at once. The action itself always runs here, with the caller's PATH and
+// CLAUDE_CONFIG_DIR; afterwards a running daemon is asked to refresh its
+// cached integration status.
+func claudeLocked(cmd *cobra.Command, fn func() error) error {
 	p, err := claudePaths()
 	if err != nil {
-		return nil
+		return err
 	}
-	return daemonFor(contextOf(cmd), p)
-}
-
-// claudeAction runs install, repair or uninstall through the daemon and
-// returns the fresh status. A claude CLI that is missing prints the manual
-// commands the daemon sent and returns [claudeplugin.ErrCLINotFound], like
-// the direct path.
-func claudeAction(cmd *cobra.Command, c *client.Client, action string) (claudeplugin.Status, error) {
-	var st claudeplugin.Status
-	err := c.DoJSON(contextOf(cmd), http.MethodPost, "/api/integrations/claude/"+action, nil, &st)
-	var se *client.StatusError
-	if errors.As(err, &se) && se.Status == http.StatusFailedDependency {
-		if strings.Contains(se.Detail, "not found on PATH") {
-			fmt.Fprintln(cmd.OutOrStdout(), "The claude CLI was not found on PATH. Run these commands yourself:")
-			for _, m := range se.Messages {
-				fmt.Fprintln(cmd.OutOrStdout(), "  "+m)
-			}
-			return st, claudeplugin.ErrCLINotFound
-		}
-		return st, fmt.Errorf("claude plugin %s failed: %s", action, se.Detail)
+	if err := os.MkdirAll(p.DataDir, 0o700); err != nil {
+		return err
 	}
-	return st, err
+	fl := flock.New(system.PluginLockPath(p.DataDir))
+	ok, err := fl.TryLock()
+	if err != nil {
+		return fmt.Errorf("lock %s: %w", fl.Path(), err)
+	}
+	if !ok {
+		return errors.New("another plugin action is running (in the UI or another command); try again when it finishes")
+	}
+	defer func() { _ = fl.Unlock() }()
+	err = fn()
+	if c := daemonFor(contextOf(cmd), p); c != nil {
+		// A plain authenticated GET: the daemon re-reads the plugin state and emits its status event.
+		_ = c.Do(contextOf(cmd), http.MethodGet, "/api/integrations/claude", nil)
+	}
+	return err
 }
 
 // longClient lifts the default request timeout: an update download or a
@@ -137,18 +138,28 @@ func rebuildViaDaemon(cmd *cobra.Command, c *client.Client, names []string) erro
 	return nil
 }
 
-// purgeViaDaemon runs POST /api/system/purge once per kind. The API takes a
-// local date and the free-text kinds; anything else needs the daemon stopped.
-func purgeViaDaemon(cmd *cobra.Command, c *client.Client, kinds []store.BlobKind, before string) error {
-	if _, err := time.ParseInLocation("2006-01-02", before, time.Local); err != nil {
-		return fmt.Errorf("while the daemon runs, --before must be a date (YYYY-MM-DD); stop the daemon to purge before an instant")
+// daemonZone is the daemon's timezone setting as a location (the OS local
+// zone when it cannot be read or resolved).
+func daemonZone(cmd *cobra.Command, c *client.Client) *time.Location {
+	var s struct {
+		Timezone string `json:"timezone"`
 	}
+	if err := c.Do(contextOf(cmd), http.MethodGet, "/api/settings", &s); err != nil {
+		return time.Local
+	}
+	return zoneOf(s.Timezone)
+}
+
+// purgeViaDaemon runs POST /api/system/purge once per kind with the instant
+// computed here. The API takes the free-text kinds only; anything else needs
+// the daemon stopped.
+func purgeViaDaemon(cmd *cobra.Command, c *client.Client, kinds []store.BlobKind, before time.Time) error {
 	var deleted int64
 	for _, k := range kinds {
 		var res struct {
 			Deleted int64 `json:"deleted"`
 		}
-		body := map[string]string{"kind": string(k), "before": before}
+		body := map[string]string{"kind": string(k), "before": before.UTC().Format(time.RFC3339)}
 		if err := c.DoJSON(contextOf(cmd), http.MethodPost, "/api/system/purge", body, &res); err != nil {
 			var se *client.StatusError
 			if errors.As(err, &se) && (se.Status == http.StatusBadRequest || se.Status == http.StatusUnprocessableEntity) {
@@ -158,6 +169,6 @@ func purgeViaDaemon(cmd *cobra.Command, c *client.Client, kinds []store.BlobKind
 		}
 		deleted += res.Deleted
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "purged %d blobs created before %s (by the daemon)\n", deleted, before)
+	fmt.Fprintf(cmd.OutOrStdout(), "purged %d blobs created before %s (by the daemon)\n", deleted, before.Format(time.RFC3339))
 	return nil
 }

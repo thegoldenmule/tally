@@ -1493,7 +1493,11 @@ export interface components {
             proposal_ids: string[];
         };
         PurgeBody: {
-            before?: string;
+            /**
+             * Format: date-time
+             * @description RFC 3339 instant; blobs created before it are purged
+             */
+            before: string;
             /** @enum {string} */
             kind?: "prompt" | "command" | "last_assistant_message" | "error" | "error_details" | "compact_summary" | "custom_instructions";
         };
@@ -4921,7 +4925,9 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Settings"];
+                "application/json": {
+                    [key: string]: unknown;
+                };
             };
         };
         responses: {
@@ -5144,7 +5150,7 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: {
+        requestBody: {
             content: {
                 "application/json": components["schemas"]["PurgeBody"];
             };

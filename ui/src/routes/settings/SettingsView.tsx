@@ -2,10 +2,10 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { $api } from '@/api/client'
 import { isPathQuery } from '@/api/queryKeys'
-import type { ErrorModel, Settings } from '@/api/types'
+import type { ErrorModel } from '@/api/types'
 import { toast } from '@/lib/toast'
 import { SettingsForm, type SaveFailure } from './SettingsForm'
-import { keyOfServerError } from './settingsSchema'
+import { keyOfServerError, type SettingsPatch } from './settingsSchema'
 
 /** Turns the server's 422 problem into per-field messages. */
 export function failureOf(err: unknown): SaveFailure {
@@ -25,9 +25,9 @@ export function SettingsView() {
   const q = $api.useQuery('get', '/api/settings')
   const put = $api.useMutation('put', '/api/settings')
 
-  const save = async (next: Settings): Promise<SaveFailure | undefined> => {
+  const save = async (patch: SettingsPatch): Promise<SaveFailure | undefined> => {
     try {
-      await put.mutateAsync({ body: next })
+      await put.mutateAsync({ body: patch })
     } catch (err) {
       return failureOf(err)
     }

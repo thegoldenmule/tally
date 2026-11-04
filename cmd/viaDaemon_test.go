@@ -3,12 +3,15 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gofrs/flock"
 	"github.com/spf13/pflag"
 
 	"tally/internal/api"
@@ -16,6 +19,7 @@ import (
 	"tally/internal/api/server"
 	"tally/internal/api/system"
 	"tally/internal/app/projectors"
+	"tally/internal/claudeplugin"
 	"tally/internal/claudeplugin/plugintest"
 	"tally/internal/model"
 	"tally/internal/projections/settings"
@@ -113,41 +117,52 @@ func runCLI(t *testing.T, args ...string) (string, error) {
 	return out.String(), err
 }
 
-func TestClaudeCommandsGoThroughTheDaemon(t *testing.T) {
-	t.Setenv("PATH", t.TempDir()) // no claude CLI: only the daemon's fake can answer
-	data, plugin, _, _ := startTestDaemon(t)
+func init() {
+	// Command tests never find, let alone run, the developer's real claude.
+	claudeplugin.CLIFallback = false
+}
+
+// The claude commands act on the caller's environment (its PATH and
+// CLAUDE_CONFIG_DIR), never through the daemon; afterwards a running daemon
+// is asked to refresh its status.
+func TestClaudeCommandsRunDirectlyAndRefreshTheDaemon(t *testing.T) {
+	t.Setenv("PATH", t.TempDir()) // no claude CLI for the caller
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	data, plugin, _, _ := startTestDaemon(t) // its fake has a CLI; the CLI must not use it
 
 	out, err := runCLI(t, "claude", "status", "--json", "--data-dir", data)
-	if err != nil && !strings.Contains(out, `"health"`) {
-		t.Fatalf("status: %v\n%s", err, out)
+	if !errors.Is(err, errClaudeBroken) || !strings.Contains(out, `"found": false`) {
+		t.Fatalf("status was answered by the daemon, not the caller's environment: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, `"path": "/usr/local/bin/claude"`) {
-		t.Fatalf("status was not answered by the daemon:\n%s", out)
-	}
+	before := len(plugin.Calls())
 	out, err = runCLI(t, "claude", "install", "--data-dir", data)
-	if err != nil || !strings.Contains(out, "Installed tally@tally-local") {
+	if !errors.Is(err, claudeplugin.ErrCLINotFound) || !strings.Contains(out, "claude plugin install tally@tally-local") {
 		t.Fatalf("install: %v\n%s", err, out)
 	}
-	if s, _ := plugin.Status(context.Background()); !s.Plugin.Installed {
-		t.Fatal("the daemon's manager was not asked to install")
+	if s, _ := plugin.Status(context.Background()); s.Plugin.Installed {
+		t.Fatal("the daemon's manager installed on the CLI's behalf")
 	}
-	out, err = runCLI(t, "claude", "repair", "--data-dir", data)
-	if err != nil || !strings.Contains(out, "health is ok") {
-		t.Fatalf("repair: %v\n%s", err, out)
+	if got := plugin.Calls()[before:]; !slices.Contains(got, "Status") {
+		t.Fatalf("daemon was not refreshed: %v", got)
 	}
-	out, err = runCLI(t, "claude", "status", "--data-dir", data)
-	if err != nil || !strings.Contains(out, "health:      ok") {
-		t.Fatalf("status: %v\n%s", err, out)
+	if _, err := os.Stat(system.PluginLockPath(data)); err != nil {
+		t.Fatalf("plugin lock file: %v", err)
 	}
-	out, err = runCLI(t, "claude", "uninstall", "--data-dir", data)
-	if err != nil || !strings.Contains(out, "Uninstalled") {
-		t.Fatalf("uninstall: %v\n%s", err, out)
-	}
+}
 
-	plugin.CLIFound = false
-	out, err = runCLI(t, "claude", "install", "--data-dir", data)
-	if err == nil || !strings.Contains(out, "claude plugin install tally@tally-local") || !strings.Contains(out, "Run these commands yourself") {
-		t.Fatalf("install without CLI: %v\n%s", err, out)
+// A UI action in flight (the daemon's lock) makes the CLI say so.
+func TestClaudeCommandRefusesWhileAnActionRuns(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	data := t.TempDir()
+	fl := flock.New(system.PluginLockPath(data))
+	if ok, err := fl.TryLock(); err != nil || !ok {
+		t.Fatal(err)
+	}
+	defer fl.Unlock()
+	_, err := runCLI(t, "claude", "repair", "--data-dir", data)
+	if err == nil || !strings.Contains(err.Error(), "another plugin action is running") {
+		t.Fatalf("err %v", err)
 	}
 }
 
@@ -197,7 +212,11 @@ func TestRebuildAndPurgeGoThroughTheDaemon(t *testing.T) {
 	if err != nil || !strings.Contains(out, "purged 1 blobs") {
 		t.Fatalf("purge: %v\n%s", err, out)
 	}
-	if _, err := runCLI(t, "purge", "--data-dir", data, "--kind", "prompt", "--before", "2021-01-01T00:00:00Z"); err == nil {
-		t.Fatal("an RFC 3339 instant is not expressible through the API")
+	if _, err := db.PutBlob(context.Background(), store.BlobCommand, []byte("c"), old); err != nil {
+		t.Fatal(err)
+	}
+	out, err = runCLI(t, "purge", "--data-dir", data, "--kind", "text", "--before", "2021-01-01T00:00:00Z")
+	if err != nil || !strings.Contains(out, "purged 1 blobs") {
+		t.Fatalf("purge by instant: %v\n%s", err, out)
 	}
 }

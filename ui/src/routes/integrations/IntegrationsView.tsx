@@ -9,8 +9,12 @@ import { IntegrationsPanel, type ActionFailure, type PluginAction } from './Inte
 
 /** What an action's error body says, with the manual commands the daemon attached to a 424. */
 export function actionFailure(err: unknown, fallback: string): ActionFailure {
-  const e = (err ?? {}) as ErrorModel
-  return { message: e.detail ?? e.title ?? fallback, commands: (e.errors ?? []).map((d) => d.message ?? '').filter(Boolean) }
+  const e = (err ?? {}) as ErrorModel & { code?: string }
+  return {
+    message: e.detail ?? e.title ?? fallback,
+    commands: (e.errors ?? []).map((d) => d.message ?? '').filter(Boolean),
+    cliMissing: e.code === 'claude_cli_missing',
+  }
 }
 
 /** The integrations screen. */

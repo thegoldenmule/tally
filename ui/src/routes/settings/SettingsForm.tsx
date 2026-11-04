@@ -11,11 +11,12 @@ import {
   FIELDS,
   GROUPS,
   WEEKDAYS,
-  draftToSettings,
+  draftPatch,
   isDirty,
   toDraft,
   validateDraft,
   type Draft,
+  type SettingsPatch,
   type FieldDef,
   type Weekday,
 } from './settingsSchema'
@@ -29,8 +30,8 @@ export interface SaveFailure {
 /** Props of {@link SettingsForm}. */
 export interface SettingsFormProps {
   settings: Settings
-  /** Saves the settings; resolves to a failure to show, or undefined on success. */
-  onSave: (next: Settings) => Promise<SaveFailure | undefined>
+  /** Saves the changed keys; resolves to a failure to show, or undefined on success. */
+  onSave: (patch: SettingsPatch) => Promise<SaveFailure | undefined>
 }
 
 const selectClass =
@@ -189,7 +190,7 @@ export function SettingsForm({ settings, onSave }: SettingsFormProps) {
     setSaving(true)
     setSaved(false)
     try {
-      const f = await onSave(draftToSettings(settings, draft))
+      const f = await onSave(draftPatch(settings, draft))
       setFailure(f)
       setSaved(f === undefined)
     } finally {

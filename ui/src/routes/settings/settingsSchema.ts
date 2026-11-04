@@ -278,6 +278,30 @@ export function draftToSettings(base: Settings, d: Draft): Settings {
   return out as unknown as Settings
 }
 
+/** A partial settings document: only the changed keys, nested as the API expects. */
+export type SettingsPatch = Record<string, unknown>
+
+function setNested(obj: Record<string, unknown>, key: string, value: unknown): void {
+  const parts = key.split('.')
+  let o = obj
+  for (const p of parts.slice(0, -1)) o = (o[p] ??= {}) as Record<string, unknown>
+  o[parts[parts.length - 1]] = value
+}
+
+/** The keys of `d` that differ from `base`, as the body of PUT /api/settings (work hours by weekday). */
+export function draftPatch(base: Settings, d: Draft): SettingsPatch {
+  const next = draftToSettings(base, d)
+  const patch: SettingsPatch = {}
+  for (const f of FIELDS) {
+    const nv = getPath(next, f.key)
+    if (JSON.stringify(nv) !== JSON.stringify(getPath(base, f.key))) setNested(patch, f.key, nv)
+  }
+  const days: Record<string, unknown> = {}
+  for (const day of WEEKDAYS) if (JSON.stringify(next.work_hours[day]) !== JSON.stringify(base.work_hours[day])) days[day] = next.work_hours[day]
+  if (Object.keys(days).length > 0) patch.work_hours = days
+  return patch
+}
+
 /** Whether the draft differs from the settings it was made from. */
 export function isDirty(base: Settings, d: Draft): boolean {
   return JSON.stringify(toDraft(base)) !== JSON.stringify(d)

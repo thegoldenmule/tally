@@ -35,19 +35,11 @@ var claudeUninstallCmd = &cobra.Command{
 	Use:   "uninstall",
 	Short: "Uninstall the Claude plugin",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if c := claudeDaemon(cmd); c != nil { // the daemon runs: it owns the plugin lifecycle
-			if _, err := claudeAction(cmd, c, "uninstall"); err != nil {
-				return err
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Uninstalled %s and removed the %s marketplace. Claude Code may leave empty keys in its settings.json.\n",
-				claudeplugin.PluginID, claudeplugin.MarketplaceName)
-			return nil
-		}
 		m, err := claudeManager()
 		if err != nil {
 			return err
 		}
-		if err := m.Uninstall(cmd.Context()); err != nil {
+		if err := claudeLocked(cmd, func() error { return m.Uninstall(cmd.Context()) }); err != nil {
 			return explainNoCLI(cmd, claudeplugin.ManualUninstallCommands(), err)
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "Uninstalled %s and removed the %s marketplace. Claude Code may leave empty keys in its settings.json.\n",

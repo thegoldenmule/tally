@@ -16,6 +16,8 @@ export type PluginAction = 'install' | 'repair' | 'uninstall'
 export interface ActionFailure {
   message: string
   commands: string[]
+  /** The problem's code was claude_cli_missing. */
+  cliMissing?: boolean
 }
 
 /** The retention the one-click change sets (PLAN.md §7.2). */

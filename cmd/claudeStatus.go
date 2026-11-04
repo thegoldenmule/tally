@@ -26,7 +26,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -47,19 +46,13 @@ var claudeStatusCmd = &cobra.Command{
 	Use:   "status",
 	Short: "Show Claude plugin status",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		var s claudeplugin.Status
-		if c := claudeDaemon(cmd); c != nil { // the daemon runs: ask it (it also knows the live sessions)
-			if err := c.Do(contextOf(cmd), http.MethodGet, "/api/integrations/claude", &s); err != nil {
-				return err
-			}
-		} else {
-			m, err := claudeManager()
-			if err != nil {
-				return err
-			}
-			if s, err = m.Status(cmd.Context()); err != nil {
-				return err
-			}
+		m, err := claudeManager()
+		if err != nil {
+			return err
+		}
+		s, err := m.Status(cmd.Context())
+		if err != nil {
+			return err
 		}
 		if claudeStatusJSON {
 			enc := json.NewEncoder(cmd.OutOrStdout())
