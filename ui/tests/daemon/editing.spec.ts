@@ -1,11 +1,14 @@
 // Day editing against the real daemon (WP H, PLAN.md §8.2, §9): the timeline's gestures go through
 // the command queue to the real entry commands, and the results are read back from
 // GET /api/days/{date}. Each test uses its own (otherwise empty) day so the tests can run in
-// parallel with each other and with lanes.spec.ts, which reads 2026-11-02. The staged scenario's
+// parallel with each other and with lanes.spec.ts, which reads 2026-11-02; runDate moves it by
+// whole weeks for each --repeat-each copy and retry, and freshDay empties it first, so the spec
+// can run again on the same daemon. The staged scenario's
 // zone is America/Chicago (CST, UTC−6, in these weeks).
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
+import { freshDay, runDate, withSharedDay } from './helpers'
 import { laneY, tracks, xAt } from '../app/helpers'
 
 interface Entry {
@@ -65,9 +68,10 @@ test.beforeEach(async ({ page }) => {
   await signIn(page)
 })
 
-test('drag moves an entry and an edge drag resizes it', async ({ page }) => {
-  const date = '2026-11-10'
-  const e = await createEntry(page, '2026-11-10T15:00:00Z', '2026-11-10T16:00:00Z') // 09:00–10:00
+test('drag moves an entry and an edge drag resizes it', async ({ page }, testInfo) => {
+  const date = runDate(testInfo, '2026-11-10')
+  await freshDay(page, date) // repeatable: earlier runs left entries here
+  const e = await createEntry(page, `${date}T15:00:00Z`, `${date}T16:00:00Z`) // 09:00–10:00
   await openDay(page, date)
   const el = block(page, e.id)
   const box = (await el.boundingBox())!
@@ -76,57 +80,60 @@ test('drag moves an entry and an edge drag resizes it', async ({ page }) => {
   await el.dragTo(tracks(page), {
     steps: 20,
     sourcePosition: { x: box.width / 2, y: box.height / 2 },
-    targetPosition: { x: (await xAt(page, '2026-11-10T17:32:00Z')) - tbox.x, y: (await laneY(page, 'timesheet')) - tbox.y },
+    targetPosition: { x: (await xAt(page, `${date}T17:32:00Z`)) - tbox.x, y: (await laneY(page, 'timesheet')) - tbox.y },
   })
-  await expect.poll(() => ranges(page, date)).toEqual(['2026-11-10T17:00:00Z/2026-11-10T18:00:00Z'])
+  await expect.poll(() => ranges(page, date)).toEqual([`${date}T17:00:00Z/${date}T18:00:00Z`])
 
   // End edge: 12:00 → 12:28 snaps to 12:30.
   const b2 = (await el.boundingBox())!
   const y = b2.y + b2.height / 2
   await page.mouse.move(b2.x + b2.width - 2, y)
   await page.mouse.down()
-  await page.mouse.move(await xAt(page, '2026-11-10T18:28:00Z'), y, { steps: 10 })
+  await page.mouse.move(await xAt(page, `${date}T18:28:00Z`), y, { steps: 10 })
   await page.mouse.up()
-  await expect.poll(() => ranges(page, date)).toEqual(['2026-11-10T17:00:00Z/2026-11-10T18:30:00Z'])
+  await expect.poll(() => ranges(page, date)).toEqual([`${date}T17:00:00Z/${date}T18:30:00Z`])
 })
 
-test('click-drag on the empty timesheet creates an entry', async ({ page }) => {
-  const date = '2026-11-11'
+test('click-drag on the empty timesheet creates an entry', async ({ page }, testInfo) => {
+  const date = runDate(testInfo, '2026-11-11')
+  await freshDay(page, date) // repeatable: earlier runs left entries here
   await openDay(page, date)
   const y = await laneY(page, 'timesheet')
-  await page.mouse.move(await xAt(page, '2026-11-11T20:05:00Z'), y)
+  await page.mouse.move(await xAt(page, `${date}T20:05:00Z`), y)
   await page.mouse.down()
-  await page.mouse.move(await xAt(page, '2026-11-11T20:50:00Z'), y, { steps: 8 })
+  await page.mouse.move(await xAt(page, `${date}T20:50:00Z`), y, { steps: 8 })
   await page.mouse.up()
-  await expect.poll(() => ranges(page, date)).toEqual(['2026-11-11T20:00:00Z/2026-11-11T21:00:00Z'])
+  await expect.poll(() => ranges(page, date)).toEqual([`${date}T20:00:00Z/${date}T21:00:00Z`])
   await expect(page.getByTestId('project-picker')).toBeFocused()
 })
 
-test('S splits, M merges, and undo/redo replay them on the server', async ({ page }) => {
-  const date = '2026-11-12'
-  const e = await createEntry(page, '2026-11-12T15:00:00Z', '2026-11-12T17:00:00Z') // 09:00–11:00
+test('S splits, M merges, and undo/redo replay them on the server', async ({ page }, testInfo) => {
+  const date = runDate(testInfo, '2026-11-12')
+  await freshDay(page, date) // repeatable: earlier runs left entries here
+  const e = await createEntry(page, `${date}T15:00:00Z`, `${date}T17:00:00Z`) // 09:00–11:00
   await openDay(page, date)
   await select(page, e.id)
   await page.keyboard.press('s')
-  const split = ['2026-11-12T15:00:00Z/2026-11-12T16:00:00Z', '2026-11-12T16:00:00Z/2026-11-12T17:00:00Z']
+  const split = [`${date}T15:00:00Z/${date}T16:00:00Z`, `${date}T16:00:00Z/${date}T17:00:00Z`]
   await expect.poll(() => ranges(page, date)).toEqual(split)
 
   await block(page, e.id).focus()
   await page.keyboard.press('m')
-  await expect.poll(() => ranges(page, date)).toEqual(['2026-11-12T15:00:00Z/2026-11-12T17:00:00Z'])
+  await expect.poll(() => ranges(page, date)).toEqual([`${date}T15:00:00Z/${date}T17:00:00Z`])
 
   await page.keyboard.press('ControlOrMeta+z') // undo the merge
   await expect.poll(() => ranges(page, date)).toEqual(split)
   await page.keyboard.press('ControlOrMeta+z') // undo the split
-  await expect.poll(() => ranges(page, date)).toEqual(['2026-11-12T15:00:00Z/2026-11-12T17:00:00Z'])
+  await expect.poll(() => ranges(page, date)).toEqual([`${date}T15:00:00Z/${date}T17:00:00Z`])
   await page.keyboard.press('ControlOrMeta+Shift+z') // redo the split
   await expect.poll(() => ranges(page, date)).toEqual(split)
 })
 
-test('deleting two entries is one undo step', async ({ page }) => {
-  const date = '2026-11-13'
-  const a = await createEntry(page, '2026-11-13T15:00:00Z', '2026-11-13T16:00:00Z')
-  const b = await createEntry(page, '2026-11-13T17:00:00Z', '2026-11-13T18:00:00Z')
+test('deleting two entries is one undo step', async ({ page }, testInfo) => {
+  const date = runDate(testInfo, '2026-11-13')
+  await freshDay(page, date) // repeatable: earlier runs left entries here
+  const a = await createEntry(page, `${date}T15:00:00Z`, `${date}T16:00:00Z`)
+  const b = await createEntry(page, `${date}T17:00:00Z`, `${date}T18:00:00Z`)
   await openDay(page, date)
   await select(page, a.id)
   await select(page, b.id, ['Shift'])
@@ -139,31 +146,36 @@ test('deleting two entries is one undo step', async ({ page }) => {
 })
 
 test('accepting a suggestion creates an entry, and undo brings the suggestion back', async ({ page }) => {
-  const date = '2026-11-02' // the staged single-repo day, the only one with suggestions
-  await expect.poll(async () => (await day(page, date)).proposals.length, { timeout: 20_000 }).toBeGreaterThan(0)
-  // catalog.spec.ts (WP I) approves this shared day and leaves it approved; with one worker (CI)
-  // it runs first. Reopen it for this test and approve it again afterwards, as it was found.
-  const wasApproved = (await day(page, date)).status === 'approved'
-  if (wasApproved) expect((await page.request.post(`/api/days/${date}/reopen`)).ok()).toBeTruthy()
-  const before = await day(page, date)
-  const p = before.proposals[0]
-  await openDay(page, date)
-  await page.getByRole('button', { name: /^Accept suggestion: / }).first().click()
-  await expect
-    .poll(async () => (await day(page, date)).entries.filter((e) => e.origin === 'proposal').map((e) => `${e.start}/${e.end}`))
-    .toEqual([`${p.start}/${p.end}`])
-  await page.keyboard.press('ControlOrMeta+z')
-  await expect.poll(async () => (await day(page, date)).entries.length).toBe(before.entries.length)
-  await expect.poll(async () => (await day(page, date)).proposals.map((x) => x.id)).toContain(p.id)
-  if (wasApproved) {
-    const d = await day(page, date)
-    expect((await page.request.post(`/api/days/${date}/approve`, { data: { entries_hash: d.entries_hash ?? '' } })).ok()).toBeTruthy()
-  }
+  // The staged day is shared with other specs (and with copies of this one): take turns.
+  test.setTimeout(120_000)
+  await withSharedDay(async () => {
+    const date = '2026-11-02' // the staged single-repo day, the only one with suggestions
+    await expect.poll(async () => (await day(page, date)).proposals.length, { timeout: 20_000 }).toBeGreaterThan(0)
+    // catalog.spec.ts (WP I) approves this shared day and leaves it approved; with one worker (CI)
+    // it runs first. Reopen it for this test and approve it again afterwards, as it was found.
+    const wasApproved = (await day(page, date)).status === 'approved'
+    if (wasApproved) expect((await page.request.post(`/api/days/${date}/reopen`)).ok()).toBeTruthy()
+    const before = await day(page, date)
+    const p = before.proposals[0]
+    await openDay(page, date)
+    await page.getByRole('button', { name: /^Accept suggestion: / }).first().click()
+    await expect
+      .poll(async () => (await day(page, date)).entries.filter((e) => e.origin === 'proposal').map((e) => `${e.start}/${e.end}`))
+      .toEqual([`${p.start}/${p.end}`])
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect.poll(async () => (await day(page, date)).entries.length).toBe(before.entries.length)
+    await expect.poll(async () => (await day(page, date)).proposals.map((x) => x.id)).toContain(p.id)
+    if (wasApproved) {
+      const d = await day(page, date)
+      expect((await page.request.post(`/api/days/${date}/approve`, { data: { entries_hash: d.entries_hash ?? '' } })).ok()).toBeTruthy()
+    }
+  })
 })
 
-test('an edit made elsewhere during a drag gives a 409 toast and the latest version', async ({ page }) => {
-  const date = '2026-11-16'
-  const e = await createEntry(page, '2026-11-16T15:00:00Z', '2026-11-16T16:00:00Z')
+test('an edit made elsewhere during a drag gives a 409 toast and the latest version', async ({ page }, testInfo) => {
+  const date = runDate(testInfo, '2026-11-16')
+  await freshDay(page, date) // repeatable: earlier runs left entries here
+  const e = await createEntry(page, `${date}T15:00:00Z`, `${date}T16:00:00Z`)
   await openDay(page, date)
   const box = (await block(page, e.id).boundingBox())!
   const y = box.y + box.height / 2
@@ -172,11 +184,11 @@ test('an edit made elsewhere during a drag gives a 409 toast and the latest vers
   // Another window changes the entry meanwhile.
   const r = await page.request.patch(`/api/entries/${e.id}`, { data: { expected_version: 1, description: 'from elsewhere' } })
   expect(r.ok()).toBeTruthy()
-  await page.mouse.move(await xAt(page, '2026-11-16T18:30:00Z'), y, { steps: 10 })
+  await page.mouse.move(await xAt(page, `${date}T18:30:00Z`), y, { steps: 10 })
   await page.mouse.up()
   await expect(page.getByText(/changed in another window/)).toBeVisible()
   // Nothing was overwritten: the server kept the other edit and the old range.
-  await expect.poll(() => ranges(page, date)).toEqual(['2026-11-16T15:00:00Z/2026-11-16T16:00:00Z'])
+  await expect.poll(() => ranges(page, date)).toEqual([`${date}T15:00:00Z/${date}T16:00:00Z`])
   expect((await day(page, date)).entries[0]).toMatchObject({ version: 2 })
 })
 
@@ -186,8 +198,10 @@ function pastDate(days: number): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).format(t)
 }
 
-test('an approved day refuses edits with 423 and offers Reopen', async ({ page }) => {
-  const date = pastDate(21)
+test('an approved day refuses edits with 423 and offers Reopen', async ({ page }, testInfo) => {
+  // A week further back for each --repeat-each copy and retry, so copies never share the day.
+  const date = pastDate(21 + 7 * (testInfo.repeatEachIndex * 3 + testInfo.retry))
+  await freshDay(page, date) // repeatable: earlier runs left entries here
   // 16:00Z is 10:00 or 11:00 in Chicago, whatever the season.
   const e = await createEntry(page, `${date}T16:00:00Z`, `${date}T17:00:00Z`)
   await openDay(page, date)
