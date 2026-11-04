@@ -189,6 +189,7 @@ func (e *expander) expandMaster(res *Result, uid string, ev *ics.VEvent, overrid
 	}
 	// Window bounds in the instance's own zone arithmetic.
 	from, to := e.opt.Window.From, e.opt.Window.To
+	brokenRule := false
 	for _, p := range rules {
 		opt, err := rrule.StrToROptionInLocation(p.Value, start.t.Location())
 		if err != nil {
@@ -201,18 +202,8 @@ func (e *expander) expandMaster(res *Result, uid string, ev *ics.VEvent, overrid
 		}
 		// Iterate (not Between) so that sub-daily rules are capped: at most
 		// maxIterations steps in total and maxExpand instances in the window.
-		next := rr.Iterator()
-		inWindow := 0
-		for i := 0; i < maxIterations && inWindow < maxExpand; i++ {
-			t, ok := next()
-			if !ok || !t.Before(to) {
-				break
-			}
-			if t.Before(from) {
-				continue
-			}
-			inWindow++
-			add(icsTime{t, start.date})
+		if !iterateRule(rr, from, to, func(t time.Time) { add(icsTime{t, start.date}) }) {
+			brokenRule = true
 		}
 	}
 	for _, p := range rdates {
@@ -221,7 +212,7 @@ func (e *expander) expandMaster(res *Result, uid string, ev *ics.VEvent, overrid
 		}
 	}
 	// A rule that failed to parse still yields the base instance.
-	if len(rules) > 0 && len(instances) == 0 && !e.anyRuleParses(rules, start) {
+	if len(rules) > 0 && len(instances) == 0 && (brokenRule || !e.anyRuleParses(rules, start)) {
 		add(start)
 	}
 	// RDATE/RRULE series may include DTSTART itself; RFC 5545 says DTSTART is
@@ -238,6 +229,32 @@ func (e *expander) expandMaster(res *Result, uid string, ev *ics.VEvent, overrid
 		t := instances[k]
 		e.emit(res, uid, ev, t, &start, k)
 	}
+}
+
+// iterateRule calls add for the instances of rr inside [from, to), capped at
+// maxIterations steps and maxExpand instances. rrule-go panics on some rules
+// it accepts (for example BYDAY=8FR, found by FuzzExpand); that is recovered
+// and reported as ok == false so one bad feed cannot crash the daemon.
+func iterateRule(rr *rrule.RRule, from, to time.Time, add func(time.Time)) (ok bool) {
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
+	next := rr.Iterator()
+	inWindow := 0
+	for i := 0; i < maxIterations && inWindow < maxExpand; i++ {
+		t, more := next()
+		if !more || !t.Before(to) {
+			break
+		}
+		if t.Before(from) {
+			continue
+		}
+		inWindow++
+		add(t)
+	}
+	return true
 }
 
 func (e *expander) anyRuleParses(rules []*ics.IANAProperty, start icsTime) bool {

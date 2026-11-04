@@ -94,3 +94,9 @@ jobs:
 
       - name: Hook benchmark
         run: task bench:hook
+
+      # Real binaries in an isolated sandbox: install, daemon, hook event,
+      # update with takeover, rollback, uninstall. Reuses the build cache the
+      # Go tests warmed (same tally_e2e build as the compose update test).
+      - name: Lifecycle (install, update, rollback, uninstall)
+        run: task lifecycle

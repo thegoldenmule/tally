@@ -22,9 +22,12 @@ describe('toBody', () => {
     expect(toBody({ ...emptyForm('ics_file'), displayName: 'F', path: '/c.ics', url: 'https://ignored' })).toEqual({
       kind: 'ics_file', display_name: 'F', path: '/c.ics', approved_hosts: [],
     })
-    expect(toBody({ ...emptyForm('caldav'), displayName: 'C', url: 'https://dav', username: 'me', password: 'p w' })).toMatchObject({
-      username: 'me', password: 'p w', url: 'https://dav',
-    })
+    const caldav = toBody({ ...emptyForm('caldav'), displayName: 'C', url: 'https://dav', username: 'me', password: 'p w' })
+    expect(caldav).toMatchObject({ username: 'me', password: 'p w', url: 'https://dav' })
+    expect(caldav.allow_private).toBeUndefined()
+    expect(toBody({ ...emptyForm('caldav'), allowPrivate: true }).allow_private).toBe(true)
+    // The opt-in is CalDAV only.
+    expect(toBody({ ...emptyForm('ics_url'), allowPrivate: true }).allow_private).toBeUndefined()
   })
 })
 
@@ -39,7 +42,7 @@ describe('toggleHost', () => {
 })
 
 describe('syncStatus', () => {
-  const base: CalendarSource = { id: 's', kind: 'ics_url', display_name: 'W', approved_hosts: [], event_count: 3 }
+  const base: CalendarSource = { id: 's', kind: 'ics_url', display_name: 'W', approved_hosts: [], allow_private: false, event_count: 3 }
   it('describes errors, never-synced and the last sync', () => {
     expect(syncStatus({ ...base, last_error: 'server answered 404' })).toBe('Last sync failed: server answered 404')
     expect(syncStatus(base)).toBe('Not synced yet')

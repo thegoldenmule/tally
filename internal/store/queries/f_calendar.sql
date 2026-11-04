@@ -3,15 +3,16 @@
 -- string comparison orders them.
 
 -- name: UpsertCalendarSource :exec
-INSERT INTO calendar_sources (id, kind, display_name, secret_ref, host, approved_hosts_json, added_at)
+INSERT INTO calendar_sources (id, kind, display_name, secret_ref, host, approved_hosts_json, allow_private, added_at)
 VALUES (sqlc.arg(id), sqlc.arg(kind), sqlc.arg(display_name), sqlc.arg(secret_ref), sqlc.arg(host),
-        sqlc.arg(approved_hosts_json), sqlc.arg(added_at))
+        sqlc.arg(approved_hosts_json), sqlc.arg(allow_private), sqlc.arg(added_at))
 ON CONFLICT (id) DO UPDATE SET
   kind = excluded.kind,
   display_name = excluded.display_name,
   secret_ref = excluded.secret_ref,
   host = excluded.host,
-  approved_hosts_json = excluded.approved_hosts_json;
+  approved_hosts_json = excluded.approved_hosts_json,
+  allow_private = excluded.allow_private;
 
 -- name: DeleteCalendarSource :exec
 DELETE FROM calendar_sources WHERE id = sqlc.arg(id);
@@ -20,11 +21,11 @@ DELETE FROM calendar_sources WHERE id = sqlc.arg(id);
 DELETE FROM calendar_events WHERE source_id = sqlc.arg(source_id);
 
 -- name: ListCalendarSources :many
-SELECT id, kind, display_name, secret_ref, host, approved_hosts_json, added_at
+SELECT id, kind, display_name, secret_ref, host, approved_hosts_json, allow_private, added_at
 FROM calendar_sources ORDER BY added_at, id;
 
 -- name: GetCalendarSource :one
-SELECT id, kind, display_name, secret_ref, host, approved_hosts_json, added_at
+SELECT id, kind, display_name, secret_ref, host, approved_hosts_json, allow_private, added_at
 FROM calendar_sources WHERE id = sqlc.arg(id);
 
 -- name: UpsertCalendarEvent :exec

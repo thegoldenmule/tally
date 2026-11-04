@@ -20,11 +20,13 @@ export interface CalendarForm {
   password: string
   /** Redirect hosts the user approved (from a test's hosts_needing_approval). */
   approvedHosts: string[]
+  /** CalDAV only: the server's own name may resolve to a LAN address (CCR K-1). Off by default. */
+  allowPrivate: boolean
 }
 
 /** An empty form. */
 export function emptyForm(kind: CalendarKind = 'ics_url'): CalendarForm {
-  return { kind, displayName: '', url: '', path: '', username: '', password: '', approvedHosts: [] }
+  return { kind, displayName: '', url: '', path: '', username: '', password: '', approvedHosts: [], allowPrivate: false }
 }
 
 /** Human names of the source kinds. */
@@ -59,6 +61,7 @@ export function toBody(f: CalendarForm): CalendarSourceBody {
   if (f.kind === 'caldav') {
     body.username = f.username.trim()
     body.password = f.password
+    if (f.allowPrivate) body.allow_private = true
   }
   return body
 }

@@ -191,4 +191,4 @@ func TestCalDAVChangeTagUsesDiscoveredEndpoint(t *testing.T) {
 	}
 }
 
-func newClient(source, host string) *http.Client { return egress.New(Rules(source, host, nil)) }
+func newClient(source, host string) *http.Client { return egress.New(Rules(source, host, nil, false)) }
