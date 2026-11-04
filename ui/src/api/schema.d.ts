@@ -748,6 +748,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/system/doctor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Run tally doctor's checks inside the daemon */
+        get: operations["runDoctor"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/system/purge": {
         parameters: {
             query?: never;
@@ -997,6 +1014,21 @@ export interface components {
             occurrences: number;
             ok: boolean;
         };
+        ClaudeIntegration: {
+            advice: string[];
+            claude_cli: components["schemas"]["CLIInfo"];
+            daemon_version: string;
+            /** @enum {string} */
+            health: "ok" | "degraded" | "broken";
+            last_event?: components["schemas"]["LastEvent"];
+            manual_commands: components["schemas"]["ManualCommands"];
+            marketplace_registered: boolean;
+            plugin: components["schemas"]["PluginInfo"];
+            policy_blockers: components["schemas"]["PolicyBlocker"][];
+            rendered_version: string;
+            stale_sessions: components["schemas"]["StaleSession"][];
+            transcripts: components["schemas"]["TranscriptInfo"];
+        };
         Client: {
             archived: boolean;
             billable_default: boolean;
@@ -1150,6 +1182,20 @@ export interface components {
             expected_versions: {
                 [key: string]: number;
             };
+        };
+        DoctorReport: {
+            /** Format: date-time */
+            generated_at: string;
+            ok: boolean;
+            results: components["schemas"]["DoctorResult"][];
+            version: string;
+        };
+        DoctorResult: {
+            detail: string;
+            fix?: string;
+            name: string;
+            /** @enum {string} */
+            status: "ok" | "warn" | "fail" | "skip";
         };
         Entry: {
             billable: boolean;
@@ -1348,6 +1394,11 @@ export interface components {
             /** Format: int64 */
             tool_count: number;
         };
+        ManualCommands: {
+            install: string[];
+            repair: string[];
+            uninstall: string[];
+        };
         MarkGapBody: {
             date: string;
             /** Format: date-time */
@@ -1489,7 +1540,11 @@ export interface components {
             proposal_ids: string[];
         };
         PurgeBody: {
-            before?: string;
+            /**
+             * Format: date-time
+             * @description RFC 3339 instant; blobs created before it are purged
+             */
+            before: string;
             /** @enum {string} */
             kind?: "prompt" | "command" | "last_assistant_message" | "error" | "error_details" | "compact_summary" | "custom_instructions";
         };
@@ -1680,20 +1735,6 @@ export interface components {
             last_seen: string;
             plugin_version: string;
             session_id: string;
-        };
-        Status: {
-            advice: string[];
-            claude_cli: components["schemas"]["CLIInfo"];
-            daemon_version: string;
-            /** @enum {string} */
-            health: "ok" | "degraded" | "broken";
-            last_event?: components["schemas"]["LastEvent"];
-            marketplace_registered: boolean;
-            plugin: components["schemas"]["PluginInfo"];
-            policy_blockers: components["schemas"]["PolicyBlocker"][];
-            rendered_version: string;
-            stale_sessions: components["schemas"]["StaleSession"][];
-            transcripts: components["schemas"]["TranscriptInfo"];
         };
         SystemInfo: {
             arch: string;
@@ -3960,7 +4001,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Status"];
+                    "application/json": components["schemas"]["ClaudeIntegration"];
                 };
             };
             /** @description Error */
@@ -3989,7 +4030,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Status"];
+                    "application/json": components["schemas"]["ClaudeIntegration"];
                 };
             };
             /** @description Conflict */
@@ -4036,7 +4077,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Status"];
+                    "application/json": components["schemas"]["ClaudeIntegration"];
                 };
             };
             /** @description Conflict */
@@ -4087,7 +4128,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Status"];
+                    "application/json": components["schemas"]["ClaudeIntegration"];
                 };
             };
             /** @description Bad Request */
@@ -4134,7 +4175,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Status"];
+                    "application/json": components["schemas"]["ClaudeIntegration"];
                 };
             };
             /** @description Conflict */
@@ -5042,7 +5083,9 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Settings"];
+                "application/json": {
+                    [key: string]: unknown;
+                };
             };
         };
         responses: {
@@ -5240,6 +5283,35 @@ export interface operations {
             };
         };
     };
+    runDoctor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DoctorReport"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     purgeBlobs: {
         parameters: {
             query?: never;
@@ -5247,7 +5319,7 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: {
+        requestBody: {
             content: {
                 "application/json": components["schemas"]["PurgeBody"];
             };

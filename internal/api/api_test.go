@@ -39,7 +39,7 @@ var planOps = []string{
 	"POST /api/integrations/claude/uninstall", "POST /api/integrations/claude/retention",
 	"GET /api/system", "POST /api/system/update/check", "POST /api/system/update/apply", "POST /api/system/update/rollback",
 	"POST /api/system/rebuild", "POST /api/system/purge", "POST /api/system/backup",
-	"GET /api/events",
+	"GET /api/events", "GET /api/system/doctor", // doctor: WP J, additive
 	"POST /api/export",
 	"GET /api/stream",
 }

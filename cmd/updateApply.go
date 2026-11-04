@@ -22,6 +22,7 @@ THE SOFTWARE.
 package cmd
 
 import (
+	"fmt"
 	"os"
 
 	"github.com/spf13/cobra"
@@ -37,6 +38,15 @@ var updateApplyCmd = &cobra.Command{
 		"<data>/bin/tally by rename (the old binary is kept as bin/tally.prev).",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if c := updateDaemon(cmd); c != nil { // the daemon runs: it downloads, applies and restarts itself
+			st, err := updateAction(cmd, c, "apply")
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "Update to %s is %s; the daemon restarts itself to finish it (tally status shows the new version).\n",
+				st.LatestVersion, st.State)
+			return nil
+		}
 		u, p, err := newUpdater()
 		if err != nil {
 			return err
