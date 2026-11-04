@@ -71,6 +71,17 @@ describe('LiveSessions', () => {
     expect(s2.textContent).toContain('older than the daemon')
   })
 
+  it('shows the session start in the settings zone, not the browser zone (WP P5-time)', () => {
+    const session = {
+      session_id: 's1', surface: 'cli', attended: true, cwd: '/w', started_at: '2026-11-03T12:00:00Z',
+      last_seen_at: '2026-11-03T12:00:00Z', last_hook_event: 'Stop', plugin_version: '0.3.0',
+    }
+    act(() => root.render(<LiveSessions sessions={[session]} now={now} tz="Asia/Kathmandu" />))
+    expect(host.querySelector('[data-testid=session-started]')!.textContent).toBe('2026-11-03 17:45 GMT+5:45')
+    act(() => root.render(<LiveSessions sessions={[session]} now={now} tz="Pacific/Kiritimati" />))
+    expect(host.querySelector('[data-testid=session-started]')!.textContent).toBe('2026-11-04 02:00 GMT+14')
+  })
+
   it('says so when no session is open', () => {
     act(() => root.render(<LiveSessions sessions={[]} now={now} />))
     expect(host.textContent).toContain('No Claude sessions are open')

@@ -6,6 +6,7 @@ import { $api } from '@/api/client'
 import { isPathQuery } from '@/api/queryKeys'
 import type { ErrorModel } from '@/api/types'
 import { toast } from '@/lib/toast'
+import { useSettingsZone } from '@/timeline/review'
 import { DoctorPanel } from './DoctorPanel'
 import { EventLog } from './EventLog'
 import { formatBytes } from './format'
@@ -20,6 +21,7 @@ function problem(err: unknown, fallback: string): string {
 export function SystemView() {
   const qc = useQueryClient()
   const q = $api.useQuery('get', '/api/system')
+  const tz = useSettingsZone()
   const check = $api.useMutation('post', '/api/system/update/check')
   const apply = $api.useMutation('post', '/api/system/update/apply')
   const rollback = $api.useMutation('post', '/api/system/update/rollback')
@@ -96,7 +98,7 @@ export function SystemView() {
       {q.isError && <p role="alert">Could not load the system information.</p>}
       {q.data && (
         <div className="flex flex-col gap-6">
-          <SystemPanel info={q.data} busy={busy} notice={notice} onAction={onAction} />
+          <SystemPanel info={q.data} busy={busy} notice={notice} onAction={onAction} tz={tz} />
           <EventLog eventCount={q.data.event_count} />
           <DoctorPanel />
         </div>
