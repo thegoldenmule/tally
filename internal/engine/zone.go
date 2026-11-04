@@ -53,19 +53,45 @@ func loadNamed(name string) (*time.Location, error) {
 	return loc, nil
 }
 
-// systemZoneName finds the IANA name of the system zone.
+// zoneSources are where [systemZoneName] looks for the system zone; tests
+// replace them to simulate other machines (Windows without TZ, a POSIX TZ
+// rule, a copied /etc/localtime).
+type zoneSources struct {
+	lookupEnv func(string) (string, bool)
+	readlink  func(string) (string, error)
+	local     func() string // time.Local's name
+}
+
+var sysZone = zoneSources{
+	lookupEnv: os.LookupEnv,
+	readlink:  os.Readlink,
+	local:     func() string { return time.Local.String() },
+}
+
+// systemZoneName finds the IANA name of the system zone. A candidate that
+// does not load (a POSIX rule such as TZ="EST+5", a zoneinfo path to a zone
+// this build does not know) is skipped, so the caller ends at
+// [ErrSystemZoneUnknown] (the API's 409 asking for the setting) rather than
+// an opaque load error.
 func systemZoneName() (string, bool) {
-	if tz, ok := os.LookupEnv("TZ"); ok && tz != "" {
-		if name := zoneFromPath(strings.TrimPrefix(tz, ":")); name != "" {
+	loads := func(name string) bool {
+		if name == "" || name == "Local" {
+			return false
+		}
+		_, err := time.LoadLocation(name)
+		return err == nil
+	}
+	if tz, ok := sysZone.lookupEnv("TZ"); ok && tz != "" {
+		if name := zoneFromPath(strings.TrimPrefix(tz, ":")); loads(name) {
 			return name, true
 		}
 	}
-	if target, err := os.Readlink("/etc/localtime"); err == nil {
-		if name := zoneFromPath(target); name != "" && strings.Contains(filepath.ToSlash(target), "zoneinfo/") {
+	if target, err := sysZone.readlink("/etc/localtime"); err == nil {
+		if name := zoneFromPath(target); strings.Contains(filepath.ToSlash(target), "zoneinfo/") && loads(name) {
 			return name, true
 		}
 	}
-	if n := time.Local.String(); n != "Local" && n != "" {
+	if n := sysZone.local(); loads(n) {
 		return n, true
 	}
 	return "", false
