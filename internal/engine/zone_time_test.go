@@ -48,8 +48,12 @@ func TestResolveZoneFallbacks(t *testing.T) {
 		{"link outside zoneinfo falls through", nil, "/etc/mytz", "Local", ""},
 		{"link to an unknown zone falls through to Local's name", nil, "/usr/share/zoneinfo/Mars/Olympus", "Asia/Kolkata", "Asia/Kolkata"},
 		{"TZ wins over the link", map[string]string{"TZ": ":Etc/GMT+12"}, "/usr/share/zoneinfo/America/Chicago", "Local", "Etc/GMT+12"},
-		{"bad TZ falls through to the link", map[string]string{"TZ": "Not/AZone"}, "/usr/share/zoneinfo/America/Chicago", "Local", "America/Chicago"},
-		{"TZ path outside zoneinfo falls through", map[string]string{"TZ": "/etc/localtime"}, "", "UTC", "UTC"},
+		// A set TZ decides: one that does not load never falls through to
+		// another zone (it would silently track the wrong one).
+		{"bad TZ does not fall through to the link", map[string]string{"TZ": "Not/AZone"}, "/usr/share/zoneinfo/America/Chicago", "Local", ""},
+		{"POSIX TZ rule on macOS/Linux is unknown", map[string]string{"TZ": "EST+5"}, "/var/db/timezone/zoneinfo/America/Chicago", "UTC", ""},
+		{"TZ file path resolves through its link", map[string]string{"TZ": ":/etc/localtime"}, "/usr/share/zoneinfo/Europe/London", "UTC", "Europe/London"},
+		{"TZ file path without a zoneinfo link is unknown", map[string]string{"TZ": "/etc/mytz"}, "", "UTC", ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -68,11 +68,12 @@ var sysZone = zoneSources{
 	local:     func() string { return time.Local.String() },
 }
 
-// systemZoneName finds the IANA name of the system zone. A candidate that
-// does not load (a POSIX rule such as TZ="EST+5", a zoneinfo path to a zone
-// this build does not know) is skipped, so the caller ends at
-// [ErrSystemZoneUnknown] (the API's 409 asking for the setting) rather than
-// an opaque load error.
+// systemZoneName finds the IANA name of the system zone. When TZ is set
+// and non-empty it decides: a value that does not name a loadable zone (a
+// POSIX rule such as TZ="EST+5", an unknown name) makes the zone unknown,
+// so the caller ends at [ErrSystemZoneUnknown] (the API's 409 asking for
+// the setting) instead of silently using /etc/localtime or time.Local.
+// Without TZ, a link or time.Local name that does not load is skipped.
 func systemZoneName() (string, bool) {
 	loads := func(name string) bool {
 		if name == "" || name == "Local" {
@@ -82,9 +83,22 @@ func systemZoneName() (string, bool) {
 		return err == nil
 	}
 	if tz, ok := sysZone.lookupEnv("TZ"); ok && tz != "" {
-		if name := zoneFromPath(strings.TrimPrefix(tz, ":")); loads(name) {
+		// TZ set and non-empty is what the system uses: if it does not name
+		// a zone this build can load, the zone is unknown. Falling through
+		// to /etc/localtime or time.Local would silently pick another zone.
+		// A TZ file path outside zoneinfo (":/etc/localtime" in many
+		// containers) names the zone its symlink points at.
+		p := strings.TrimPrefix(tz, ":")
+		name := zoneFromPath(p)
+		if name == "" && strings.HasPrefix(filepath.ToSlash(p), "/") {
+			if target, err := sysZone.readlink(p); err == nil && strings.Contains(filepath.ToSlash(target), "zoneinfo/") {
+				name = zoneFromPath(target)
+			}
+		}
+		if loads(name) {
 			return name, true
 		}
+		return "", false
 	}
 	if target, err := sysZone.readlink("/etc/localtime"); err == nil {
 		if name := zoneFromPath(target); strings.Contains(filepath.ToSlash(target), "zoneinfo/") && loads(name) {
