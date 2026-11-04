@@ -1,0 +1,78 @@
+# Handoff: WP K, backfill, git and the Sources UI (Phase 4)
+
+| | |
+|---|---|
+| Branch | `wp/K`, from `origin/main` at `b185759`, rebased onto `bf9d833` (WP V2 merged) |
+| Date | 2026-11-03 |
+| Local OS | macOS (Darwin 25.3.0 arm64), Go 1.27.0, git 2.50.1, pnpm 11.1.3 |
+| Status | Done, except the per-source AllowPrivate toggle: **BLOCKED: CCR K-1** (that item only) |
+
+## 1. Summary
+
+- **Transcript backfill** (`internal/sources/claude/{transcript,backfill}.go`, service `transcript-backfill`, PLAN §7.2):
+  - Roots are learned from the hooks' `transcript_path` (`sessions.transcript_path` → `<root>/<encoded cwd>/<session>.jsonl`); only when no hook reported one does it fall back to `$CLAUDE_CONFIG_DIR/projects` or `~/.claude/projects` (`DefaultTranscriptRoot`). It reads `<root>/*/*.jsonl` and `<root>/*/*/subagents/*.jsonl`.
+  - `backfill_offsets(path, offset, size, mtime, prompt_id, scanned_at)`: unchanged files cost one stat; a file shorter than its offset is read again from 0 (counted as truncated; event ids deduplicate); a trailing partial line is left for the next pass; the last `promptId` is kept so assistant lines after the offset still join their turn.
+  - Defensive parser: only the `type` member is decoded for the skip list (`attachment`, `system`, `api-request*`, `cost-state`, `session-owner`, `last-prompt`, `tools-used`, `atis-latch`, `queue-operation`, `mode`, `permission-mode`, `file-history-snapshot`, `ai-title`), so session-owner ids and request bodies are never decoded. user/assistant lines are decoded into metadata only (no message content). Malformed, unknown-type and incomplete lines are counted as unknown; lines over 4 MiB as oversized. Heartbeats are thinned to one per 30 s per prompt (plus the latest).
+  - Each kept line becomes `claude.transcript_seen` (id `transcript:<session>:<uuid>`, source `backfill`, occurred_at = line timestamp).
+- **Turns projector** (B's, extended; `SchemaVersion` 1 → 2 so existing databases rebuild; `internal/projections/turns/transcript.go`):
+  - A human prompt (main-thread user line with `promptSource` typed|sdk or `turnOrigin` human|sdk) is a `transcript.prompt` fact; every other line a `transcript.heartbeat` fact of its prompt.
+  - Transcripts only fill holes: a turn with a hook `UserPromptSubmit` ignores all transcript facts; otherwise the transcript prompt starts the turn (`source = backfill`, plus a prompt interaction) and transcript heartbeats count with the hook facts (a hook Stop still ends it).
+  - Dedupe by `promptId` first; a transcript prompt without one is dropped when a hook prompt of the session lies within ±2 s. Both arrival orders are recomputed (a later hook prompt replaces the backfilled turn and removes its interaction); tested over every permutation.
+- **Git scanner** (`internal/sources/git`, service `git-scanner`, PLAN §7.4): per known repo, every `git_scan` and ~2 s after a Claude `Stop`/`StopFailure` in that repo (it observes the store's `OnAppend`), `git -C <root> log --all --since=… --fixed-strings --regexp-ignore-case --author=<e1> --author=<e2> … --name-only`. Emails = `identity.emails` ∪ `git -C <root> config user.email` (fallback: the repo's discovered email). No email → skipped with the reason, and `Args` refuses to build a command without `--author`. Ignored and missing repos are skipped too. First scan reaches back 30 days (or to the newest stored commit − 1 h); later scans from the last scan − 1 h. `git.commit_seen` ids are `git:<repo>:<sha>`.
+- **Commits projection** (`internal/sources/git/projector`, table `commits`, migration `00005_k_sources`), registered in `internal/app/projectors`. `daymodel.Builder.Snapshot` now reads the commits authored inside the padded day.
+- **Sources API** (`internal/api/sources`): calendars list/add/test/sync/patch/delete and repos list/ignore, over `sources.Calendars`. `internal/api/sources/calsvc` adapts WP F's `calendar.Manager`, `Repo` and `Poller` (the API cannot import `calendar`: calendar → app → api cycles). `testCalendar` fetches through `egress.New` with exactly the rules the source would get (its host + approved hosts); a redirect to another host comes back in `hosts_needing_approval` (probing continues down the chain, up to 5 hosts); secrets never appear in responses or errors. Add/patch/remove refresh the poller.
+- **Sources page** (`ui/src/routes/sources/**`): calendar list (sync status, Sync now, rename, revoke approved hosts, remove), the add form (kind, name, URL/path/CalDAV credentials, Test, explicit "Approve <host>" checkboxes, Save disabled until every reported host is approved), repo list with an "Ignore <repo>" switch, identity emails editor (GET/PUT `/api/settings`; shows a note while that endpoint is WP J's 501 stub).
+- **Wiring** (`internal/app/compose`): both services registered after the calendar poller; the scanner gets the store's `OnAppend`; `sources.Deps` wired; `/control/diagnostics` gains `backfill` and `git`; the SSE bridge sends `day.changed` for `claude.transcript_seen`. In `go test` the backfill's fallback root is the scratch Claude config dir.
+- **doctor**: new checks `transcripts` (lines, prompts, heartbeats, unknown/oversized → warn, file errors) and `git_scanner` (repos skipped for no email → warn with the fix).
+- **P3 E2E smoke**: `scenario.Drafts` now appends each scenario's commits as `git.commit_seen`; `TestDaemonServesScenarioDays` and `TestScenariosFromProjections` compare **all 18 scenarios with `expected.json` byte for byte** (the commits exception list is gone).
+
+## 2. Files changed
+
+- New: `internal/sources/git/{scanner.go,scanner_test.go,hidewindow_other.go,hidewindow_windows.go}`, `internal/sources/git/projector/{projector.go,projector_test.go}`, `internal/sources/claude/{transcript.go,backfill.go,transcript_test.go}`, `internal/projections/turns/{transcript.go,transcript_test.go}`, `internal/api/sources/handlers.go`, `internal/api/sources/calsvc/{calsvc.go,calsvc_test.go}`, `internal/app/doctorchecks/{sources.go,sources_test.go}`, `internal/store/migrations/00005_k_sources.sql`, `internal/store/queries/k.sql`, generated `internal/store/db/k.sql.go`, `ui/src/routes/sources/{SourcesPage,AddCalendar,CalendarList,RepoList,IdentityEmails}.tsx`, `ui/src/routes/sources/model{,.test}.ts`, `ui/tests/daemon/sources.spec.ts`, `docs/ccr/K-1.md`, this file.
+- Modified (owned): `internal/api/sources/sources.go` (Deps, `Calendars`, `ErrNotFound`, `Invalid`; operation signatures and body types unchanged, so `api/openapi.yaml` and `schema.d.ts` are unchanged), `internal/projections/turns/turns.go`, `ui/src/routes/sources/route.tsx`, `internal/app/projectors/projectors.go`, `internal/app/compose/compose.go`, generated `internal/store/db/models.go`.
+- Modified outside the listed paths (small, each needed by the DoD; see §4): `internal/app/daymodel/{daymodel.go,daymodel_test.go}`, `internal/app/scenario/{scenario.go,stage.go}`, `internal/app/compose/{compose_test.go,bridge.go,e2e.go}`, `internal/app/doctorchecks/doctorchecks.go` (two list entries), `internal/projections/builtin/property_test.go` (transcript events in the generator), `ui/playwright.config.ts`.
+- No new dependencies (`go-keyring` was already direct).
+
+## 3. Commands run and results (local macOS leg)
+
+| Command | Result |
+|---|---|
+| `goose -dir internal/store/migrations create k_sources sql`, later `goose … fix` | `20261103233846_k_sources.sql` → `00005_k_sources.sql` |
+| `sqlc generate` | OK |
+| `go test ./internal/projections/... ./internal/sources/... ./internal/api/... ./internal/app/... ./internal/store/... ./cmd/...` | pass (compose incl. `TestRealUpdate`/`Rollback` ≈ 11 s) |
+| `GOOS=windows go vet` / `GOOS=linux go vet` on sources, api, app | clean |
+| `staticcheck -tags tally_e2e ./internal/app/...` | clean |
+| `pnpm exec vitest run --project unit src/routes/sources` | 7 passed |
+| **`task check`** (after rebasing onto `bf9d833`) | **green**; only the existing oxlint warnings |
+| **`task e2e`** | **38 passed**, including `[daemon] sources.spec.ts` (ICS add with redirect approval, sync, remove; repo ignore/track) |
+| `pgrep -fl 'daemon --port'` after the runs | nothing left running |
+
+Safety: tests use temp transcript roots, temp git repos with `GIT_CONFIG_GLOBAL` pointed at an empty file and a scratch `HOME`, and `keyring.MockInit()`. The Playwright daemon runs with `-tags tally_e2e` and `TALLY_E2E_MOCK_KEYRING=1`, so no calendar secret reaches the real keychain; its transcript roots are the fixture's nonexistent `/Users/me/...` paths and its `CLAUDE_CONFIG_DIR` is scratch. The real `~/.claude/projects` was never read.
+
+## 4. Deviations and decisions
+
+- **Migration renumbered to `00005_k_sources.sql` in the branch** (goose fix). With the timestamped name, `TestSchemaNewerIsReturned` (which inserts version 99999) and the real-update probe migration (99990) sat below the newest version and the tests hung or misbehaved. If H/I/J also take 00005, `goose fix` at merge sorts it out.
+- **`calsvc` adapter package**: needed because of the import cycle; the handler slice only knows `sources.Calendars`.
+- **Outside-ownership edits**: daymodel (commits as engine inputs) and the scenario helpers/tests are what "make the P3 smoke match expected.json for all 18 scenarios" requires; bridge (SSE for backfilled days); doctorchecks (the brief asks for doctor reporting); `compose/e2e.go` + `playwright.config.ts` (keychain safety for the e2e Sources test); the builtin property test (replay = incremental now covers transcript events).
+- **"on Stop"** is read as the Claude `Stop`/`StopFailure` hook (PLAN §7.4), not the service's Stop.
+- **Backfilled turns carry no repo id** (transcript lines have `cwd` and `gitBranch` but no repo root), so the engine keys them `dir:<cwd>`; `dir` rules map them.
+- **A heartbeat without a `promptId`** (older Claude Code) joins the latest transcript prompt of its session at apply time. Backfill appends in file order, so this holds in practice, but it is the one order-dependent path.
+- **Identity emails** use WP J's `GET/PUT /api/settings`; until J merges the editor shows a note instead of failing.
+- **Not done here**: the §7.2 retention action (`cleanupPeriodDays`, `/api/integrations/claude/retention`): it is WP J's endpoint and K.md does not list it.
+
+## 5. `[verify]` items
+
+- Resolved: `git log --fixed-strings --regexp-ignore-case --author=<email>` matches case-insensitively, excludes plus-addresses and other authors, and `--all` finds side-branch commits (temp-repo test, git 2.50 on macOS). Windows/Linux: this PR's CI.
+- Remaining: transcript format drift is only counted (doctor `transcripts`); real long transcripts (MB-sized api-request lines) were exercised synthetically (oversized test), not on a real user's history.
+
+## 6. Open questions
+
+1. CCR K-1 (AllowPrivate per source): approve and apply on main (events, model, API bodies, F's `Rules`/projector), then I add the switch and pass-through.
+2. Should backfilled turns get a repo id by matching `cwd` against known repo roots in the projector (deterministic from projection state, but order-dependent when the repo is discovered later)?
+3. The identity-emails editor PUTs the whole settings object; J may prefer a dedicated patch.
+
+## 7. Suggested follow-ups
+
+- After K-1: CalDAV "allow private address" switch.
+- PLAN.md §5.4: document the `commits` and `backfill_offsets` columns, the turns `transcript.*` facts and schema version 2; §7.2: the 30 s heartbeat thinning; §7.4: the 30-day first-scan lookback.
+- Phase 5 fuzzing (§15.3): `TranscriptParser.Parse` and `git.ParseLog` are pure and ready for `go test -fuzz`.
