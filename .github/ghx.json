@@ -218,7 +218,8 @@
       "UI unit tests",
       "End-to-end tests",
       "Go tests",
-      "Hook benchmark"
+      "Hook benchmark",
+      "Lifecycle (install, update, rollback, uninstall)"
     ],
     "ignore": []
   }

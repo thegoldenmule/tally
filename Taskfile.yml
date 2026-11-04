@@ -139,6 +139,13 @@ tasks:
     cmds:
       - go test ./internal/hook -run '^(TestColdStartBudget|TestColdStartBudgetWithDaemon|TestBinaryNeverPrints)$' -bench '^BenchmarkHookColdStart$' -benchtime 100x -count 1 -v
 
+  lifecycle:
+    desc: Install, update (takeover), rollback and uninstall with the real binaries in an isolated sandbox (see docs/VM-CHECKLIST.md for what this cannot cover)
+    env:
+      TALLY_LIFECYCLE: '1'
+    cmds:
+      - go test ./internal/e2e/lifecycle -run '^TestLifecycle$' -count=1 -v
+
   release:snapshot:
     desc: Test packaging with a GoReleaser snapshot build
     cmds:
@@ -150,4 +157,5 @@ tasks:
       - task: gen:check
       - task: lint
       - task: test
+      - task: lifecycle
       - task: test:ui
