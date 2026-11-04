@@ -96,6 +96,38 @@ test('S splits, M merges, D duplicates, Del deletes, Cmd/Ctrl+Z undoes', async (
   await expect.poll(async () => (await serverEntries(page)).length).toBe(2)
 })
 
+test('S, M and D pressed before any reply arrives all reach the server, one undo step each', async ({ page }) => {
+  // Every reply is held back, so M is pressed while the split is unconfirmed (the second half has
+  // only a temporary id) and D while the merge is. Each command waits for the one before it and
+  // acts on the ids its reply returned; none is dropped.
+  await page.evaluate(() => (window.__tallyMock!.db.latencyMs = 400))
+  const ranges = async () => (await serverEntries(page)).map((e) => `${e.start}/${e.end}`).sort()
+  const whole = '2026-11-02T19:00:00Z/2026-11-02T20:00:00Z'
+  const halves = ['2026-11-02T19:00:00Z/2026-11-02T19:30:00Z', '2026-11-02T19:30:00Z/2026-11-02T20:00:00Z']
+  const copy = '2026-11-02T20:00:00Z/2026-11-02T21:00:00Z'
+  await focusEntry(page)
+  await page.keyboard.press('s')
+  await page.keyboard.press('m')
+  await page.keyboard.press('d')
+  await expect.poll(ranges).toEqual([whole, copy])
+  await expect.poll(() => announcements(page)).toContain('Entry created.')
+  // Settled: no command is still queued behind the others.
+  await expect(entryBlocks(page)).toHaveCount(2)
+  expect(await ranges()).toEqual([whole, copy])
+
+  await page.keyboard.press('ControlOrMeta+z') // the duplicate
+  await expect.poll(ranges).toEqual([whole])
+  await page.keyboard.press('ControlOrMeta+z') // the merge
+  await expect.poll(ranges).toEqual(halves)
+  await page.keyboard.press('ControlOrMeta+z') // the split
+  await expect.poll(ranges).toEqual([whole])
+  await expect(page.getByRole('button', { name: 'Undo' })).toBeDisabled()
+  await page.keyboard.press('ControlOrMeta+Shift+z') // redo the split
+  await expect.poll(ranges).toEqual(halves)
+  await page.keyboard.press('ControlOrMeta+Shift+z') // redo the merge
+  await expect.poll(ranges).toEqual([whole])
+})
+
 test('A accepts a suggestion, Del dismisses one, G snaps an entry', async ({ page }) => {
   await clickBlock(page, 'proposal:p-1')
   await page.keyboard.press('a')

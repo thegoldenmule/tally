@@ -132,6 +132,47 @@ test('S splits, M merges, and undo/redo replay them on the server', async ({ pag
   await expect.poll(() => ranges(page, date)).toEqual(split)
 })
 
+test('S, M and D pressed before any reply arrives all reach the server, one undo step each', async ({ page }, testInfo) => {
+  const date = runDate(testInfo, '2026-11-14')
+  await freshDay(page, date) // repeatable: earlier runs left entries here
+  const e = await createEntry(page, `${date}T15:00:00Z`, `${date}T17:00:00Z`) // 09:00–11:00
+  await openDay(page, date)
+  // The daemon applies each command at once; its reply reaches the page only later. So M is
+  // pressed while the split is unconfirmed (the second half has only a temporary id) and D while
+  // the merge is. Each command waits for the one before it and acts on the ids its reply returned.
+  await page.route(
+    (u) => u.pathname.startsWith('/api/'),
+    async (route) => {
+      if (route.request().method() === 'GET') return route.fallback()
+      const response = await route.fetch()
+      await new Promise((r) => setTimeout(r, 400))
+      await route.fulfill({ response })
+    },
+  )
+  const whole = `${date}T15:00:00Z/${date}T17:00:00Z`
+  const halves = [`${date}T15:00:00Z/${date}T16:00:00Z`, `${date}T16:00:00Z/${date}T17:00:00Z`]
+  const copy = `${date}T17:00:00Z/${date}T19:00:00Z`
+  await select(page, e.id)
+  await page.keyboard.press('s')
+  await page.keyboard.press('m')
+  await page.keyboard.press('d')
+  await expect.poll(() => ranges(page, date)).toEqual([whole, copy])
+  await expect.poll(() => announcements(page)).toContain('Entry created.')
+  await expect(page.locator('[data-kind="entry"]')).toHaveCount(2)
+  expect(await ranges(page, date)).toEqual([whole, copy])
+
+  await page.keyboard.press('ControlOrMeta+z') // the duplicate
+  await expect.poll(() => ranges(page, date)).toEqual([whole])
+  await page.keyboard.press('ControlOrMeta+z') // the merge
+  await expect.poll(() => ranges(page, date)).toEqual(halves)
+  await page.keyboard.press('ControlOrMeta+z') // the split
+  await expect.poll(() => ranges(page, date)).toEqual([whole])
+  await page.keyboard.press('ControlOrMeta+Shift+z') // redo the split
+  await expect.poll(() => ranges(page, date)).toEqual(halves)
+  await page.keyboard.press('ControlOrMeta+Shift+z') // redo the merge
+  await expect.poll(() => ranges(page, date)).toEqual([whole])
+})
+
 test('deleting two entries is one undo step', async ({ page }, testInfo) => {
   const date = runDate(testInfo, '2026-11-13')
   await freshDay(page, date) // repeatable: earlier runs left entries here
