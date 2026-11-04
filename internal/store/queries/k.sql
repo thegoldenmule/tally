@@ -47,14 +47,6 @@ SELECT DISTINCT transcript_path FROM sessions WHERE transcript_path <> '' ORDER 
 
 -- ---------------------------------------------------------------- turns: transcript dedupe
 
--- name: ListTurnFactsOfKindNear :many
-SELECT event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch, attended,
-       file_paths_json
-FROM turn_facts
-WHERE session_id = sqlc.arg(session_id) AND hook_event = sqlc.arg(hook_event)
-  AND at >= sqlc.arg(from_at) AND at <= sqlc.arg(to_at)
-ORDER BY at, event_id;
-
 -- name: ListPromptFactsByPromptID :many
 -- Prompt facts (hook or transcript) of one prompt id in every session:
 -- promptId is a global UUID, and a forked session's transcript repeats the
@@ -64,9 +56,6 @@ SELECT event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root,
 FROM turn_facts
 WHERE prompt_id = sqlc.arg(prompt_id) AND hook_event IN ('UserPromptSubmit', 'transcript.prompt')
 ORDER BY at, session_id, event_id;
-
--- name: ListSessionsWithPromptID :many
-SELECT DISTINCT session_id FROM turn_facts WHERE prompt_id = sqlc.arg(prompt_id) ORDER BY session_id;
 
 -- name: DeleteInteraction :exec
 DELETE FROM interactions WHERE event_id = sqlc.arg(event_id);
