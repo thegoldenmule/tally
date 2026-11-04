@@ -9,9 +9,12 @@
 //   (guardRefetches): a refetch in flight when the queue starts is cancelled, and one that lands
 //   while it runs keeps the cached data. Neither a late response (stale versions) nor an early one
 //   (results under server ids not bound yet) gets in; the day is refetched once its queue drains.
-//   A command that runs longer than GUARD_MAX_MS lets refetches through, and one whose request
-//   takes longer than COMMAND_TIMEOUT_MS is aborted and reported, so a hung request never blocks
-//   the day for good. The refetch after a 409/423 reset is let through at once.
+//   A command that runs longer than GUARD_MAX_MS lets refetches through. Every request the queue
+//   waits on (a command's, undo/redo, the refetch after a reset) and reopen's requests give up
+//   after COMMAND_TIMEOUT_MS, so a hung request never blocks the day for good. A command that
+//   timed out may still have been applied: like a 409, it resets the queue (the edits queued
+//   behind it are dropped and reported once) and the day is refetched at once. The refetch after a
+//   409/423/timeout reset is let through the guard.
 // - On 409 the queue is dropped, the day refetched and a toast explains why. On 423 (approved day)
 //   likewise, and the refused command is kept: `reopen()` reopens the day (WP I's
 //   POST /api/days/{date}/reopen) and retries it (PLAN.md §5.2).
@@ -82,6 +85,8 @@ interface Command {
    * toasted and announced (see `duplicate`).
    */
   precondition?: (q: DayQueue) => string | undefined
+  /** Temporary ids the command makes (create, split, accept): a failure is one of theirs too. */
+  makes?: string[]
   onSuccess?: (results: CommandResult[]) => void
 }
 
@@ -103,8 +108,8 @@ interface DayQueue {
   runningSince: number
   /** The day's own refetch after a 409/423 reset is landing: let it in. */
   resetting: boolean
-  /** Commands of this queue that failed so far (any failure); see `duplicate`. */
-  failures: number
+  /** Failed commands, by sequence, with the entry ids they touched or made; see `duplicate`. */
+  failed: { seq: number; ids: Set<string> }[]
 }
 
 const queues = new Map<string, DayQueue>()
@@ -133,7 +138,7 @@ let seq = 0
 function queueOf(date: string): DayQueue {
   let q = queues.get(date)
   if (!q) {
-    q = { tail: Promise.resolve(), active: 0, dirty: new Set(), generation: 0, touching: new Map(), reportedDrop: 0, runningSince: 0, resetting: false, failures: 0 }
+    q = { tail: Promise.resolve(), active: 0, dirty: new Set(), generation: 0, touching: new Map(), reportedDrop: 0, runningSince: 0, resetting: false, failed: [] }
     queues.set(date, q)
   }
   return q
@@ -257,9 +262,35 @@ async function withTimeout<T>(p: Promise<T>, ctrl: AbortController): Promise<T> 
   }
 }
 
-/** What a request that threw or timed out becomes. */
-function thrown(e: unknown): 'network' | 'timeout' {
-  return e instanceof Error && e.message === 'timeout' ? 'timeout' : 'network'
+/**
+ * What a request that threw or timed out becomes: a timeout when it was our deadline (the race
+ * lost, or the request rejected because we aborted it), else a network error.
+ */
+function thrown(e: unknown, ctrl: AbortController): 'network' | 'timeout' {
+  return ctrl.signal.aborted || (e instanceof Error && e.message === 'timeout') ? 'timeout' : 'network'
+}
+
+/**
+ * Refetches the day through `go` within COMMAND_TIMEOUT_MS. A GET that hangs is cancelled
+ * (aborting it) and false is returned; the day is then refetched when its queue drains.
+ */
+async function refreshWithin(qc: QueryClient, date: string, go: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await withTimeout(go(), new AbortController())
+    return true
+  } catch {
+    await qc.cancelQueries(dayPredicate(date))
+    queueOf(date).dirty.add(date)
+    return false
+  }
+}
+
+/** Said when a day's latest version could not be loaded in time. */
+export const RELOAD_LATE = 'The latest version of the day did not load in time; it is loaded again shortly.'
+
+/** Whether a failed reply is a conflict someone already settled (409 conflict_gone, party_gone). */
+function settled(failure: Reply | 'network' | 'timeout'): boolean {
+  return typeof failure !== 'string' && failure.response.status === 409 && SETTLED_REASONS.has(conflictReason(failure.error) ?? '')
 }
 
 /** Runs `fn` after every earlier task of the day; refetches dirty days when the queue drains. */
@@ -312,23 +343,22 @@ async function applyResults(qc: QueryClient, date: string, q: DayQueue, results:
 
 /** Handles a failed reply. Returns true when the whole queue was reset. */
 async function handleFailure(qc: QueryClient, date: string, q: DayQueue, reply: Reply | 'network' | 'timeout'): Promise<void> {
-  q.failures++
   if (reply === 'network') {
     toast('Could not reach the tally daemon.', 'error')
     announce('Edit not saved: could not reach the tally daemon.', 'polite')
     return
   }
   if (reply === 'timeout') {
-    // It may have been applied all the same: show the day as the daemon has it once the queue
-    // drains.
-    q.dirty.add(date)
-    const msg = 'The tally daemon did not answer in time, so this edit may not have been saved. The latest version is shown next.'
+    // It may have been applied all the same, so what the queued edits were made against is
+    // unknown: reset the queue like a 409, and show the day as the daemon has it.
+    await resetQueue(qc, date, q)
+    const msg = 'The tally daemon did not answer in time. The edit may have been saved anyway, and if it was, Undo cannot revert it. The latest version is shown.'
     toast(msg, 'error')
     announce(msg, 'polite')
     return
   }
   const { response, error } = reply
-  if (response.status === 409 && SETTLED_REASONS.has(conflictReason(error) ?? '')) {
+  if (settled(reply)) {
     // Someone (another tab, or this one a moment ago) already settled it. Only this command
     // failed: refetch the day without dropping queued commands or optimistic edits.
     toast('That conflict was already resolved. Showing the latest version.', 'info')
@@ -337,16 +367,7 @@ async function handleFailure(qc: QueryClient, date: string, q: DayQueue, reply: 
     return
   }
   if (response.status === 409 || response.status === 423) {
-    q.generation++
-    overlayStore.clear(date)
-    await qc.cancelQueries(dayPredicate(date))
-    // The queued commands are dropped (generation): show the latest day now, not once they are.
-    q.resetting = true
-    try {
-      await invalidateDays(qc, [date])
-    } finally {
-      q.resetting = false
-    }
+    await resetQueue(qc, date, q)
     if (response.status === 409) {
       toast('This day changed in another window or by the daemon. Showing the latest version; please redo your edit.', 'warning')
       announce('Edit not saved: the day changed elsewhere. The latest version is shown.', 'polite')
@@ -357,6 +378,25 @@ async function handleFailure(qc: QueryClient, date: string, q: DayQueue, reply: 
     return
   }
   toast(errorDetail(error) ?? `The request failed (${response.status}).`, 'error')
+}
+
+/**
+ * Drops the commands queued behind the failing one (generation; they are reported once when
+ * they come up) and their optimistic edits, and refetches the day now, past the guard, within
+ * COMMAND_TIMEOUT_MS.
+ */
+async function resetQueue(qc: QueryClient, date: string, q: DayQueue) {
+  q.generation++
+  overlayStore.clear(date)
+  await qc.cancelQueries(dayPredicate(date))
+  q.resetting = true
+  let loaded: boolean
+  try {
+    loaded = await refreshWithin(qc, date, () => invalidateDays(qc, [date]))
+  } finally {
+    q.resetting = false
+  }
+  if (!loaded) notSaved(RELOAD_LATE)
 }
 
 function cacheVersion(qc: QueryClient, date: string, id: string): number | undefined {
@@ -401,6 +441,17 @@ export function matchCreated(locals: readonly Entry[], created: readonly Entry[]
 
 /** Why a command whose entry is gone was not sent. */
 export const ENTRY_GONE = 'Edit not saved: its entry no longer exists (it was removed, or the edit that made it failed).'
+
+/** Records a failed command with the entry ids it touched or made (as given and resolved). */
+function logFailure(q: DayQueue, cmdSeq: number, ids: string[]) {
+  q.failed.push({ seq: cmdSeq, ids: new Set(ids.flatMap((id) => [id, resolveId(id)])) })
+}
+
+/** Whether a command after `since` that touched or made entry `id` has failed. */
+function failedSince(q: DayQueue, since: number, id: string): boolean {
+  const keys = [id, resolveId(id)]
+  return q.failed.some((f) => f.seq > since && keys.some((k) => f.ids.has(k)))
+}
 
 function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<CommandResult[] | undefined> {
   const q = queueOf(date)
@@ -470,7 +521,7 @@ function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<Comman
           const pending = req(ctx)
           reply = pending && (await withTimeout(pending, ctrl))
         } catch (e) {
-          failure = thrown(e)
+          failure = thrown(e, ctrl)
           break
         }
         if (!reply) {
@@ -493,13 +544,14 @@ function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<Comman
         refused.set(lockedDate(failure.error, date), { queue: date, cmd })
       }
       if (failure) {
+        if (!settled(failure)) logFailure(q, mySeq, [...cmd.touches, ...(cmd.makes ?? [])])
         await handleFailure(qc, date, q, failure)
         return undefined
       }
       if (skipped || missing.size) {
         // The view may still show what is gone: refetch it once the queue drains.
         q.dirty.add(date)
-        q.failures++
+        logFailure(q, mySeq, results.length ? [...missing] : [...cmd.touches, ...(cmd.makes ?? [])])
         if (results.length === 0) {
           notSaved(missing.size ? ENTRY_GONE : 'Edit not saved: the day is not loaded yet.')
           return undefined
@@ -538,7 +590,7 @@ function runUndoRedo(qc: QueryClient, date: string, dir: 'undo' | 'redo'): Promi
       try {
         reply = await withTimeout(dir === 'undo' ? api.POST('/api/undo', opts) : api.POST('/api/redo', opts), ctrl)
       } catch (e) {
-        failure = thrown(e)
+        failure = thrown(e, ctrl)
         break
       }
       if (reply.response.ok && reply.data) {
@@ -559,7 +611,7 @@ function runUndoRedo(qc: QueryClient, date: string, dir: 'undo' | 'redo'): Promi
       if (forget) {
         toast(`That change can no longer be ${dir === 'undo' ? 'undone' : 'redone'}.`, 'warning')
         announce(`That change can no longer be ${dir === 'undo' ? 'undone' : 'redone'}.`, 'polite')
-        await invalidateDays(qc, [date])
+        q.dirty.add(date) // refetched when the queue drains (never awaited inside it)
       } else await handleFailure(qc, date, q, failure)
       return false
     }
@@ -653,6 +705,7 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
       requests: [(ctx) => api.POST('/api/entries', { signal: ctx.signal, body })],
       done: 'Entry created.',
       precondition,
+      makes: [tmp],
       bind: (r) => {
         real = r.entries[0]?.id
         if (real) bindTempId(tmp, real)
@@ -778,6 +831,7 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
         const second = r.entries.find((e) => e.id !== resolveId(id))
         if (second) bindTempId(tmp, second.id)
       },
+      makes: [tmp],
       done: 'Entry split.',
     })
   }
@@ -822,8 +876,10 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
       notSaved(ENTRY_GONE)
       return
     }
-    const failuresBefore = queueOf(date).failures
-    const precondition = pending.length ? (q: DayQueue) => (q.failures !== failuresBefore ? DUPLICATE_STALE : undefined) : undefined
+    // Only a failure of a command on this entry (one that touched or made it, queued before the
+    // copy) means the copy is of something that never happened.
+    const since = Math.min(...pending.map((o) => o.seq)) - 1
+    const precondition = pending.length ? (q: DayQueue) => (failedSince(q, since, id) ? DUPLICATE_STALE : undefined) : undefined
     await createWith(duplicateRange(e), { project_id: e.project_id, task_id: e.task_id, billable: e.billable, description: e.description }, precondition)
   }
 
@@ -888,6 +944,7 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
           })
         },
       ],
+      makes: locals.map((l) => l.id),
       bind: (r) => {
         for (const [tmp, real] of matchCreated(locals, r.entries)) bindTempId(tmp, real)
       },
@@ -928,10 +985,15 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
     // Taken first: the refetch below shows the day open, which forgets refused edits.
     const retry = refused.get(date)
     let reply: { error?: unknown; response: Response }
+    const ctrl = new AbortController()
     try {
-      reply = await api.POST('/api/days/{date}/reopen', { params: { path: { date } } })
-    } catch {
-      toast('Could not reach the tally daemon.', 'error')
+      reply = await withTimeout(api.POST('/api/days/{date}/reopen', { params: { path: { date } }, signal: ctrl.signal }), ctrl)
+    } catch (e) {
+      const msg =
+        thrown(e, ctrl) === 'timeout' ? 'The tally daemon did not answer in time; the day may or may not be reopened. The latest version is shown.' : 'Could not reach the tally daemon.'
+      toast(msg, 'error')
+      announce(msg, 'polite')
+      void invalidateDays(qc, [date])
       return false
     }
     if (!reply.response.ok) {
@@ -939,7 +1001,7 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
       return false
     }
     refused.delete(date)
-    await qc.refetchQueries(dayPredicate(date))
+    if (!(await refreshWithin(qc, date, () => qc.refetchQueries(dayPredicate(date))))) notSaved(RELOAD_LATE)
     if (!retry) {
       announce('Day reopened.', 'polite')
       return true
