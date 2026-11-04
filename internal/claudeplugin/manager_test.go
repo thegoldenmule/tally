@@ -613,3 +613,21 @@ func TestStatusService(t *testing.T) {
 		t.Error("name")
 	}
 }
+
+// A stop right after a start (a daemon that shuts down at once) must not
+// race with the status goroutine closing its done channel (go test -race).
+func TestStatusServiceQuickStop(t *testing.T) {
+	e := newEnv(t, "0.3.0")
+	s := &StatusService{Manager: e.m, Interval: time.Hour}
+	for range 20 {
+		if err := s.Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err := s.Stop(ctx)
+		cancel()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
