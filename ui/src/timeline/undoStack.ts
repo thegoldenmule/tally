@@ -1,7 +1,7 @@
 // The per-tab undo/redo stack (PLAN.md §8.2). One step is the list of correlation ids one user
-// action produced, in the order they were applied (usually one; a multi-delete makes several,
-// because the API has no batched delete). Undo sends POST /api/undo {correlation_id} for each id in
-// reverse order; redo sends POST /api/redo in forward order. The stack lives in module state, so it
+// action produced, in the order they were applied: one per action today (a multi-delete is one
+// POST /api/entries/delete), but a step may hold several. Undo sends POST /api/undo
+// {correlation_id} for each id in reverse order; redo sends POST /api/redo in forward order. The stack lives in module state, so it
 // is per tab and survives route changes, but not reloads.
 import { useSyncExternalStore } from 'react'
 

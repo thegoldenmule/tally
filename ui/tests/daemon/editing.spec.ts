@@ -172,24 +172,33 @@ test('an edit made elsewhere during a drag gives a 409 toast and the latest vers
   expect((await day(page, date)).entries[0]).toMatchObject({ version: 2 })
 })
 
+/** A local date (America/Chicago) `days` days before today: WP I approves only days that began. */
+function pastDate(days: number): string {
+  const t = new Date(Date.now() - days * 24 * 3600_000)
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).format(t)
+}
+
 test('an approved day refuses edits with 423 and offers Reopen', async ({ page }) => {
-  const date = '2026-11-17'
-  const e = await createEntry(page, '2026-11-17T15:00:00Z', '2026-11-17T16:00:00Z')
-  // The UI hides editing on an approved day, so the edit races the approval: open the day,
-  // approve it behind the UI's back, then edit before the refetch lands.
+  const date = pastDate(21)
+  // 16:00Z is 10:00 or 11:00 in Chicago, whatever the season.
+  const e = await createEntry(page, `${date}T16:00:00Z`, `${date}T17:00:00Z`)
   await openDay(page, date)
   const d = await day(page, date)
   const approve = await page.request.post(`/api/days/${date}/approve`, { data: { entries_hash: d.entries_hash ?? '' } })
-  test.skip(approve.status() === 501, 'approve/reopen are WP I endpoints; this test runs once they are implemented')
-  expect(approve.ok()).toBeTruthy()
-  // Direct API edits are refused with a 423 problem naming the day.
+  expect(approve.ok(), await approve.text()).toBeTruthy()
+  // Every entry command is refused with a 423 problem naming the day.
   const r = await page.request.patch(`/api/entries/${e.id}`, { data: { expected_version: 1, description: 'x' } })
   expect(r.status()).toBe(423)
-  expect(((await r.json()) as { detail: string }).detail).toMatch(/Reopen/)
-  // The day view shows the lock and reopens.
+  const problem = (await r.json()) as { detail: string; errors: { location: string; value: string }[] }
+  expect(problem.detail).toMatch(/Reopen/)
+  expect(problem.errors).toContainEqual(expect.objectContaining({ location: 'date', value: date }))
+  const del = await page.request.post('/api/entries/delete', { data: { entry_ids: [e.id], expected_versions: { [e.id]: 1 } } })
+  expect(del.status()).toBe(423)
+  // The day view shows the lock (SSE refreshed it) and reopens.
   await expect(page.getByTestId('approved-banner')).toBeVisible()
   await page.getByTestId('approved-banner').getByRole('button', { name: 'Reopen day' }).click()
   await expect.poll(async () => (await day(page, date)).status).toBe('open')
+  await expect(page.getByTestId('approved-banner')).toBeHidden()
   const ok = await page.request.patch(`/api/entries/${e.id}`, { data: { expected_version: 1, description: 'x' } })
   expect(ok.ok()).toBeTruthy()
 })

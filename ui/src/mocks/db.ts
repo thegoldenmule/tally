@@ -73,8 +73,16 @@ export function mockUlid(now = Date.now()): string {
   return time + rand
 }
 
-function problem(status: number, title: string, detail: string): MockReply {
-  return { status, body: { type: 'about:blank', status, title, detail } }
+type ProblemDetail = { location: string; value?: unknown; message?: string }
+
+/** A problem reply; `errors` mirror the daemon's details (reason, date, expected_versions.<id>). */
+function problem(status: number, title: string, detail: string, errors?: ProblemDetail[]): MockReply {
+  return { status, body: { type: 'about:blank', status, title, detail, ...(errors ? { errors } : {}) } }
+}
+
+/** A 409 with the daemon's `reason` detail. */
+function conflict(reason: string, detail: string, extra: ProblemDetail[] = []): MockReply {
+  return problem(409, 'Conflict', detail, [{ location: 'reason', value: reason, message: reason }, ...extra])
 }
 
 const iv = (x: { start: string; end: string }): Interval => ({ start: parseInstant(x.start), end: parseInstant(x.end) })
@@ -219,6 +227,8 @@ export class MockDb {
       dismissed_proposal_ids: [...s.dismissed],
       ignored_conflict_ids: [...s.ignored],
       entries_hash: entriesHash(entries),
+      // Like the daemon's, the hash changes with the day's inputs: entries, gap marks, dismissals.
+      inputs_hash: `${s.base.inputs_hash}~${fnv(JSON.stringify([entries, s.gapMarks, [...s.dismissed].sort(), [...s.ignored].sort()]))}`,
       totals: {
         entry_seconds: entries.reduce((n, e) => n + secs(iv(e)), 0),
         proposed_seconds: proposals.reduce((n, p) => n + secs(iv(p)), 0),
@@ -271,19 +281,24 @@ export class MockDb {
         entries: clone(entries),
         deleted_entry_ids: deleted,
         gap_marks: [...ch.marks.values()].map((m) => m.after).filter((m): m is GapMark => !!m),
+        days: dates.map((d) => ({ date: d, inputs_hash: this.getDay(d).inputs_hash })),
       },
     }
   }
 
   private locked(date: string): MockReply | undefined {
-    return this.state(date).status === 'approved' ? problem(423, 'Locked', `Day ${date} is approved; reopen it first.`) : undefined
+    return this.state(date).status === 'approved'
+      ? problem(423, 'Locked', `${date} is approved. Reopen the day to change it.`, [{ location: 'date', value: date }])
+      : undefined
   }
 
   private stale(e: Entry, expected: number | undefined): MockReply | undefined {
     if (expected === undefined) return problem(422, 'Unprocessable Entity', 'expected_version is required')
     return e.version === expected
       ? undefined
-      : problem(409, 'Conflict', `entry ${e.id} is at version ${e.version}, not ${expected}`)
+      : conflict('version', `entry ${e.id} is at version ${e.version}, not ${expected}`, [
+          { location: `body.expected_versions.${e.id}`, value: e.version },
+        ])
   }
 
   private dateOf(t: number): string {
@@ -297,6 +312,12 @@ export class MockDb {
     return undefined
   }
 
+  /** 422 unless [start, end) lies within one local day (an end at the next midnight is fine). */
+  private oneDay(start: number, end: number): MockReply | undefined {
+    const b = dayBounds(this.dateOf(start), this.tz)
+    return end > b.end ? problem(422, 'Unprocessable Entity', 'an entry cannot span local midnight; split it first') : undefined
+  }
+
   private billableDefault(projectId?: string): boolean {
     return this.projects.find((p) => p.id === projectId)?.billable_default ?? false
   }
@@ -304,23 +325,35 @@ export class MockDb {
   createEntry(body: CreateEntryBody): MockReply {
     const bad = this.validRange(body.start, body.end)
     if (bad) return bad
-    const date = this.dateOf(Date.parse(body.start))
-    const lock = this.locked(date)
-    if (lock) return lock
-    const e: Entry = {
-      id: mockUlid(),
-      version: 1,
-      date,
-      start: formatInstant(Date.parse(body.start)),
-      end: formatInstant(Date.parse(body.end)),
-      project_id: body.project_id,
-      task_id: body.task_id,
-      description: body.description ?? '',
-      billable: body.billable ?? this.billableDefault(body.project_id),
-      origin: body.origin ?? 'user',
+    if (body.origin && body.origin !== 'user') return problem(422, 'Unprocessable Entity', 'origin must be "user"')
+    // Like the daemon: one entry per local day, split at every midnight, one correlation id.
+    const end = Date.parse(body.end)
+    const pieces: { date: string; start: number; end: number }[] = []
+    for (let t = Date.parse(body.start); t < end; ) {
+      const date = this.dateOf(t)
+      const e = Math.min(end, dayBounds(date, this.tz).end)
+      pieces.push({ date, start: t, end: e })
+      t = e
     }
-    const ch = this.begin(date)
-    this.putEntry(ch, e)
+    for (const x of pieces) {
+      const lock = this.locked(x.date)
+      if (lock) return lock
+    }
+    const ch = this.begin(pieces[0].date)
+    for (const x of pieces) {
+      this.putEntry(ch, {
+        id: mockUlid(),
+        version: 1,
+        date: x.date,
+        start: formatInstant(x.start),
+        end: formatInstant(x.end),
+        project_id: body.project_id,
+        task_id: body.task_id,
+        description: body.description ?? '',
+        billable: body.billable ?? this.billableDefault(body.project_id),
+        origin: 'user',
+      })
+    }
     return { ...this.commit(ch), status: 201 }
   }
 
@@ -332,7 +365,7 @@ export class MockDb {
     if (st) return st
     const start = body.start ?? found.e.start
     const end = body.end ?? found.e.end
-    const bad = this.validRange(start, end)
+    const bad = this.validRange(start, end) ?? this.oneDay(Date.parse(start), Date.parse(end))
     if (bad) return bad
     // null (or "") clears project_id / task_id, as the daemon does.
     const fields = Object.entries(body).filter(([k, v]) => v !== undefined && k !== 'expected_version')
@@ -418,6 +451,12 @@ export class MockDb {
     const r = this.checkMany(ids, versions)
     if ('reply' in r) return r.reply
     const d = deltaSeconds * 1000
+    for (const e of r.list) {
+      const bad = this.oneDay(parseInstant(e.start) + d, parseInstant(e.end) + d)
+      if (bad) return bad
+      const lock = this.locked(this.dateOf(parseInstant(e.start) + d))
+      if (lock) return lock
+    }
     const ch = this.begin(r.list[0]?.date ?? '')
     for (const e of r.list) {
       const s = parseInstant(e.start) + d
@@ -444,7 +483,7 @@ export class MockDb {
     const lock = this.locked(date)
     if (lock) return lock
     const day = this.getDay(date)
-    if (body.inputs_hash !== day.inputs_hash) return problem(409, 'Conflict', 'inputs_hash is stale')
+    if (body.inputs_hash !== day.inputs_hash) return conflict('inputs_hash', `the suggestions of ${date} changed since you loaded the day`)
     const chosen: Proposal[] = body.all ? day.proposals : day.proposals.filter((p) => body.proposal_ids?.includes(p.id))
     if (chosen.length === 0) return problem(422, 'Unprocessable Entity', 'no matching proposals')
     const s = this.state(date)
@@ -539,7 +578,8 @@ export class MockDb {
   private replay(cid: string, dir: 'undo' | 'redo'): MockReply {
     const ch = this.history.get(cid)
     if (!ch) return problem(404, 'Not Found', `correlation ${cid} not found`)
-    if ((dir === 'undo') !== (ch.state === 'done')) return problem(409, 'Conflict', `correlation ${cid} is already ${ch.state}`)
+    if ((dir === 'undo') !== (ch.state === 'done'))
+      return conflict(dir === 'undo' ? 'already_undone' : 'not_undone', `correlation ${cid} is already ${ch.state}`)
     const out = this.begin(ch.date)
     for (const [id, x] of ch.entries) {
       const target = dir === 'undo' ? x.before : x.after
@@ -584,6 +624,12 @@ export class MockDb {
     f.e.version++
     return true
   }
+}
+
+function fnv(s: string): string {
+  let h = 2166136261
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619) >>> 0
+  return h.toString(16)
 }
 
 function entriesHash(entries: Entry[]): string {

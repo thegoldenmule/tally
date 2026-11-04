@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { HelpDialog } from '@/timeline/HelpDialog'
 import { SelectionPanel } from '@/timeline/SelectionPanel'
 import { Timeline } from '@/timeline/Timeline'
-import { useDayCommands } from '@/timeline/commands'
+import { forgetRefused, useDayCommands } from '@/timeline/commands'
 import type { Zoom } from '@/timeline/geometry'
 import { buildLanes, unresolvedFilter, type BlockFilter, type Catalog } from '@/timeline/model'
 import { applyOps, hiddenProposals, resolveId, useOverlay } from '@/timeline/overlay'
@@ -77,6 +77,12 @@ export function DayView({ date, review, slots }: DayViewProps) {
   useEffect(() => {
     dispatch({ type: 'clear' })
   }, [date])
+
+  // Reopened elsewhere (another tab, the CLI): the edit refused while it was approved is stale.
+  const status = dayQ.data?.status
+  useEffect(() => {
+    if (status === 'open') forgetRefused(date)
+  }, [status, date])
 
   // Undo/redo and help work wherever focus is (even on <body> after a block is deleted).
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => {})
