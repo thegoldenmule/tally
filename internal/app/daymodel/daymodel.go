@@ -134,7 +134,11 @@ func (b *Builder) Snapshot(ctx context.Context, date model.LocalDate) (Snapshot,
 		return Snapshot{}, fmt.Errorf("daymodel: commits: %w", err)
 	}
 	in.Entries, in.GapMarks = []model.Entry{}, []model.GapMark{}
-	for _, d := range []model.LocalDate{date.AddDays(-1), date, date.AddDays(1)} {
+	// Entries and gap marks keep the date they were placed on. After the
+	// timezone setting changes, one dated two days away can lie on this day
+	// (UTC−11 to UTC+14 moves local dates by two), so two neighbours on each
+	// side are read; only those overlapping the window are kept.
+	for d := date.AddDays(-neighbourDays); !date.AddDays(neighbourDays).Before(d); d = d.AddDays(1) {
 		es, err := entries.ForDate(ctx, b.DB, d)
 		if err != nil {
 			return Snapshot{}, fmt.Errorf("daymodel: entries: %w", err)
@@ -173,6 +177,12 @@ func (b *Builder) Snapshot(ctx context.Context, date model.LocalDate) (Snapshot,
 	return snap, nil
 }
 
+// neighbourDays is how many dates on each side of a day [Builder.Snapshot]
+// reads entries and gap marks from: zone offsets span 26 hours (UTC−12 to
+// UTC+14), so a stored date is at most two days from the local date of its
+// instants in any other zone.
+const neighbourDays = 2
+
 // Day returns the DayModel of date, from the cache when its inputs are
 // unchanged. ReadyForReview is set from the clock (review_time on that day).
 func (b *Builder) Day(ctx context.Context, date model.LocalDate) (model.DayModel, error) {
@@ -186,7 +196,11 @@ func (b *Builder) Day(ctx context.Context, date model.LocalDate) (model.DayModel
 		b.store(snap.Hash, dm)
 	}
 	b.markServed(date)
-	dm.EntriesHash = EntriesHash(date, dm.Entries)
+	// The hash covers every entry dated date, as approve computes it, from
+	// the snapshot: dm.Entries holds only those overlapping the day's bounds,
+	// which after a timezone change can leave out an entry still dated date
+	// (approve would then answer 409 for ever).
+	dm.EntriesHash = EntriesHash(date, snap.Inputs.Entries)
 	dm.ReadyForReview = ReadyForReview(date, snap.Zone, snap.Settings, b.now())
 	return dm, nil
 }
