@@ -4,10 +4,12 @@
 # Environment:
 #   REPO_OWNER, REPO_NAME  repo coordinates (§12.5). With REPO_OWNER empty, or
 #                          in a snapshot, the baked-in update source is "off".
-#   MINISIGN_KEY_FILE      path of the minisign secret key that signs
-#                          checksums.txt (release builds only; the release
-#                          workflow writes the MINISIGN_SECRET_KEY secret to a
-#                          temp file). Snapshots never sign.
+#   MINISIGN_KEY_FILE      path of the minisign secret key for the signs
+#                          step below: a local, manual release only. CI never
+#                          signs here: release-pipeline.yml builds with
+#                          --skip=sign,publish and signs checksums.txt in a
+#                          separate job (docs/RELEASING.md). Snapshots never
+#                          sign.
 #   TALLY_EXTRA_TRUSTED_KEYS  optional extra trusted public keys (rotation).
 #
 # The -X paths below name the Go module ("tally"). When the module is renamed
@@ -67,8 +69,10 @@ checksum:
 # minisign over checksums.txt (§12.2): checksums.txt.minisig. The updater
 # refuses releases without it. release/sign signs in-process with
 # aead.dev/minisign (no minisign binary needed), refuses keys the binaries do
-# not trust, and does nothing for snapshots, which are never signed (no key
-# in CI or for local packaging tests).
+# not trust and files that are not this version's checksums, and does
+# nothing for snapshots. The release workflow skips this step (--skip=sign)
+# and runs the same signer in a job that runs no build code; it stays for a
+# manual release from a trusted machine (docs/RELEASING.md).
 signs:
   - id: minisign
     cmd: go
