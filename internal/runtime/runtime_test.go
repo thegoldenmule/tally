@@ -63,6 +63,26 @@ func TestDaemonEnvKeepsClaudeConfigDir(t *testing.T) {
 	}
 }
 
+// TestDaemonEnvSanitizes (L8): a spawned daemon never inherits
+// TALLY_SUPERVISOR, relative PATH entries or project node_modules dirs.
+func TestDaemonEnvSanitizes(t *testing.T) {
+	abs := func(p string) string { return filepath.Join(string(filepath.Separator)+"x", p) }
+	if filepath.VolumeName(os.TempDir()) != "" {
+		abs = func(p string) string { return filepath.Join(filepath.VolumeName(os.TempDir())+`\x`, p) }
+	}
+	sep := string(os.PathListSeparator)
+	path := strings.Join([]string{abs("repo/node_modules/.bin"), ".", "", "bin", abs("usr/bin"), abs("home/me/.local/bin")}, sep)
+	in := []string{"HOME=/h", "TALLY_SUPERVISOR=launchd", "PATH=" + path}
+	want := []string{"HOME=/h", "PATH=" + abs("usr/bin") + sep + abs("home/me/.local/bin")}
+	if got := DaemonEnv(in); !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	// A hook's own children keep PATH as it is.
+	if got := ChildEnv(in); !slices.Contains(got, "PATH="+path) {
+		t.Fatalf("ChildEnv changed PATH: %v", got)
+	}
+}
+
 func TestResolveDataDirPrecedence(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv(EnvDataDir, filepath.Join(tmp, "env"))
