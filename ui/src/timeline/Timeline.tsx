@@ -491,7 +491,7 @@ export function Timeline(props: TimelineProps) {
 
     // An approved day takes no edits: say so instead of ignoring the key.
     if (readOnly && isEditKey(e, b, laneId)) {
-      const msg = 'This day is approved. Reopen it to make changes.'
+      const msg = 'Not changed: this day is approved. Choose “Reopen day” to edit it.'
       toast(msg, 'info')
       announce(msg, 'polite')
       return true

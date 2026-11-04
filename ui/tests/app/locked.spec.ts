@@ -3,7 +3,7 @@
 // of the refused edit are covered by commands.test.ts and, against the real daemon, by
 // tests/daemon/editing.spec.ts.)
 import { expect, test } from '@playwright/test'
-import { FIXTURE_DATE, fixtureEntry, openDay } from './helpers'
+import { FIXTURE_DATE, announcements, fixtureEntry, openDay } from './helpers'
 
 test('an approved day shows the lock, and Reopen day reopens it', async ({ page }) => {
   await openDay(page)
@@ -17,7 +17,8 @@ test('an approved day shows the lock, and Reopen day reopens it', async ({ page 
   // An edit key says why it does nothing.
   await fixtureEntry(page).click()
   await page.keyboard.press('s')
-  await expect(page.getByText('This day is approved. Reopen it to make changes.').first()).toBeVisible()
+  await expect(page.getByText('Not changed: this day is approved. Choose “Reopen day” to edit it.').first()).toBeVisible()
+  await expect.poll(() => announcements(page)).toContain('Not changed: this day is approved.')
   expect(await page.evaluate((d) => window.__tallyMock!.db.getDay(d).entries.map((e) => e.version), FIXTURE_DATE)).toEqual([1])
   await banner.getByRole('button', { name: 'Reopen day' }).click()
   await expect(page.getByTestId('day-status')).toHaveText('Open')
