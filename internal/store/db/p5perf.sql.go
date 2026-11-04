@@ -7,6 +7,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 )
 
 const lastTurnFact = `-- name: LastTurnFact :one
@@ -36,4 +37,163 @@ func (q *Queries) LastTurnFact(ctx context.Context, arg LastTurnFactParams) (Las
 	var i LastTurnFactRow
 	err := row.Scan(&i.At, &i.EventID)
 	return i, err
+}
+
+const listPromptFactsNear = `-- name: ListPromptFactsNear :many
+SELECT event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch, attended,
+       file_paths_json
+FROM turn_facts
+WHERE session_id = ?1 AND hook_event IN ('UserPromptSubmit', 'transcript.prompt')
+  AND hook_event = ?2 AND at >= ?3 AND at <= ?4
+ORDER BY at, event_id
+`
+
+type ListPromptFactsNearParams struct {
+	SessionID string
+	HookEvent string
+	FromAt    string
+	ToAt      string
+}
+
+// Prompt facts of one kind (UserPromptSubmit or transcript.prompt) in a
+// session between two instants; the IN term lets the planner use the
+// partial index turn_facts_prompt_near.
+func (q *Queries) ListPromptFactsNear(ctx context.Context, arg ListPromptFactsNearParams) ([]TurnFact, error) {
+	rows, err := q.db.QueryContext(ctx, listPromptFactsNear,
+		arg.SessionID,
+		arg.HookEvent,
+		arg.FromAt,
+		arg.ToAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TurnFact
+	for rows.Next() {
+		var i TurnFact
+		if err := rows.Scan(
+			&i.EventID,
+			&i.SessionID,
+			&i.PromptID,
+			&i.At,
+			&i.HookEvent,
+			&i.Cwd,
+			&i.RepoID,
+			&i.RepoRoot,
+			&i.Branch,
+			&i.Attended,
+			&i.FilePathsJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPromptSessions = `-- name: ListPromptSessions :many
+SELECT DISTINCT session_id FROM turn_facts
+WHERE prompt_id = ?1 AND hook_event IN ('UserPromptSubmit', 'transcript.prompt')
+ORDER BY session_id
+`
+
+// Sessions with a prompt fact of one prompt id (turn_facts_prompt_id).
+func (q *Queries) ListPromptSessions(ctx context.Context, promptID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listPromptSessions, promptID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var session_id string
+		if err := rows.Scan(&session_id); err != nil {
+			return nil, err
+		}
+		items = append(items, session_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const touchRepo = `-- name: TouchRepo :exec
+INSERT INTO repos (id, root, remote_url, name, user_email, first_seen, last_seen, ignored)
+VALUES (?1, ?2, '', ?3, '', ?4, ?4, 0)
+ON CONFLICT (id) DO UPDATE SET
+  root = CASE WHEN repos.root = '' THEN excluded.root ELSE repos.root END,
+  name = CASE WHEN repos.name = '' THEN excluded.name ELSE repos.name END,
+  first_seen = CASE WHEN repos.first_seen = '' OR excluded.first_seen < repos.first_seen
+                    THEN excluded.first_seen ELSE repos.first_seen END,
+  last_seen = CASE WHEN repos.last_seen = '' OR excluded.last_seen > repos.last_seen
+                   THEN excluded.last_seen ELSE repos.last_seen END
+`
+
+type TouchRepoParams struct {
+	ID   string
+	Root string
+	Name string
+	Seen string
+}
+
+// A claude.hook event in a repo, in one statement (the repos projector's
+// read-modify-write for hook events): creates the row, or widens
+// first_seen/last_seen and fills an empty root and name. TEXT instants
+// compare like the Go strings (BINARY collation, fixed-width layout).
+func (q *Queries) TouchRepo(ctx context.Context, arg TouchRepoParams) error {
+	_, err := q.db.ExecContext(ctx, touchRepo,
+		arg.ID,
+		arg.Root,
+		arg.Name,
+		arg.Seen,
+	)
+	return err
+}
+
+const updateTurnProgress = `-- name: UpdateTurnProgress :exec
+UPDATE turns SET
+  ended_at = ?1, end_kind = ?2, last_heartbeat_at = ?3,
+  tool_count = ?4, subagent_count = ?5,
+  file_paths_json = ?6, cwd_changes_json = ?7
+WHERE session_id = ?8 AND prompt_id = ?9
+`
+
+type UpdateTurnProgressParams struct {
+	EndedAt         sql.NullString
+	EndKind         string
+	LastHeartbeatAt string
+	ToolCount       int64
+	SubagentCount   int64
+	FilePathsJson   string
+	CwdChangesJson  string
+	SessionID       string
+	PromptID        string
+}
+
+// The turns columns a Stop or heartbeat changes; leaves the indexed
+// columns alone.
+func (q *Queries) UpdateTurnProgress(ctx context.Context, arg UpdateTurnProgressParams) error {
+	_, err := q.db.ExecContext(ctx, updateTurnProgress,
+		arg.EndedAt,
+		arg.EndKind,
+		arg.LastHeartbeatAt,
+		arg.ToolCount,
+		arg.SubagentCount,
+		arg.FilePathsJson,
+		arg.CwdChangesJson,
+		arg.SessionID,
+		arg.PromptID,
+	)
+	return err
 }

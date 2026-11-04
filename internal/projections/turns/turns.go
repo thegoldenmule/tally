@@ -195,7 +195,11 @@ func fact(ctx context.Context, q *db.Queries, env events.Envelope, h events.Clau
 	case !ok || forceRecompute:
 		return recompute(ctx, q, h.SessionID, key)
 	case next != nil:
-		return q.UpsertTurn(ctx, db.UpsertTurnParams(*next))
+		return q.UpdateTurnProgress(ctx, db.UpdateTurnProgressParams{
+			EndedAt: next.EndedAt, EndKind: next.EndKind, LastHeartbeatAt: next.LastHeartbeatAt,
+			ToolCount: next.ToolCount, SubagentCount: next.SubagentCount, FilePathsJson: next.FilePathsJson,
+			CwdChangesJson: next.CwdChangesJson, SessionID: next.SessionID, PromptID: next.PromptID,
+		})
 	}
 	return nil
 }
