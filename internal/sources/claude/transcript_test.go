@@ -259,7 +259,7 @@ func TestBackfillLearnsRootFromHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := NewBackfill(BackfillOptions{Appender: d, Read: d.ReadDB(), Write: d.WriteDB(), FallbackRoots: func() []string { return []string{"/nonexistent/fallback"} }})
-	if r, _ := b.Roots(ctx); len(r) != 1 || r[0] != "/nonexistent/fallback" {
+	if r, _ := b.Roots(ctx); len(r) != 1 || r[0] != filepath.Clean("/nonexistent/fallback") {
 		t.Fatalf("roots before any hook %v", r)
 	}
 	if _, err := d.Append(ctx, []events.Draft{dr}); err != nil {
