@@ -9,6 +9,7 @@ import type {
   MarkGapBodyT,
   MergeBody,
   ProposalIDsBodyT,
+  ResolveConflictBodyT,
   ShiftBody,
   SnapBody,
   SplitBody,
@@ -102,6 +103,9 @@ export function makeHandlers(db: MockDb) {
     ),
     http.post<{ date: string; id: string }>('/api/days/:date/conflicts/:id/unignore', ({ params }) =>
       reply(db.ignoreConflict(params.date, params.id, true)),
+    ),
+    http.post<{ date: string; id: string }, ResolveConflictBodyT>('/api/days/:date/conflicts/:id/resolve', async ({ params, request }) =>
+      reply(db.resolveConflict(params.date, params.id, await request.json())),
     ),
     http.post<{ date: string }, ApproveDayBodyT>('/api/days/:date/approve', async ({ params, request }) =>
       reply(db.approve(params.date, (await request.json()).entries_hash)),

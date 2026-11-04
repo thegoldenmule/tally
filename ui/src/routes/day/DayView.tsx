@@ -1,5 +1,6 @@
 // The day view: header, timeline and selection panel over one DayModel (PLAN.md §8.2). WP H owns
-// it from Phase 4; WP L plugs in through the slots below.
+// it from Phase 4; WP L fills the slots below (gap popover, conflicts drawer, review filter) with
+// its defaults, which a caller may still override.
 import { announce } from '@react-aria/live-announcer'
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
 import { $api } from '@/api/client'
@@ -10,11 +11,16 @@ import { SelectionPanel } from '@/timeline/SelectionPanel'
 import { Timeline } from '@/timeline/Timeline'
 import { forgetRefused, useDayCommands } from '@/timeline/commands'
 import type { Zoom } from '@/timeline/geometry'
-import { buildLanes, unresolvedFilter, type BlockFilter, type Catalog } from '@/timeline/model'
+import { buildLanes, type BlockFilter, type Catalog } from '@/timeline/model'
 import { applyOps, hiddenProposals, resolveId, useOverlay } from '@/timeline/overlay'
+import { reviewFilter, unresolvedItems, useReviewBadge } from '@/timeline/review'
 import { emptySelection, selectionReducer } from '@/timeline/selection'
+import { ConflictsDrawer } from './ConflictsDrawer'
 import { DayHeader } from './DayHeader'
+import { useDayActions } from './dayActions'
+import { GapPopover } from './GapPopover'
 import { problemOf } from './problem'
+import { ReviewBar } from './ReviewBar'
 
 /** Extension points for WP L (gaps, conflicts, review). */
 export interface DayViewSlots {
@@ -22,7 +28,7 @@ export interface DayViewSlots {
   renderGapPopover?: (gap: Gap, close: () => void) => ReactNode
   /** The conflicts drawer, shown in the side panel when nothing is selected. */
   conflictsDrawer?: ReactNode
-  /** Review mode's filter; defaults to {@link unresolvedFilter} when `review` is on. */
+  /** Review mode's filter; defaults to {@link reviewFilter} when `review` is on. */
   reviewFilter?: BlockFilter
 }
 
@@ -31,6 +37,8 @@ export interface DayViewProps {
   date: string
   /** Review mode (§8.3): only unresolved items are shown. */
   review?: boolean
+  /** Turns review mode on or off (the route keeps it in the `?review=1` search param). */
+  onReview?: (on: boolean) => void
   slots?: DayViewSlots
 }
 
@@ -49,7 +57,7 @@ function isTextInput(el: EventTarget | null): boolean {
 }
 
 /** The day screen. */
-export function DayView({ date, review, slots }: DayViewProps) {
+export function DayView({ date, review, onReview, slots }: DayViewProps) {
   const dayQ = $api.useQuery('get', '/api/days/{date}', { params: { path: { date } } })
   const projectsQ = $api.useQuery('get', '/api/projects')
   const tasksQ = $api.useQuery('get', '/api/tasks')
@@ -61,13 +69,16 @@ export function DayView({ date, review, slots }: DayViewProps) {
   const [helpOpen, setHelpOpen] = useState(false)
   const pickerRef = useRef<HTMLButtonElement>(null)
   const now = useNow(30_000)
+  const actions = useDayActions(date, dayQ.data?.entries_hash, commands)
 
   const day = dayQ.data
   const catalog: Catalog = useMemo(() => ({ projects: projectsQ.data ?? [], tasks: tasksQ.data ?? [] }), [projectsQ.data, tasksQ.data])
   const entries = useMemo(() => (day ? applyOps(day.entries, ops, resolveId) : []), [day, ops])
   const hidden = useMemo(() => hiddenProposals(ops), [ops])
   const lanes = useMemo(() => (day ? buildLanes(day, entries, catalog, hidden) : []), [day, entries, catalog, hidden])
-  const filter = review ? (slots?.reviewFilter ?? unresolvedFilter) : undefined
+  const filter = review ? (slots?.reviewFilter ?? reviewFilter) : undefined
+  const unresolved = useMemo(() => (day ? unresolvedItems(day, entries, hidden) : undefined), [day, entries, hidden])
+  const readyForReview = useReviewBadge(day)
 
   // Drop selected ids that no longer exist (deleted, merged, or replaced by their server id).
   useEffect(() => {
@@ -134,6 +145,10 @@ export function DayView({ date, review, slots }: DayViewProps) {
   }
   const readOnly = day.status === 'approved'
   const grid = gridOverride ?? day.settings.grid_minutes
+  const setReview = (on: boolean) => {
+    onReview?.(on)
+    announce(on ? 'Review mode on: only unresolved items are shown.' : 'Review mode off.', 'polite')
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -150,14 +165,19 @@ export function DayView({ date, review, slots }: DayViewProps) {
         commands={commands}
         onHelp={() => setHelpOpen(true)}
         pending={ops.length > 0}
+        actions={actions}
+        readyForReview={readyForReview}
+        review={!!review}
+        onReview={setReview}
+        unresolved={unresolved!}
       />
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <section aria-label={`Timeline for ${day.date}`} className="min-w-0 flex-1 overflow-x-auto px-4 py-3">
-          {review && <p className="mb-2 text-sm text-muted-foreground">Review mode: only unresolved items are shown.</p>}
+          {review && <ReviewBar day={day} unresolved={unresolved!} actions={actions} pending={ops.length > 0} onExit={() => setReview(false)} />}
           {readOnly && (
             <div className="mb-2 flex items-center gap-2 text-sm text-muted-foreground" data-testid="approved-banner">
               <span>This day is approved. Reopen it to make changes.</span>
-              <Button size="sm" variant="outline" onPress={() => void commands.reopen()}>
+              <Button size="sm" variant="outline" isDisabled={actions.busy} onPress={() => void actions.reopen()}>
                 Reopen day
               </Button>
             </div>
@@ -175,7 +195,9 @@ export function DayView({ date, review, slots }: DayViewProps) {
             onSelection={dispatch}
             readOnly={readOnly}
             filter={filter}
-            renderGapPopover={slots?.renderGapPopover}
+            renderGapPopover={
+              slots?.renderGapPopover ?? ((gap, close) => <GapPopover gap={gap} day={day} catalog={catalog} commands={commands} close={close} />)
+            }
             onEntryCreated={() => {
               announce('Entry created. Choose a project in the side panel.', 'polite')
               setTimeout(() => pickerRef.current?.focus(), 0)
@@ -191,7 +213,7 @@ export function DayView({ date, review, slots }: DayViewProps) {
           commands={commands}
           readOnly={readOnly}
           pickerRef={pickerRef}
-          emptySlot={slots?.conflictsDrawer}
+          emptySlot={slots?.conflictsDrawer ?? <ConflictsDrawer day={day} entries={entries} catalog={catalog} commands={commands} readOnly={readOnly} />}
         />
       </div>
       <HelpDialog isOpen={helpOpen} onOpenChange={setHelpOpen} />

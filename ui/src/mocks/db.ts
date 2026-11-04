@@ -55,6 +55,7 @@ interface Change {
   marks: Map<string, { before: GapMark | null; after: GapMark | null }>
   dismissed?: { before: string[]; after: string[] }
   accepted?: { before: string[]; after: string[] }
+  ignored?: { before: string[]; after: string[] }
   state: 'done' | 'undone'
 }
 
@@ -523,9 +524,95 @@ export class MockDb {
 
   ignoreConflict(date: string, id: string, restore = false): MockReply {
     const s = this.state(date)
+    const ch = this.begin(date)
+    const before = [...s.ignored]
     if (restore) s.ignored.delete(id)
     else s.ignored.add(id)
-    return this.commit(this.begin(date))
+    ch.ignored = { before, after: [...s.ignored] }
+    return this.commit(ch)
+  }
+
+  /**
+   * POST /api/days/{date}/conflicts/{id}/resolve, like the daemon: an overlap's other entry loses
+   * the overlap (split evenly: the earlier entry keeps the first half); any other conflict's
+   * uncovered time becomes entries of the chosen candidate (split evenly: consecutive equal
+   * shares). One correlation id.
+   */
+  resolveConflict(date: string, id: string, body: { resolution: 'give' | 'split_even'; party?: number }): MockReply {
+    const lock = this.locked(date)
+    if (lock) return lock
+    const c = this.getDay(date).conflicts.find((x) => x.id === id)
+    if (!c) return conflict('conflict_gone', `conflict ${id} is no longer a conflict of ${date}`)
+    const party = body.party ?? 0
+    const ch = this.begin(date)
+    const range = iv(c)
+    if (c.kind === 'overlap' && c.entry_ids.length === 2) {
+      const es = c.entry_ids.map((x) => this.find(x)?.e)
+      if (!es[0] || !es[1]) return problem(404, 'Not Found', 'entry not found')
+      if (body.resolution === 'give' && party > 1) return problem(422, 'Unprocessable Entity', 'party must be 0 or 1')
+      const first = parseInstant(es[1].start) < parseInstant(es[0].start) ? 1 : 0
+      const mid = Math.floor((range.start + (range.end - range.start) / 2) / 60000) * 60000
+      const cuts: Interval[][] =
+        body.resolution === 'give'
+          ? party === 0
+            ? [[], [range]]
+            : [[range], []]
+          : first === 0
+            ? [[{ start: mid, end: range.end }], [{ start: range.start, end: mid }]]
+            : [[{ start: range.start, end: mid }], [{ start: mid, end: range.end }]]
+      es.forEach((e, i) => {
+        if (!e || cuts[i].length === 0) return
+        const left = subtract([iv(e)], cuts[i])
+        if (left.length === 0) return this.putEntry(ch, null, e.id)
+        this.putEntry(ch, { ...e, start: formatInstant(left[0].start), end: formatInstant(left[0].end), version: e.version + 1 })
+        for (const p of left.slice(1)) this.putEntry(ch, { ...e, id: mockUlid(), version: 1, start: formatInstant(p.start), end: formatInstant(p.end) })
+      })
+      return this.commit(ch)
+    }
+    const n = c.candidates.length
+    if (n === 0) return problem(422, 'Unprocessable Entity', `a ${c.kind} conflict has nothing to give its time to`)
+    if (body.resolution === 'give' && party >= n) return problem(422, 'Unprocessable Entity', `party must be below ${n}`)
+    const s = this.state(date)
+    const free = subtract([range], [...s.entries.map(iv), ...s.gapMarks.map(iv)])
+    const total = free.reduce((t, f) => t + f.end - f.start, 0)
+    const shares: Interval[][] = c.candidates.map(() => [])
+    if (body.resolution === 'give') shares[party] = free
+    else {
+      let k = 0
+      let used = 0
+      const share = total / n
+      for (const f of free) {
+        let cur = f.start
+        while (cur < f.end) {
+          const end = k === n - 1 ? f.end : Math.min(f.end, cur + share - used)
+          shares[k].push({ start: cur, end })
+          used += end - cur
+          cur = end
+          if (used >= share && k < n - 1) {
+            k++
+            used = 0
+          }
+        }
+      }
+    }
+    shares.forEach((ivs, i) => {
+      const cand = c.candidates[i]
+      for (const x of ivs) {
+        this.putEntry(ch, {
+          id: mockUlid(),
+          version: 1,
+          date,
+          start: formatInstant(x.start),
+          end: formatInstant(x.end),
+          project_id: cand.key.project_id,
+          task_id: cand.key.task_id,
+          billable: cand.key.billable,
+          description: cand.label ?? '',
+          origin: 'user',
+        })
+      }
+    })
+    return this.commit(ch)
   }
 
   markGap(body: { date: string; start: string; end: string; kind: GapMark['kind'] }): MockReply {
@@ -596,6 +683,7 @@ export class MockDb {
     }
     if (ch.dismissed) s.dismissed = new Set(dir === 'undo' ? ch.dismissed.before : ch.dismissed.after)
     if (ch.accepted) s.accepted = new Set(dir === 'undo' ? ch.accepted.before : ch.accepted.after)
+    if (ch.ignored) s.ignored = new Set(dir === 'undo' ? ch.ignored.before : ch.ignored.after)
     ch.state = dir === 'undo' ? 'undone' : 'done'
     const reply = this.commit(out)
     // Compensating events are not themselves undoable from the client's stack.

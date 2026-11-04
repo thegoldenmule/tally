@@ -126,6 +126,16 @@ export function Timeline(props: TimelineProps) {
     blockRefs.current.get(id)?.focus()
   }, [])
 
+  // A focused gap that the quick-fill popover filled (WP L) is replaced by the entry or gap mark
+  // that starts where it did: move focus there instead of leaving it on <body>.
+  useEffect(() => {
+    if (!rawFocusId?.startsWith('gap:') || findBlock(lanes, rawFocusId)) return
+    if (document.activeElement && document.activeElement !== document.body) return
+    const start = parseInstant(rawFocusId.slice(4))
+    const next = lanes.find((l) => l.id === 'timesheet')?.blocks.find((b) => b.start === start && b.kind !== 'gap')
+    if (next) focusBlock(next.id, next.laneId)
+  }, [lanes, rawFocusId, focusBlock])
+
   const rect = () => tracksRef.current?.getBoundingClientRect() ?? { left: 0, width: 1, top: 0, height: 1 }
   const tAt = (clientX: number) => timeAt(clientX, rect(), view)
   const overTimesheet = (clientY: number) => {
