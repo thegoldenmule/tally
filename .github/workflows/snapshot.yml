@@ -1,9 +1,12 @@
 name: Snapshot
 
-# GoReleaser snapshot (6 cross-compiled targets, 2-7 min). It used to run in
-# every CI run; now it runs on every push to main and on PRs that touch the
-# packaging inputs. Other PRs get `task vet:cross` in CI instead. Keep these
-# paths in sync with the "packaging snapshot" entry in .github/ghx.json.
+# Dry run of the release pipeline (release-pipeline.yml): a GoReleaser
+# snapshot of the 6 cross-compiled targets, signed with a throwaway key in
+# the sign job and verified the way installs verify, so every packaging
+# change exercises build -> sign -> verify without the release key or a tag.
+# It runs on every push to main and on PRs that touch the packaging inputs.
+# Other PRs get `task vet:cross` in CI instead. Keep these paths in sync with
+# the "packaging snapshot" entries in .github/ghx.json.
 
 on:
   push:
@@ -14,6 +17,8 @@ on:
       - release/**
       - Taskfile.yml
       - .github/workflows/snapshot.yml
+      - .github/workflows/release.yml
+      - .github/workflows/release-pipeline.yml
       - .github/actions/setup/**
 
 permissions:
@@ -26,31 +31,8 @@ concurrency:
 jobs:
   snapshot:
     name: packaging snapshot
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        shell: bash
-    env:
-      # GoReleaser release section reads these; empty until the repo exists (plan 12.5).
-      REPO_OWNER: ''
-      REPO_NAME: tally
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          fetch-depth: 0
-
-      # Starts from the lint job's module cache but never saves: six
-      # cross-compiled targets would add ~1 GiB to the 10 GiB cache quota.
-      - uses: ./.github/actions/setup
-        id: setup
-        with:
-          go-cache: lint
-          go-cache-save: 'false'
-          tools: 'true'
-          node: 'true'
-
-      - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6.4.0
-        with:
-          distribution: goreleaser
-          version: ${{ steps.setup.outputs.goreleaser-version }}
-          args: release --snapshot --clean
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-pipeline.yml
+    with:
+      dry-run: true
