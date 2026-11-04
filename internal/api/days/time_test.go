@@ -298,6 +298,41 @@ func TestTimezoneChangeMergeAcrossNewMidnight(t *testing.T) {
 		map[string]any{"entry_ids": []string{a.ID, b.ID}, "expected_versions": map[string]int64{a.ID: 1, b.ID: 1}})
 }
 
+// TestTimezoneChangeSnapAcrossNewMidnight: an entry that a new zone puts
+// across local midnight is never moved by snap. Alone and off the grid it
+// is refused (422); on the grid it is a no-op (no event, empty correlation
+// id); in a selection it is skipped while the other entries snap.
+func TestTimezoneChangeSnapAcrossNewMidnight(t *testing.T) {
+	h := newHarness(t)
+	off := h.create(at(tue, 17, 7), at(tue, 19, 7), nil)  // 23:07Z–01:07Z
+	on := h.create(at(tue, 17, 0), at(tue, 19, 0), nil)   // 23:00Z–01:00Z
+	plain := h.create(at(tue, 9, 7), at(tue, 10, 7), nil) // 15:07Z–16:07Z
+	h.setZone("UTC")
+	snap := func(ids ...string) map[string]any {
+		ev := map[string]int64{}
+		for _, id := range ids {
+			ev[id] = 1
+		}
+		return map[string]any{"entry_ids": ids, "expected_versions": ev}
+	}
+	p := decodeProblem(t, h.call(http.StatusUnprocessableEntity, http.MethodPost, "/api/entries/snap", snap(off.ID)))
+	if !p.has("body.entry_ids") && !contains(p.Detail, "midnight") {
+		t.Fatalf("problem %+v", p)
+	}
+	if r := h.cmd(http.MethodPost, "/api/entries/snap", snap(on.ID)); r.CorrelationID != "" || len(r.Entries) != 0 {
+		t.Fatalf("on-grid crossing entry: %+v", r)
+	}
+	r := h.cmd(http.MethodPost, "/api/entries/snap", snap(off.ID, plain.ID))
+	if len(r.Entries) != 1 || r.Entries[0].ID != plain.ID || !r.Entries[0].Start.Equal(at(tue, 9, 0)) {
+		t.Fatalf("multi-entry snap: %+v", r)
+	}
+	for _, d := range []string{tue, "2026-11-04"} {
+		if e, ok := h.entriesOf(d)[off.ID]; ok && (!e.Start.Equal(off.Start) || !e.End.Equal(off.End) || e.Version != 1) {
+			t.Fatalf("the crossing entry moved: %+v", e)
+		}
+	}
+}
+
 // TestTimezoneChangeAcrossTheDateLine: from UTC−11 to UTC+14 an entry's
 // local date moves by two days; it must still show on the day its instants
 // are in, and the engine must not propose over it.
