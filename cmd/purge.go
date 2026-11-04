@@ -49,11 +49,14 @@ var purgeCmd = &cobra.Command{
 	Short: "Purge stored free text (prompts, commands, ...) older than a date",
 	Long: "Delete blobs of the given kinds whose event happened before --before. Events stay and keep\n" +
 		"a dangling blob id. Kinds: " + strings.Join(blobKindNames(), ", ") + ", or \"text\" for every\n" +
-		"free-text kind. --before is a date (YYYY-MM-DD: its midnight in the timezone setting) or an RFC 3339 instant.",
+		"kind (hook_payload, the redacted hook payload, can still hold free text). --before is a date\n" +
+		"(YYYY-MM-DD: its midnight in the timezone setting) or an RFC 3339 instant, not in the future.\n" +
+		"Rollback exports and moved-aside databases in backups/ (rollback-*, failed-*) from before the\n" +
+		"cutoff are deleted too, whatever the kinds: they hold text of every kind.",
 	Example: "  tally purge --kind prompt --before 2026-10-01\n  tally purge --kind text --before 2026-11-01T00:00:00Z",
 	Args:    cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if _, err := parseBefore(purgeBefore, time.Local); err != nil {
+		if _, err := purgeCutoff(purgeBefore, time.Local); err != nil {
 			return err
 		}
 		kinds, err := purgeKindsOf(purgeKinds)
@@ -62,7 +65,7 @@ var purgeCmd = &cobra.Command{
 		}
 		if p, err := dataPaths(purgeDataDir); err == nil {
 			if c := daemonFor(contextOf(cmd), p); c != nil { // the daemon holds the lock: ask it
-				before, err := parseBefore(purgeBefore, daemonZone(cmd, c))
+				before, err := purgeCutoff(purgeBefore, daemonZone(cmd, c))
 				if err != nil {
 					return err
 				}
@@ -78,11 +81,11 @@ var purgeCmd = &cobra.Command{
 		if s, err := settings.Load(cmd.Context(), d.ReadDB(), update.DefaultSource); err == nil {
 			loc = zoneOf(s.Timezone)
 		}
-		before, err := parseBefore(purgeBefore, loc)
+		before, err := purgeCutoff(purgeBefore, loc)
 		if err != nil {
 			return err
 		}
-		n, err := store.PurgeText(cmd.Context(), d, kinds, before)
+		rec, err := store.Purge(cmd.Context(), d, kinds, before, store.PurgeUser)
 		if err != nil {
 			return err
 		}
@@ -90,7 +93,10 @@ var purgeCmd = &cobra.Command{
 		for i, k := range kinds {
 			names[i] = string(k)
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "purged %d blobs (%s) created before %s\n", n, strings.Join(names, ", "), before.Format(time.RFC3339))
+		fmt.Fprintf(cmd.OutOrStdout(), "purged %d blobs (%s) created before %s\n", rec.Deleted, strings.Join(names, ", "), before.Format(time.RFC3339))
+		if rec.Artifacts > 0 {
+			fmt.Fprintf(cmd.OutOrStdout(), "deleted %d rollback backup files from before the cutoff\n", rec.Artifacts)
+		}
 		return nil
 	},
 }
@@ -98,7 +104,7 @@ var purgeCmd = &cobra.Command{
 // blobKindNames lists the kinds --kind accepts besides "text".
 func blobKindNames() []string {
 	var out []string
-	for _, k := range append(slices.Clone(store.TextBlobKinds), store.BlobHookPayload) {
+	for _, k := range store.TextBlobKinds {
 		out = append(out, string(k))
 	}
 	return out
@@ -137,6 +143,19 @@ func zoneOf(tz string) *time.Location {
 		return loc
 	}
 	return time.Local
+}
+
+// purgeCutoff is [parseBefore] bounded by [store.CheckPurgeCutoff]: a
+// cutoff in the future is refused.
+func purgeCutoff(s string, loc *time.Location) (time.Time, error) {
+	t, err := parseBefore(s, loc)
+	if err != nil {
+		return t, err
+	}
+	if t, err = store.CheckPurgeCutoff(t, time.Now()); err != nil {
+		return t, fmt.Errorf("--before %q is in the future", s)
+	}
+	return t, nil
 }
 
 // parseBefore accepts YYYY-MM-DD (midnight in loc, the settings time zone)

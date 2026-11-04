@@ -147,7 +147,7 @@ func TestReadQueriesAndBlobs(t *testing.T) {
 
 func TestDSN(t *testing.T) {
 	got := store.DSN("/Users/me/Library/Application Support/tally/tally.db")
-	want := "file:/Users/me/Library/Application Support/tally/tally.db?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)&_txlock=immediate"
+	want := "file:/Users/me/Library/Application Support/tally/tally.db?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)&_pragma=secure_delete(ON)&_txlock=immediate"
 	if got != want {
 		t.Fatalf("got %s", got)
 	}

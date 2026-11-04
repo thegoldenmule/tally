@@ -2,11 +2,11 @@ package hook
 
 import (
 	"bytes"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"tally/internal/runtime/safefile"
 	"tally/internal/spool"
 )
 
@@ -23,10 +23,12 @@ const headLimit = 4096
 // HEAD from the git directory: "ref: refs/heads/<branch>" gives the branch,
 // anything else (a commit id, another ref) is detached. It never spawns git.
 //
-// It returns nil when cwd is not absolute or no .git is found. When .git is
-// found but HEAD cannot be read (or .git or HEAD is not a regular file or
-// directory, e.g. a FIFO that would block), the repo root is still
-// returned, with no branch and detached false.
+// It returns nil when cwd is not absolute, no .git is found, or the first
+// .git found is neither a directory nor a regular file (a FIFO, a device,
+// a symlink to one): such a directory is not a repository, and the daemon
+// must not go on to read its git files. When HEAD or a ".git" file cannot
+// be read (or is not a regular file), the repo root is still returned, with
+// no branch and detached false.
 func FindGit(cwd string) *spool.Git {
 	if cwd == "" || !filepath.IsAbs(cwd) {
 		return nil
@@ -41,6 +43,8 @@ func FindGit(cwd string) *spool.Git {
 				gitDir = dotgit
 			case fi.Mode().IsRegular():
 				gitDir = readGitdirFile(dotgit, dir)
+			default:
+				return nil
 			}
 			g := &spool.Git{RepoRoot: dir}
 			if gitDir != "" {
@@ -58,7 +62,8 @@ func FindGit(cwd string) *spool.Git {
 }
 
 // readGitdirFile parses a ".git" file ("gitdir: <path>") and returns the
-// absolute git directory, or "" when the file is malformed.
+// absolute git directory, or "" when the file is malformed or points at a
+// UNC path.
 func readGitdirFile(path, base string) string {
 	b, err := readLimited(path)
 	if err != nil {
@@ -70,7 +75,9 @@ func readGitdirFile(path, base string) string {
 		return ""
 	}
 	p := strings.TrimSpace(string(rest))
-	if p == "" {
+	if p == "" || safefile.IsUNC(p) {
+		// A network gitdir is never followed: reading it can block on the
+		// network or send the user's credentials to the server.
 		return ""
 	}
 	if !filepath.IsAbs(p) {
@@ -99,26 +106,10 @@ func readHead(path string) (branch string, detached bool) {
 	return "", true
 }
 
-// readLimited reads the start of a regular file. Anything else (a FIFO, a
-// device) is refused before it is opened, because opening or reading it
-// could block the hook forever.
+// readLimited reads the start of a regular file ([safefile.ReadHead]).
+// Anything else (a FIFO, a device, a symlink) is refused before it is
+// opened, because opening or reading it could block the hook forever.
 func readLimited(path string) ([]byte, error) {
-	fi, err := os.Stat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file", path)
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	buf := make([]byte, headLimit)
-	n, err := f.Read(buf)
-	if n == 0 && err != nil {
-		return nil, err
-	}
-	return buf[:n], nil
+	b, _, err := safefile.ReadHead(path, headLimit)
+	return b, err
 }

@@ -14,12 +14,14 @@ package doctor
 
 import (
 	"archive/zip"
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -130,7 +132,9 @@ func (r Report) Print(w io.Writer) {
 }
 
 // WriteBundle writes a zip with report.json and the daemon and hook logs
-// (already redacted when written, PLAN.md §10.7) to path. It holds no
+// (already redacted when written, PLAN.md §10.7) to path. logs/crash.log,
+// which the Go runtime writes unredacted (a panic value may hold a prompt
+// or a URL), goes through [RedactCrashLog] first. The bundle holds no
 // database, token, spool records or settings, and is never uploaded.
 func WriteBundle(path string, r Report, env Env) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
@@ -158,7 +162,11 @@ func WriteBundle(path string, r Report, env Env) error {
 	logs, _ := filepath.Glob(filepath.Join(env.Paths.Logs, "*.log*"))
 	sort.Strings(logs)
 	for _, l := range logs {
-		if err := addFile(zw, "logs/"+filepath.Base(l), l); err != nil {
+		add := addFile
+		if strings.HasPrefix(filepath.Base(l), "crash.log") {
+			add = addCrashLog
+		}
+		if err := add(zw, "logs/"+filepath.Base(l), l); err != nil {
 			return err
 		}
 	}
@@ -181,6 +189,56 @@ func addFile(zw *zip.Writer, name, path string) error {
 	}
 	_, err = io.Copy(w, src)
 	return err
+}
+
+func addCrashLog(zw *zip.Writer, name, path string) error {
+	src, err := os.Open(path)
+	if err != nil {
+		return nil // rotated away meanwhile
+	}
+	defer src.Close()
+	w, err := zw.Create(name)
+	if err != nil {
+		return err
+	}
+	return RedactCrashLog(w, src)
+}
+
+// crashKeep are the crash-log lines kept as they are: goroutine headers,
+// stack frames ("pkg.fn(0x1, 0x2)", "\t/path/file.go:12 +0x1f"), "created
+// by" lines, runtime errors (no user data) and signal lines.
+var crashKeep = regexp.MustCompile(`^(goroutine \d+ .*:|\t.*\.(go|s):\d+( \+0x[0-9a-f]+)?|[\w./*()\[\],-]+\(([0-9a-fx, .{}?]|\.\.\.)*\)|created by [\w./*()\[\],-]+( in goroutine \d+)?|panic: runtime error: .*|fatal error: .*|\[signal [\w ]+ code=0x[0-9a-f]+ addr=0x[0-9a-f]+ pc=0x[0-9a-f]+\]|(rax|rbx|rcx|rdx|rdi|rsi|rbp|rsp|r\d+|rip|rflags|cs|fs|gs|x\d+|lr|sp|pc|fault|pstate) +0x[0-9a-f]+|exit status \d+|)$`)
+
+// RedactCrashLog copies a Go crash log from r to w, keeping only goroutine
+// headers, stack frames and runtime error lines. Every other line, such as
+// "panic: <value>" (a panic value may hold a prompt, a URL or a token) or
+// stray output, is replaced by "[REDACTED]".
+func RedactCrashLog(w io.Writer, r io.Reader) error {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
+	bw := bufio.NewWriter(w)
+	for sc.Scan() {
+		line := sc.Text()
+		switch {
+		case strings.HasPrefix(line, "panic: ") && !strings.HasPrefix(line, "panic: runtime error: "):
+			line = "panic: [REDACTED]"
+			if strings.HasSuffix(sc.Text(), " [recovered]") {
+				line += " [recovered]"
+			}
+		case !crashKeep.MatchString(line):
+			line = "[REDACTED]"
+		}
+		if _, err := bw.WriteString(line + "\n"); err != nil {
+			return err
+		}
+	}
+	if err := sc.Err(); err != nil {
+		// A line longer than the buffer: stop there rather than copy it.
+		if _, werr := bw.WriteString("[REDACTED: rest of the crash log]\n"); werr != nil {
+			return werr
+		}
+	}
+	return bw.Flush()
 }
 
 func plural(n int, word string) string {

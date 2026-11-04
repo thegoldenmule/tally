@@ -226,3 +226,15 @@ func TestApplyFile(t *testing.T) {
 		t.Fatal("bad name accepted")
 	}
 }
+
+// Apply flushes the installed binary and bin/ (the renames) to disk.
+func TestSyncInstalled(t *testing.T) {
+	p := newPaths(t)
+	writeFile(t, p.Bin, []byte("new"))
+	if err := syncInstalled(p.Bin); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncInstalled(p.Bin + ".missing"); err == nil {
+		t.Fatal("no error for a missing binary")
+	}
+}

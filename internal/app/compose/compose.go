@@ -50,6 +50,7 @@ import (
 	"tally/internal/app"
 	"tally/internal/app/daymodel"
 	"tally/internal/app/projectors"
+	"tally/internal/app/safego"
 	"tally/internal/claudeplugin"
 	catcmd "tally/internal/commands/catalog"
 	daycmd "tally/internal/commands/day"
@@ -323,6 +324,13 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 	services := app.NewRegistry()
 	if !o.SkipServices {
 		dm.Ingester = claude.New(claude.Options{Store: d, Spool: p.Spool, Logger: log,
+			// A session's own CLAUDE_CONFIG_DIR makes its projects dir a
+			// transcript root (PLAN.md §7.2; dm.Backfill is set below).
+			OnConfigDir: func(dir string) {
+				if dm.Backfill != nil {
+					dm.Backfill.AllowConfigDir(dir)
+				}
+			},
 			StoreText: func(ctx context.Context) bool { return settingsNow(ctx).PromptRetentionDays != 0 }})
 		dm.Poller = calendar.NewPoller(calendar.Config{
 			Appender: d, Repo: calendar.NewRepo(d.ReadDB()), SyncState: calendar.NewSyncStateStore(d.WriteDB()),
@@ -335,7 +343,10 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 		// transcript_path, else <Claude config>/projects) and the git
 		// scanner (every git_scan and after a Claude Stop).
 		dm.Backfill = claude.NewBackfill(claude.BackfillOptions{Appender: d, Read: d.ReadDB(), Write: d.WriteDB(), Logger: log, Now: now,
-			FallbackRoots: func() []string { return []string{claude.DefaultTranscriptRoot(cfgDir)} }})
+			FallbackRoots: func() []string { return []string{claude.DefaultTranscriptRoot(cfgDir)} },
+			// Learned roots must lie in Claude Code's projects directory:
+			// the daemon's (CLAUDE_CONFIG_DIR) or the default ~/.claude one.
+			AllowedRoots: func() []string { return claude.AllowedTranscriptRoots(cfgDir) }})
 		dm.Scanner = gitsrc.New(gitsrc.Options{Appender: d, Read: d.ReadDB(), Logger: log, Now: now, Emails: identityEmails,
 			Interval: func() time.Duration { c, cancel := bg(); defer cancel(); return settingsNow(c).GitScan.Std() }})
 		scanner.Store(dm.Scanner)
@@ -423,6 +434,9 @@ type Diagnostics struct {
 	Backfill *claude.BackfillStats `json:"backfill,omitempty"`
 	// Git is the git scanner's per-repo state, with skip reasons (WP K).
 	Git *gitsrc.Report `json:"git,omitempty"`
+	// Panics are the panics recovered in background services since start
+	// (internal/app/safego): type and time only, never the value.
+	Panics []safego.Stat `json:"panics"`
 }
 
 // Skip is one projections skip counter.
@@ -433,7 +447,7 @@ type Skip struct {
 }
 
 func (dm *Daemon) diagnostics(context.Context) any {
-	out := Diagnostics{Skipped: []Skip{}, Migration: dm.Store.Migration(), Sync: dm.Store.ProjectionSync()}
+	out := Diagnostics{Skipped: []Skip{}, Migration: dm.Store.Migration(), Sync: dm.Store.ProjectionSync(), Panics: safego.Stats()}
 	if dm.Ingester != nil {
 		t := dm.Ingester.Totals()
 		out.Ingester = &t
@@ -484,8 +498,8 @@ func restartStrategy(p runtime.Paths, log *slog.Logger) func(ctx context.Context
 }
 
 // updates adapts update.Service to the API's system.Updater: a disabled
-// source is not an error, and busy, nothing-to-apply and no-previous are
-// system.ErrUpdateConflict (409).
+// source is not an error, and busy, nothing-to-apply, no-previous and an
+// expired rollback window are system.ErrUpdateConflict (409).
 type updates struct{ s *update.Service }
 
 func (u updates) Status() apitypes.UpdateStatus { return u.s.Status() }
@@ -506,7 +520,7 @@ func mapUpdateErr(st apitypes.UpdateStatus, err error) (apitypes.UpdateStatus, e
 	switch {
 	case err == nil, errors.Is(err, update.ErrDisabled):
 		return st, nil
-	case errors.Is(err, update.ErrBusy), errors.Is(err, update.ErrNoPrevious), errors.Is(err, update.ErrNoUpdate):
+	case errors.Is(err, update.ErrBusy), errors.Is(err, update.ErrNoPrevious), errors.Is(err, update.ErrRollbackExpired), errors.Is(err, update.ErrNoUpdate):
 		return st, fmt.Errorf("%w: %w", system.ErrUpdateConflict, err)
 	}
 	return st, err

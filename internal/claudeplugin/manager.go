@@ -104,6 +104,7 @@ func New(cfg Config) (*CLIManager, error) {
 	if cfg.Env == nil {
 		cfg.Env = os.Environ()
 	}
+	cfg.Env = quietEnv(cfg.Env)
 	if cfg.ClaudeConfigDir != "" {
 		cfg.Env = append(slices.DeleteFunc(slices.Clone(cfg.Env), func(kv string) bool {
 			return strings.HasPrefix(kv, "CLAUDE_CONFIG_DIR=")
@@ -627,7 +628,68 @@ func (m *CLIManager) cli() (string, error) {
 	return "", ErrCLINotFound
 }
 
+// quietVars are set on every claude call the daemon makes: status, version
+// and plugin commands need no network, and without them each call can
+// reach Anthropic (telemetry, error reporting, the auto-updater): about
+// three requests per daemon start, Integrations view, doctor run and
+// 30-minute status tick (privacy finding P-H1).
+var quietVars = []string{
+	"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
+	"DISABLE_TELEMETRY=1",
+	"DISABLE_ERROR_REPORTING=1",
+	"DISABLE_AUTOUPDATER=1",
+}
+
+// quietEnv returns env with [quietVars] set, replacing any value the
+// daemon's own environment had for them.
+func quietEnv(env []string) []string {
+	out := slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+		k, _, _ := strings.Cut(kv, "=")
+		for _, q := range quietVars {
+			if qk, _, _ := strings.Cut(q, "="); strings.EqualFold(k, qk) {
+				return true
+			}
+		}
+		return false
+	})
+	return append(out, quietVars...)
+}
+
+// versionKey identifies one claude binary: a new install or auto-update
+// changes its size or mtime.
+type versionKey struct {
+	path  string
+	size  int64
+	mtime time.Time
+}
+
+var (
+	versionMu    sync.Mutex
+	versionCache = map[versionKey]string{}
+)
+
+// resetVersionCache empties the `claude --version` cache (tests).
+func resetVersionCache() {
+	versionMu.Lock()
+	versionCache = map[versionKey]string{}
+	versionMu.Unlock()
+}
+
+// cliVersion returns the version `claude --version` prints, cached per
+// binary (path, size, mtime), so status checks do not spawn claude for it
+// every time. A failed run is not cached.
 func (m *CLIManager) cliVersion(ctx context.Context, cli string) string {
+	var key versionKey
+	fi, statErr := os.Stat(cli)
+	if statErr == nil {
+		key = versionKey{path: cli, size: fi.Size(), mtime: fi.ModTime()}
+		versionMu.Lock()
+		v, ok := versionCache[key]
+		versionMu.Unlock()
+		if ok {
+			return v
+		}
+	}
 	out, err := m.run(ctx, cli, "--version")
 	if err != nil {
 		return ""
@@ -635,6 +697,14 @@ func (m *CLIManager) cliVersion(ctx context.Context, cli string) string {
 	f := strings.Fields(string(out))
 	if len(f) == 0 {
 		return ""
+	}
+	if statErr == nil {
+		versionMu.Lock()
+		if len(versionCache) > 16 {
+			clear(versionCache)
+		}
+		versionCache[key] = f[0]
+		versionMu.Unlock()
 	}
 	return f[0]
 }

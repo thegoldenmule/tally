@@ -28,13 +28,23 @@ func TestFindGitFIFO(t *testing.T) {
 			t.Skipf("mkfifo: %v", err)
 		}
 	}
-	for _, dir := range []string{fifoGit, fifoHead} {
+	zeroGit := filepath.Join(root, "zero-git")
+	if err := os.MkdirAll(zeroGit, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/dev/zero", filepath.Join(zeroGit, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	// A FIFO or device .git is not a repository (nil); a FIFO HEAD keeps the
+	// root, without a branch.
+	want := map[string]*spool.Git{fifoGit: nil, zeroGit: nil, fifoHead: {RepoRoot: fifoHead}}
+	for dir, w := range want {
 		done := make(chan *spool.Git, 1)
 		go func() { done <- FindGit(dir) }()
 		select {
 		case g := <-done:
-			if g == nil || g.RepoRoot != dir || g.Branch != "" || g.Detached {
-				t.Errorf("FindGit(%s) = %+v", dir, g)
+			if (g == nil) != (w == nil) || (g != nil && *g != *w) {
+				t.Errorf("FindGit(%s) = %+v, want %+v", dir, g, w)
 			}
 		case <-time.After(5 * time.Second):
 			t.Fatalf("FindGit(%s) blocked on a FIFO", dir)

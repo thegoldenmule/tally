@@ -122,7 +122,7 @@ One Claude Code hook event, normalized from a spool record. Event id = spool id;
 | `error_details_blob?` | string | blob id of text.error_details |
 | `compact_summary_blob?` | string | blob id of text.compact_summary |
 | `custom_instructions_blob?` | string | blob id of text.custom_instructions |
-| `raw_blob` | string | blob id of the redacted spool payload |
+| `raw_blob` | string | blob id of the redacted spool payload; purged with text retention |
 
 ### `claude.transcript_seen` v1, latest
 

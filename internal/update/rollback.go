@@ -21,6 +21,12 @@ import (
 // ErrNoPrevious means there is no bin/tally.prev to roll back to.
 var ErrNoPrevious = errors.New("update: no previous binary (bin/tally.prev) to roll back to")
 
+// ErrRollbackExpired means bin/tally.prev is no longer offered for a
+// rollback through the API: [RollbackWindow] has passed since update-ok, or
+// the state records no switch it belongs to (State.PreviousFresh). The
+// API maps it to 409.
+var ErrRollbackExpired = errors.New("update: the previous binary is no longer offered for rollback (the window ends 7 days after the update was confirmed healthy)")
+
 // RollbackOptions configures [Rollback].
 type RollbackOptions struct {
 	Paths runtime.Paths
@@ -36,6 +42,12 @@ type RollbackOptions struct {
 	DBOnly bool
 	// Actor is recorded on the system.updated event (default daemon).
 	Actor events.Actor
+	// Manual means a user asked for the rollback (API, UI or CLI): the
+	// version rolled back from is not added to State.SkipVersions, and
+	// State.RolledBackManually records it instead, so later checks offer
+	// it again. False means a failed health check forced it: the version
+	// is skipped.
+	Manual bool
 	// Now is the clock (default time.Now).
 	Now func() time.Time
 }
@@ -86,8 +98,9 @@ func hook(step string) error {
 //     system.updated {rolled_back: true} is appended (with an id fixed in
 //     step 1, so a resumed run appends it once).
 //  4. done: bin/tally.prev replaces bin/tally (the failed binary is kept as
-//     bin/tally.failed), the state is marked rolled back and the failed
-//     version is never offered again.
+//     bin/tally.failed) and the state is marked rolled back. Unless the
+//     rollback is manual (RollbackOptions.Manual), the failed version is
+//     never offered again.
 //
 // The binary is swapped last: until then the database matches the binary
 // that is installed, and an interrupted rollback leaves a recorded phase to
@@ -125,7 +138,7 @@ func planRollback(ctx context.Context, o RollbackOptions, st State) (State, erro
 	now := o.Now().UTC()
 	pr := &RollbackProgress{
 		Phase: PhasePlanned, From: st.To, To: st.From, DBOnly: o.DBOnly,
-		EventID: ulid.Make().String(), Actor: string(o.Actor), StartedAt: now,
+		EventID: ulid.Make().String(), Actor: string(o.Actor), Manual: o.Manual, StartedAt: now,
 		FailedDB: filepath.Join(p.Backups, "failed-"+stamp(now)+".db"),
 	}
 	if o.DBOnly {
@@ -159,7 +172,7 @@ func planRollback(ctx context.Context, o RollbackOptions, st State) (State, erro
 		}
 		pr.Backup = backup
 	}
-	st.Rollback, st.RollbackRequested = pr, false
+	st.Rollback, st.RollbackRequested, st.RollbackManual = pr, false, false
 	if err := WriteState(p.UpdateState, st); err != nil {
 		return st, err
 	}
@@ -244,8 +257,8 @@ func runRollback(ctx context.Context, p runtime.Paths, st State, now time.Time) 
 			}
 			res.FailedBinary = failed
 			t := now
-			st.RolledBack, st.RolledBackAt = true, &t
-			if pr.From != "" && !st.Skipped(pr.From) {
+			st.RolledBack, st.RolledBackAt, st.RolledBackManually = true, &t, pr.Manual
+			if !pr.Manual && pr.From != "" && !st.Skipped(pr.From) {
 				st.SkipVersions = append(st.SkipVersions, pr.From)
 			}
 			if err := save(PhaseDone); err != nil {
@@ -366,4 +379,33 @@ func copyExecutable(src, dst string) error {
 		return err
 	}
 	return out.Close()
+}
+
+// PrunePrevious deletes bin/tally.prev once it is no longer offered for a
+// rollback: [RollbackWindow] has passed since the switch's update-ok and no
+// rollback is requested or running. It never deletes it while a switch
+// waits for update-ok, nor when the state records no switch (the binary's
+// origin is unknown). It holds update.lock, so it never races an apply or a
+// rollback, and returns [ErrBusy] while one runs. It reports whether it
+// deleted the file.
+func PrunePrevious(p runtime.Paths, now time.Time) (bool, error) {
+	if !exists(p.BinPrev) {
+		return false, nil
+	}
+	unlock, err := lockUpdate(p)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	st, err := ReadState(p.UpdateState)
+	if err != nil || !st.previousExpired(now) {
+		return false, err
+	}
+	if err := retry(func() error { return os.Remove(p.BinPrev) }); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("update: prune %s: %w", p.BinPrev, err)
+	}
+	return true, nil
 }

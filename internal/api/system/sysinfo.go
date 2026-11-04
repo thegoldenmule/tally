@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -78,6 +79,9 @@ func (h *handlers) getSystem(ctx context.Context, _ *struct{}) (*SystemOutput, e
 	info.SpoolBacklog = countFiles(p.SpoolIncoming)
 	info.Quarantined = countFiles(p.SpoolQuarantine)
 	info.Backups = listBackups(p.Backups)
+	if info.LastPurge, err = h.d.Store.LastPurge(); err != nil {
+		slog.Warn("system: last purge", "err", err) // the System page still loads
+	}
 	return &SystemOutput{Body: info}, nil
 }
 
@@ -223,7 +227,10 @@ func (h *handlers) purgeBlobs(ctx context.Context, in *PurgeInput) (*PurgeOutput
 	if body.Before.IsZero() {
 		return nil, huma.Error422UnprocessableEntity("before is required: the instant blobs older than are purged")
 	}
-	cutoff := body.Before
+	cutoff, err := store.CheckPurgeCutoff(body.Before, h.now())
+	if err != nil {
+		return nil, huma.Error422UnprocessableEntity("before must not be in the future: " + err.Error())
+	}
 	kinds := slices.Clone(store.TextBlobKinds)
 	if body.Kind != "" {
 		k := store.BlobKind(body.Kind)
@@ -232,19 +239,25 @@ func (h *handlers) purgeBlobs(ctx context.Context, in *PurgeInput) (*PurgeOutput
 		}
 		kinds = []store.BlobKind{k}
 	}
+	// The sizes are read first: once purged they are gone. A blob written
+	// meanwhile has a recent created_at, so it is not in the cutoff.
 	var res PurgeResult
 	for _, k := range kinds {
 		var bytes int64
 		_ = h.d.Store.ReadDB().QueryRowContext(ctx, `SELECT COALESCE(SUM(LENGTH(bytes)), 0) FROM blobs WHERE kind = ? AND created_at < ?`,
 			string(k), store.FormatTime(cutoff)).Scan(&bytes)
-		n, err := h.d.Store.PurgeBlobs(ctx, k, cutoff)
-		if err != nil {
-			return nil, huma.Error500InternalServerError("purge", err)
-		}
-		if n > 0 {
-			res.Deleted += n
-			res.Bytes += bytes
-		}
+		res.Bytes += bytes
+	}
+	// store.Purge also truncates the WAL, deletes the rollback artifacts
+	// from before the cutoff, records the purge (getSystem's last_purge)
+	// and logs it without text: there is no purge event type.
+	rec, err := store.Purge(ctx, h.d.Store, kinds, cutoff, store.PurgeUser)
+	if err != nil {
+		return nil, huma.Error500InternalServerError("purge", err)
+	}
+	res.Deleted, res.Artifacts = rec.Deleted, rec.Artifacts
+	if res.Deleted == 0 {
+		res.Bytes = 0
 	}
 	return &PurgeOutput{Body: res}, nil
 }

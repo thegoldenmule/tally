@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"tally/internal/app"
+	"tally/internal/app/safego"
 	"tally/internal/events"
 	"tally/internal/store"
 	"tally/internal/store/db"
@@ -47,6 +48,14 @@ type BackfillOptions struct {
 	// reported a transcript_path yet: <CLAUDE_CONFIG_DIR or ~/.claude>/projects
 	// (see [DefaultTranscriptRoot]). Nil means none.
 	FallbackRoots func() []string
+	// AllowedRoots are directories (with their subdirectories) a root
+	// learned from a hook's transcript_path is always accepted in: the
+	// daemon's <CLAUDE_CONFIG_DIR or ~/.claude>/projects. Nil means
+	// FallbackRoots. A learned root is also accepted when it is the
+	// projects directory of a session's own CLAUDE_CONFIG_DIR
+	// ([Backfill.AllowConfigDir]) or looks like one ([projectsRoot]); any
+	// other is ignored and reported in [BackfillStats.IgnoredRoots].
+	AllowedRoots func() []string
 	// Interval between passes (default [DefaultBackfillInterval]).
 	Interval time.Duration
 	// Now is the clock (default time.Now).
@@ -73,6 +82,13 @@ type BackfillStats struct {
 	LastPass *time.Time `json:"last_pass,omitempty"`
 	// LastError is the last file error (no transcript content).
 	LastError string `json:"last_error,omitempty"`
+	// IgnoredRoots are transcript roots learned from hooks that are not
+	// accepted (last pass), limited to those of sessions seen in the last
+	// [ignoredWindow], so the doctor warning clears. They are never scanned.
+	IgnoredRoots []string `json:"ignored_roots,omitempty"`
+	// Skipped counts files whose parse panicked; their unread content was
+	// skipped (the offset moved to the end of the file).
+	Skipped int `json:"skipped"`
 }
 
 // Backfill is the transcript backfill [app.Service] (PLAN.md §7.2): it reads
@@ -84,6 +100,10 @@ type Backfill struct {
 
 	mu    sync.Mutex
 	stats BackfillStats
+	// learned are <CLAUDE_CONFIG_DIR>/projects of sessions the ingester saw
+	// ([Backfill.AllowConfigDir]); lastIgnored is the last logged set.
+	learned     []string
+	lastIgnored []string
 
 	runMu  sync.Mutex
 	cancel context.CancelFunc
@@ -121,6 +141,17 @@ func DefaultTranscriptRoot(configDir string) string {
 		configDir = filepath.Join(home, ".claude")
 	}
 	return filepath.Join(configDir, "projects")
+}
+
+// AllowedTranscriptRoots are the directories a learned transcript root may
+// be in: [DefaultTranscriptRoot](configDir) and ~/.claude/projects (the
+// default for sessions that do not set CLAUDE_CONFIG_DIR).
+func AllowedTranscriptRoots(configDir string) []string {
+	out := []string{DefaultTranscriptRoot(configDir)}
+	if home, err := os.UserHomeDir(); err == nil {
+		out = append(out, filepath.Join(home, ".claude", "projects"))
+	}
+	return out
 }
 
 // Name implements [app.Service].
@@ -168,7 +199,10 @@ func (b *Backfill) run(ctx context.Context, done chan struct{}) {
 			return
 		case <-t.C:
 		}
-		if _, err := b.Pass(ctx); err != nil && ctx.Err() == nil {
+		// A panic outside a file (listing roots) is recovered; the loop
+		// goes on at the next interval.
+		err := safego.DoErr(b.opts.Logger, b.Name(), func() error { _, err := b.Pass(ctx); return err })
+		if err != nil && ctx.Err() == nil {
 			b.opts.Logger.Warn("transcript backfill", "err", err)
 		}
 		t.Reset(b.opts.Interval)
@@ -185,19 +219,46 @@ func (b *Backfill) Totals() BackfillStats {
 }
 
 // Roots returns the transcript roots to scan: the directory two levels
-// above every transcript_path a hook reported (<root>/<encoded cwd>/<session>.jsonl),
-// or the fallback roots when there is none.
+// above every transcript_path a hook reported (<root>/<encoded cwd>/<session>.jsonl)
+// that lies in an allowed root ([BackfillOptions.AllowedRoots]), or the
+// fallback roots when there is none.
 func (b *Backfill) Roots(ctx context.Context) ([]string, error) {
-	paths, err := db.New(b.opts.Read).ListTranscriptPaths(ctx)
+	roots, _, err := b.roots(ctx)
+	return roots, err
+}
+
+// roots is [Backfill.Roots] plus the learned roots it ignored.
+func (b *Backfill) roots(ctx context.Context) (roots, ignored []string, err error) {
+	rows, err := db.New(b.opts.Read).ListTranscriptPathsSeen(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var roots []string
-	for _, p := range paths {
+	allowedFn := b.opts.AllowedRoots
+	if allowedFn == nil {
+		allowedFn = b.opts.FallbackRoots
+	}
+	var allowed []string
+	if allowedFn != nil {
+		allowed = allowedFn()
+	}
+	b.mu.Lock()
+	allowed = append(allowed, b.learned...)
+	b.mu.Unlock()
+	home, _ := os.UserHomeDir()
+	recent := b.opts.Now().Add(-ignoredWindow)
+	for _, row := range rows {
+		p := row.TranscriptPath
 		if !strings.EqualFold(filepath.Ext(p), ".jsonl") || !filepath.IsAbs(p) || isUNC(p) {
 			continue // a network share is never scanned
 		}
-		roots = append(roots, filepath.Clean(filepath.Dir(filepath.Dir(p))))
+		root := filepath.Clean(filepath.Dir(filepath.Dir(p)))
+		if !within(root, allowed) && !projectsRoot(root, home) {
+			if seen, err := store.ParseTime(row.LastSeenAt); err != nil || !seen.Before(recent) {
+				ignored = append(ignored, root)
+			}
+			continue
+		}
+		roots = append(roots, root)
 	}
 	if len(roots) == 0 && b.opts.FallbackRoots != nil {
 		for _, r := range b.opts.FallbackRoots() {
@@ -206,7 +267,74 @@ func (b *Backfill) Roots(ctx context.Context) ([]string, error) {
 			}
 		}
 	}
-	return dedupeRoots(roots), nil
+	return dedupeRoots(roots), dedupeRoots(ignored), nil
+}
+
+// ignoredWindow bounds which ignored roots are reported: only those of
+// sessions seen this recently.
+const ignoredWindow = 30 * 24 * time.Hour
+
+// AllowConfigDir accepts <dir>/projects as a transcript root: the ingester
+// calls it with the CLAUDE_CONFIG_DIR a hook record reported, so a session
+// whose config dir differs from the daemon's (a shell that sets
+// CLAUDE_CONFIG_DIR, a daemon started by launchd, systemd or the Run key)
+// is still backfilled. Relative and UNC paths are ignored. The set lives in
+// memory; after a restart it is learned again from the next hook (and
+// [projectsRoot] accepts the usual layout anyway).
+func (b *Backfill) AllowConfigDir(dir string) {
+	if dir == "" || !filepath.IsAbs(dir) || isUNC(dir) {
+		return
+	}
+	root := filepath.Join(filepath.Clean(dir), "projects")
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !slices.Contains(b.learned, root) && len(b.learned) < 64 {
+		b.learned = append(b.learned, root)
+	}
+}
+
+// projectsRoot reports whether a learned root looks like a Claude Code
+// projects directory wherever its config dir is: its base name is
+// "projects" (transcripts sit at <root>/<encoded cwd>/<session>.jsonl, two
+// levels below, which is how the root was derived), and it is not shallow:
+// at least two path elements below the volume, not the home directory and
+// not one of its ancestors.
+func projectsRoot(root, home string) bool {
+	if !strings.EqualFold(filepath.Base(root), "projects") || isUNC(root) {
+		return false
+	}
+	rest := strings.Trim(filepath.ToSlash(strings.TrimPrefix(root, filepath.VolumeName(root))), "/")
+	if strings.Count(rest, "/") < 1 {
+		return false
+	}
+	if home != "" {
+		h := filepath.Clean(home)
+		if within(h, []string{root}) {
+			return false // root is home or an ancestor of it
+		}
+	}
+	return true
+}
+
+// within reports whether path is one of roots or inside one (compared
+// case-insensitively on Windows and macOS).
+func within(path string, roots []string) bool {
+	key := func(s string) string {
+		if foldCase {
+			return strings.ToLower(s)
+		}
+		return s
+	}
+	for _, r := range roots {
+		if r == "" || isUNC(r) {
+			continue
+		}
+		rel, err := filepath.Rel(key(filepath.Clean(r)), key(path))
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+			return true
+		}
+	}
+	return false
 }
 
 // isUNC reports whether p is a UNC path (\\server\share or //server/share).
@@ -280,11 +408,18 @@ func headHash(f *os.File, n int64) (string, error) {
 // Pass scans every root once and returns what it did.
 func (b *Backfill) Pass(ctx context.Context) (BackfillStats, error) {
 	var pass BackfillStats
-	roots, err := b.Roots(ctx)
+	roots, ignored, err := b.roots(ctx)
 	if err != nil {
 		return pass, err
 	}
-	pass.Roots = roots
+	pass.Roots, pass.IgnoredRoots = roots, ignored
+	b.mu.Lock()
+	changed := !slices.Equal(ignored, b.lastIgnored)
+	b.lastIgnored = ignored
+	b.mu.Unlock()
+	if changed && len(ignored) > 0 {
+		b.opts.Logger.Warn("transcript backfill: ignoring transcript roots outside Claude Code's projects directories", "count", len(ignored))
+	}
 	for _, root := range roots {
 		if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
 			continue
@@ -293,7 +428,16 @@ func (b *Backfill) Pass(ctx context.Context) (BackfillStats, error) {
 			if ctx.Err() != nil {
 				return pass, ctx.Err()
 			}
-			if err := b.file(ctx, f, &pass); err != nil {
+			err := safego.DoErr(b.opts.Logger, b.Name(), func() error { return b.file(ctx, f, &pass) })
+			if safego.IsPanic(err) {
+				// The same bytes would panic again on every pass: skip
+				// what is unread so far; lines appended later are read.
+				pass.Skipped++
+				if serr := b.skipFile(ctx, f); serr != nil {
+					err = errors.Join(err, serr)
+				}
+			}
+			if err != nil {
 				pass.Errors++
 				pass.LastError = fmt.Sprintf("%s: %v", filepath.Base(f), err)
 				b.opts.Logger.Warn("transcript backfill: file", "file", filepath.Base(f), "err", err)
@@ -309,6 +453,8 @@ func (b *Backfill) Pass(ctx context.Context) (BackfillStats, error) {
 	s.Truncated += pass.Truncated
 	s.Errors += pass.Errors
 	s.Roots = roots
+	s.IgnoredRoots = ignored
+	s.Skipped += pass.Skipped
 	s.LastPass = &now
 	if pass.LastError != "" {
 		s.LastError = pass.LastError
@@ -365,7 +511,7 @@ func (b *Backfill) file(ctx context.Context, path string, pass *BackfillStats) e
 		return err
 	}
 	p := &TranscriptParser{Path: path, State: state}
-	n, err := p.Parse(ctx, f)
+	n, err := parseTranscript(ctx, p, f)
 	if err != nil {
 		return err
 	}
@@ -379,6 +525,33 @@ func (b *Backfill) file(ctx context.Context, path string, pass *BackfillStats) e
 	}
 	return db.New(b.opts.Write).UpsertBackfillOffset(ctx, db.UpsertBackfillOffsetParams{
 		Path: path, Offset: offset + n, Size: fi.Size(), Mtime: mtime, HeadHash: head, PromptID: p.State.PromptID,
+		ScannedAt: store.FormatTime(b.opts.Now()),
+	})
+}
+
+// parseTranscript is the transcript parser; tests replace it to inject a
+// panic.
+var parseTranscript = func(ctx context.Context, p *TranscriptParser, r io.Reader) (int64, error) { return p.Parse(ctx, r) }
+
+// skipFile moves the stored offset of path to its current end, so that a
+// file whose content panics the parser is not read again from the same
+// place (lines appended later are). The prompt id is reset.
+func (b *Backfill) skipFile(ctx context.Context, path string) error {
+	fi, err := os.Lstat(path)
+	if err != nil || !fi.Mode().IsRegular() {
+		return err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	head, err := headHash(f, fi.Size())
+	if err != nil {
+		return err
+	}
+	return db.New(b.opts.Write).UpsertBackfillOffset(ctx, db.UpsertBackfillOffsetParams{
+		Path: path, Offset: fi.Size(), Size: fi.Size(), Mtime: fi.ModTime().UTC().Format(time.RFC3339Nano), HeadHash: head,
 		ScannedAt: store.FormatTime(b.opts.Now()),
 	})
 }
