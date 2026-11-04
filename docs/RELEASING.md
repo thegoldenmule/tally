@@ -37,15 +37,15 @@ This page covers how a signed release is built and published (PLAN.md §12.2, §
    task release:local -- --dry-run
    ```
 
-   It must end with `READY: every precondition holds`. `NOT READY` lists each precondition a real run would stop at; fix those first.
+   It must end with `READY (key file not checked in a dry run): every other precondition holds`. `NOT READY` lists each precondition a real run would stop at; fix those first.
 
-4. Release. The script asks before it publishes:
+4. Release. Before it publishes, the script shows the tag, version, repository, update source and the signing key's ID, and asks:
 
    ```sh
    task release:local
    ```
 
-   Options: `--key <file>` (or `TALLY_RELEASE_KEY`) for a key elsewhere; `--out <dir>` to keep a copy of the exact files that were uploaded; `--yes` to skip the confirmation. If the key is encrypted (made without `-W`), the script asks for its password at the sign step, on the terminal, like `minisign` does.
+   Options: `--key <file>` (or `TALLY_RELEASE_KEY`) for a key elsewhere; `--update-source <src>` for a source other than `off` (a `TALLY_DEFAULT_UPDATE_SOURCE` in the shell is ignored); `--out <dir>` to keep a copy of the exact files that were uploaded; `--yes` to skip the confirmation. If the key is encrypted (made without `-W`), the script asks for its password at the sign step, on the terminal, like `minisign` does.
 
 5. Verify a downloaded release, from the repository root:
 
@@ -60,46 +60,50 @@ This page covers how a signed release is built and published (PLAN.md §12.2, §
 
 ### What the script checks and does
 
-Each step is numbered in the output. When step N fails, the script names it and exits with code 10+N; nothing is published. Steps 1-10 are preconditions, all checked before anything is built.
+Each step is numbered in the output. When step N fails, the script names it and exits with code 10+N; nothing is published. Steps 1-10 are preconditions, all checked before anything is built. The repository is always the `origin` remote's (a github.com URL).
 
 | Step | What | CI counterpart |
 |---|---|---|
 | 1 tools | `git`, `go`, `gh`, `goreleaser`, `pnpm`, `jq`; the exact Go toolchain `go.mod` names (`GOTOOLCHAIN=go<version>`, as setup-go does), put first on `PATH`; GoReleaser at the version `Taskfile.yml` pins | setup action |
-| 2 update source | `--update-source` or `TALLY_DEFAULT_UPDATE_SOURCE`, default `off`, with the build job's regex | build: Check the update source |
-| 3 repository | `owner/name` from the `origin` remote (or `--repo`), used as `REPO_OWNER`/`REPO_NAME` and for `gh` | `github.repository_owner` |
+| 2 update source | `--update-source`, default `off`, with the build job's regex | build: Check the update source |
+| 3 repository | `owner/name` from the configured `origin` URL (`https://github.com/…`, `git@github.com:…` or `ssh://git@github.com/…`), used as `REPO_OWNER`/`REPO_NAME` and for `gh` | `github.repository_owner` |
 | 4 tag at HEAD | one annotated `vX.Y.Z` (or `vX.Y.Z-pre`) tag pointing at HEAD (or `--tag`) | the `v*` tag push |
-| 5 clean tree | no changes and no untracked files (`git status --porcelain --untracked-files=all`) | fresh checkout |
+| 5 clean tree | no changes, no untracked files, and no files marked assume-unchanged or skip-worktree (which `git status` does not show) | fresh checkout |
 | 6 HEAD on origin/main | after `git fetch origin main`, HEAD is `origin/main` or an ancestor of it | |
-| 7 tag pushed | `origin` has the tag, with the same tag object | |
+| 7 tags match origin | `git fetch --tags origin` (no `--force`, so it refuses a local tag that differs); then every local `v*` tag, the release tag included, must be on `origin` with the same tag object | |
 | 8 gh | `gh auth status` | the job token |
 | 9 no release | `gh release view <tag>` finds nothing (a leftover draft counts) | `gh release create` refuses one |
 | 10 release key | the key file exists and is readable; warns if group or world can read it; notes if it is encrypted. Real run only | sign: a missing key fails the run |
-| 11 signer, verifier | `release/sign` and `release/verify` built with the toolchain's absolute path, `GOTOOLCHAIN=local`, `-mod=readonly`, `-trimpath`, `CGO_ENABLED=0` and fresh `GOCACHE`/`GOMODCACHE`, into a `0700` temp dir not on `PATH`; their SHA-256 is recorded | sign, verify: Build the signer/verifier |
-| 12 previous keys | the previous `v*` tag's `release/*.pub`, read with git before the key is read | sign: Previous release's public keys |
-| 13 build | `pnpm -C ui install --frozen-lockfile`, then `goreleaser release --clean --skip=sign,publish` with `REPO_OWNER`, `REPO_NAME`, `TALLY_DEFAULT_UPDATE_SOURCE` and `GORELEASER_CURRENT_TAG`, under `umask 022`; output in `dist/` | build: GoReleaser |
-| 14 version | `dist/metadata.json`'s version equals the tag without the `v` | build: Release version |
-| 15 update source | the host's binary reports the expected source in `tally update --help` (darwin on a Mac, where linux binaries do not run) | build: Check the baked-in update source (linux/amd64) |
-| 16 sign | the archives and `checksums.txt` are copied to a `0700` temp dir; the signer (hash re-checked) signs a copy of `checksums.txt` with `-version`, `-prev-tag` and `-prev-keys`, under `umask 077` | sign: Sign checksums.txt |
-| 17 verify | the verifier (hash re-checked) checks the signature and every archive, trusting `release/*.pub` only | verify |
-| 18 publish-check | `release/publish-check.sh` with the verified hashes; prints the 8 files | publish: Check the artifacts are the verified ones |
-| 19 publish | `gh release create <tag> --draft --verify-tag --title <tag> --generate-notes --repo <repo> [--prerelease] <files>`, then `gh release edit <tag> --draft=false` | publish: Publish the GitHub release |
+| 11 clean checkout | `git worktree add --detach <temp>/src <tag>` (HEAD for a snapshot), removed again on exit; `go mod verify` there checks the module cache against `go.sum` | build: checkout |
+| 12 signer, verifier | `release/sign` and `release/verify` built from that checkout with the toolchain's absolute path, `GOTOOLCHAIN=local`, `-mod=readonly`, `-trimpath`, `CGO_ENABLED=0`, `GOENV=off` and fresh `GOCACHE`/`GOMODCACHE`, into a `0700` temp dir not on `PATH`, with a copy of `release/publish-check.sh`; all three hashed | sign, verify: Build the signer/verifier |
+| 13 previous keys | the previous `v*` tag's `release/*.pub`, read with git before the key is read | sign: Previous release's public keys |
+| 14 build | in the clean checkout: `pnpm -C ui install --frozen-lockfile`, then `goreleaser release --clean --skip=sign,publish` with `REPO_OWNER`, `REPO_NAME`, `TALLY_DEFAULT_UPDATE_SOURCE`, `GORELEASER_CURRENT_TAG`, `GOENV=off`, an empty `GOFLAGS`, `GOTOOLCHAIN=local` and a fresh `GOCACHE`, under `umask 022` | build: GoReleaser |
+| 15 version | `dist/metadata.json`'s version equals the tag without the `v` | build: Release version |
+| 16 update source | the host's binary reports the expected source in `tally update --help` (darwin on a Mac, where linux binaries do not run) | build: Check the baked-in update source (linux/amd64) |
+| 17 sign | the archives and `checksums.txt` are copied to a `0700` temp dir; the signer (hash re-checked) signs a copy of `checksums.txt` with `-version`, `-prev-tag` and `-prev-keys`, under `umask 077` | sign: Sign checksums.txt |
+| 18 verify | the verifier (hash re-checked) checks the signature and every archive, trusting `release/*.pub` only, and reports the signing key's ID | verify |
+| 19 publish-check | the copy of `release/publish-check.sh` (hash re-checked) with the verified hashes; prints the 8 files | publish: Check the artifacts are the verified ones |
+| 20 publish | the confirmation; then publish-check again with the same hashes, and the same 8 files, right before `gh release create <tag> --draft --verify-tag --title <tag> --generate-notes --repo <repo> [--prerelease] <files>` from the staged directory; then `gh release edit <tag> --draft=false` | publish: Publish the GitHub release |
 
 **Dry run** (`--dry-run`) runs every step except publishing, with these differences:
 - Precondition failures do not stop it. They are listed at the end (`NOT READY`), with the exit code a real run would have.
 - With a usable tag and a clean tree it builds that release, with the version and update source of the real run. Otherwise it builds a snapshot with update source `off`.
-- It never reads the release key: step 10 is skipped and `--key` is refused. Like the CI dry run, it generates a throwaway key with `release/throwawaykey` and trusts it through `TALLY_EXTRA_TRUSTED_KEYS` for the sign and verify steps only. It passes no previous tag to the signer.
-- Step 19 prints the `gh` commands and the files it would upload.
+- It never reads the release key: step 10 is skipped and `--key` is refused, so its `READY` line says the key file was not checked. Like the CI dry run, it generates a throwaway key with `release/throwawaykey` and trusts it through `TALLY_EXTRA_TRUSTED_KEYS` for the sign and verify steps only. It passes no previous tag to the signer.
+- Step 7 fetches `origin`'s tags into the checkout, as a real run does.
+- Step 20 prints the `gh` commands and the files it would upload.
 
-`task release:local:test` runs the whole dry run (about a minute) in a throwaway clone of HEAD, tagged `v9.9.9`, with a local bare repository as `origin` and a stub `gh` that fails if anything but `auth status` or `release view` is called. `go test ./release` (part of `task test`) covers the precondition failures in throwaway repositories.
+`task release:local:test` runs the whole dry run (about a minute) in a throwaway clone of HEAD, tagged `v9.9.9`. Its `origin` is a github.com URL that git rewrites to a local bare repository (ssh is disabled, so nothing can reach GitHub), and a stub `gh` fails if anything but `auth status` or `release view` is called. `go test ./release` (part of `task test`) covers in throwaway repositories: each precondition failure; what the build's third-party code sees in its environment; a build that rewrites `local.sh` while it runs; and step 20 with a recording `gh` (the exact arguments, the upload directory, a declined confirmation, an archive swapped after the check).
 
-**The key** reaches only the signer, as a file path (`-key`). It is never copied, printed, put on a command line or in an environment variable. `MINISIGN_PASSWORD`, `MINISIGN_SECRET_KEY`, `GH_TOKEN`, `GITHUB_TOKEN`, `TALLY_EXTRA_TRUSTED_KEYS` and `GOFLAGS` are removed from the environment at the start, so the build never sees them. `gh` gets the token back, and an encrypted key's password goes only into the signer's environment.
+**The key** reaches only the signer, as a file path (`-key`). It is never copied, printed, put on a command line or in an environment variable. At the start, the script removes these from the environment, so the build never sees them: `MINISIGN_PASSWORD`, `MINISIGN_SECRET_KEY`, `MINISIGN_KEY_FILE`, `TALLY_RELEASE_KEY`, `GH_TOKEN`, `GITHUB_TOKEN`, `TALLY_EXTRA_TRUSTED_KEYS`, `TALLY_DEFAULT_UPDATE_SOURCE` and `GOFLAGS`. `gh` gets the token back, and an encrypted key's password goes only into the signer's environment. The script turns off `bash -x` tracing (also when inherited through `SHELLOPTS`), so the password is never traced.
 
-**What one machine cannot reproduce:** CI keeps the key on a runner that never runs build code. Locally, the UI build's dependency scripts, vite and GoReleaser's hooks run as the owner, on the machine that holds the key, and anything running as the owner can read an unencrypted key file at any time, release or not. The script narrows the rest:
-- the signer and verifier are built before any build code runs, and checked by hash before use;
-- the build gets no secrets or tokens;
+**What one machine cannot reproduce:** CI keeps the key on a runner that never runs build code. Locally, the UI build's dependency scripts, vite and GoReleaser's hooks run as the owner, on the machine that holds the key. Code running as the owner can read an unencrypted key file at any time, release or not. It can also watch for the password of an encrypted key, for example by leaving a process behind that reads the terminal or the signer's memory. One machine and one user cannot protect the key or its password from malicious build dependencies. If that matters, run the build as a separate user or in a VM, and sign with the key on a machine that never runs the build. What the script does narrow:
+- `bash` parses the whole script before step 1, so a build that rewrites `release/local.sh` does not change what runs after it;
+- the build runs in a fresh checkout of the tag, with verified modules, no go env file and no secrets or tokens;
+- the signer, verifier and `publish-check.sh` are built or copied before any build code runs, and checked by hash before use;
+- the upload is checked again right before it starts, after the confirmation;
 - the signer still signs only a well-formed `checksums.txt` for the tag's version, with a key that `release/*.pub` trusts.
 
-An encrypted key (`minisign -G` without `-W`) cannot be read without its password, which the script asks for only at the sign step. The Actions secret must stay passwordless, though, because `release.yml` passes no password.
+The Actions secret must stay passwordless, because `release.yml` passes no password.
 
 ## Pipeline
 
