@@ -54,6 +54,9 @@ export default defineConfig({
     {
       name: 'daemon',
       testMatch: /daemon\/.*\.spec\.ts/,
+      // One daemon, one settings document: specs that change settings (Settings page, Sources
+      // identity emails) must not run at the same time, so this project runs one test at a time.
+      workers: 1,
       use: { ...devices['Desktop Chrome'], baseURL: daemonURL },
     },
     {
