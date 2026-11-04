@@ -14,6 +14,14 @@
 //   nothing returns none and records nothing). A multi-delete is one request (POST
 //   /api/entries/delete), so it is one correlation id. Undo and redo are queued too, so they act on
 //   the stack as it is after every earlier command has recorded its step.
+// - Temporary ids: create, split and accept show their new entries at once under `tmp-N` ids. A
+//   command aimed at one of them (S then M at once, or a drag of the new half) is queued behind
+//   the command that made it, whose reply binds the temporary id to the server id (`bind`, before
+//   the reply is merged into the cache), so it is sent with the real id. Commands of the same
+//   entry chain on each other whichever of its ids they name.
+// - No command is ever dropped silently: one whose entry is gone by the time it runs (deleted
+//   elsewhere, or the command that made it failed) is not sent, and a toast and an announcement
+//   say why; so do the commands dropped behind a 409 or 423.
 import { useMemo } from 'react'
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { announce } from '@react-aria/live-announcer'
@@ -23,7 +31,7 @@ import type { CommandResult, CreateEntryBody, DayModel, Entry, ErrorModel, GapMa
 import { formatInstant, parseInstant, type Instant, type Interval } from '@/lib/intervals'
 import { toast } from '@/lib/toast'
 import { duplicateRange, entryInterval, mergeEntries, shiftEntries, snapEntries, splitEntry, withRange, type SnapContext } from './entryOps'
-import { bindTempId, newTempId, overlayStore, resolveId, type PendingOp } from './overlay'
+import { applyOps, bindTempId, newTempId, overlayStore, resolveId, type PendingOp } from './overlay'
 import { recordStep, settleStep, takeRedo, takeUndo, undoStore, useUndoState, type UndoStep } from './undoStack'
 
 /** What an openapi-fetch call resolves to. */
@@ -57,6 +65,11 @@ interface Command {
   requests: Request[]
   /** Announced (politely) when the command succeeds. */
   done: string
+  /**
+   * Binds the command's temporary ids to the server ids in a reply, before the reply is merged
+   * into the cache (so the view never shows both, and queued commands resolve them).
+   */
+  bind?: (r: CommandResult) => void
   onSuccess?: (results: CommandResult[]) => void
 }
 
@@ -72,6 +85,8 @@ interface DayQueue {
   generation: number
   /** Pending commands per touched entry id (client ids as given). */
   touching: Map<string, number>
+  /** The generation whose dropped commands were already reported. */
+  reportedDrop: number
 }
 
 const queues = new Map<string, DayQueue>()
@@ -100,7 +115,7 @@ let seq = 0
 function queueOf(date: string): DayQueue {
   let q = queues.get(date)
   if (!q) {
-    q = { tail: Promise.resolve(), active: 0, dirty: new Set(), generation: 0, touching: new Map() }
+    q = { tail: Promise.resolve(), active: 0, dirty: new Set(), generation: 0, touching: new Map(), reportedDrop: 0 }
     queues.set(date, q)
   }
   return q
@@ -231,14 +246,31 @@ function cacheVersion(qc: QueryClient, date: string, id: string): number | undef
   return qc.getQueryData<DayModel>(dayQueryKey(date))?.entries.find((e) => e.id === resolveId(id))?.version
 }
 
+/** Whether a queued or running command touches the entry `id` names (by any of its ids). */
+function pendingOn(q: DayQueue, id: string): boolean {
+  const real = resolveId(id)
+  for (const k of q.touching.keys()) if (k === id || resolveId(k) === real) return true
+  return false
+}
+
+/** Says (toast and polite announcement) why an edit was not saved. */
+function notSaved(message: string) {
+  toast(message, 'warning')
+  announce(message, 'polite')
+}
+
+/** Why a command whose entry is gone was not sent. */
+export const ENTRY_GONE = 'Edit not saved: its entry no longer exists (it was removed, or the edit that made it failed).'
+
 function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<CommandResult[] | undefined> {
   const q = queueOf(date)
   const mySeq = ++seq
   const gen = q.generation
-  // Capture versions now unless a queued predecessor touches the entry (then chain on it).
+  // Capture versions now unless a queued predecessor touches the entry (then chain on it). An
+  // unbound temporary id has no version yet: the command that makes it is still queued.
   const captured = new Map<string, number>()
   for (const id of cmd.touches) {
-    const chained = (q.touching.get(id) ?? 0) > 0 || (resolveId(id) === id && id.startsWith('tmp-'))
+    const chained = pendingOn(q, id) || (resolveId(id) === id && id.startsWith('tmp-'))
     if (!chained) {
       // A gesture can start before our own previous write to the entry returns; that write is not
       // a foreign change, so never expect less than the version our own commands got back.
@@ -258,10 +290,23 @@ function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<Comman
   }
   return schedule(qc, date, async () => {
     try {
-      if (q.generation !== gen) return undefined
+      if (q.generation !== gen) {
+        // An earlier command failed with 409/423 and reset the queue; its toast asked to redo
+        // that edit. Say once that the edits queued behind it were not saved either.
+        if (q.reportedDrop !== q.generation) {
+          q.reportedDrop = q.generation
+          notSaved('The edits made after it were not saved either.')
+        }
+        return undefined
+      }
+      const missing = new Set<string>()
       const ctx: SendContext = {
         day: () => qc.getQueryData<DayModel>(dayQueryKey(date)),
-        entry: (id) => qc.getQueryData<DayModel>(dayQueryKey(date))?.entries.find((e) => e.id === resolveId(id)),
+        entry: (id) => {
+          const e = qc.getQueryData<DayModel>(dayQueryKey(date))?.entries.find((x) => x.id === resolveId(id))
+          if (!e) missing.add(id)
+          return e
+        },
         expected: (id) => {
           const c = captured.get(id)
           if (c !== undefined) return c
@@ -271,6 +316,7 @@ function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<Comman
       }
       const results: CommandResult[] = []
       let failure: Reply | 'network' | undefined
+      let skipped = false
       for (const req of cmd.requests) {
         let reply: Reply | undefined
         try {
@@ -279,9 +325,13 @@ function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<Comman
           failure = 'network'
           break
         }
-        if (!reply) continue
+        if (!reply) {
+          skipped = true
+          continue
+        }
         if (reply.response.ok && reply.data) {
           results.push(reply.data)
+          cmd.bind?.(reply.data)
           await applyResults(qc, date, q, [reply.data])
         } else {
           failure = reply
@@ -298,6 +348,19 @@ function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<Comman
       if (failure) {
         await handleFailure(qc, date, q, failure)
         return undefined
+      }
+      if (skipped || missing.size) {
+        // The view may still show what is gone: refetch it once the queue drains.
+        q.dirty.add(date)
+        if (results.length === 0) {
+          notSaved(missing.size ? ENTRY_GONE : 'Edit not saved: the day is not loaded yet.')
+          return undefined
+        }
+        notSaved(
+          missing.size === 1
+            ? 'One of the entries no longer exists; the edit was applied to the others.'
+            : `${missing.size} of the entries no longer exist; the edit was applied to the others.`,
+        )
       }
       if (results.length) announce(cmd.done, 'polite')
       return results
@@ -433,11 +496,12 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
     }
     let real: string | undefined
     await run({
-      op: { apply: (es) => [...es, local] },
+      // Once bound, the server's entry is in the cache: the local one is no longer added.
+      op: { apply: (es, r) => (r(tmp) !== tmp && es.some((e) => e.id === r(tmp)) ? es : [...es, local]) },
       touches: [],
       requests: [() => api.POST('/api/entries', { body })],
       done: 'Entry created.',
-      onSuccess: ([r]) => {
+      bind: (r) => {
         real = r.entries[0]?.id
         if (real) bindTempId(tmp, real)
       },
@@ -555,6 +619,11 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
           return api.POST('/api/entries/{id}/split', { params: { path: { id: e.id } }, body: { at: formatInstant(at), expected_version: ctx.expected(id) } })
         },
       ],
+      // The reply holds both pieces: the first keeps the entry's id; the other is the new one.
+      bind: (r) => {
+        const second = r.entries.find((e) => e.id !== resolveId(id))
+        if (second) bindTempId(tmp, second.id)
+      },
       done: 'Entry split.',
     })
   }
@@ -587,9 +656,15 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
     })
   }
 
+  // Duplicates the entry as the user sees it, pending edits included (D right after M copies the
+  // merged entry, not the cached pieces). The create is queued behind those edits.
   const duplicate: DayCommands['duplicate'] = async (id) => {
-    const e = qc.getQueryData<DayModel>(dayQueryKey(date))?.entries.find((x) => x.id === resolveId(id))
-    if (!e) return
+    const cached = qc.getQueryData<DayModel>(dayQueryKey(date))?.entries ?? []
+    const e = applyOps(cached, overlayStore.get(date), resolveId).find((x) => x.id === id || x.id === resolveId(id))
+    if (!e) {
+      notSaved(ENTRY_GONE)
+      return
+    }
     await create(duplicateRange(e), { project_id: e.project_id, task_id: e.task_id, billable: e.billable, description: e.description })
   }
 
@@ -617,9 +692,15 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
 
   const accept: DayCommands['accept'] = async (ids) => {
     const day = qc.getQueryData<DayModel>(dayQueryKey(date))
-    if (!day) return
+    if (!day) {
+      notSaved('Not accepted: the day is not loaded yet.')
+      return
+    }
     const proposals = ids === 'all' ? day.proposals : day.proposals.filter((p) => ids.includes(p.id))
-    if (proposals.length === 0) return
+    if (proposals.length === 0) {
+      notSaved(ids === 'all' ? 'There are no suggestions to accept.' : 'Not accepted: that suggestion is no longer offered.')
+      return
+    }
     const locals: Entry[] = proposals.map((p) => ({
       id: newTempId(),
       version: 0,
@@ -633,7 +714,10 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
       origin: 'proposal',
     }))
     await run({
-      op: { apply: (es) => [...es, ...locals], hideProposals: proposals.map((p) => p.id) },
+      op: {
+        apply: (es, r) => [...es, ...locals.filter((l) => r(l.id) === l.id || !es.some((e) => e.id === r(l.id)))],
+        hideProposals: proposals.map((p) => p.id),
+      },
       touches: [],
       requests: [
         (ctx) => {
@@ -645,6 +729,14 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
           })
         },
       ],
+      // Each new entry covers its suggestion's range: bind the temporary ids by range.
+      bind: (r) => {
+        const free = [...r.entries]
+        for (const l of locals) {
+          const i = free.findIndex((e) => parseInstant(e.start) === parseInstant(l.start) && parseInstant(e.end) === parseInstant(l.end))
+          if (i >= 0) bindTempId(l.id, free.splice(i, 1)[0].id)
+        }
+      },
       done: proposals.length === 1 ? 'Suggestion accepted.' : `${proposals.length} suggestions accepted.`,
     })
   }
