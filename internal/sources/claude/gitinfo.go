@@ -5,11 +5,11 @@ import (
 	"bytes"
 	"context"
 	"net/url"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
+
+	gitsrc "tally/internal/sources/git"
 )
 
 // GitInfoFunc returns what repo.discovered records about the repository at
@@ -26,13 +26,25 @@ func DefaultGitInfo(ctx context.Context, root string) (string, string) {
 // gitTimeout bounds the `git config` call.
 const gitTimeout = 3 * time.Second
 
+// gitInfoTimeout bounds one [Ingester] lookup of a repository's details,
+// whatever the GitInfoFunc does: a lookup that has not returned by then
+// counts as unknown and the records ingest without remote and email.
+const gitInfoTimeout = 5 * time.Second
+
 // UserEmail runs `git -C <root> config user.email` and returns its output,
-// or "" when git is missing, fails or times out.
+// or "" when git is missing, fails or times out. It resolves git and builds
+// its environment as the git source does ([gitsrc.ResolveBinary],
+// [gitsrc.Env]): a .cmd/.bat shim is refused on Windows and GIT_* variables
+// that could redirect or reconfigure git are dropped.
 func UserEmail(ctx context.Context, root string) string {
+	bin, err := gitsrc.ResolveBinary("git")
+	if err != nil {
+		return ""
+	}
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "-C", root, "config", "user.email")
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd := exec.CommandContext(ctx, bin, "-C", root, "config", "user.email")
+	cmd.Env = gitsrc.Env()
 	hideWindow(cmd)
 	out, err := cmd.Output()
 	if err != nil {
@@ -45,42 +57,16 @@ func UserEmail(ctx context.Context, root string) string {
 // config, else of the first remote, else "". It follows a .git file
 // (worktrees and submodules: "gitdir: <path>") and the worktree's
 // commondir. Credentials in the URL (https://user:token@host/…) are removed.
+// The config is read with [gitsrc.ReadConfig]: only regular files, each
+// with a size cap, so a crafted repository (a FIFO .git, a config
+// symlinked to /dev/zero) yields "" at once instead of blocking or
+// exhausting memory.
 func RemoteURL(root string) string {
-	cfg, err := os.ReadFile(filepath.Join(gitDir(root), "config"))
+	cfg, err := gitsrc.ReadConfig(root)
 	if err != nil {
 		return ""
 	}
 	return stripCredentials(parseRemote(cfg))
-}
-
-// gitDir resolves the directory holding the shared config of the
-// repository at root.
-func gitDir(root string) string {
-	dot := filepath.Join(root, ".git")
-	fi, err := os.Stat(dot)
-	if err != nil || fi.IsDir() {
-		return dot
-	}
-	b, err := os.ReadFile(dot)
-	if err != nil {
-		return dot
-	}
-	gd, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir:")
-	if !ok {
-		return dot
-	}
-	gd = filepath.FromSlash(strings.TrimSpace(gd))
-	if !filepath.IsAbs(gd) {
-		gd = filepath.Join(root, gd)
-	}
-	if c, err := os.ReadFile(filepath.Join(gd, "commondir")); err == nil {
-		cd := filepath.FromSlash(strings.TrimSpace(string(c)))
-		if !filepath.IsAbs(cd) {
-			cd = filepath.Join(gd, cd)
-		}
-		return filepath.Clean(cd)
-	}
-	return gd
 }
 
 // parseRemote extracts the remote URL from git config text.

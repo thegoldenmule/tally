@@ -113,6 +113,10 @@ type RepoStatus struct {
 	Error string `json:"error,omitempty"`
 	// Malformed counts log records that did not parse and were skipped.
 	Malformed int `json:"malformed"`
+	// NoFileNames is set for a partial clone that may lack trees: its
+	// commits are scanned without changed-file lists, which would need a
+	// fetch from the remote ([TreesMayBeMissing]).
+	NoFileNames bool `json:"no_file_names,omitempty"`
 }
 
 // Report is the scanner's state, served by GET /control/diagnostics for
@@ -406,6 +410,7 @@ func (s *Scanner) scanRepo(ctx context.Context, r model.Repo) error {
 		st.Skipped, st.Error, st.Emails, st.LastScan = "", "", emails, &at
 		st.Commits += len(commits)
 		st.Malformed += malformed
+		st.NoFileNames = NoFileNames(r.Root)
 	})
 	return nil
 }
@@ -420,11 +425,16 @@ func grew(prev, cur []string) bool {
 	return false
 }
 
-// gitBinary resolves the git executable with exec.LookPath. On Windows a
-// .cmd or .bat shim is refused: it would run through cmd.exe, which parses
-// the arguments again.
-func (s *Scanner) gitBinary() (string, error) {
-	p, err := exec.LookPath(s.opts.Git)
+// gitBinary resolves the scanner's git executable ([ResolveBinary]).
+func (s *Scanner) gitBinary() (string, error) { return ResolveBinary(s.opts.Git) }
+
+// ResolveBinary resolves the git executable name (usually "git") with
+// exec.LookPath. On Windows a .cmd or .bat shim is refused: it would run
+// through cmd.exe, which parses the arguments again. Every daemon-side git
+// call (the scanner, the claude ingester's repo details) uses it with
+// [Env].
+func ResolveBinary(name string) (string, error) {
+	p, err := exec.LookPath(name)
 	if err != nil {
 		return "", errors.New("git: the git binary was not found")
 	}
@@ -466,10 +476,27 @@ func Args(root string, since time.Time, emails []string) ([]string, error) {
 	return append(args, logFormat, "-z", "--name-only", "--no-color", "--no-renames"), nil
 }
 
+// argsWithoutNames is [Args] without --name-only, for a partial clone that
+// may lack trees ([TreesMayBeMissing]): the commits keep no file list.
+func argsWithoutNames(root string, since time.Time, emails []string) ([]string, error) {
+	args, err := Args(root, since, emails)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(args, func(a string) bool { return a == "--name-only" }), nil
+}
+
 // Log runs git log (the binary git) for one repo and parses its commits;
-// malformed counts the records it skipped.
+// malformed counts the records it skipped. In a partial clone that may
+// lack trees ([TreesMayBeMissing]) it leaves out --name-only, so git never
+// fetches from the promisor remote (GIT_NO_LAZY_FETCH, set by [Env], is
+// ignored by git before 2.44), and the commits have no file list.
 func (s *Scanner) Log(ctx context.Context, git string, r model.Repo, since time.Time, emails []string) ([]model.Commit, int, error) {
-	args, err := Args(r.Root, since, emails)
+	argsFn := Args
+	if NoFileNames(r.Root) {
+		argsFn = argsWithoutNames
+	}
+	args, err := argsFn(r.Root, since, emails)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -507,20 +534,34 @@ func (s *Scanner) RepoEmail(ctx context.Context, root string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// gitEnv is the environment for git: the daemon's, without variables that
-// would point git at another repository, and never prompting.
-func gitEnv() []string {
+// gitEnv is the environment for git ([Env]).
+func gitEnv() []string { return Env() }
+
+// Env is the environment for git: the daemon's, never prompting, never
+// fetching lazily from a partial clone's promisor remote
+// (GIT_NO_LAZY_FETCH=1, git 2.44 and later), without
+// a pager and without any GIT_* variable except where the user keeps their
+// global and system config and git's own helpers (GIT_CONFIG_GLOBAL,
+// GIT_CONFIG_SYSTEM, GIT_CONFIG_NOSYSTEM, GIT_EXEC_PATH). The rest could
+// point git at another repository (GIT_DIR, GIT_WORK_TREE, …), inject
+// config (GIT_CONFIG_PARAMETERS, GIT_CONFIG_COUNT/KEY_n/VALUE_n) or run or
+// write something (GIT_EXTERNAL_DIFF, GIT_SSH_COMMAND, GIT_TRACE, …), and a
+// lazily spawned daemon inherits whatever environment its Claude session
+// had.
+func Env() []string {
 	var env []string
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
-		switch strings.ToUpper(k) {
-		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-			"GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_PAGER", "PAGER":
+		switch k = strings.ToUpper(k); {
+		case k == "PAGER":
+			continue
+		case k == "GIT_CONFIG_GLOBAL", k == "GIT_CONFIG_SYSTEM", k == "GIT_CONFIG_NOSYSTEM", k == "GIT_EXEC_PATH":
+		case strings.HasPrefix(k, "GIT_"):
 			continue
 		}
 		env = append(env, kv)
 	}
-	return append(env, "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C")
+	return append(env, "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "LC_ALL=C")
 }
 
 var shaRe = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)

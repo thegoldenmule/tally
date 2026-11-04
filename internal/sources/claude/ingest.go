@@ -12,6 +12,7 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 
+	"tally/internal/app/safego"
 	"tally/internal/events"
 	"tally/internal/spool"
 	"tally/internal/store"
@@ -65,6 +66,8 @@ type Options struct {
 	// remove deletes an ingested file; tests replace it to simulate a crash
 	// between commit and delete.
 	remove func(name string) error
+	// gitInfoTimeout overrides [gitInfoTimeout] (tests).
+	gitInfoTimeout time.Duration
 }
 
 // Stats counts what ingest passes did.
@@ -236,8 +239,14 @@ func (i *Ingester) run(ctx context.Context, w *fsnotify.Watcher, done chan struc
 
 // pass runs IngestOnce and reports whether records were deferred (the
 // caller then schedules another pass after the settle window).
+// A panic outside a commit (listing or parsing the spool) is recovered and
+// logged; the loop goes on with the next pass.
 func (i *Ingester) pass(ctx context.Context) bool {
-	st, err := i.IngestOnce(ctx)
+	var st Stats
+	err := safego.DoErr(i.opts.Logger, ServiceName, func() (err error) {
+		st, err = i.IngestOnce(ctx)
+		return err
+	})
 	if err != nil && ctx.Err() == nil {
 		i.opts.Logger.Error("claude: ingest", "err", err)
 	}
@@ -309,7 +318,7 @@ func (i *Ingester) IngestOnce(ctx context.Context) (Stats, error) {
 			return st, err
 		}
 		chunk := items[start:min(start+i.opts.BatchSize, len(items))]
-		got, err := i.commit(ctx, chunk)
+		got, err := i.safeCommit(ctx, chunk)
 		if err == nil {
 			st.add(got)
 			i.finish(chunk)
@@ -320,7 +329,7 @@ func (i *Ingester) IngestOnce(ctx context.Context) (Stats, error) {
 		}
 		for _, it := range chunk {
 			if len(chunk) > 1 {
-				got, err = i.commit(ctx, []spool.Item{it})
+				got, err = i.safeCommit(ctx, []spool.Item{it})
 				if err == nil {
 					st.add(got)
 					i.finish([]spool.Item{it})
@@ -344,16 +353,31 @@ func (i *Ingester) finish(items []spool.Item) {
 	i.removeAll(items)
 }
 
+// safeCommit is commit with a panic (a record that trips a bug in
+// normalization or a projector) recovered as a *safego.PanicError. The
+// store rolls the transaction back on the way out.
+func (i *Ingester) safeCommit(ctx context.Context, items []spool.Item) (st Stats, err error) {
+	err = safego.DoErr(i.opts.Logger, ServiceName, func() error {
+		st, err = i.commit(ctx, items)
+		return err
+	})
+	return st, err
+}
+
 // failed counts a commit failure of it; the MaxAttempts-th in a row
-// quarantines the file with the error.
+// quarantines the file with the error. A panic quarantines it at once: it
+// would panic again on every pass.
 func (i *Ingester) failed(it spool.Item, err error) Stats {
 	i.failures[it.Name]++
 	n := i.failures[it.Name]
 	i.opts.Logger.Error("claude: ingest record", "file", it.Name, "attempt", n, "err", err)
-	if n < MaxAttempts {
+	if n < MaxAttempts && !safego.IsPanic(err) {
 		return Stats{Failed: 1}
 	}
 	reason := fmt.Errorf("failed to commit %d times in a row: %w", n, err)
+	if safego.IsPanic(err) {
+		reason = fmt.Errorf("ingesting it panicked: %w", err)
+	}
 	dst, qerr := i.reader.QuarantineFile(it.Name, reason)
 	if qerr != nil {
 		i.opts.Logger.Error("claude: quarantine", "file", it.Name, "err", qerr)
@@ -375,24 +399,62 @@ func (i *Ingester) removeAll(items []spool.Item) {
 
 type repoInfo struct{ remote, email string }
 
+// isKnown reports whether repo id already has a repo.discovered.
+func (i *Ingester) isKnown(id string) bool {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.known[id]
+}
+
+// gitInfo runs Options.GitInfo for root under a [gitInfoTimeout] deadline.
+// A lookup that overruns, or panics, yields empty details, so a crafted
+// repository can delay a pass by at most the timeout and never blocks or
+// crashes ingestion: the records still ingest, without remote and email.
+// An overrunning lookup is abandoned (its goroutine finishes on its own).
+func (i *Ingester) gitInfo(ctx context.Context, root string) repoInfo {
+	d := gitInfoTimeout
+	if i.opts.gitInfoTimeout > 0 {
+		d = i.opts.gitInfoTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+	ch := make(chan repoInfo, 1)
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				i.opts.Logger.Warn("claude: repo details lookup panicked", "panic", fmt.Sprintf("%T", r))
+				ch <- repoInfo{}
+			}
+		}()
+		r, e := i.opts.GitInfo(ctx, root)
+		ch <- repoInfo{remote: r, email: e}
+	}()
+	select {
+	case info := <-ch:
+		return info
+	case <-ctx.Done():
+		i.opts.Logger.Warn("claude: repo details lookup timed out; ingesting without them")
+		return repoInfo{}
+	}
+}
+
 // commit appends the claude.hook events (and repo.discovered for new
 // repos) of items in one store command.
 func (i *Ingester) commit(ctx context.Context, items []spool.Item) (Stats, error) {
 	// Look up git details outside the write transaction: it may exec git.
 	infos := map[string]repoInfo{}
-	i.mu.Lock()
 	for _, it := range items {
 		if g := it.Record.Git; g != nil {
+			// Normalize runs outside i.mu: a panic in it (recovered by the
+			// pass) must not leave the mutex locked.
 			id := Normalize(it.Record).RepoID
-			if _, ok := infos[g.RepoRoot]; !ok && !i.known[id] {
+			if _, ok := infos[g.RepoRoot]; !ok && !i.isKnown(id) {
 				infos[g.RepoRoot] = repoInfo{}
 			}
 		}
 	}
-	i.mu.Unlock()
 	for root := range infos {
-		r, e := i.opts.GitInfo(ctx, root)
-		infos[root] = repoInfo{remote: r, email: e}
+		infos[root] = i.gitInfo(ctx, root)
 	}
 	storeText := i.opts.StoreText == nil || i.opts.StoreText(ctx)
 
@@ -419,10 +481,7 @@ func (i *Ingester) commit(ctx context.Context, items []spool.Item) (Stats, error
 			h := Normalize(rec)
 			if h.RepoID != "" && !checked[h.RepoID] {
 				checked[h.RepoID] = true
-				i.mu.Lock()
-				known := i.known[h.RepoID]
-				i.mu.Unlock()
-				if !known {
+				if !i.isKnown(h.RepoID) {
 					found, err := hasDiscovered(ctx, tx, h.RepoID)
 					if err != nil {
 						return nil, err
