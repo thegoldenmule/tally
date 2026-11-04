@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"text/template"
 
 	"tally/internal/update"
 )
@@ -63,6 +64,59 @@ func TestArchiveNameMatchesUpdater(t *testing.T) {
 			if got, want := ArchiveName(v, tg.OS, tg.Arch), update.ArchiveName(v, tg.OS, tg.Arch); got != want {
 				t.Errorf("%s: %q, updater wants %q", v, got, want)
 			}
+		}
+	}
+}
+
+// The baked-in update source comes only from TALLY_DEFAULT_UPDATE_SOURCE:
+// "off" when it is unset or empty and for every snapshot, never derived from
+// the repo coordinates. The ldflag template is executed with GoReleaser's
+// envOrDefault semantics.
+func TestDefaultSourceLdflag(t *testing.T) {
+	cfg, err := os.ReadFile(filepath.Join("..", "..", "..", ".goreleaser.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`-X tally/internal/update\.DefaultSource=(.*)`).FindSubmatch(cfg)
+	if m == nil {
+		t.Fatal("no DefaultSource ldflag in .goreleaser.yaml")
+	}
+	if strings.Contains(string(m[1]), "REPO_OWNER") || strings.Contains(string(m[1]), "REPO_NAME") {
+		t.Fatalf("DefaultSource must not follow the repo coordinates: %s", m[1])
+	}
+	render := func(env map[string]string, snapshot bool) string {
+		tpl, err := template.New("ldflag").Funcs(template.FuncMap{
+			"envOrDefault": func(k, def string) string {
+				if v, ok := env[k]; ok && v != "" {
+					return v
+				}
+				return def
+			},
+		}).Parse(string(m[1]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var b strings.Builder
+		if err := tpl.Execute(&b, map[string]any{"IsSnapshot": snapshot}); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	repo := map[string]string{"REPO_OWNER": "someone", "REPO_NAME": "tally"}
+	for name, tc := range map[string]struct {
+		env      map[string]string
+		snapshot bool
+		want     string
+	}{
+		"release, no variable":    {repo, false, "off"},
+		"release, empty variable": {map[string]string{"REPO_OWNER": "someone", "TALLY_DEFAULT_UPDATE_SOURCE": ""}, false, "off"},
+		"release, variable off":   {map[string]string{"TALLY_DEFAULT_UPDATE_SOURCE": "off"}, false, "off"},
+		"release, opted in":       {map[string]string{"TALLY_DEFAULT_UPDATE_SOURCE": "github://someone/tally-releases"}, false, "github://someone/tally-releases"},
+		"snapshot, opted in":      {map[string]string{"TALLY_DEFAULT_UPDATE_SOURCE": "github://someone/tally"}, true, "off"},
+		"snapshot, no variable":   {nil, true, "off"},
+	} {
+		if got := render(tc.env, tc.snapshot); got != tc.want {
+			t.Errorf("%s: DefaultSource=%q, want %q", name, got, tc.want)
 		}
 	}
 }

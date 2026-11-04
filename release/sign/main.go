@@ -3,7 +3,7 @@
 // release workflow runs it in its own job, which holds the key and nothing
 // else (docs/RELEASING.md):
 //
-//	sign -key "$KEY_FILE" -version 1.2.0 -prev-tag v1.1.0 -m checksums.txt -x checksums.txt.minisig
+//	sign -key "$KEY_FILE" -version 1.2.0 -prev-tag v1.1.0 -prev-keys prev.pub -m checksums.txt -x checksums.txt.minisig
 //
 // It signs in-process with aead.dev/minisign (the library the updater
 // verifies with), so no minisign binary is needed. The trusted comment is
@@ -20,7 +20,10 @@
 //
 // It warns (and still signs) when the key is not in the release/*.pub of
 // -prev-tag: binaries built from that tag would refuse this release, which
-// is only right after a planned rotation (PLAN.md §12.2). It checks the
+// is only right after a planned rotation (PLAN.md §12.2). -prev-keys names
+// a file holding that tag's release/*.pub (the release workflow writes it
+// with git before the key exists, so no subprocess runs while the key is in
+// memory); without it the signer asks git itself. It checks the
 // signature after writing it. It never prints key material. With
 // -snapshot=true it does nothing (the .goreleaser.yaml signs step, which
 // the release workflow skips, passes it for snapshot builds).
@@ -53,6 +56,7 @@ func main() {
 	keyFile := flag.String("key", "", "minisign secret key file (unencrypted, or encrypted with $MINISIGN_PASSWORD)")
 	version := flag.String("version", "", "release version (the trusted comment is \"tally <version>\")")
 	prevTag := flag.String("prev-tag", "", "previous release tag; warn if its release/*.pub does not trust the key")
+	prevKeysFile := flag.String("prev-keys", "", "file with the -prev-tag's release/*.pub contents (default: read them with git)")
 	msg := flag.String("m", "", "checksums.txt to sign")
 	out := flag.String("x", "", "signature file to write (default <file>.minisig)")
 	flag.Parse()
@@ -60,7 +64,11 @@ func main() {
 		fmt.Fprintln(os.Stderr, "sign: snapshot build, not signing")
 		return
 	}
-	if err := run(*keyFile, *msg, *out, *version, *prevTag, gitPubKeys, os.Stderr); err != nil {
+	prevKeys := pubKeysAt(gitPubKeys)
+	if *prevKeysFile != "" {
+		prevKeys = filePubKeys(*prevKeysFile)
+	}
+	if err := run(*keyFile, *msg, *out, *version, *prevTag, prevKeys, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "sign:", err)
 		os.Exit(1)
 	}
@@ -206,6 +214,18 @@ func parsePublicKeys(text string) ([]minisign.PublicKey, error) {
 		}
 	}
 	return out, nil
+}
+
+// filePubKeys reads a previous tag's public keys from a file (whole .pub
+// files concatenated) instead of asking git.
+func filePubKeys(path string) pubKeysAt {
+	return func(string) ([]minisign.PublicKey, error) {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		return parsePublicKeys(string(b))
+	}
 }
 
 // gitPubKeys reads release/*.pub at tag with git.

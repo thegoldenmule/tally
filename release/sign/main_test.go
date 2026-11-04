@@ -183,3 +183,26 @@ func TestSignerDependencies(t *testing.T) {
 }
 
 func samePub(a, b minisign.PublicKey) bool { return a.Equal(b) }
+
+func TestFilePubKeys(t *testing.T) {
+	k := updatetest.NewKey(t)
+	dir := t.TempDir()
+	f := filepath.Join(dir, "prev.pub")
+	if err := os.WriteFile(f, []byte("untrusted comment: minisign public key\n"+k.PublicLine()+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := filePubKeys(f)("v0.9.0")
+	if err != nil || len(keys) != 1 || !keys[0].Equal(k.Public) {
+		t.Fatalf("%v %v", keys, err)
+	}
+	if _, err := filePubKeys(filepath.Join(dir, "missing.pub"))("v0.9.0"); err == nil {
+		t.Fatal("missing file accepted")
+	}
+	empty := filepath.Join(dir, "empty.pub")
+	if err := os.WriteFile(empty, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if keys, err := filePubKeys(empty)("v0.9.0"); err != nil || len(keys) != 0 {
+		t.Fatalf("%v %v", keys, err)
+	}
+}
