@@ -56,10 +56,13 @@ type CommandResult struct {
 	Days []DayHash `json:"days"`
 }
 
-// DayHash is a day's DayModel.inputs_hash after a command.
+// DayHash is a day's DayModel.inputs_hash and entries_hash after a command.
 type DayHash struct {
 	Date       model.LocalDate `json:"date"`
 	InputsHash string          `json:"inputs_hash"`
+	// EntriesHash is the day's DayModel entries_hash after the command (WP
+	// L), so an approve right after the user's own edit is not stale.
+	EntriesHash string `json:"entries_hash"`
 }
 
 // CommandOutput wraps [CommandResult] as a huma response.

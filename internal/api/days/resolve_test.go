@@ -27,10 +27,22 @@ import (
 // WP L: POST /api/days/{date}/conflicts/{id}/resolve settles a conflict in
 // one command (one correlation id, so one undo step).
 
-func (h *harness) resolve(date, id, resolution string, party int) apitypes.CommandResult {
+func (h *harness) resolve(date, id string, body map[string]any) apitypes.CommandResult {
 	h.t.Helper()
-	return h.cmd(http.MethodPost, "/api/days/"+date+"/conflicts/"+id+"/resolve", map[string]any{"resolution": resolution, "party": party})
+	return h.cmd(http.MethodPost, "/api/days/"+date+"/conflicts/"+id+"/resolve", body)
 }
+
+// giveTo names an overlap party by its entry id.
+func giveTo(entryID string) map[string]any {
+	return map[string]any{"resolution": "give", "entry_id": entryID}
+}
+
+// giveCand names a candidate by value: its key and rule.
+func giveCand(c model.ConflictCandidate) map[string]any {
+	return map[string]any{"resolution": "give", "key": c.Key, "rule_id": c.RuleID}
+}
+
+var split = map[string]any{"resolution": "split_even"}
 
 // conflictOf returns the day's only conflict of kind.
 func (h *harness) conflictOf(date string, kind model.ConflictKind) model.Conflict {
@@ -65,16 +77,6 @@ func (h *harness) wantSpans(date string, want ...string) {
 	}
 }
 
-// party is the index of entry id among an overlap conflict's parties.
-func partyOf(t *testing.T, c model.Conflict, id string) int {
-	t.Helper()
-	i := slices.Index(c.EntryIDs, id)
-	if i < 0 {
-		t.Fatalf("entry %s is not a party of %+v", id, c)
-	}
-	return i
-}
-
 func TestResolveOverlapEachWayWithUndo(t *testing.T) {
 	h := newHarness(t)
 	a := h.create(at(tue, 9, 0), at(tue, 10, 0), map[string]any{"project_id": projAcme})
@@ -83,21 +85,21 @@ func TestResolveOverlapEachWayWithUndo(t *testing.T) {
 	h.wantSpans(tue, before...)
 
 	cases := []struct {
-		name, resolution string
-		to               string // the entry that gets the time (give)
-		want             []string
+		name string
+		to   string // the entry that gets the time (give); empty: split evenly
+		want []string
 	}{
-		{"give to A", "give", a.ID, []string{"09:00-10:00 " + projAcme, "10:00-11:00 " + projInt}},
-		{"give to B", "give", b.ID, []string{"09:00-09:30 " + projAcme, "09:30-11:00 " + projInt}},
-		{"split evenly", "split_even", "", []string{"09:00-09:45 " + projAcme, "09:45-11:00 " + projInt}},
+		{"give to A", a.ID, []string{"09:00-10:00 " + projAcme, "10:00-11:00 " + projInt}},
+		{"give to B", b.ID, []string{"09:00-09:30 " + projAcme, "09:30-11:00 " + projInt}},
+		{"split evenly", "", []string{"09:00-09:45 " + projAcme, "09:45-11:00 " + projInt}},
 	}
 	for _, tc := range cases {
 		c := h.conflictOf(tue, model.ConflictOverlap)
-		p := 0
+		body := split
 		if tc.to != "" {
-			p = partyOf(t, c, tc.to)
+			body = giveTo(tc.to)
 		}
-		r := h.resolve(tue, c.ID, tc.resolution, p)
+		r := h.resolve(tue, c.ID, body)
 		if r.CorrelationID == "" || len(r.Days) != 1 {
 			t.Fatalf("%s: result %+v", tc.name, r)
 		}
@@ -127,7 +129,7 @@ func TestResolveOverlapContainedEntry(t *testing.T) {
 
 	// Give the hour to the inner entry: the outer one is cut in two.
 	c := h.conflictOf(tue, model.ConflictOverlap)
-	r := h.resolve(tue, c.ID, "give", partyOf(t, c, inner.ID))
+	r := h.resolve(tue, c.ID, giveTo(inner.ID))
 	h.wantSpans(tue, "09:00-10:00 "+projAcme, "10:00-11:00 "+projInt, "11:00-12:00 "+projAcme)
 	for _, e := range h.day(tue).Entries {
 		if e.ProjectID == projAcme && (e.Description != "api" || !e.Billable) {
@@ -139,7 +141,7 @@ func TestResolveOverlapContainedEntry(t *testing.T) {
 
 	// Give it to the outer entry: the inner one is deleted.
 	c = h.conflictOf(tue, model.ConflictOverlap)
-	r = h.resolve(tue, c.ID, "give", partyOf(t, c, outer.ID))
+	r = h.resolve(tue, c.ID, giveTo(outer.ID))
 	if !slices.Equal(r.DeletedEntryIDs, []string{inner.ID}) {
 		t.Fatalf("deleted: %v", r.DeletedEntryIDs)
 	}
@@ -149,7 +151,7 @@ func TestResolveOverlapContainedEntry(t *testing.T) {
 
 	// Split evenly: the earlier entry keeps 10:00-10:30, the inner one 10:30-11:00.
 	c = h.conflictOf(tue, model.ConflictOverlap)
-	r = h.resolve(tue, c.ID, "split_even", 0)
+	r = h.resolve(tue, c.ID, split)
 	h.wantSpans(tue, "09:00-10:30 "+projAcme, "10:30-11:00 "+projInt, "11:00-12:00 "+projAcme)
 	h.undo(r.CorrelationID)
 	h.wantSpans(tue, before...)
@@ -162,8 +164,13 @@ func TestResolveRefusals(t *testing.T) {
 	c := h.conflictOf(tue, model.ConflictOverlap)
 	path := "/api/days/" + tue + "/conflicts/" + c.ID + "/resolve"
 
-	h.call(http.StatusUnprocessableEntity, http.MethodPost, path, map[string]any{"resolution": "give", "party": 2})
+	h.call(http.StatusUnprocessableEntity, http.MethodPost, path, map[string]any{"resolution": "give"}) // no entry_id
 	h.call(http.StatusUnprocessableEntity, http.MethodPost, path, map[string]any{"resolution": "toss"})
+	// An entry that is not a party of the conflict: 409 with reason party_gone.
+	pp := decodeProblem(t, h.call(http.StatusConflict, http.MethodPost, path, giveTo("not-a-party")))
+	if len(pp.Errors) == 0 || pp.Errors[0].Location != "reason" || pp.Errors[0].Value != string(daycmd.ConflictPartyGone) {
+		t.Fatalf("party gone: %+v", pp)
+	}
 	// A conflict that is not (or no longer) current: 409 with reason conflict_gone.
 	p := decodeProblem(t, h.call(http.StatusConflict, http.MethodPost, "/api/days/"+tue+"/conflicts/c-nope/resolve", map[string]any{"resolution": "give"}))
 	if len(p.Errors) == 0 || p.Errors[0].Location != "reason" || p.Errors[0].Value != string(daycmd.ConflictGone) {
@@ -181,7 +188,7 @@ func TestResolveRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lp := decodeProblem(t, h.call(http.StatusLocked, http.MethodPost, path, map[string]any{"resolution": "give"}))
+	lp := decodeProblem(t, h.call(http.StatusLocked, http.MethodPost, path, split))
 	if !lp.has("date") {
 		t.Fatalf("423 body: %+v", lp)
 	}
@@ -204,7 +211,7 @@ func TestResolveCandidatesWithUndo(t *testing.T) {
 	at930, at10 := c.Start.In(chicago).Format("15:04"), c.End.In(chicago).Format("15:04")
 
 	for i, cand := range c.Candidates {
-		r := h.resolve(date, c.ID, "give", i)
+		r := h.resolve(date, c.ID, giveCand(cand))
 		if len(r.Entries) != 1 {
 			t.Fatalf("give %d: %+v", i, r)
 		}
@@ -225,7 +232,7 @@ func TestResolveCandidatesWithUndo(t *testing.T) {
 	}
 
 	// Split evenly: 15 minutes each, in candidate order, one undo step.
-	r := h.resolve(date, c.ID, "split_even", 0)
+	r := h.resolve(date, c.ID, split)
 	mid := c.Start.Add(c.End.Sub(c.Start) / 2).In(chicago).Format("15:04")
 	want := append(slices.Clone(before),
 		at930+"-"+mid+" "+c.Candidates[0].Key.ProjectID, mid+"-"+at10+" "+c.Candidates[1].Key.ProjectID)
@@ -234,9 +241,115 @@ func TestResolveCandidatesWithUndo(t *testing.T) {
 	h.undo(r.CorrelationID)
 	h.wantSpans(date, before...)
 
+	// A key that is not one of the candidates: 409 party_gone, nothing appended.
+	gone := decodeProblem(t, h.call(http.StatusConflict, http.MethodPost, "/api/days/"+date+"/conflicts/"+c.ID+"/resolve",
+		map[string]any{"resolution": "give", "key": model.ProjectKey{ProjectID: "prj-nope"}}))
+	if gone.Errors[0].Value != string(daycmd.ConflictPartyGone) {
+		t.Fatalf("party gone: %+v", gone)
+	}
+	// Resolving the same conflict twice: the second is 409 conflict_gone.
+	r = h.resolve(date, c.ID, giveCand(c.Candidates[1]))
+	again := decodeProblem(t, h.call(http.StatusConflict, http.MethodPost, "/api/days/"+date+"/conflicts/"+c.ID+"/resolve", giveCand(c.Candidates[1])))
+	if again.Errors[0].Value != string(daycmd.ConflictGone) {
+		t.Fatalf("twice: %+v", again)
+	}
+	h.undo(r.CorrelationID)
+
 	// The unmapped meeting has no candidates: 422.
 	u := h.conflictOf(date, model.ConflictMeetingUnmapped)
-	h.call(http.StatusUnprocessableEntity, http.MethodPost, "/api/days/"+date+"/conflicts/"+u.ID+"/resolve", map[string]any{"resolution": "give"})
+	h.call(http.StatusUnprocessableEntity, http.MethodPost, "/api/days/"+date+"/conflicts/"+u.ID+"/resolve", giveCand(c.Candidates[0]))
+}
+
+// Naming the party by value books the named candidate wherever it is
+// listed: the engine orders candidates by their seconds, which live capture
+// changes while the conflict id stays the same.
+func TestResolveGivesTheNamedCandidateNotAPosition(t *testing.T) {
+	h := newScenarioHarness(t, "meeting-overlap")
+	const date = "2026-11-02"
+	c := h.conflictOf(date, model.ConflictMultitasking)
+	// What a client that loaded the day earlier saw: the same id, the
+	// candidates in the other order. It asks for the one it saw first.
+	seen := slices.Clone(c.Candidates)
+	slices.Reverse(seen)
+	r := h.resolve(date, c.ID, giveCand(seen[0]))
+	if got := r.Entries[0]; got.ProjectID != seen[0].Key.ProjectID || got.TaskID != seen[0].Key.TaskID {
+		t.Fatalf("booked %s/%s, asked for %+v", got.ProjectID, got.TaskID, seen[0].Key)
+	}
+}
+
+// Three chained entries make two overlaps; each resolves (and undoes) on
+// its own, in either order.
+func TestResolveThreeEntryChain(t *testing.T) {
+	h := newHarness(t)
+	a := h.create(at(tue, 9, 0), at(tue, 10, 0), map[string]any{"project_id": projAcme})
+	b := h.create(at(tue, 9, 30), at(tue, 11, 0), map[string]any{"project_id": projInt})
+	h.create(at(tue, 10, 30), at(tue, 12, 0), nil)
+	before := h.spans(tue)
+	var overlaps []model.Conflict
+	for _, c := range h.day(tue).Conflicts {
+		if c.Kind == model.ConflictOverlap {
+			overlaps = append(overlaps, c)
+		}
+	}
+	if len(overlaps) != 2 {
+		t.Fatalf("overlaps: %+v", overlaps)
+	}
+	ab, bc := overlaps[0], overlaps[1] // sorted by start
+	r1 := h.resolve(tue, ab.ID, giveTo(a.ID))
+	h.wantSpans(tue, "09:00-10:00 "+projAcme, "10:00-11:00 "+projInt, "10:30-12:00 ")
+	// B–C's range and entries did not change, so its id is the same.
+	r2 := h.resolve(tue, bc.ID, giveTo(b.ID))
+	h.wantSpans(tue, "09:00-10:00 "+projAcme, "10:00-11:00 "+projInt, "11:00-12:00 ")
+	if n := len(h.day(tue).Conflicts); n != 0 {
+		t.Fatalf("conflicts left: %d", n)
+	}
+	h.undo(r2.CorrelationID)
+	h.undo(r1.CorrelationID)
+	h.wantSpans(tue, before...)
+}
+
+// Entries off the minute grid: the cut rounds to the nearest whole minute.
+func TestResolveOddSecondOverlap(t *testing.T) {
+	h := newHarness(t)
+	a := h.create(at(tue, 9, 0).Add(30*time.Second), at(tue, 10, 0).Add(10*time.Second), nil)
+	b := h.create(at(tue, 9, 30).Add(20*time.Second), at(tue, 11, 0), nil)
+	c := h.conflictOf(tue, model.ConflictOverlap)
+	h.resolve(tue, c.ID, split) // overlap 09:30:20–10:00:10, midpoint 09:45:15
+	es := h.entriesOf(tue)
+	cut := at(tue, 9, 45)
+	if !es[a.ID].End.Equal(cut) || !es[b.ID].Start.Equal(cut) {
+		t.Fatalf("cut: a ends %s, b starts %s, want %s", es[a.ID].End, es[b.ID].Start, cut)
+	}
+	if !es[a.ID].Start.Equal(a.Start) || !es[b.ID].End.Equal(b.End) {
+		t.Fatalf("outer edges moved: %+v %+v", es[a.ID], es[b.ID])
+	}
+}
+
+// fragmented-cell has three keys competing in one cell: split evenly gives
+// each a third, in candidate order, as one undo step.
+func TestResolveSplitAmongThreeCandidates(t *testing.T) {
+	h := newScenarioHarness(t, "fragmented-cell")
+	const date = "2026-11-03"
+	c := h.conflictOf(date, model.ConflictFragmented)
+	if len(c.Candidates) != 3 {
+		t.Fatalf("candidates: %+v", c.Candidates)
+	}
+	r := h.resolve(date, c.ID, split)
+	if len(r.Entries) != 3 {
+		t.Fatalf("entries: %+v", r.Entries)
+	}
+	third := c.End.Sub(c.Start) / 3
+	for i, e := range r.Entries {
+		want := c.Candidates[i].Key
+		if !e.Start.Equal(c.Start.Add(time.Duration(i)*third)) || !e.End.Equal(c.Start.Add(time.Duration(i+1)*third)) ||
+			e.ProjectID != want.ProjectID || e.TaskID != want.TaskID {
+			t.Fatalf("share %d: %+v, want key %+v", i, e, want)
+		}
+	}
+	h.undo(r.CorrelationID)
+	if n := len(h.day(date).Entries); n != 0 {
+		t.Fatalf("undo left %d entries", n)
+	}
 }
 
 // newScenarioHarness is a harness over a database built from a C5 scenario
@@ -304,4 +417,15 @@ func newScenarioHarness(t *testing.T, name string) *harness {
 	days.Register(api, days.Deps{Model: &daymodel.Builder{DB: d.ReadDB(), Now: now}, Commands: h.svc})
 	h.api = api
 	return h
+}
+
+// Every result carries each changed day's fresh entries_hash next to its
+// inputs_hash, so an approve right after the user's own edit is not stale.
+func TestResultCarriesFreshEntriesHash(t *testing.T) {
+	h := newHarness(t)
+	e := h.create(at(tue, 9, 0), at(tue, 10, 0), nil)
+	r := h.cmd(http.MethodPatch, "/api/entries/"+e.ID, map[string]any{"expected_version": 1, "description": "edited"})
+	if len(r.Days) != 1 || r.Days[0].EntriesHash == "" || r.Days[0].EntriesHash != h.day(tue).EntriesHash {
+		t.Fatalf("days %+v, day entries_hash %s", r.Days, h.day(tue).EntriesHash)
+	}
 }

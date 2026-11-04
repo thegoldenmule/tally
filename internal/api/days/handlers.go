@@ -51,7 +51,7 @@ func (h *handlers) command(op string, fn func(s *day.Service) (day.Result, error
 	}
 	hashes := make([]apitypes.DayHash, 0, len(r.Days))
 	for _, d := range r.Days {
-		hashes = append(hashes, apitypes.DayHash{Date: d.Date, InputsHash: d.InputsHash})
+		hashes = append(hashes, apitypes.DayHash{Date: d.Date, InputsHash: d.InputsHash, EntriesHash: d.EntriesHash})
 	}
 	return &apitypes.CommandOutput{Body: apitypes.CommandResult{
 		CorrelationID: r.CorrelationID, Entries: r.Entries, DeletedEntryIDs: r.DeletedEntryIDs,
@@ -237,7 +237,7 @@ func (h *handlers) unignoreConflict(ctx context.Context, in *ConflictInput) (*ap
 
 func (h *handlers) resolveConflict(ctx context.Context, in *ResolveConflictInput) (*apitypes.CommandOutput, error) {
 	return h.command("resolveConflict", func(s *day.Service) (day.Result, error) {
-		return s.ResolveConflict(ctx, in.Date, in.ID, day.Resolution{Kind: in.Body.Resolution, Party: in.Body.Party})
+		return s.ResolveConflict(ctx, in.Date, in.ID, day.Resolution{Kind: in.Body.Resolution, EntryID: in.Body.EntryID, Key: in.Body.Key, RuleID: in.Body.RuleID})
 	})
 }
 

@@ -24,41 +24,55 @@ const (
 	ResolveSplitEven ResolutionKind = "split_even"
 )
 
-// ConflictGone is the [ConflictReason] of a resolution whose conflict is no
-// longer one of the day's conflicts (the day changed, or it was ignored).
-const ConflictGone ConflictReason = "conflict_gone"
+// ConflictReason values of [Service.ResolveConflict].
+const (
+	// ConflictGone: the conflict is no longer one of the day's conflicts
+	// (the day changed, it was resolved, or it was ignored).
+	ConflictGone ConflictReason = "conflict_gone"
+	// ConflictPartyGone: the party the time was given to is no longer one of
+	// the conflict's parties.
+	ConflictPartyGone ConflictReason = "party_gone"
+)
 
-// Resolution is the input of [Service.ResolveConflict].
+// Resolution is the input of [Service.ResolveConflict]. A give names its
+// party by value, never by position: the engine orders candidates by their
+// seconds, which live capture changes while the conflict id stays the same.
 type Resolution struct {
 	Kind ResolutionKind
-	// Party is the index of the party that gets the time (ResolveGive): an
-	// index into Conflict.EntryIDs for an overlap of entries, else into
-	// Conflict.Candidates.
-	Party int
+	// EntryID is the entry that gets the time of an overlap conflict (give).
+	EntryID string
+	// Key is the candidate that gets the time of any other conflict (give).
+	Key *model.ProjectKey
+	// RuleID tells apart candidates with the same key (a rule tie); empty
+	// matches any rule.
+	RuleID string
 }
 
 // ResolveConflict settles conflict id of date in one command, so the whole
 // resolution is one correlation id and one undo step (PLAN.md §8.2 conflicts
 // drawer). The conflict is looked up in the day's current DayModel inside
 // the transaction; when it is not there any more the command fails with a
-// [*ConflictError] (reason "conflict_gone"). Approved days are locked (423).
+// [*ConflictError] (reason "conflict_gone"), and when the named party is not
+// one of its parties any more with reason "party_gone". Approved days are
+// locked (423).
 //
-// The parties of an overlap conflict are its two entries:
+// The parties of an overlap conflict are its two entries (Resolution.EntryID):
 //   - give to A: B loses the overlap (B is trimmed, cut in two when A lies
 //     inside it, or deleted when A covers it);
 //   - split evenly: the earlier-starting entry keeps the first half of the
-//     overlap and the other entry the second half (the cut is on a whole
-//     minute).
+//     overlap and the other entry the second half.
 //
 // The parties of every other conflict with candidates (multitasking,
-// fragmented, a rule tie) are its candidates. The conflict's time that no
-// entry or gap mark covers yet becomes entries:
+// fragmented, a rule tie) are its candidates (Resolution.Key and RuleID).
+// The conflict's time that no entry or gap mark covers yet becomes entries:
 //   - give to A: entries with A's key over all of it;
 //   - split evenly: consecutive equal shares, one per candidate in the
-//     order listed (cuts on whole minutes).
+//     order listed.
 //
-// Each new entry takes the candidate's label as its description. Conflicts
-// with nothing to choose between (needs_project, unattended_cap,
+// Cuts fall on the nearest whole minute unless that would leave a share
+// empty, which only happens for shares under about a minute; then the cut is
+// exact. Each new entry takes the candidate's label as its description.
+// Conflicts with nothing to choose between (needs_project, unattended_cap,
 // meeting_unmapped) cannot be resolved this way: ignore them, or edit the
 // blocks (422).
 func (s *Service) ResolveConflict(ctx context.Context, date model.LocalDate, id string, r Resolution) (Result, error) {
@@ -67,7 +81,9 @@ func (s *Service) ResolveConflict(ctx context.Context, date model.LocalDate, id 
 		if id == "" {
 			return invalid("id", "conflict id is required")
 		}
-		if r.Kind != ResolveGive && r.Kind != ResolveSplitEven {
+		switch r.Kind {
+		case ResolveGive, ResolveSplitEven:
+		default:
 			return invalid("resolution", "resolution must be %q or %q", ResolveGive, ResolveSplitEven)
 		}
 		if err := c.lock(date); err != nil {
@@ -95,18 +111,21 @@ func (s *Service) ResolveConflict(ctx context.Context, date model.LocalDate, id 
 	})
 }
 
-// party checks r.Party against n parties (give only).
-func party(r Resolution, n int) error {
-	if r.Kind == ResolveGive && (r.Party < 0 || r.Party >= n) {
-		return invalid("party", "party must be between 0 and %d", n-1)
-	}
-	return nil
+func partyGone(what string) error {
+	return &ConflictError{Reason: ConflictPartyGone,
+		Message: what + " is no longer a party of the conflict; refetch the day"}
 }
 
 // resolveOverlap trims the two overlapping entries of cf.
 func (c *tx) resolveOverlap(cf model.Conflict, r Resolution) error {
-	if err := party(r, 2); err != nil {
-		return err
+	to := -1
+	if r.Kind == ResolveGive {
+		if r.EntryID == "" {
+			return invalid("entry_id", "give needs the entry_id that gets the time")
+		}
+		if to = slices.Index(cf.EntryIDs, r.EntryID); to < 0 {
+			return partyGone("entry " + r.EntryID)
+		}
 	}
 	sts := make([]*entryState, 2)
 	for i, id := range cf.EntryIDs {
@@ -122,18 +141,15 @@ func (c *tx) resolveOverlap(cf model.Conflict, r Resolution) error {
 	ov := intervals.New(cf.Start, cf.End)
 	cut := make([][]intervals.Interval, 2) // what each entry loses
 	if r.Kind == ResolveGive {
-		cut[1-r.Party] = []intervals.Interval{ov}
+		cut[1-to] = []intervals.Interval{ov}
 	} else {
 		first := 0
 		if sts[1].Start.Before(sts[0].Start) {
 			first = 1
 		}
-		mid := ov.Start.Add(ov.End.Sub(ov.Start) / 2).Truncate(time.Minute)
-		if !mid.After(ov.Start) {
-			mid = ov.End // under two minutes of overlap: the later entry gets none of it
-		}
-		cut[first] = []intervals.Interval{intervals.New(mid, ov.End)}
-		cut[1-first] = []intervals.Interval{intervals.New(ov.Start, mid)}
+		halves := splitEvenly([]intervals.Interval{ov}, 2)
+		cut[first] = halves[1]
+		cut[1-first] = halves[0]
 	}
 	for i, st := range sts {
 		if len(cut[i]) == 0 {
@@ -174,14 +190,39 @@ func (c *tx) reshape(id string, st *entryState, pieces []intervals.Interval) err
 	return nil
 }
 
+// findCandidate returns the index of the candidate with key and, when
+// ruleID is set, that rule; -1 when there is none, -2 when several match
+// (a rule tie named without its rule).
+func findCandidate(cands []model.ConflictCandidate, key model.ProjectKey, ruleID string) int {
+	found := -1
+	for i, c := range cands {
+		if c.Key != key || (ruleID != "" && c.RuleID != ruleID) {
+			continue
+		}
+		if found >= 0 {
+			return -2
+		}
+		found = i
+	}
+	return found
+}
+
 // resolveCandidates turns the free time of cf into entries for its
 // candidates.
 func (c *tx) resolveCandidates(date model.LocalDate, cf model.Conflict, snap daymodel.Snapshot, r Resolution) error {
 	n := len(cf.Candidates)
-	if err := party(r, n); err != nil {
-		return err
-	}
-	if r.Kind == ResolveSplitEven && n < 2 {
+	to := -1
+	if r.Kind == ResolveGive {
+		if r.Key == nil {
+			return invalid("key", "give needs the key of the candidate that gets the time")
+		}
+		switch to = findCandidate(cf.Candidates, *r.Key, r.RuleID); to {
+		case -1:
+			return partyGone("candidate " + keyText(*r.Key))
+		case -2:
+			return invalid("rule_id", "several candidates have that key; name the rule_id")
+		}
+	} else if n < 2 {
 		return invalid("resolution", "splitting needs at least two candidates")
 	}
 	var blocked []intervals.Interval
@@ -197,7 +238,7 @@ func (c *tx) resolveCandidates(date model.LocalDate, cf model.Conflict, snap day
 	}
 	shares := make([][]intervals.Interval, n)
 	if r.Kind == ResolveGive {
-		shares[r.Party] = free
+		shares[to] = free
 	} else {
 		shares = splitEvenly(free, n)
 	}
@@ -229,38 +270,64 @@ func (c *tx) resolveCandidates(date model.LocalDate, cf model.Conflict, snap day
 	return nil
 }
 
-// splitEvenly divides the (normalized, ordered) intervals free into n
-// consecutive shares of equal length, cut on whole minutes where the share
-// boundary falls inside an interval. A share may span several intervals;
-// the last share takes any rounding remainder.
+func keyText(k model.ProjectKey) string {
+	s := k.ProjectID
+	if s == "" {
+		s = "(no project)"
+	}
+	if k.TaskID != "" {
+		s += "/" + k.TaskID
+	}
+	return s
+}
+
+// splitEvenly divides the normalized, ordered intervals free into n
+// consecutive shares of equal length. The cuts are the cumulative targets
+// i·total/n (i = 1…n-1) along the free time, each rounded to the nearest
+// whole minute; a rounded cut that would leave a share empty (or not move
+// past the previous cut) falls back to the exact target. A cut that rounds
+// into time between two free intervals is harmless: shares are the free time
+// between consecutive cuts.
 func splitEvenly(free []intervals.Interval, n int) [][]intervals.Interval {
 	out := make([][]intervals.Interval, n)
+	if n <= 0 || len(free) == 0 {
+		return out
+	}
 	total := intervals.Total(free)
-	share := total / time.Duration(n)
-	k := 0                 // current share
-	var used time.Duration // of the current share
-	for _, iv := range free {
-		cur := iv.Start
-		for cur.Before(iv.End) {
-			if k == n-1 {
-				out[k] = append(out[k], intervals.New(cur, iv.End))
-				break
-			}
-			end := cur.Add(share - used).Truncate(time.Minute)
-			if !end.After(cur) {
-				end = cur.Add(share - used) // a share under a minute: cut exactly
-			}
-			if !end.Before(iv.End) {
-				out[k] = append(out[k], intervals.New(cur, iv.End))
-				used += iv.End.Sub(cur)
-				if used >= share {
-					k, used = k+1, 0
-				}
-				break
-			}
-			out[k] = append(out[k], intervals.New(cur, end))
-			k, used, cur = k+1, 0, end
+	end := free[len(free)-1].End
+	exact := make([]time.Time, n+1) // exact[0] = start … exact[n] = end
+	for i := range exact {
+		exact[i] = along(free, total*time.Duration(i)/time.Duration(n))
+	}
+	exact[n] = end
+	freeIn := func(a, b time.Time) bool {
+		return a.Before(b) && intervals.Total(intervals.Intersect(free, []intervals.Interval{intervals.New(a, b)})) > 0
+	}
+	cuts := make([]time.Time, n+1)
+	cuts[0], cuts[n] = exact[0], end
+	for i := 1; i < n; i++ {
+		// Rounded only when both neighbouring shares keep free time: the one
+		// it closes, and the next one up to the next exact target (so a later
+		// fallback to an exact cut can never leave a share empty).
+		cuts[i] = exact[i]
+		if r := exact[i].Round(time.Minute); freeIn(cuts[i-1], r) && freeIn(r, exact[i+1]) {
+			cuts[i] = r
 		}
 	}
+	for i := 0; i < n; i++ {
+		out[i] = intervals.Intersect(free, []intervals.Interval{intervals.New(cuts[i], cuts[i+1])})
+	}
 	return out
+}
+
+// along returns the instant offset d into the free time (d in [0, total]).
+func along(free []intervals.Interval, d time.Duration) time.Time {
+	for _, iv := range free {
+		l := iv.End.Sub(iv.Start)
+		if d <= l {
+			return iv.Start.Add(d)
+		}
+		d -= l
+	}
+	return free[len(free)-1].End
 }

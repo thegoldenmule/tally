@@ -1155,6 +1155,7 @@ export interface components {
         };
         DayHash: {
             date: string;
+            entries_hash: string;
             inputs_hash: string;
         };
         DayModel: {
@@ -1611,13 +1612,14 @@ export interface components {
             ignored?: boolean;
         };
         ResolveConflictBody: {
-            /**
-             * Format: int64
-             * @description Index of the party that gets the time (give)
-             */
-            party?: number;
+            /** @description give, overlap: the entry that gets the time */
+            entry_id?: string;
+            /** @description give, candidates: the candidate key that gets the time */
+            key?: components["schemas"]["ProjectKey"];
             /** @enum {string} */
             resolution: "give" | "split_even";
+            /** @description give, candidates: the candidate's rule (tells a rule tie apart) */
+            rule_id?: string;
         };
         RetentionBody: {
             /** Format: int64 */
