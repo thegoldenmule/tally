@@ -1,11 +1,7 @@
 // The right-hand selection panel (PLAN.md §8.2): project/task picker, description, billable,
 // start/end inputs (the WCAG 2.5.7 non-drag alternative), the evidence list and "Remember this".
-import { useQueryClient } from '@tanstack/react-query'
-import { announce } from '@react-aria/live-announcer'
 import { BookmarkPlusIcon, TriangleAlertIcon } from 'lucide-react'
 import { useId, useMemo, useState, type ReactNode, type RefObject } from 'react'
-import { api } from '@/api/client'
-import { isPathQuery } from '@/api/queryKeys'
 import type { DayModel, Entry, Evidence, Proposal, RuleBody } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -14,10 +10,10 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { overlaps, parseInstant, type Instant, type Interval } from '@/lib/intervals'
 import { formatDuration, formatInputTime, formatRange, wallClockCandidates, zoneAbbrev } from '@/lib/time'
-import { toast } from '@/lib/toast'
 import type { DayCommands } from './commands'
 import { entryInterval } from './entryOps'
 import { entryIdOf, findBlock, keyLabel, type Catalog, type TLBlock, type TLLane } from './model'
+import { RememberThisDialog } from './RememberThisDialog'
 import { selectedOf, type SelectionState } from './selection'
 
 /** Props of {@link SelectionPanel}. */
@@ -35,21 +31,28 @@ export interface SelectionPanelProps {
   emptySlot?: ReactNode
 }
 
+/** Opens the "Remember this" dialog with a snapshot of the suggested rule. */
+type OnRemember = (rule: RuleBody) => void
+
 /** The selection panel. */
 export function SelectionPanel(p: SelectionPanelProps) {
   const sel = p.selection.selected
   const block = sel.length === 1 ? findBlock(p.lanes, sel[0]) : undefined
+  // The dialog lives here, above the selection, with a snapshot of the rule: a live refetch that
+  // replaces or deselects the block must not close it mid-edit.
+  const [remembering, setRemembering] = useState<RuleBody | null>(null)
   return (
     <aside aria-label="Selection" className="flex w-full shrink-0 flex-col gap-4 overflow-y-auto border-t p-4 text-sm lg:w-80 lg:border-t-0 lg:border-l">
       {sel.length > 1 ? (
         <MultiPanel {...p} />
       ) : block?.kind === 'entry' ? (
-        <EntryPanel key={block.id} {...p} block={block} />
+        <EntryPanel key={block.id} {...p} block={block} onRemember={setRemembering} />
       ) : block ? (
-        <EvidencePanel key={block.id} {...p} block={block} />
+        <EvidencePanel key={block.id} {...p} block={block} onRemember={setRemembering} />
       ) : (
         <DaySummary {...p} />
       )}
+      {remembering && <RememberThisDialog rule={remembering} catalog={p.catalog} onClose={() => setRemembering(null)} />}
     </aside>
   )
 }
@@ -235,30 +238,24 @@ export function ruleFrom(evidence: TLBlock[], projectId: string, taskId?: string
   return undefined
 }
 
-function RememberThis({ evidence, projectId, taskId, readOnly }: { evidence: TLBlock[]; projectId?: string; taskId?: string; readOnly: boolean }) {
-  const qc = useQueryClient()
+function RememberThis({
+  evidence,
+  projectId,
+  taskId,
+  readOnly,
+  onRemember,
+}: {
+  evidence: TLBlock[]
+  projectId?: string
+  taskId?: string
+  readOnly: boolean
+  onRemember: OnRemember
+}) {
   const rule = projectId ? ruleFrom(evidence, projectId, taskId) : undefined
-  const [busy, setBusy] = useState(false)
   const reason = !projectId ? 'Choose a project first.' : !rule ? 'No repo or meeting evidence to base a rule on.' : undefined
   return (
     <div className="flex flex-col gap-1">
-      <Button
-        variant="outline"
-        size="sm"
-        isDisabled={!!reason || busy || readOnly}
-        onPress={async () => {
-          if (!rule) return
-          setBusy(true)
-          const { response } = await api.POST('/api/rules', { body: rule })
-          setBusy(false)
-          if (response.ok) {
-            void qc.invalidateQueries({ predicate: isPathQuery('/api/rules') })
-            const what = rule.match.kind === 'repo' ? 'this repo' : 'this meeting title'
-            toast(`Rule created: ${what} maps to this project.`, 'success')
-            announce('Rule created.', 'polite')
-          } else toast(`Could not create the rule (${response.status}).`, 'error')
-        }}
-      >
+      <Button variant="outline" size="sm" isDisabled={!!reason || readOnly} onPress={() => rule && onRemember(structuredClone(rule))}>
         <BookmarkPlusIcon aria-hidden />
         Remember this
       </Button>
@@ -330,7 +327,7 @@ function ProjectPicker({
   )
 }
 
-function EntryPanel(p: SelectionPanelProps & { block: TLBlock }) {
+function EntryPanel(p: SelectionPanelProps & { block: TLBlock; onRemember: OnRemember }) {
   const tz = p.day.timezone
   const entry = p.entries.find((e) => e.id === entryIdOf(p.block.id))
   const [rangeError, setRangeError] = useState<string>()
@@ -402,12 +399,12 @@ function EntryPanel(p: SelectionPanelProps & { block: TLBlock }) {
         </h3>
         <EvidenceList items={evidenceItems(evidence)} />
       </section>
-      <RememberThis evidence={evidence} projectId={entry.project_id} taskId={entry.task_id} readOnly={p.readOnly} />
+      <RememberThis evidence={evidence} projectId={entry.project_id} taskId={entry.task_id} readOnly={p.readOnly} onRemember={p.onRemember} />
     </>
   )
 }
 
-function EvidencePanel(p: SelectionPanelProps & { block: TLBlock }) {
+function EvidencePanel(p: SelectionPanelProps & { block: TLBlock; onRemember: OnRemember }) {
   const b = p.block
   const tz = p.day.timezone
   const [projectId, setProjectId] = useState(b.key?.project_id)
@@ -469,7 +466,7 @@ function EvidencePanel(p: SelectionPanelProps & { block: TLBlock }) {
               setTaskId(tid)
             }}
           />
-          <RememberThis evidence={evidence} projectId={projectId} taskId={taskId} readOnly={p.readOnly} />
+          <RememberThis evidence={evidence} projectId={projectId} taskId={taskId} readOnly={p.readOnly} onRemember={p.onRemember} />
         </>
       )}
     </>
@@ -539,7 +536,7 @@ function DaySummary(p: SelectionPanelProps) {
           ))}
         </tbody>
       </table>
-      {p.day.conflicts.length > 0 && (
+      {!p.emptySlot && p.day.conflicts.length > 0 && (
         <section aria-labelledby="conflicts-h" className="flex flex-col gap-2">
           <h3 id="conflicts-h" className="flex items-center gap-1 text-xs font-semibold">
             <TriangleAlertIcon aria-hidden className="size-4 text-conflict" /> {p.day.conflicts.length} conflicts

@@ -196,10 +196,11 @@ describe('optimistic overlay', () => {
       deleted_entry_ids: ['b'],
       entries: [entry('a', '2026-11-02T19:15:00Z', '2026-11-02T20:15:00Z', 2), { ...entry('x', '2026-11-03T15:00:00Z', '2026-11-03T16:00:00Z'), date: '2026-11-03' }],
       gap_marks: [],
-      days: [{ date: '2026-11-02', inputs_hash: 'fresh' }],
+      days: [{ date: '2026-11-02', inputs_hash: 'fresh', entries_hash: 'fresh-entries' }],
     })
     expect(next.entries.map((e) => `${e.id}@${e.version}`)).toEqual(['a@2'])
     expect(next.inputs_hash).toBe('fresh')
+    expect(next.entries_hash).toBe('fresh-entries')
   })
 })
 
