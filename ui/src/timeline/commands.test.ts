@@ -15,6 +15,7 @@ import {
   RELOAD_LATE,
   applyPatch,
   createDayCommands,
+  failureLogSize,
   forgetRefused,
   matchCreated,
   resetCommandState,
@@ -797,14 +798,18 @@ describe('timeouts and failures, second review of #36', () => {
   const tmpIds = () => visible().filter((e) => e.id.startsWith('tmp-')).map((e) => e.id)
   const cached = () => qc.getQueryData<DayModel>(dayQueryKey(D))!
   const messages = () => h.toasts.map((t) => t.message)
-  /** The day on screen: an active query whose GET hangs (until aborted) while `hang.on`. */
+  /**
+   * The day on screen: an active query. While `hang.on`, its next GET hangs (until aborted), once:
+   * the GET after it answers.
+   */
   function showDay(hang = { on: false }) {
     const shown = new QueryObserver(qc, {
       queryKey: dayQueryKey(D),
-      queryFn: ({ signal }) =>
-        hang.on
-          ? new Promise<DayModel>((_, rej) => signal.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError'))))
-          : Promise.resolve(h.db.getDay(D)),
+      queryFn: ({ signal }) => {
+        if (!hang.on) return Promise.resolve(h.db.getDay(D))
+        hang.on = false
+        return new Promise<DayModel>((_, rej) => signal.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError'))))
+      },
       staleTime: Infinity,
       retry: false,
     })
@@ -901,5 +906,25 @@ describe('timeouts and failures, second review of #36', () => {
     expect(done).toBe(true)
     expect(messages()).not.toContain(DUPLICATE_STALE)
     expect(h.db.getDay(D).entries.map((e) => `${e.start}/${e.end}`)).toContain('2026-11-02T21:00:00Z/2026-11-02T22:00:00Z')
+  })
+
+  it('reopen() whose refetch timed out, with no edit to retry, still reloads the day (nothing drains outside the queue)', async () => {
+    const hang = showDay()
+    const c = createDayCommands(qc, D)
+    h.db.approve(D, h.db.getDay(D).entries_hash!)
+    seed() // the view shows it approved
+    expect(cached().status).toBe('approved')
+    hang.on = true // reopen's refetch hangs; the next GET answers
+    const r = c.reopen()
+    expect(await settlesWithin(r, COMMAND_TIMEOUT_MS)).toBe(true)
+    expect(messages()).toContain(RELOAD_LATE)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(cached().status).toBe('open') // the promised reload happened
+  })
+
+  it('forgets the failure log once the queue drains', async () => {
+    const c = createDayCommands(qc, D)
+    await c.move([E], 10.5 * HOUR, 'moved') // 422: logged
+    expect(failureLogSize(D)).toBe(0)
   })
 })
