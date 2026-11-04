@@ -515,6 +515,26 @@ describe('temporary ids (an action on an entry the server has not confirmed yet)
     expect(ranges()).toEqual(['2026-11-02T20:00:00Z/2026-11-02T21:00:00Z', '2026-11-02T21:00:00Z/2026-11-02T22:00:00Z'])
   })
 
+  it('a refetch while commands are queued (SSE day.changed) waits until they drain, so D still sees the merge', async () => {
+    const c = createDayCommands(qc, D)
+    h.hold = true
+    const s = c.split(E, parseInstant('2026-11-02T19:30:00Z'))
+    const [tmp] = tmpIds()
+    const m = c.merge(E, tmp)
+    // The server already has the split: a refetch now would show the new half under its server id
+    // before the split's reply binds the temporary id the merge is shown with.
+    const refetch = qc.fetchQuery({ queryKey: dayQueryKey(D), queryFn: () => tick().then(() => h.db.getDay(D)), staleTime: 0 })
+    await refetch.catch(() => undefined) // cancelled: the cache keeps what the replies put there
+    expect(qc.getQueryData<DayModel>(dayQueryKey(D))!.entries.map((e) => e.id)).toEqual([E])
+    expect(visible().map((e) => `${e.start}/${e.end}`)).toEqual(['2026-11-02T19:00:00Z/2026-11-02T20:00:00Z'])
+    const d = c.duplicate(E)
+    const invalidate = vi.spyOn(qc, 'invalidateQueries')
+    await drain(Promise.all([s, m, d]))
+    expect(ranges()).toEqual(['2026-11-02T19:00:00Z/2026-11-02T20:00:00Z', '2026-11-02T20:00:00Z/2026-11-02T21:00:00Z'])
+    await tick()
+    expect(invalidate).toHaveBeenCalledTimes(1) // the deferred refetch, once drained
+  })
+
   it('an edit of the new half made before the split returns is sent with its server id', async () => {
     const c = createDayCommands(qc, D)
     h.hold = true

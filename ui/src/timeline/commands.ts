@@ -5,8 +5,10 @@
 //   entry the server changed since the user saw it fails with 409 instead of being overwritten. If
 //   a queued predecessor touches the same entry, the command chains on the version that
 //   predecessor returns instead.
-// - Before a result is merged into the cache, in-flight refetches of the day are cancelled, so a
-//   late response can never put stale versions back; the day is refetched once its queue drains.
+// - While a day has commands queued or running, refetches of it are cancelled (guardRefetches):
+//   its cache changes only through their replies, so neither a late response (stale versions) nor
+//   an early one (results under server ids not bound yet) gets in. The day is refetched once its
+//   queue drains.
 // - On 409 the queue is dropped, the day refetched and a toast explains why. On 423 (approved day)
 //   likewise, and the refused command is kept: `reopen()` reopens the day (WP I's
 //   POST /api/days/{date}/reopen) and retries it (PLAN.md §5.2).
@@ -172,6 +174,29 @@ function dayPredicate(date: string) {
 
 async function invalidateDays(qc: QueryClient, dates: Iterable<string>) {
   await Promise.all([...new Set(dates)].map((date) => qc.invalidateQueries(dayPredicate(date))))
+}
+
+const guarded = new WeakSet<QueryClient>()
+
+/**
+ * While a day has commands queued or running, its cache changes only through their replies: a
+ * refetch started meanwhile (SSE day.changed, window focus) is cancelled and made once the queue
+ * drains. The server applies a command before its reply arrives, so such a refetch could land
+ * first and show, say, a split's new half under its server id before the reply has bound the
+ * temporary id the overlay and the queued commands know it by.
+ */
+function guardRefetches(qc: QueryClient) {
+  if (guarded.has(qc)) return
+  guarded.add(qc)
+  qc.getQueryCache().subscribe((ev) => {
+    if (ev.type !== 'updated' || ev.action.type !== 'fetch') return
+    for (const [date, q] of queues) {
+      if (q.active === 0 || !dayPredicate(date).predicate(ev.query)) continue
+      q.dirty.add(date)
+      const queryKey = ev.query.queryKey
+      queueMicrotask(() => void qc.cancelQueries({ queryKey, exact: true }))
+    }
+  })
 }
 
 /** Runs `fn` after every earlier task of the day; refetches dirty days when the queue drains. */
@@ -477,6 +502,7 @@ export interface DayCommands {
 
 /** Builds the commands of `date` over a query client (plain factory; tests use it directly). */
 export function createDayCommands(qc: QueryClient, date: string): Omit<DayCommands, 'canUndo' | 'canRedo'> {
+  guardRefetches(qc)
   const run = (cmd: Command) => runCommand(qc, date, cmd)
 
   const create: DayCommands['create'] = async (range, fields = {}) => {
