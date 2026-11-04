@@ -3,7 +3,7 @@
 import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { dayQueryKey } from '@/api/queryKeys'
-import type { DayModel } from '@/api/types'
+import type { CommandResult, DayModel } from '@/api/types'
 import { MockDb, type MockReply } from '@/mocks/db'
 import { parseInstant } from '@/lib/intervals'
 import { announce } from '@react-aria/live-announcer'
@@ -12,6 +12,7 @@ import {
   DUPLICATE_STALE,
   ENTRY_GONE,
   GUARD_MAX_MS,
+  RELOAD_LATE,
   applyPatch,
   createDayCommands,
   forgetRefused,
@@ -21,7 +22,7 @@ import {
 import { applyOps, overlayStore, resolveId } from './overlay'
 import { emptyUndo, undoStore } from './undoStack'
 
-type Init = { params?: { path?: Record<string, string>; query?: Record<string, number> }; body?: never }
+type Init = { params?: { path?: Record<string, string>; query?: Record<string, number> }; body?: never; signal?: AbortSignal }
 
 const h = vi.hoisted(() => ({
   db: null as unknown as import('@/mocks/db').MockDb,
@@ -30,6 +31,7 @@ const h = vi.hoisted(() => ({
   calls: [] as { method: string; path: string; init?: unknown }[],
   toasts: [] as { message: string; level: string }[],
   onToast: undefined as ((message: string) => void) | undefined,
+  aborted: 0,
 }))
 
 vi.mock('@react-aria/live-announcer', () => ({ announce: vi.fn() }))
@@ -40,8 +42,16 @@ vi.mock('@/lib/toast', () => ({
   },
 }))
 vi.mock('@/api/client', () => {
-  async function reply(r: MockReply) {
-    if (h.hold) await new Promise<void>((res) => h.gates.push(res))
+  async function reply(r: MockReply, signal?: AbortSignal) {
+    // Like fetch, a held request rejects with an AbortError when its signal aborts.
+    if (h.hold)
+      await new Promise<void>((res, rej) => {
+        h.gates.push(res)
+        signal?.addEventListener('abort', () => {
+          h.aborted++
+          rej(new DOMException('The operation was aborted.', 'AbortError'))
+        })
+      })
     const ok = r.status < 400
     return { data: ok ? r.body : undefined, error: ok ? undefined : r.body, response: new Response(null, { status: r.status }) }
   }
@@ -55,39 +65,39 @@ vi.mock('@/api/client', () => {
     const b = (init.body ?? {}) as any
     switch (`${method} ${path}`) {
       case 'POST /api/entries':
-        return reply(db.createEntry(b))
+        return reply(db.createEntry(b), init.signal)
       case 'PATCH /api/entries/{id}':
-        return reply(db.patchEntry(id, b))
+        return reply(db.patchEntry(id, b), init.signal)
       case 'DELETE /api/entries/{id}':
-        return reply(db.deleteEntry(id, init.params?.query?.expected_version))
+        return reply(db.deleteEntry(id, init.params?.query?.expected_version), init.signal)
       case 'POST /api/entries/{id}/split':
-        return reply(db.splitEntry(id, b['at'], b['expected_version']))
+        return reply(db.splitEntry(id, b['at'], b['expected_version']), init.signal)
       case 'POST /api/entries/delete':
-        return reply(db.deleteEntries(b['entry_ids'], b['expected_versions']))
+        return reply(db.deleteEntries(b['entry_ids'], b['expected_versions']), init.signal)
       case 'POST /api/days/{date}/reopen':
-        return reply(db.reopen(date))
+        return reply(db.reopen(date), init.signal)
       case 'POST /api/entries/merge':
-        return reply(db.mergeEntries(b['entry_ids'], b['expected_versions']))
+        return reply(db.mergeEntries(b['entry_ids'], b['expected_versions']), init.signal)
       case 'POST /api/entries/shift':
-        return reply(db.shiftEntries(b['entry_ids'], b['delta_seconds'], b['expected_versions']))
+        return reply(db.shiftEntries(b['entry_ids'], b['delta_seconds'], b['expected_versions']), init.signal)
       case 'POST /api/entries/snap':
-        return reply(db.snapEntries(b['entry_ids'], b['grid_minutes'], b['expected_versions']))
+        return reply(db.snapEntries(b['entry_ids'], b['grid_minutes'], b['expected_versions']), init.signal)
       case 'POST /api/days/{date}/accept':
-        return reply(db.accept(date, b))
+        return reply(db.accept(date, b), init.signal)
       case 'POST /api/days/{date}/dismiss':
-        return reply(db.dismiss(date, b['proposal_ids']))
+        return reply(db.dismiss(date, b['proposal_ids']), init.signal)
       case 'POST /api/gaps':
-        return reply(db.markGap(b))
+        return reply(db.markGap(b), init.signal)
       case 'DELETE /api/gaps/{gap_id}':
-        return reply(db.unmarkGap(init.params?.path?.gap_id ?? ''))
+        return reply(db.unmarkGap(init.params?.path?.gap_id ?? ''), init.signal)
       case 'POST /api/days/{date}/conflicts/{id}/ignore':
-        return reply(db.ignoreConflict(date, id))
+        return reply(db.ignoreConflict(date, id), init.signal)
       case 'POST /api/days/{date}/conflicts/{id}/resolve':
-        return reply(db.resolveConflict(date, id, b))
+        return reply(db.resolveConflict(date, id, b), init.signal)
       case 'POST /api/undo':
-        return reply(db.undo(b['correlation_id']))
+        return reply(db.undo(b['correlation_id']), init.signal)
       case 'POST /api/redo':
-        return reply(db.redo(b['correlation_id']))
+        return reply(db.redo(b['correlation_id']), init.signal)
     }
     throw new Error(`unrouted ${method} ${path}`)
   }
@@ -134,6 +144,7 @@ beforeEach(() => {
   h.calls = []
   h.toasts = []
   h.onToast = undefined
+  h.aborted = 0
   qc = new QueryClient()
   resetCommandState()
   undoStore.set(emptyUndo)
@@ -778,5 +789,117 @@ describe('the day cache while commands are in flight (review of #36)', () => {
       await vi.advanceTimersByTimeAsync(COMMAND_TIMEOUT_MS)
       await mv
     })
+  })
+})
+
+describe('timeouts and failures, second review of #36', () => {
+  const visible = () => applyOps(qc.getQueryData<DayModel>(dayQueryKey(D))!.entries, overlayStore.get(D), resolveId)
+  const tmpIds = () => visible().filter((e) => e.id.startsWith('tmp-')).map((e) => e.id)
+  const cached = () => qc.getQueryData<DayModel>(dayQueryKey(D))!
+  const messages = () => h.toasts.map((t) => t.message)
+  /** The day on screen: an active query whose GET hangs (until aborted) while `hang.on`. */
+  function showDay(hang = { on: false }) {
+    const shown = new QueryObserver(qc, {
+      queryKey: dayQueryKey(D),
+      queryFn: ({ signal }) =>
+        hang.on
+          ? new Promise<DayModel>((_, rej) => signal.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError'))))
+          : Promise.resolve(h.db.getDay(D)),
+      staleTime: Infinity,
+      retry: false,
+    })
+    onTestFinished(shown.subscribe(() => {}))
+    return hang
+  }
+  /** Whether `p` settles while the fake clock moves on by `ms`. */
+  async function settlesWithin(p: Promise<unknown>, ms: number) {
+    let done = false
+    void p.finally(() => (done = true))
+    await vi.advanceTimersByTimeAsync(ms)
+    return done
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    vi.mocked(announce).mockClear()
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('a timed-out split resets the queue: the merge behind it is reported as dropped, not as ENTRY_GONE', async () => {
+    showDay()
+    const c = createDayCommands(qc, D)
+    h.hold = true // the daemon applies the split; its reply never comes
+    const s = c.split(E, parseInstant('2026-11-02T19:30:00Z'))
+    const [tmp] = tmpIds()
+    const m = c.merge(E, tmp)
+    expect(await settlesWithin(Promise.all([s, m]), COMMAND_TIMEOUT_MS)).toBe(true)
+    expect(messages()).toEqual([expect.stringMatching(/did not answer in time.*Undo cannot revert it/), 'The edits made after it were not saved either.'])
+    expect(messages()).not.toContain(ENTRY_GONE)
+    expect(calls('/api/entries/merge')).toEqual([])
+    // The day as the daemon has it (split) is shown at once.
+    expect(cached().entries.map((e) => `${e.start}/${e.end}`)).toEqual(['2026-11-02T19:00:00Z/2026-11-02T19:30:00Z', '2026-11-02T19:30:00Z/2026-11-02T20:00:00Z'])
+  })
+
+  it('a timeout aborts the request through its signal (the request rejects with AbortError) and counts as a timeout', async () => {
+    const c = createDayCommands(qc, D)
+    h.hold = true
+    const mv = c.move([E], HOUR, 'moved')
+    expect(await settlesWithin(mv, COMMAND_TIMEOUT_MS)).toBe(true)
+    expect(h.aborted).toBe(1)
+    expect(messages()[0]).toMatch(/did not answer in time/)
+    expect(messages()).not.toContain('Could not reach the tally daemon.')
+  })
+
+  it('a hung refetch after a 409 reset gives up after COMMAND_TIMEOUT_MS, and the queue moves on', async () => {
+    const hang = showDay()
+    const c = createDayCommands(qc, D)
+    h.db.bumpVersion(E) // changed elsewhere
+    hang.on = true // and the day's GET hangs
+    const a = c.move([E], HOUR, 'a', { [E]: 1 }) // 409, then the reset refetch hangs
+    const b = c.dismiss(['p-1']) // queued behind: dropped and reported
+    expect(await settlesWithin(Promise.all([a, b]), COMMAND_TIMEOUT_MS)).toBe(true)
+    expect(messages()).toEqual([
+      RELOAD_LATE,
+      expect.stringMatching(/changed in another window/),
+      'The edits made after it were not saved either.',
+    ])
+    hang.on = false
+    const later = c.dismiss(['p-2'])
+    expect(await settlesWithin(later, 0)).toBe(true)
+    expect(h.db.getDay(D).proposals.map((p) => p.id)).not.toContain('p-2')
+  })
+
+  it('reopen() with a hung refetch gives up after COMMAND_TIMEOUT_MS and still retries the refused edit', async () => {
+    const hang = showDay()
+    const c = createDayCommands(qc, D)
+    h.db.approve(D, h.db.getDay(D).entries_hash!)
+    expect(await settlesWithin(c.move([E], HOUR, 'moved'), 0)).toBe(true) // 423, kept for reopen
+    hang.on = true
+    const r = c.reopen()
+    expect(await settlesWithin(r, COMMAND_TIMEOUT_MS)).toBe(true)
+    expect(await r).toBe(true)
+    expect(messages()).toContain(RELOAD_LATE)
+    expect(h.db.getDay(D).entries[0]).toMatchObject({ start: '2026-11-02T20:00:00Z' })
+  })
+
+  it('DUPLICATE_STALE only for a failure of an edit on the copied entry (not another entry, not a settled conflict)', async () => {
+    const key = h.db.getDay(D).conflicts.find((x) => x.kind === 'multitasking')!.candidates[0].key
+    const other = (h.db.createEntry({ start: '2026-11-02T15:00:00Z', end: '2026-11-02T16:00:00Z' }).body as CommandResult).entries[0]
+    qc.setQueryData(dayQueryKey(D), h.db.getDay(D))
+    const c = createDayCommands(qc, D)
+    h.hold = true
+    const gone = c.resolveConflict('c-gone', 'give', { key }) // 409 conflict_gone: info, not a failure of E
+    const bad = c.move([other.id], 14.5 * HOUR, 'moved') // another entry, 23:30–00:30 CST: crosses midnight, 422
+    const mv = c.move([E], HOUR, 'moved') // E, succeeds
+    const d = c.duplicate(E) // copies E as shown: 14:00–15:00 CST
+    let done = false
+    void Promise.all([gone, bad, mv, d]).finally(() => (done = true))
+    for (let i = 0; i < 50 && !done; i++) {
+      await vi.advanceTimersByTimeAsync(0)
+      h.gates.shift()?.()
+    }
+    expect(done).toBe(true)
+    expect(messages()).not.toContain(DUPLICATE_STALE)
+    expect(h.db.getDay(D).entries.map((e) => `${e.start}/${e.end}`)).toContain('2026-11-02T21:00:00Z/2026-11-02T22:00:00Z')
   })
 })
