@@ -405,7 +405,10 @@ func (s *Service) Shift(ctx context.Context, ids []string, delta time.Duration, 
 
 // Snap moves both edges of each entry to the nearest grid line of
 // gridMinutes (0 means the grid_minutes setting); an entry keeps at least
-// one grid step. Entries already on the grid get no event.
+// one grid step. Entries already on the grid get no event. An entry that
+// spans local midnight in the current zone (after a timezone change) is
+// skipped when several are snapped, and refused (422) when it is the only
+// one and off the grid; the result lists only the entries that changed.
 func (s *Service) Snap(ctx context.Context, ids []string, gridMinutes int, expected map[string]int64) (Result, error) {
 	return s.run(ctx, func(c *tx) error {
 		if len(ids) == 0 {
@@ -431,7 +434,11 @@ func (s *Service) Snap(ctx context.Context, ids []string, gridMinutes int, expec
 			}
 			date, day, crosses := snapDay(st, loc)
 			if crosses {
-				if onGrid(st, loc, gridMinutes) {
+				// An entry across local midnight (possible only after a
+				// timezone change) is left as it is: within a selection it
+				// is skipped, so the other entries still snap; alone and off
+				// the grid it is refused, so the user learns why nothing moved.
+				if len(ids) > 1 || onGrid(st, loc, gridMinutes) {
 					continue
 				}
 				return invalid("entry_ids", "entry %s spans local midnight in the current time zone; split it first", ids[i])
