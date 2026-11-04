@@ -221,7 +221,9 @@ func takeoverOpts(t *testing.T, p runtime.Paths, newMode string, relock func() (
 func TestIntegrationTakeoverLockHeldDefersRollback(t *testing.T) {
 	t.Parallel()
 	p := installRelease(t)
-	err := Takeover(context.Background(), takeoverOpts(t, p, "crash", func() (bool, error) { return false, nil }))
+	o := takeoverOpts(t, p, "crash", func() (bool, error) { return false, nil })
+	o.Timeout = 3 * time.Second // no daemon.json: the lock holder is never found healthy
+	err := Takeover(context.Background(), o)
 	var te *TakeoverError
 	if !errors.As(err, &te) || !te.Deferred || te.Relocked || te.RolledBack {
 		t.Fatalf("%#v", err)
