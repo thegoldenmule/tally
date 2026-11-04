@@ -171,8 +171,9 @@ func TestPurgeCommand(t *testing.T) {
 	if err != nil || !strings.Contains(out, "purged 2 blobs (prompt)") {
 		t.Fatalf("purge prompt: %q %v", out, err)
 	}
+	// text: the command and the redacted hook payload (it holds free text).
 	out, err = run(t, "purge", "--data-dir", dir, "--kind", "text", "--before", "2026-11-01T00:00:00Z")
-	if err != nil || !strings.HasPrefix(out, "purged 1 blobs") {
+	if err != nil || !strings.HasPrefix(out, "purged 2 blobs") {
 		t.Fatalf("purge text: %q %v", out, err)
 	}
 	for _, args := range [][]string{
@@ -180,6 +181,7 @@ func TestPurgeCommand(t *testing.T) {
 		{"purge", "--data-dir", dir, "--before", "2026-11-01"},
 		{"purge", "--data-dir", dir, "--kind", "secrets", "--before", "2026-11-01"},
 		{"purge", "--data-dir", dir, "--kind", "prompt", "--before", "yesterday"},
+		{"purge", "--data-dir", dir, "--kind", "prompt", "--before", time.Now().AddDate(0, 0, 2).Format("2006-01-02")},
 	} {
 		if _, err := run(t, args...); err == nil {
 			t.Errorf("%v accepted", args)
