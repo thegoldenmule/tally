@@ -89,6 +89,8 @@ Safety: tests use temp transcript roots, temp git repos with `GIT_CONFIG_GLOBAL`
 
 Plus: backfilled turns get a repo id (decision above), and a Playwright step saves an identity email and resets it. Because the daemon specs share one daemon and one settings document, that step collided with WP J's settings spec ("Unsaved changes" after J's save); the `daemon` Playwright project now runs with `workers: 1` (`ui/playwright.config.ts`).
 
+Then `origin/main` with WP V1 (#18) and WP H (#17) merged in: one conflict in `compose.go` (V1 replaced `testing.Testing()` with `Options.IsolateClaude`; the hoisted Claude-config block now uses it, so the backfill's fallback root follows it too, and the in-process compose tests set `IsolateClaude: true`); the backfill `day.changed` case sits in V1's rewritten bridge unchanged; K's migration stays `00006_k_sources.sql` after H's `00005_h_undo_index.sql`. After it: `task gen` no diff, **`task check` green**, **`task e2e` 53 passed** (H's `editing.spec.ts` included).
+
 Review-fix runs (local macOS): Go tests for app, sources, projections, api and egress pass; `GOOS=windows go vet` and `staticcheck` clean; **`task check` green**; **`task e2e` 45 passed**; `playwright test --project daemon --repeat-each 2`: K's specs pass both times (WP I's `catalog.spec.ts` fails on the repeat only, because it creates the same project code twice: "a project with code "E2E" already exists").
 
 ## 7. Suggested follow-ups
