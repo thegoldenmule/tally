@@ -99,6 +99,7 @@ type DB struct {
 	r        *sql.DB
 	opts     Options
 	readOnly bool
+	wc       *stmtCache // prepared statements of the writer (stmtcache.go)
 	mig      MigrationResult
 	sync     projections.SyncReport
 
@@ -149,7 +150,7 @@ func Open(ctx context.Context, path string, opts Options) (*DB, error) {
 	}
 	w.SetMaxOpenConns(1)
 	w.SetConnMaxIdleTime(0)
-	d := &DB{path: path, w: w, opts: opts, skipped: map[projections.SkipKey]int{}}
+	d := &DB{path: path, w: w, wc: newStmtCache(w), opts: opts, skipped: map[projections.SkipKey]int{}}
 	if err := d.init(ctx); err != nil {
 		_ = d.Close()
 		return nil, err
@@ -242,12 +243,14 @@ func uniquePath(p string) string {
 }
 
 func (d *DB) syncProjections(ctx context.Context) error {
+	defer d.wc.flush(ctx)
 	tx, err := d.w.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: sync projections: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	q := db.New(tx)
+	ctx, ts := d.cached(ctx, tx)
+	q := db.New(ts)
 	maxSeq, err := q.MaxSeq(ctx)
 	if err != nil {
 		return err
@@ -266,6 +269,13 @@ func (d *DB) syncProjections(ctx context.Context) error {
 		d.opts.Logger.Info("store: projections synced", "rebuilt", rep.Rebuilt, "caught_up", rep.CaughtUp)
 	}
 	return nil
+}
+
+// cached returns the statement-caching query handle for tx and ctx
+// carrying it for the projectors ([projections.Queries]).
+func (d *DB) cached(ctx context.Context, tx *sql.Tx) (context.Context, *txStmts) {
+	ts := d.wc.tx(tx)
+	return projections.WithQueries(ctx, tx, ts), ts
 }
 
 // txSource reads events through q (a transaction) for projection replays.
@@ -304,6 +314,9 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 // Close closes both connection pools.
 func (d *DB) Close() error {
 	var errs []error
+	if d.wc != nil {
+		d.wc.close()
+	}
 	if d.r != nil {
 		errs = append(errs, d.r.Close())
 	}
@@ -371,12 +384,14 @@ func (d *DB) Command(ctx context.Context, fn func(ctx context.Context, tx Tx) ([
 	if d.readOnly {
 		return nil, ErrReadOnly
 	}
+	defer d.wc.flush(ctx) // after the rollback below: the connection is free
 	sqlTx, err := d.w.BeginTx(ctx, nil) // BEGIN IMMEDIATE (_txlock=immediate)
 	if err != nil {
 		return nil, fmt.Errorf("store: begin: %w", err)
 	}
 	defer func() { _ = sqlTx.Rollback() }()
-	t := &txImpl{d: d, tx: sqlTx, q: db.New(sqlTx)}
+	ctx, ts := d.cached(ctx, sqlTx)
+	t := &txImpl{d: d, tx: sqlTx, ts: ts, q: db.New(ts)}
 	drafts, err := fn(ctx, t)
 	if err != nil {
 		return nil, err
@@ -472,12 +487,14 @@ func (d *DB) Rebuild(ctx context.Context, names ...string) ([]string, error) {
 	if d.readOnly {
 		return nil, ErrReadOnly
 	}
+	defer d.wc.flush(ctx)
 	tx, err := d.w.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("store: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	q := db.New(tx)
+	ctx, ts := d.cached(ctx, tx)
+	q := db.New(ts)
 	maxSeq, err := q.MaxSeq(ctx)
 	if err != nil {
 		return nil, err
@@ -630,6 +647,7 @@ func (d *DB) PurgeBlobs(ctx context.Context, kind BlobKind, before time.Time) (i
 type txImpl struct {
 	d  *DB
 	tx *sql.Tx
+	ts *txStmts // tx with prepared statements
 	q  *db.Queries
 }
 
@@ -649,4 +667,4 @@ func (t *txImpl) MaxSeq(ctx context.Context) (int64, error) { return t.q.MaxSeq(
 func (t *txImpl) PutBlob(ctx context.Context, kind BlobKind, data []byte, createdAt time.Time) (string, error) {
 	return putBlob(ctx, t.q, t.d.newBlobID(), kind, data, createdAt)
 }
-func (t *txImpl) DB() db.DBTX { return t.tx }
+func (t *txImpl) DB() db.DBTX { return t.ts }
