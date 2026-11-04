@@ -128,6 +128,23 @@ test('S, M and D pressed before any reply arrives all reach the server, one undo
   await expect.poll(ranges).toEqual([whole])
 })
 
+test('a new half focused before its server id arrives keeps focus and selection; the panel says Still saving…', async ({ page }) => {
+  await page.evaluate(() => (window.__tallyMock!.db.latencyMs = 600))
+  await focusEntry(page)
+  await page.keyboard.press('s')
+  await page.keyboard.press('ArrowRight') // to the new half, still under its temporary id
+  expect((await focused(page)).block).toMatch(/^entry:tmp-/)
+  await expect(page.getByTestId('entry-saving')).toHaveText('Still saving…')
+  await expect.poll(() => announcements(page)).toContain('Entry split.')
+  const second = (await serverEntries(page)).find((e) => e.start === '2026-11-02T19:30:00Z')!
+  const block = page.locator(`[data-block-id="entry:${second.id}"]`)
+  await expect(block).toBeFocused()
+  await expect(block).toHaveAttribute('data-selected')
+  await expect(page.getByTestId('entry-saving')).toHaveCount(0)
+  await page.keyboard.press('d') // the key reaches the confirmed half
+  await expectServerEntry(page, '2026-11-02T20:00:00Z', '2026-11-02T20:30:00Z')
+})
+
 test('A accepts a suggestion, Del dismisses one, G snaps an entry', async ({ page }) => {
   await clickBlock(page, 'proposal:p-1')
   await page.keyboard.press('a')
