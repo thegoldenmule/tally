@@ -121,8 +121,10 @@ func Startup(ctx context.Context, o StartupOptions) (StartupResult, error) {
 		res.State = st
 	}
 
-	rollback := func(clearRequest bool) (StartupResult, error) {
-		rr, err := Rollback(ctx, RollbackOptions{Paths: p, Now: o.Now})
+	// manual: a user's request (RollbackManual); otherwise a failed health
+	// check forced the rollback and the version is skipped.
+	rollback := func(clearRequest, manual bool) (StartupResult, error) {
+		rr, err := Rollback(ctx, RollbackOptions{Paths: p, Now: o.Now, Manual: manual})
 		res.Rollback = &rr
 		cur, rerr := ReadState(p.UpdateState)
 		if rerr != nil {
@@ -137,7 +139,7 @@ func Startup(ctx context.Context, o StartupOptions) (StartupResult, error) {
 		default: // could not start: nothing touched
 			res.Decision = Run
 			if clearRequest && cur.RollbackRequested {
-				cur.RollbackRequested = false
+				cur.RollbackRequested, cur.RollbackManual = false, false
 				res.State = cur
 				err = errors.Join(err, WriteState(p.UpdateState, cur))
 			}
@@ -149,14 +151,14 @@ func Startup(ctx context.Context, o StartupOptions) (StartupResult, error) {
 	}
 
 	switch {
-	case st.RollbackInProgress():
-		return rollback(false)
+	case st.RollbackInProgress(): // resumed as planned, whatever the options
+		return rollback(false, false)
 	case st.RollbackRequested:
-		return rollback(true)
+		return rollback(true, st.RollbackManual)
 	case !st.Pending() || !sameVersion(st.To, o.CurrentVersion):
 		return res, nil
 	case st.Attempts >= o.MaxAttempts:
-		return rollback(false)
+		return rollback(false, false)
 	}
 	st.Attempts++
 	if err := WriteState(p.UpdateState, st); err != nil {
@@ -336,7 +338,7 @@ func Takeover(ctx context.Context, o TakeoverOptions) error {
 		return err
 	}
 	if st.RollbackRequested || st.RollbackInProgress() {
-		if _, err := Rollback(ctx, RollbackOptions{Paths: o.Paths, Now: o.Now}); err != nil {
+		if _, err := Rollback(ctx, RollbackOptions{Paths: o.Paths, Now: o.Now, Manual: st.RollbackManual}); err != nil {
 			return &TakeoverError{Cause: err, Relocked: true}
 		}
 		if err := o.ReleaseLock(); err != nil {
@@ -554,7 +556,7 @@ func (o *TakeoverOptions) fail(ctx context.Context, c *child, cause error) error
 	waitCtx := ctx // waiting for a lock holder may be cancelled; the rollback may not
 	ctx = context.WithoutCancel(ctx)
 	deferRollback := func(why error) error {
-		err := RequestRollback(o.Paths.UpdateState)
+		err := requestRollback(o.Paths.UpdateState, false) // forced: skip the version
 		return &TakeoverError{Cause: errors.Join(cause, why, err), Deferred: err == nil}
 	}
 	if c != nil {

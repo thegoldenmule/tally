@@ -37,21 +37,40 @@ type State struct {
 	// migrating (recorded with [RecordPreMigrateBackup]); rollback restores it.
 	PreMigrateBackup string `json:"pre_migrate_backup,omitempty"`
 	// RollbackRequested makes the next start roll back (set by an API or CLI
-	// rollback request while the daemon runs).
+	// rollback request while the daemon runs, or by a failed [Takeover] that
+	// could not roll back in place).
 	RollbackRequested bool `json:"rollback_requested,omitempty"`
+	// RollbackManual marks the requested rollback as asked for by a user
+	// (API, UI or CLI) rather than forced by a failed health check, so the
+	// version is not added to SkipVersions. A request written by an older
+	// binary has no mark and counts as failed (it is skipped).
+	RollbackManual bool `json:"rollback_manual,omitempty"`
 	// Rollback is the progress of a rollback, recorded before each step so
 	// that a crash at any point resumes at the next start ([Startup]) in
 	// whichever binary runs. Nil when no rollback was started.
 	Rollback *RollbackProgress `json:"rollback,omitempty"`
 	// RolledBack is set after a rollback; From and To keep the versions of
-	// the failed switch.
+	// the rolled-back switch.
 	RolledBack   bool       `json:"rolled_back,omitempty"`
 	RolledBackAt *time.Time `json:"rolled_back_at,omitempty"`
-	// SkipVersions are versions that were rolled back. Checks never offer
-	// them again and Apply refuses them; only an explicit --from-file can
-	// install one. They survive later switches.
+	// RolledBackManually is set with RolledBack when a user asked for the
+	// rollback: To was not added to SkipVersions, so later checks offer it
+	// again.
+	RolledBackManually bool `json:"rolled_back_manually,omitempty"`
+	// SkipVersions are versions that were rolled back because they failed
+	// their health check (no update-ok after [MaxAttempts] starts, or a
+	// failed [Takeover]). Checks never offer them again and Apply refuses
+	// them; only an explicit --from-file can install one. They survive
+	// later switches. A manual rollback does not add to them.
 	SkipVersions []string `json:"skip_versions,omitempty"`
 }
+
+// RollbackWindow is how long after update-ok the previous binary
+// (bin/tally.prev) stays offered for a rollback through the API and the UI.
+// Once it has passed, [Service.Rollback] returns [ErrRollbackExpired],
+// can_rollback is false and the service deletes bin/tally.prev
+// ([PrunePrevious]). While a switch waits for update-ok there is no limit.
+const RollbackWindow = 7 * 24 * time.Hour
 
 // Rollback phases, in order (PLAN.md §12.3 step 4). Each phase names the
 // last step that completed; every step is idempotent.
@@ -83,14 +102,50 @@ type RollbackProgress struct {
 	FailedDB string `json:"failed_db,omitempty"`
 	// EventID is the id of the system.updated event, fixed up front so that
 	// a resumed rollback appends it once.
-	EventID   string    `json:"event_id"`
-	Actor     string    `json:"actor,omitempty"`
+	EventID string `json:"event_id"`
+	Actor   string `json:"actor,omitempty"`
+	// Manual is RollbackOptions.Manual, kept so that a resumed rollback
+	// skips the version (or not) as planned.
+	Manual    bool      `json:"manual,omitempty"`
 	StartedAt time.Time `json:"started_at"`
 }
 
 // Pending reports whether a switch is waiting for update-ok.
 func (s State) Pending() bool {
 	return s.To != "" && !s.Staged && !s.UpdateOK && !s.RolledBack && s.Rollback == nil
+}
+
+// PreviousFresh reports whether bin/tally.prev, if present, may still be
+// rolled back to through the API at now: the state records a completed
+// switch that was not rolled back, no rollback is running, and either
+// update-ok is not written yet or it was written less than
+// [RollbackWindow] before now. Without OKAt (a hand-edited state) the
+// window counts from StartedAt.
+func (s State) PreviousFresh(now time.Time) bool {
+	if s.To == "" || s.Staged || s.RolledBack || s.RollbackInProgress() {
+		return false
+	}
+	if !s.UpdateOK {
+		return true
+	}
+	return now.Before(s.okTime().Add(RollbackWindow))
+}
+
+// previousExpired reports whether bin/tally.prev may be deleted at now: a
+// switch was confirmed by update-ok more than [RollbackWindow] ago and no
+// rollback is requested or running. It is false while a switch is pending.
+func (s State) previousExpired(now time.Time) bool {
+	if s.To == "" || s.Staged || !s.UpdateOK || s.RolledBack || s.RollbackRequested || s.RollbackInProgress() {
+		return false
+	}
+	return !now.Before(s.okTime().Add(RollbackWindow))
+}
+
+func (s State) okTime() time.Time {
+	if s.OKAt != nil {
+		return *s.OKAt
+	}
+	return s.StartedAt
 }
 
 // RollbackInProgress reports whether a rollback was started and not finished.
@@ -167,11 +222,23 @@ func RecordPreMigrateBackup(path, backup string) error {
 }
 
 // RequestRollback marks the state so that the next start of the daemon rolls
-// back (the running daemon cannot swap its database under itself).
-func RequestRollback(path string) error {
+// back (the running daemon cannot swap its database under itself). It is a
+// user's request (API, UI or CLI): the version rolled back from is not
+// added to SkipVersions (State.RollbackManual).
+func RequestRollback(path string) error { return requestRollback(path, true) }
+
+// requestRollback marks the state for a rollback at the next start; manual
+// false means a failed health check forced it, so the version is skipped. A
+// forced request wins over a manual one already recorded.
+func requestRollback(path string, manual bool) error {
 	s, err := ReadState(path)
 	if err != nil {
 		return err
+	}
+	if !s.RollbackRequested {
+		s.RollbackManual = manual
+	} else {
+		s.RollbackManual = s.RollbackManual && manual
 	}
 	s.RollbackRequested = true
 	return WriteState(path, s)

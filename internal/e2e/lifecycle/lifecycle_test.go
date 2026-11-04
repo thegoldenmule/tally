@@ -424,7 +424,8 @@ func (s *sandbox) rollback(t *testing.T, bin1 []byte) {
 
 	s.waitDaemon("the rolled-back v1 daemon", func(i runtime.DaemonInfo) bool { return i.Version == v1 && i.PID != cur.PID })
 	st, err := update.ReadState(s.paths.UpdateState)
-	if err != nil || !st.RolledBack || !slices.Contains(st.SkipVersions, v2) {
+	// A manual rollback: v2 is offered again, not skipped.
+	if err != nil || !st.RolledBack || !st.RolledBackManually || slices.Contains(st.SkipVersions, v2) {
 		t.Fatalf("update state after rollback %+v (%v)", st, err)
 	}
 	if !bytes.Equal(readFile(t, s.paths.Bin), bin1) {
