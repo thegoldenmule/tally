@@ -30,11 +30,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"tally/internal/engine"
-	"tally/internal/model"
-	"tally/internal/projections/settings"
-	"tally/internal/store"
-	"tally/internal/update"
+	"github.com/thegoldenmule/tally/internal/engine"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/projections/settings"
+	"github.com/thegoldenmule/tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/update"
 )
 
 var (

@@ -3,8 +3,8 @@ package calendar
 import (
 	"sort"
 
-	"tally/internal/events"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // Diff compares a freshly expanded window with what the projection knows and

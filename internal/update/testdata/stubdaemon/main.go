@@ -28,8 +28,8 @@ import (
 	"strings"
 	"time"
 
-	"tally/internal/runtime"
-	"tally/internal/update"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/update"
 )
 
 var version = "0.0.0"

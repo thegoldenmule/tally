@@ -16,10 +16,10 @@ import (
 	"strings"
 	"time"
 
-	"tally/internal/api/sources"
-	"tally/internal/model"
-	"tally/internal/runtime/egress"
-	"tally/internal/sources/calendar"
+	"github.com/thegoldenmule/tally/internal/api/sources"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/runtime/egress"
+	"github.com/thegoldenmule/tally/internal/sources/calendar"
 )
 
 // TestTimeout bounds one test fetch, every redirect probe included.

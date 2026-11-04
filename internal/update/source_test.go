@@ -17,8 +17,8 @@ import (
 
 	selfupdate "github.com/creativeprojects/go-selfupdate"
 
-	"tally/internal/runtime/egress"
-	"tally/internal/update/updatetest"
+	"github.com/thegoldenmule/tally/internal/runtime/egress"
+	"github.com/thegoldenmule/tally/internal/update/updatetest"
 )
 
 func TestParseSource(t *testing.T) {

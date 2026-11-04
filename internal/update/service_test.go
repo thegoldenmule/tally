@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/api/apitypes"
-	"tally/internal/model"
-	"tally/internal/update/updatetest"
+	"github.com/thegoldenmule/tally/internal/api/apitypes"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/update/updatetest"
 )
 
 func TestServiceCheckApplyRollback(t *testing.T) {

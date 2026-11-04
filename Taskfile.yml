@@ -4,8 +4,8 @@
 version: '3'
 
 vars:
-  # Set REPO_OWNER when the GitHub repo exists (plan 12.5); empty until then.
-  REPO_OWNER: ''
+  # GitHub owner of the repo (plan 12.5).
+  REPO_OWNER: thegoldenmule
   REPO_NAME: tally
   VERSION:
     sh: git describe --tags --always --dirty

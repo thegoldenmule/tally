@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/runtime"
-	"tally/internal/runtime/lock"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime/lock"
 )
 
 // probeSvc records the world as it stops.

@@ -8,11 +8,11 @@ import (
 	"strings"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/model"
-	"tally/internal/projections"
-	"tally/internal/projections/pjutil"
-	"tally/internal/store/db"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/projections"
+	"github.com/thegoldenmule/tally/internal/projections/pjutil"
+	"github.com/thegoldenmule/tally/internal/store/db"
 )
 
 // IsHumanPrompt reports whether a transcript line is a prompt a person (or

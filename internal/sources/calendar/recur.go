@@ -14,7 +14,7 @@ import (
 	ics "github.com/arran4/golang-ical"
 	"github.com/teambition/rrule-go"
 
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // Window is the span a poll covers (PLAN.md §7.3): only occurrences whose

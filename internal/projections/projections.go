@@ -21,7 +21,7 @@ import (
 	"slices"
 	"sync"
 
-	"tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/events"
 )
 
 // Projector maintains one projection.

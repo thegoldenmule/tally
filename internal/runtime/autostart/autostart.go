@@ -33,8 +33,8 @@ import (
 	"strings"
 	"testing"
 
-	"tally/internal/runtime"
-	"tally/internal/runtime/winreg"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime/winreg"
 )
 
 // Kind names an autostart mechanism.

@@ -19,10 +19,10 @@ import (
 	"github.com/oklog/ulid/v2"
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 
-	"tally/internal/events"
-	"tally/internal/store"
-	"tally/internal/store/db"
-	"tally/internal/store/migrations"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/store/db"
+	"github.com/thegoldenmule/tally/internal/store/migrations"
 )
 
 // Memory is an in-memory [store.Store]. It is safe for concurrent use;

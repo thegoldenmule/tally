@@ -13,11 +13,11 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/spf13/cobra"
 
-	"tally/internal/api/apitypes"
-	"tally/internal/api/system"
-	"tally/internal/runtime"
-	"tally/internal/runtime/client"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/api/apitypes"
+	"github.com/thegoldenmule/tally/internal/api/system"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime/client"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // Commands that change state the daemon owns (the Claude plugin, updates,

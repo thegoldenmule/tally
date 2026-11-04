@@ -11,7 +11,7 @@ import (
 
 	selfupdate "github.com/creativeprojects/go-selfupdate"
 
-	"tally/internal/runtime/egress"
+	"github.com/thegoldenmule/tally/internal/runtime/egress"
 )
 
 // githubSource reads GitHub Releases through the REST API and downloads

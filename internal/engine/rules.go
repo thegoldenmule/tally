@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"strings"
 
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // mapping is the result of rule evaluation for one piece of evidence

@@ -6,7 +6,7 @@ Contents: [Opening the UI](#opening-the-ui) · [Day](#day) · [Week](#week) · [
 
 ## Opening the UI
 
-Run `tally open`. It starts the daemon if it is not running, asks it for a one-time sign-in link (valid for 60 seconds, usable once) and opens your browser on it. The daemon answers with a session cookie that lasts 30 days, so you rarely need `tally open` again: bookmark `http://127.0.0.1:47615/` and it keeps working across restarts and updates. (If port 47615 was busy the daemon picked another port; see [port in use](#the-port-is-in-use).)
+Run `tally open`. It starts the daemon if it is not running, asks it for a one-time sign-in link (valid for 60 seconds, usable once) and opens your browser on it. The daemon answers with a session cookie that lasts 7 days and slides forward each time you use the UI, so you rarely need `tally open` again: bookmark `http://127.0.0.1:47615/` and it keeps working across restarts and updates. (If port 47615 was busy the daemon picked another port; see [port in use](#the-port-is-in-use).)
 
 - `tally open --print` prints the link instead of opening a browser.
 - `tally open --sign-out-all` signs every browser out by rotating the session key.
@@ -218,7 +218,7 @@ Route `#/live`. What is being tracked right now: each open Claude session with i
 
 Route `#/system`.
 
-- **Version and updates:** the running version, the update source and channel, whether a newer release exists, its release notes, and **Check for updates**, **Apply** and **Roll back** (each asks to confirm, and each restarts the daemon).
+- **Version and updates:** the running version, the update source and channel (`off` by default in v0.1.0; see [self-update](OPERATIONS.md#self-update)), whether a newer release exists, its release notes, and **Check for updates**, **Apply** and **Roll back** (each asks to confirm, and each restarts the daemon). **Roll back** is available for 7 days after an update.
 - **Data:** the data directory, database size, schema version, event count, spool backlog and quarantine count, plus **Rebuild projections** and **Purge old prompts and commands** (confirmed). Rebuild replays the event log into every projection; nothing is lost. Purge deletes prompt and command text older than the retention in Settings; events stay.
 - **Backups:** the list, newest first, and **Back up now**.
 - **Event log:** the audit log, with First, Older, Newer and Latest paging.
@@ -248,7 +248,7 @@ Route `#/settings`. Change fields, then **Save settings** (or **Discard changes*
 | Privacy | Keep prompts and commands (`prompt_retention_days`) | 90 | -1 (forever), 0 (store none) or a number of days |
 | Sources | Calendar poll interval (`calendar_poll`) | 10m | 5m to 1h |
 | | Git scan interval (`git_scan`) | 15m | 5m to 1h |
-| Updates | Update source (`update.source`) | The build's default (GitHub Releases of the publishing repo in a release build; `off` in dev and snapshot builds) | `github://owner/repo`, `https://host/path/`, `file:///abs/dir` or `off` |
+| Updates | Update source (`update.source`) | The build's default: `off` in v0.1.0 (also in dev and snapshot builds) | `github://owner/repo`, `https://host/path/`, `file:///abs/dir` or `off` |
 | | Update channel (`update.channel`) | `stable` | `stable`, `beta` |
 | | Check for updates every (`update.check_interval`) | 24h | 1h to 7d |
 | Server and backups | Preferred port (`server.preferred_port`) | 47615 | 1024 to 65535 (next start) |
@@ -279,12 +279,14 @@ The result is deterministic: the same evidence and settings always give the same
 
 ## Time zones and DST
 
-- Everything is stored as UTC instants. Days, cells and work hours are computed in the `timezone` setting. `system` follows the operating system's zone; set an IANA name to pin it (for example when travelling).
+- Everything is stored as UTC instants. Days, cells and work hours are computed in the `timezone` setting. `system` follows the zone the daemon resolved from the operating system (`resolved_timezone` in `GET /api/settings`); set an IANA name to pin it (for example when travelling).
 - On a daylight-saving change the day is 23 or 25 hours long, and grid cells follow the wall clock.
 - An entry that crosses local midnight is split at midnight when you create it. Moving or resizing an entry cannot carry it across midnight; split it first.
-- Changing the time zone does not edit existing entries. Each stores its instants and the date it was booked on, and is shown in the zone you have set now.
+- Changing the time zone does not edit existing entries. Each stores its instants and the date it was booked on (it keeps that date even if it would now fall on another local day), and is shown in the zone you have set now.
+- After a time zone change, **snap** and **merge** answer 422 for an entry that would then span the new local midnight; split it first. A multi-entry snap skips such entries and snaps the rest.
+- Calendar recurring events whose time does not exist on a spring-forward day show after the jump (as Google Calendar and Outlook do); a time that repeats on a fall-back day shows at its first occurrence. Known limitation: an hourly recurrence across spring-forward collapses one instance.
 - `tally purge --before 2026-10-01` means midnight of that date in the `timezone` setting.
-- If `timezone` is `system` and the operating system's zone has no IANA name (this happens on some Windows machines), the day cannot be built, and the Day screen says to set the time zone. Set it in Settings, Work week, Time zone. See [troubleshooting](#windows-the-day-screen-asks-for-a-time-zone).
+- If `timezone` is `system` and the zone cannot be resolved (the operating system's zone has no IANA name, as on some Windows machines, or the `TZ` environment variable is unusable), the day cannot be built, and the Day screen says to set the time zone. Set it in Settings, Work week, Time zone. See [troubleshooting](#windows-the-day-screen-asks-for-a-time-zone).
 
 ## Command reference
 
@@ -318,16 +320,16 @@ These run in your shell's environment (your PATH and `CLAUDE_CONFIG_DIR`).
 | Command | What it does | Key flags |
 |---|---|---|
 | `tally update check` | Look for a newer signed release (reads release metadata only) | `--json`, `--source`, `--channel` |
-| `tally update apply` | Download, verify and install the newest release. Restart the daemon afterwards if it was not restarted for you | `--source`, `--channel` |
-| `tally update rollback` | Return to the previous binary and the pre-migration database, keeping newer events (the daemon must be stopped) | `--backup <file>`, `--db-only` |
-| `tally update --from-file <archive>` | Install a downloaded release archive (offline); `checksums.txt` and `checksums.txt.minisig` must sit next to it | |
+| `tally update apply` | Download, verify and install the newest release (needs an update source; the default is `off`). Restart the daemon afterwards if it was not restarted for you | `--source`, `--channel` |
+| `tally update rollback` | Return to the previous binary and the pre-migration database, keeping newer events (the daemon must be stopped). Only within 7 days after an update | `--backup <file>`, `--db-only` |
+| `tally update --from-file <archive>` | Install a downloaded release archive (offline; this is how you update with updates off); `checksums.txt` and `checksums.txt.minisig` must sit next to it | |
 
 **Data**
 
 | Command | What it does | Key flags |
 |---|---|---|
 | `tally rebuild` | Delete the rows of every projection (or those named) and replay the event log into them. Run it with the daemon stopped; while it runs, use System, Rebuild instead | `--projection <name>` (repeatable) |
-| `tally purge` | Delete stored free text older than a date. Events stay | `--kind <kind>` (repeatable, or `text` for every text kind), `--before <date or RFC 3339>` |
+| `tally purge` | Delete stored free text older than a date. Events stay | `--kind <kind>` (repeatable, or `text` for every text kind), `--before <date or RFC 3339; not in the future>` |
 | `tally export-events` | Write every event as JSON lines. Free text is not included (events carry only blob ids) | `--format jsonl`, `-o <file>` (`-` for stdout) |
 | `tally events tail` | Print the newest events as JSON lines | `-n <count>`, `-f` (follow), `--interval` |
 | `tally events types` | Print the event catalog (the same content as [EVENTS.md](EVENTS.md)) | `--format md\|json` |
@@ -368,11 +370,11 @@ tally prefers `127.0.0.1:47615`. If that port is taken it binds a random free po
 
 ### The `claude` CLI is not found by the daemon
 
-A daemon started by launchd or systemd has a minimal PATH. Besides PATH, tally looks in fixed places: `~/.claude/local`, `~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `/opt/homebrew/bin`, `/usr/local/bin` and `/usr/bin` (on Windows `%APPDATA%\npm`, `%LOCALAPPDATA%\Programs\claude`, WinGet links and `~/.claude/local`). If Claude is installed elsewhere, run `tally claude install` or `tally claude repair` from your own shell instead; those commands use your PATH. The Integrations page also lists the commands to run by hand.
+A daemon started by launchd or systemd has a minimal PATH, and the daemon ignores relative PATH entries and `node_modules` directories. A `claude` installed by yarn classic globally is therefore not found (a known limitation); install it another way or use `tally claude install` from your shell. Besides PATH, tally looks in fixed places: `~/.claude/local`, `~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `/opt/homebrew/bin`, `/usr/local/bin` and `/usr/bin` (on Windows `%APPDATA%\npm`, `%LOCALAPPDATA%\Programs\claude`, WinGet links and `~/.claude/local`). If Claude is installed elsewhere, run `tally claude install` or `tally claude repair` from your own shell instead; those commands use your PATH. The Integrations page also lists the commands to run by hand.
 
 ### The browser says "Run tally open"
 
-Your session cookie is missing or expired (or you signed out everywhere). Run `tally open`.
+Your session cookie is missing or expired (it lasts 7 days from your last visit), or you signed out everywhere. Run `tally open`.
 
 ### Suggestions are missing or odd
 

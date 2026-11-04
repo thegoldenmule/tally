@@ -3,7 +3,7 @@ package events
 import (
 	"time"
 
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // Observation event types (PLAN.md §5.3): facts about the world, produced by sensors.

@@ -20,10 +20,10 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"tally/internal/api/apitypes"
-	"tally/internal/model"
-	"tally/internal/store"
-	"tally/internal/store/db"
+	"github.com/thegoldenmule/tally/internal/api/apitypes"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/store/db"
 )
 
 // Deps are the handler dependencies. Calendar operations need Calendars;

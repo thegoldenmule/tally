@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/spool"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/spool"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // hookAt appends a SessionStart reporting transcript path p at time at.

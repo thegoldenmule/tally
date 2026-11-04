@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"tally/internal/claudeplugin"
+	"github.com/thegoldenmule/tally/internal/claudeplugin"
 )
 
 // The fake claude CLI is this test binary copied to <dir>/claude(.exe): when

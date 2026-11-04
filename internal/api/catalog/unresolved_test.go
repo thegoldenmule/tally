@@ -3,8 +3,8 @@ package catalog_test
 import (
 	"testing"
 
-	"tally/internal/app/daymodel"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/app/daymodel"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // WP L: the week's unresolved count is daymodel.Unresolved of each day, the

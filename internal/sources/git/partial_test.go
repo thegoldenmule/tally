@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/sources/git"
+	"github.com/thegoldenmule/tally/internal/sources/git"
 )
 
 // TestScannerNeverFetchesInTreelessClone (P-M1): in a --filter=tree:0

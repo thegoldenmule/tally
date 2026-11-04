@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/spool"
+	"github.com/thegoldenmule/tally/internal/spool"
 )
 
 // buildTally builds the full tally binary into a temp dir.

@@ -12,11 +12,11 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/oklog/ulid/v2"
 
-	"tally/internal/api/apitypes"
-	"tally/internal/events"
-	"tally/internal/model"
-	"tally/internal/projections/settings"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/api/apitypes"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/projections/settings"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // SettingsPatch is the putSettings body: a (partial) settings document in

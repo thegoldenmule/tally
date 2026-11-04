@@ -16,8 +16,8 @@ import (
 
 	"github.com/oklog/ulid/v2"
 
-	"tally/internal/model"
-	"tally/internal/spool"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/spool"
 )
 
 // The WP C day scenarios (every scenario except the three C5 ones) are

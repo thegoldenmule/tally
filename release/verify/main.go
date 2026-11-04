@@ -23,8 +23,8 @@ import (
 
 	"aead.dev/minisign"
 
-	"tally/internal/update"
-	"tally/release/internal/manifest"
+	"github.com/thegoldenmule/tally/internal/update"
+	"github.com/thegoldenmule/tally/release/internal/manifest"
 )
 
 func main() {

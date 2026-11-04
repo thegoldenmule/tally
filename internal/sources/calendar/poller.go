@@ -14,11 +14,11 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 
-	"tally/internal/app"
-	"tally/internal/app/safego"
-	"tally/internal/model"
-	"tally/internal/runtime/egress"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/app"
+	"github.com/thegoldenmule/tally/internal/app/safego"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/runtime/egress"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // SecretReader resolves a source's secret; *[SecretStore] implements it.

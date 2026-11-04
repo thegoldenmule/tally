@@ -6,11 +6,11 @@ import (
 	"errors"
 	"strings"
 
-	"tally/internal/events"
-	"tally/internal/model"
-	pcatalog "tally/internal/projections/catalog"
-	"tally/internal/store"
-	"tally/internal/store/db"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
+	pcatalog "github.com/thegoldenmule/tally/internal/projections/catalog"
+	"github.com/thegoldenmule/tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/store/db"
 )
 
 // Catalog returns the catalog, without archived items unless

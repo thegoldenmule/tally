@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/projections"
-	"tally/internal/store/storetest"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/projections"
+	"github.com/thegoldenmule/tally/internal/store/storetest"
 )
 
 // permutations calls f with every permutation of n indexes (Heap's algorithm).

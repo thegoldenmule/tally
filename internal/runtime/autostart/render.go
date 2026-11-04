@@ -4,7 +4,7 @@ import (
 	"errors"
 	"strings"
 
-	"tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime"
 )
 
 // errTemplateAction: kardianos parses the rendered file as a template, so it

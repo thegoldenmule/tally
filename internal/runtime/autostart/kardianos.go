@@ -13,7 +13,7 @@ import (
 
 	"github.com/kardianos/service"
 
-	"tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime"
 )
 
 // noProgram satisfies service.Interface; tally never calls service.Run (the

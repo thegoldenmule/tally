@@ -8,13 +8,13 @@ import (
 	"strings"
 	"time"
 
-	"tally/internal/engine"
-	"tally/internal/events"
-	"tally/internal/model"
-	pcatalog "tally/internal/projections/catalog"
-	"tally/internal/projections/repos"
-	"tally/internal/projections/rules"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/engine"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
+	pcatalog "github.com/thegoldenmule/tally/internal/projections/catalog"
+	"github.com/thegoldenmule/tally/internal/projections/repos"
+	"github.com/thegoldenmule/tally/internal/projections/rules"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // Default rule priorities. "Remember this" rules (and any rule created with

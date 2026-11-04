@@ -7,10 +7,10 @@ import (
 	"database/sql"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/projections"
-	"tally/internal/projections/pjutil"
-	"tally/internal/store/db"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/projections"
+	"github.com/thegoldenmule/tally/internal/projections/pjutil"
+	"github.com/thegoldenmule/tally/internal/store/db"
 )
 
 // Name is the projector name.

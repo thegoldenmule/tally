@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/spool"
-	"tally/internal/store"
-	"tally/internal/store/storetest"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/spool"
+	"github.com/thegoldenmule/tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/store/storetest"
 )
 
 // Records younger than the settle window wait for a later pass.

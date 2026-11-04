@@ -11,7 +11,7 @@ import (
 
 	"aead.dev/minisign"
 
-	"tally/internal/update/updatetest"
+	"github.com/thegoldenmule/tally/internal/update/updatetest"
 )
 
 func TestVerifyArchive(t *testing.T) {

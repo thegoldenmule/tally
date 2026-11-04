@@ -26,8 +26,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"tally/internal/events"
-	"tally/internal/update"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/update"
 )
 
 var (

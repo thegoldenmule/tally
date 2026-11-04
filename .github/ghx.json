@@ -290,8 +290,6 @@
       "Check the artifacts are the verified ones",
       "Check the baked-in update source"
     ],
-    "ignore": [
-      "packaging snapshot"
-    ]
+    "ignore": []
   }
 }

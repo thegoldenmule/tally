@@ -6,12 +6,12 @@ import (
 	"strings"
 	"time"
 
-	"tally/internal/app/daymodel"
-	"tally/internal/events"
-	"tally/internal/model"
-	pdays "tally/internal/projections/days"
-	"tally/internal/projections/entries"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/app/daymodel"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
+	pdays "github.com/thegoldenmule/tally/internal/projections/days"
+	"github.com/thegoldenmule/tally/internal/projections/entries"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // DayStatus is the approval state of a day after approve or reopen.

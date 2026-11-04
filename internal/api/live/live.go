@@ -14,8 +14,8 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/sse"
 
-	"tally/internal/api/apitypes"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/api/apitypes"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // Deps are the handler dependencies; Phase 3 (H0) adds fields here.

@@ -14,12 +14,12 @@ import (
 
 	selfupdate "github.com/creativeprojects/go-selfupdate"
 
-	"tally/internal/model"
-	"tally/internal/runtime/egress"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/runtime/egress"
 )
 
 // DefaultSource is the update source baked in at build time (PLAN.md §12.5):
-// -ldflags "-X tally/internal/update.DefaultSource=github://<owner>/<repo>".
+// -ldflags "-X github.com/thegoldenmule/tally/internal/update.DefaultSource=github://<owner>/<repo>".
 // Dev builds, snapshots and builds made before the repo owner is set keep
 // "off", so nothing contacts the network until there is a real release. It
 // is the default of the update.source setting

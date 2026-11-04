@@ -8,7 +8,7 @@ import (
 	"slices"
 	"unicode/utf8"
 
-	"tally/internal/spool"
+	"github.com/thegoldenmule/tally/internal/spool"
 )
 
 // member is one key/value pair of a JSON object, value kept verbatim.

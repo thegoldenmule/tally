@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/claudeplugin/integrationproj"
-	"tally/internal/events"
-	"tally/internal/projections/projtest"
+	"github.com/thegoldenmule/tally/internal/claudeplugin/integrationproj"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/projections/projtest"
 )
 
 // StatusService must satisfy app.Service. The interface is restated here

@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/runtime"
-	"tally/internal/runtime/client"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime/client"
 )
 
 // Restart strategies (PLAN.md §12.3 step 3).

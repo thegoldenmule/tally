@@ -13,7 +13,7 @@ import (
 
 	_ "time/tzdata" // fixtures use IANA zones a bare Windows runner lacks
 
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 var update = flag.Bool("update", false, "rewrite testdata/fixtures/days/*/expected.json (and flip scenario.json to golden)")

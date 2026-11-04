@@ -5,8 +5,8 @@ import (
 	"slices"
 	"time"
 
-	"tally/internal/intervals"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/intervals"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // meetingInfo is one calendar occurrence with its qualification and mapping.

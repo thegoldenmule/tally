@@ -39,8 +39,8 @@ import (
 	"slices"
 	"time"
 
-	"tally/internal/intervals"
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/intervals"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // Version is the engine_version of the algorithm (PLAN.md §6.1). Bump it

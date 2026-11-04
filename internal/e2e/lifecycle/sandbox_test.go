@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/claudeplugin"
-	"tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/claudeplugin"
+	"github.com/thegoldenmule/tally/internal/runtime"
 )
 
 // EnvEnable turns the lifecycle test on (`task lifecycle` sets it).

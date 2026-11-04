@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/events"
-	gitsrc "tally/internal/sources/git"
-	"tally/internal/spool"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/events"
+	gitsrc "github.com/thegoldenmule/tally/internal/sources/git"
+	"github.com/thegoldenmule/tally/internal/spool"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // TestIngestGitInfoHangs (M1): a repository whose details lookup never

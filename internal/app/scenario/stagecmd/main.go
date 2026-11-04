@@ -14,8 +14,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"tally/internal/app/scenario"
-	"tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/app/scenario"
+	"github.com/thegoldenmule/tally/internal/runtime"
 )
 
 func main() {

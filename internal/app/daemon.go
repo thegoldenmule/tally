@@ -13,12 +13,12 @@ import (
 	"runtime/debug"
 	"time"
 
-	"tally/internal/api"
-	"tally/internal/api/live"
-	"tally/internal/api/server"
-	"tally/internal/runtime"
-	"tally/internal/runtime/lock"
-	"tally/internal/runtime/logging"
+	"github.com/thegoldenmule/tally/internal/api"
+	"github.com/thegoldenmule/tally/internal/api/live"
+	"github.com/thegoldenmule/tally/internal/api/server"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime/lock"
+	"github.com/thegoldenmule/tally/internal/runtime/logging"
 )
 
 // ShutdownTimeout bounds the whole shutdown (PLAN.md §15.3 Phase 3 step 3).

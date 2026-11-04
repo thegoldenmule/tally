@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"tally/internal/runtime/safefile"
+	"github.com/thegoldenmule/tally/internal/runtime/safefile"
 )
 
 // Reader is the daemon side of the spool (WP B, PLAN.md §7.1): it lists the

@@ -14,8 +14,8 @@ import (
 
 	"github.com/oklog/ulid/v2"
 
-	"tally/internal/events"
-	"tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/runtime"
 )
 
 // ErrNoPrevious means there is no bin/tally.prev to roll back to.

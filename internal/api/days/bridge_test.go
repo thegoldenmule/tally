@@ -6,10 +6,10 @@ import (
 	"slices"
 	"testing"
 
-	"tally/internal/api/apitypes"
-	"tally/internal/api/live"
-	"tally/internal/app/compose"
-	"tally/internal/app/daymodel"
+	"github.com/thegoldenmule/tally/internal/api/apitypes"
+	"github.com/thegoldenmule/tally/internal/api/live"
+	"github.com/thegoldenmule/tally/internal/app/compose"
+	"github.com/thegoldenmule/tally/internal/app/daymodel"
 )
 
 // TestEveryCommandRefreshesItsDay feeds every command's commit through the

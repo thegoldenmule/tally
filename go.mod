@@ -1,4 +1,4 @@
-module tally
+module github.com/thegoldenmule/tally
 
 go 1.27.0
 

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // ErrSystemZoneUnknown is returned by [ResolveZone] when settings.timezone

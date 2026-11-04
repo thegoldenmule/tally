@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/runtime"
 )
 
 // TestColdStartBudgetWithDaemon is the SessionStart variant of the

@@ -17,11 +17,11 @@ import (
 	"sync"
 	"time"
 
-	"tally/internal/app"
-	"tally/internal/app/safego"
-	"tally/internal/events"
-	"tally/internal/store"
-	"tally/internal/store/db"
+	"github.com/thegoldenmule/tally/internal/app"
+	"github.com/thegoldenmule/tally/internal/app/safego"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/store/db"
 )
 
 // BackfillServiceName is the transcript backfill's app.Service name.

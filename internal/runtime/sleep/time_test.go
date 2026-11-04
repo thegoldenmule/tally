@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/events"
-	"tally/internal/store/storetest"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/store/storetest"
 )
 
 // TestDetectorClockJumps (WP P5-time): the wall clock jumping back (an NTP

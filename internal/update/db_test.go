@@ -13,9 +13,9 @@ import (
 	"testing/fstest"
 	"time"
 
-	"tally/internal/runtime"
-	"tally/internal/store"
-	"tally/internal/store/migrations"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/store/migrations"
 )
 
 // dbOnly restores backup into p with a database-only rollback.

@@ -7,13 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"tally/internal/api/apitypes"
-	"tally/internal/api/live"
-	"tally/internal/app/compose"
-	"tally/internal/app/daymodel"
-	"tally/internal/app/projectors"
-	"tally/internal/events"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/api/apitypes"
+	"github.com/thegoldenmule/tally/internal/api/live"
+	"github.com/thegoldenmule/tally/internal/app/compose"
+	"github.com/thegoldenmule/tally/internal/app/daymodel"
+	"github.com/thegoldenmule/tally/internal/app/projectors"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // TestBridgeAllDaysEvent: settings, rule, catalog and repo changes publish one

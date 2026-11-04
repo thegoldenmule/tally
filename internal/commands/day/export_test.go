@@ -3,8 +3,8 @@ package day
 import (
 	"strings"
 
-	"tally/internal/events"
-	"tally/internal/projections/entries"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/projections/entries"
 )
 
 // FoldEntryForTest folds an entry stream the way undo/redo does, as an

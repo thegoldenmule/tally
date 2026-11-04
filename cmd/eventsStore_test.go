@@ -16,11 +16,11 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"tally/internal/app/projectors"
-	"tally/internal/events"
-	"tally/internal/model"
-	"tally/internal/runtime"
-	"tally/internal/store"
+	"github.com/thegoldenmule/tally/internal/app/projectors"
+	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 // run executes the root command with args and returns its stdout. Flag
