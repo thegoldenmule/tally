@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"tally/internal/app/safego"
 	"tally/internal/events"
 )
 
@@ -23,7 +24,11 @@ type loop struct {
 	done   chan struct{}
 }
 
-func (l *loop) start(ctx context.Context, interval time.Duration, fn func(context.Context)) error {
+// start runs fn at once and then every interval until stop. Each run is
+// under safego.Do: a panic (logged by type and frames, counted for doctor)
+// ends that run, not the loop.
+func (l *loop) start(ctx context.Context, name string, log *slog.Logger, interval time.Duration, body func(context.Context)) error {
+	fn := func(ctx context.Context) { _ = safego.Do(log, name, func() { body(ctx) }) }
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.cancel != nil {
@@ -94,7 +99,7 @@ func (b *BackupService) Start(ctx context.Context) error {
 	if iv <= 0 {
 		iv = time.Hour
 	}
-	return b.l.start(ctx, iv, func(ctx context.Context) {
+	return b.l.start(ctx, b.Name(), b.Logger, iv, func(ctx context.Context) {
 		if _, err := b.RunOnce(ctx); err != nil && ctx.Err() == nil {
 			b.logger().Error("store: daily backup", "err", err)
 		}
@@ -266,7 +271,7 @@ func (r *RetentionService) Start(ctx context.Context) error {
 	if iv <= 0 {
 		iv = 6 * time.Hour
 	}
-	return r.l.start(ctx, iv, func(ctx context.Context) {
+	return r.l.start(ctx, r.Name(), r.Logger, iv, func(ctx context.Context) {
 		if _, err := r.RunOnce(ctx); err != nil && ctx.Err() == nil {
 			lg := r.Logger
 			if lg == nil {
