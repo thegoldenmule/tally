@@ -1,23 +1,28 @@
 // Package days is the day-editing API slice (contract C4; handlers owned by
 // WP H0/H): the DayModel, every entry command, gap marks and undo/redo
-// (PLAN.md §8.2, §9). Until the handlers land every operation returns 501.
+// (PLAN.md §8.2, §9). The commands themselves live in internal/commands/day;
+// this package maps requests onto them and their errors onto HTTP.
 //
 // Optimistic concurrency: single-entry commands carry expected_version in
 // the body or an If-Match header (the entry version as a decimal string);
-// multi-entry commands carry expected_versions. A stale version returns 409;
-// a command touching an approved day returns 423 (PLAN.md §5.2).
+// multi-entry commands carry expected_versions. A stale version returns 409
+// with one error detail per stale entry (location
+// body.expected_versions.<id>, value = the current version); a command
+// touching an approved day returns 423 with the date as a detail (location
+// "date"), and the UI offers "Reopen day" (PLAN.md §5.2). Every successful
+// command returns the correlation id that /api/undo and /api/redo take.
 package days
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
 	"net/http"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"tally/internal/api/apitypes"
-	"tally/internal/engine"
+	"tally/internal/commands/day"
 	"tally/internal/model"
 )
 
@@ -26,6 +31,8 @@ type Deps struct {
 	// Model computes DayModels (internal/app/daymodel.Builder). Nil leaves
 	// getDay a 501 stub (spec generation).
 	Model DayModeler
+	// Commands runs the day commands. Nil leaves every command a 501 stub.
+	Commands *day.Service
 }
 
 // DayModeler computes the DayModel of a local day. It returns
@@ -47,6 +54,8 @@ func Register(api huma.API, d Deps) {
 		Summary: "Patch an entry (move, resize, project, description, billable)", Errors: apitypes.ErrsCommand}, h.patchEntry)
 	huma.Register(api, huma.Operation{OperationID: "deleteEntry", Method: http.MethodDelete, Path: "/api/entries/{id}", Tags: tag,
 		Summary: "Delete an entry", Errors: apitypes.ErrsCommand}, h.deleteEntry)
+	huma.Register(api, huma.Operation{OperationID: "deleteEntries", Method: http.MethodPost, Path: "/api/entries/delete", Tags: tag,
+		Summary: "Delete several entries (one correlation id, one undo step)", Errors: apitypes.ErrsCommand}, h.deleteEntries)
 	huma.Register(api, huma.Operation{OperationID: "splitEntry", Method: http.MethodPost, Path: "/api/entries/{id}/split", Tags: tag,
 		Summary: "Split an entry at an instant", Errors: apitypes.ErrsCommand}, h.splitEntry)
 	huma.Register(api, huma.Operation{OperationID: "mergeEntries", Method: http.MethodPost, Path: "/api/entries/merge", Tags: tag,
@@ -102,7 +111,7 @@ type CreateEntryBody struct {
 	TaskID      string            `json:"task_id,omitempty"`
 	Description string            `json:"description,omitempty"`
 	Billable    *bool             `json:"billable,omitempty" doc:"Default: the project's billable_default"`
-	Origin      model.EntryOrigin `json:"origin,omitempty" enum:"user,proposal,import" doc:"Default user"`
+	Origin      model.EntryOrigin `json:"origin,omitempty" enum:"user" doc:"Only user (the default); proposals are accepted with POST /api/days/{date}/accept"`
 }
 
 // CreateEntryInput is the createEntry request.
@@ -110,16 +119,61 @@ type CreateEntryInput struct {
 	Body CreateEntryBody
 }
 
-// PatchEntryBody patches an entry; absent fields are unchanged and an empty
-// project_id/task_id clears it.
+// PatchEntryBody patches an entry; absent fields are unchanged.
+// project_id and task_id are nullable: null clears the field (so does "",
+// kept for older clients). Changing the project without sending billable
+// applies the new project's billable_default.
 type PatchEntryBody struct {
 	ExpectedVersion *int64     `json:"expected_version,omitempty" doc:"Required unless If-Match is sent"`
 	Start           *time.Time `json:"start,omitempty"`
 	End             *time.Time `json:"end,omitempty"`
-	ProjectID       *string    `json:"project_id,omitempty"`
-	TaskID          *string    `json:"task_id,omitempty"`
+	ProjectID       NullableID `json:"project_id,omitzero" required:"false" doc:"Absent: unchanged; null: clear"`
+	TaskID          NullableID `json:"task_id,omitzero" required:"false" doc:"Absent: unchanged; null: clear"`
 	Description     *string    `json:"description,omitempty"`
 	Billable        *bool      `json:"billable,omitempty"`
+}
+
+// NullableID is an id field of a patch that tells absent (Set false:
+// unchanged) from null (Set, empty Value: clear). In the spec it is a
+// nullable string.
+type NullableID struct {
+	Set   bool
+	Value string
+}
+
+// UnmarshalJSON implements json.Unmarshaler. encoding/json calls it for a
+// JSON null too, which is what tells null apart from an absent field.
+func (n *NullableID) UnmarshalJSON(b []byte) error {
+	n.Set = true
+	if string(b) == "null" {
+		n.Value = ""
+		return nil
+	}
+	return json.Unmarshal(b, &n.Value)
+}
+
+// MarshalJSON implements json.Marshaler (an empty value is null).
+func (n NullableID) MarshalJSON() ([]byte, error) {
+	if n.Value == "" {
+		return []byte("null"), nil
+	}
+	return json.Marshal(n.Value)
+}
+
+// IsZero reports an absent field (for omitzero).
+func (n NullableID) IsZero() bool { return !n.Set }
+
+// Schema implements huma.SchemaProvider: a nullable string.
+func (NullableID) Schema(huma.Registry) *huma.Schema {
+	return &huma.Schema{Type: huma.TypeString, Nullable: true}
+}
+
+func (n NullableID) ptr() *string {
+	if !n.Set {
+		return nil
+	}
+	v := n.Value
+	return &v
 }
 
 // PatchEntryInput is the patchEntry request.
@@ -146,8 +200,21 @@ type SplitEntryInput struct {
 	Body SplitEntryBody
 }
 
-// MergeEntriesBody merges adjacent or overlapping entries; the first id
-// survives and covers the union.
+// DeleteEntriesBody deletes several entries in one command, so a
+// multi-delete is one correlation id and one undo step.
+type DeleteEntriesBody struct {
+	EntryIDs         []string                  `json:"entry_ids" minItems:"1"`
+	ExpectedVersions apitypes.ExpectedVersions `json:"expected_versions"`
+}
+
+// DeleteEntriesInput is the deleteEntries request.
+type DeleteEntriesInput struct {
+	Body DeleteEntriesBody
+}
+
+// MergeEntriesBody merges entries of one day: the earliest-starting entry
+// survives (the first listed on a tie) and covers from the earliest start
+// to the latest end; the others are deleted.
 type MergeEntriesBody struct {
 	EntryIDs         []string                  `json:"entry_ids" minItems:"2"`
 	ExpectedVersions apitypes.ExpectedVersions `json:"expected_versions"`
@@ -240,88 +307,4 @@ type CorrelationBody struct {
 // CorrelationInput is the undo/redo request.
 type CorrelationInput struct {
 	Body CorrelationBody
-}
-
-// getDay is the H0 handler (Phase 3): the DayModel from the projections and
-// the engine, cached by inputs hash.
-func (h *handlers) getDay(ctx context.Context, in *DateInput) (*DayOutput, error) {
-	if h.d.Model == nil {
-		return nil, apitypes.NotImplemented("getDay")
-	}
-	if in.Date.IsZero() {
-		return nil, huma.Error400BadRequest("date is required")
-	}
-	dm, err := h.d.Model.Day(ctx, in.Date)
-	if errors.Is(err, engine.ErrSystemZoneUnknown) {
-		return nil, huma.NewError(http.StatusConflict,
-			"The system time zone has no IANA name. Set the timezone setting (for example America/Chicago) to compute days.")
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &DayOutput{Body: dm}, nil
-}
-
-func (h *handlers) createEntry(context.Context, *CreateEntryInput) (*apitypes.CommandOutput, error) {
-	return nil, apitypes.NotImplemented("createEntry")
-}
-
-func (h *handlers) patchEntry(context.Context, *PatchEntryInput) (*apitypes.CommandOutput, error) {
-	return nil, apitypes.NotImplemented("patchEntry")
-}
-
-func (h *handlers) deleteEntry(context.Context, *DeleteEntryInput) (*apitypes.CommandOutput, error) {
-	return nil, apitypes.NotImplemented("deleteEntry")
-}
-
-func (h *handlers) splitEntry(context.Context, *SplitEntryInput) (*apitypes.CommandOutput, error) {
-	return nil, apitypes.NotImplemented("splitEntry")
-}
-
-func (h *handlers) mergeEntries(context.Context, *MergeEntriesInput) (*apitypes.CommandOutput, error) {
-	return nil, apitypes.NotImplemented("mergeEntries")
-}
-
-func (h *handlers) shiftEntries(context.Context, *ShiftEntriesInput) (*apitypes.CommandOutput, error) {
-	return nil, apitypes.NotImplemented("shiftEntries")
-}
-
-func (h *handlers) snapEntries(context.Context, *SnapEntriesInput) (*apitypes.CommandOutput, error) {
-	return nil, apitypes.NotImplemented("snapEntries")
-}
-
-func (h *handlers) acceptProposals(context.Context, *AcceptProposalsInput) (*apitypes.CommandOutput, error) {
-	return nil, apitypes.NotImplemented("acceptProposals")
-}
-
-func (h *handlers) dismissProposals(context.Context, *ProposalIDsInput) (*apitypes.CommandOutput, error) {
-	return nil, apitypes.NotImplemented("dismissProposals")
-}
-
-func (h *handlers) undismissProposals(context.Context, *ProposalIDsInput) (*apitypes.CommandOutput, error) {
-	return nil, apitypes.NotImplemented("undismissProposals")
-}
-
-func (h *handlers) ignoreConflict(context.Context, *ConflictInput) (*apitypes.CommandOutput, error) {
-	return nil, apitypes.NotImplemented("ignoreConflict")
-}
-
-func (h *handlers) unignoreConflict(context.Context, *ConflictInput) (*apitypes.CommandOutput, error) {
-	return nil, apitypes.NotImplemented("unignoreConflict")
-}
-
-func (h *handlers) markGap(context.Context, *MarkGapInput) (*apitypes.CommandOutput, error) {
-	return nil, apitypes.NotImplemented("markGap")
-}
-
-func (h *handlers) unmarkGap(context.Context, *UnmarkGapInput) (*apitypes.CommandOutput, error) {
-	return nil, apitypes.NotImplemented("unmarkGap")
-}
-
-func (h *handlers) undo(context.Context, *CorrelationInput) (*apitypes.CommandOutput, error) {
-	return nil, apitypes.NotImplemented("undo")
-}
-
-func (h *handlers) redo(context.Context, *CorrelationInput) (*apitypes.CommandOutput, error) {
-	return nil, apitypes.NotImplemented("redo")
 }

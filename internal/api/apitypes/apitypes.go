@@ -50,6 +50,16 @@ type CommandResult struct {
 	DeletedEntryIDs []string          `json:"deleted_entry_ids"`
 	GapMarks        []model.GapMark   `json:"gap_marks"`
 	Dates           []model.LocalDate `json:"dates" doc:"Days whose DayModel changed"`
+	// Days carries the DayModel.inputs_hash of each changed day after the
+	// command, so a client can send a fresh hash with its next accept
+	// without refetching first (WP H, additive).
+	Days []DayHash `json:"days"`
+}
+
+// DayHash is a day's DayModel.inputs_hash after a command.
+type DayHash struct {
+	Date       model.LocalDate `json:"date"`
+	InputsHash string          `json:"inputs_hash"`
 }
 
 // CommandOutput wraps [CommandResult] as a huma response.
