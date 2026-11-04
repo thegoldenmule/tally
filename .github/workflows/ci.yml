@@ -41,6 +41,20 @@ jobs:
       - name: Lint
         run: task lint
 
+  # Own job so it runs beside lint instead of after it (28 s on its own).
+  vet-cross:
+    name: vet cross
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: ./.github/actions/setup
+        with:
+          go-cache: vet-cross
+
       - name: Vet every release OS
         run: task vet:cross
 
@@ -58,7 +72,21 @@ jobs:
           go-cache: ui
           node: 'true'
 
+      # Chromium is ~85 s to download and unpack; the browser build only
+      # changes with the resolved @playwright/test version.
+      - name: Playwright version
+        id: pw
+        run: echo "version=$(pnpm -C ui exec playwright --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')" >> "$GITHUB_OUTPUT"
+
+      - name: Playwright browser cache
+        id: pw-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
+
       - name: Install Playwright Chromium
+        if: steps.pw-cache.outputs.cache-hit != 'true'
         run: pnpm -C ui exec playwright install --with-deps chromium
 
       - name: UI unit tests
@@ -67,11 +95,47 @@ jobs:
       - name: End-to-end tests
         run: task e2e
 
-  # The Go tests and hook benchmark per OS. The display name stays
-  # `check (<os>)` from the old single-job layout so the required checks in
-  # .github/ghx.json (and any branch already open against them) keep matching.
+  # The Go tests per OS. The display names stay `check (<os>)` so the required
+  # checks in .github/ghx.json (and any branch already open against them) keep
+  # matching. Windows runners have two cores and the slowest process start-up,
+  # so its packages are split over two parallel jobs (`go list` order, every
+  # other package) instead of one 2-minute job.
   go-test:
-    name: check (${{ matrix.os }})
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: 'check (ubuntu-latest)', shard: '0' }
+          - { os: windows-latest, name: 'check (windows-latest)', shard: '1' }
+          - { os: windows-latest, name: 'check (windows-latest, shard 2)', shard: '2' }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: ./.github/actions/setup
+        with:
+          go-cache: test-${{ matrix.shard }}
+
+      # -count=1: the Go cache is restored from earlier runs, and some tests
+      # build and exec the tally binary, which go test's result cache cannot see.
+      - name: Go tests
+        run: |
+          if [ "${{ matrix.shard }}" = 0 ]; then
+            task test -- -count=1
+          else
+            pkgs=$(go list ./... | awk -v s=${{ matrix.shard }} 'NR % 2 == s % 2')
+            go test -count=1 $pkgs
+          fi
+
+  # The hook cold-start gate and the install/update/rollback/uninstall
+  # lifecycle with real binaries, in parallel with the Go tests (each is a
+  # separate `go test` of one package, so they only share the build cache).
+  gates:
+    name: gates (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -85,18 +149,10 @@ jobs:
 
       - uses: ./.github/actions/setup
         with:
-          go-cache: test
-
-      # -count=1: the Go cache is restored from earlier runs, and some tests
-      # build and exec the tally binary, which go test's result cache cannot see.
-      - name: Go tests
-        run: task test -- -count=1
+          go-cache: gates
 
       - name: Hook benchmark
         run: task bench:hook
 
-      # Real binaries in an isolated sandbox: install, daemon, hook event,
-      # update with takeover, rollback, uninstall. Reuses the build cache the
-      # Go tests warmed (same tally_e2e build as the compose update test).
       - name: Lifecycle (install, update, rollback, uninstall)
         run: task lifecycle
