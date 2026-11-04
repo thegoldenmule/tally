@@ -57,6 +57,17 @@ func (g *gen) hook() (string, any) {
 	return events.SessionStream(sess), h
 }
 
+// transcript is a backfilled transcript line (WP K) that collides with the
+// hook events: same sessions and prompt ids, with and without a promptId.
+func (g *gen) transcript() (string, any) {
+	sess := g.pick("s1", "s2")
+	return events.SessionStream(sess), events.ClaudeTranscriptSeenV1{
+		SessionID: sess, UUID: fmt.Sprint("u", g.r.IntN(40)), Timestamp: g.at(), LineType: g.pick("user", "user", "assistant"),
+		PromptID: g.pick("", "p1", "p2", "p3"), PromptSource: g.pick("", "typed", "sdk"), Cwd: g.pick("/src/api", "/tmp"),
+		GitBranch: g.pick("", "main"), TranscriptPath: "/p/" + sess + ".jsonl",
+	}
+}
+
 func (g *gen) entry() (string, any) {
 	id := g.pick("e1", "e2", "e3")
 	s, e := g.at(), g.at()
@@ -183,8 +194,14 @@ func (g *gen) draft(t *testing.T) events.Draft {
 	var stream string
 	var data any
 	switch g.r.IntN(6) {
-	case 0, 1:
+	case 0:
 		stream, data = g.hook()
+	case 1:
+		if g.maybe() {
+			stream, data = g.hook()
+		} else {
+			stream, data = g.transcript()
+		}
 	case 2:
 		stream, data = g.entry()
 	case 3:
