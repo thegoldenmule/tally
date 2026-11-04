@@ -111,7 +111,7 @@ func (s *Service) Start(ctx context.Context) error {
 	}
 	ctx, s.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	s.done = make(chan struct{})
-	go s.loop(ctx)
+	go s.loop(ctx, s.done) // its own channel: a later Start replaces s.done
 	return nil
 }
 
@@ -133,8 +133,8 @@ func (s *Service) Stop(ctx context.Context) error {
 	}
 }
 
-func (s *Service) loop(ctx context.Context) {
-	defer close(s.done)
+func (s *Service) loop(ctx context.Context, done chan struct{}) {
+	defer close(done)
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	wg.Add(1)
