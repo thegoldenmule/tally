@@ -3,8 +3,8 @@
 // API's 409 (an identical rule exists) or 422 (an invalid match) problem text in the dialog.
 import { useQueryClient } from '@tanstack/react-query'
 import { announce } from '@react-aria/live-announcer'
-import { useId, useState, type FormEvent } from 'react'
-import { api } from '@/api/client'
+import { useId, useMemo, useState, type FormEvent } from 'react'
+import { $api, api } from '@/api/client'
 import { isPathQuery } from '@/api/queryKeys'
 import type { Rule, RuleBody } from '@/api/types'
 import { FieldRow, NativeSelect, TextInput, problemText } from '@/components/form'
@@ -36,6 +36,11 @@ export function RememberThisDialog({ rule, catalog, onClose }: RememberThisDialo
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const info = MATCH_KINDS.find((k) => k.kind === kind)!
+  // Repo matches take a repo id; the user sees the repo's name (WP K's GET /api/repos), and a
+  // plain id field only when the list cannot be read.
+  const reposQ = $api.useQuery('get', '/api/repos', undefined, { retry: false })
+  const repos = useMemo(() => (Array.isArray(reposQ.data) ? reposQ.data : []), [reposQ.data])
+  const repoName = (id: string) => repos.find((r) => r.id === id)?.name
   const target = keyLabel({ project_id: rule.then.project_id, task_id: rule.then.task_id, billable: false }, catalog)
   // A priority chosen for the suggested kind follows a change of kind; 0 lets the API pick it.
   const priority = kind === rule.match.kind ? rule.priority : defaultPriority(kind)
@@ -60,7 +65,8 @@ export function RememberThisDialog({ rule, catalog, onClose }: RememberThisDialo
         return
       }
       void qc.invalidateQueries({ predicate: isPathQuery('/api/rules') })
-      toast(`Rule created: ${info.label.toLowerCase()} “${body.match.value}” maps to ${target}.`, 'success')
+      const shown = kind === 'repo' ? (repoName(body.match.value) ?? body.match.value) : body.match.value
+      toast(`Rule created: ${info.label.toLowerCase()} “${shown}” maps to ${target}.`, 'success')
       announce('Rule created.', 'polite')
       onClose()
     } catch {
@@ -89,7 +95,18 @@ export function RememberThisDialog({ rule, catalog, onClose }: RememberThisDialo
           </NativeSelect>
         </FieldRow>
         <FieldRow label="Matching" htmlFor={`${id}-value`}>
-          <TextInput id={`${id}-value`} value={value} onChange={(e) => setValue(e.target.value)} placeholder={info.placeholder} required />
+          {kind === 'repo' && repos.length > 0 ? (
+            <NativeSelect id={`${id}-value`} value={value} onChange={(e) => setValue(e.target.value)} required>
+              {!repoName(value) && <option value={value}>{value || 'Choose a repository…'}</option>}
+              {repos.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name} ({r.root})
+                </option>
+              ))}
+            </NativeSelect>
+          ) : (
+            <TextInput id={`${id}-value`} value={value} onChange={(e) => setValue(e.target.value)} placeholder={kind === 'repo' ? 'repo id' : info.placeholder} required />
+          )}
         </FieldRow>
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
           <dt className="text-muted-foreground">Book it to</dt>

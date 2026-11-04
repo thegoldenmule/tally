@@ -1,5 +1,6 @@
 // Pure helpers of the gap popover and the conflicts drawer (WP L).
 import type { Conflict, DayModel, Entry, ProjectKey } from '@/api/types'
+import type { ConflictParty as Party } from '@/timeline/commands'
 import { parseInstant } from '@/lib/intervals'
 import { formatDuration, formatRange } from '@/lib/time'
 import { entryProjectLabel, keyLabel, type Catalog } from '@/timeline/model'
@@ -48,8 +49,10 @@ export function conflictKindText(kind: Conflict['kind']): string {
 
 /** One party of a conflict: who can get its time. */
 export interface ConflictParty {
-  /** The index the resolve command takes. */
+  /** Position in the list (React key only; resolve names the party by `party`). */
   index: number
+  /** The party as the resolve command takes it: by value, never by position. */
+  party: Party
   /** Short name for buttons, e.g. "Acme API". */
   name: string
   /** Longer description for the list, e.g. "Team standup → Internal · Standup, 30 min". */
@@ -57,8 +60,8 @@ export interface ConflictParty {
 }
 
 /**
- * The parties of a conflict, in the order the resolve command indexes them: the two entries of
- * an overlap (its entry_ids), else its candidates. Empty when nothing can be chosen.
+ * The parties of a conflict: the two entries of an overlap (its entry_ids), else its candidates.
+ * Empty when nothing can be chosen.
  */
 export function conflictParties(c: Conflict, entries: Entry[], catalog: Catalog, tz: string): ConflictParty[] {
   if (c.kind === 'overlap' && c.entry_ids.length === 2) {
@@ -66,7 +69,7 @@ export function conflictParties(c: Conflict, entries: Entry[], catalog: Catalog,
       const e = entries.find((x) => x.id === id)
       const name = e ? entryProjectLabel(e, catalog) : 'Entry'
       const when = e ? formatRange(parseInstant(e.start), parseInstant(e.end), tz) : ''
-      return { index, name, when, description: [name, when, e?.description ? `“${e.description}”` : ''].filter(Boolean).join(', ') }
+      return { index, party: { entry_id: id }, name, when, description: [name, when, e?.description ? `“${e.description}”` : ''].filter(Boolean).join(', ') }
     })
     // Two entries of one project: tell them apart by their times.
     const same = parties[0].name === parties[1].name
@@ -76,6 +79,11 @@ export function conflictParties(c: Conflict, entries: Entry[], catalog: Catalog,
     const project = keyLabel(cand.key, catalog)
     const name = cand.label || project
     const target = cand.label && cand.key.project_id ? ` → ${project}` : ''
-    return { index, name, description: `${name}${target}, ${formatDuration(cand.seconds * 1000)}` }
+    return {
+      index,
+      party: { key: cand.key, ...(cand.rule_id ? { rule_id: cand.rule_id } : {}) },
+      name,
+      description: `${name}${target}, ${formatDuration(cand.seconds * 1000)}`,
+    }
   })
 }

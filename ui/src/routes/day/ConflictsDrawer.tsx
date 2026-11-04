@@ -4,12 +4,12 @@
 // resolution is one undo step. Conflicts are marked with a red outline, a hatch and an icon plus
 // a text label, never colour alone.
 import { TriangleAlertIcon } from 'lucide-react'
-import { useId, useRef } from 'react'
+import { useId, useRef, useState } from 'react'
 import type { DayModel, Entry } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { parseInstant } from '@/lib/intervals'
 import { formatRange } from '@/lib/time'
-import type { ConflictResolution, DayCommands } from '@/timeline/commands'
+import type { ConflictParty, ConflictResolution, DayCommands } from '@/timeline/commands'
 import type { Catalog } from '@/timeline/model'
 import { conflictKindText, conflictParties } from './dayItems'
 
@@ -21,17 +21,30 @@ export interface ConflictsDrawerProps {
   catalog: Catalog
   commands: DayCommands
   readOnly: boolean
+  /**
+   * The day is refetching or has edits in flight: what the drawer shows may be about to change,
+   * so its actions wait (a click would act on a conflict that may be gone or reordered).
+   */
+  busy?: boolean
 }
 
 /** The drawer, shown in the side panel when nothing is selected. */
-export function ConflictsDrawer({ day, entries, catalog, commands, readOnly }: ConflictsDrawerProps) {
+export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, busy = false }: ConflictsDrawerProps) {
   const headingId = useId()
   const headingRef = useRef<HTMLHeadingElement>(null)
   const tz = day.timezone
   const n = day.conflicts.length
-  // The resolved conflict leaves the list: keep focus in the drawer instead of on <body>.
+  const [pending, setPending] = useState(false)
+  const waiting = busy || pending
+  // One action at a time. The resolved conflict leaves the list: keep focus in the drawer
+  // instead of on <body>.
   const after = (p: Promise<boolean>) => {
-    void p.then(() => headingRef.current?.focus())
+    setPending(true)
+    headingRef.current?.focus()
+    void p.finally(() => {
+      setPending(false)
+      headingRef.current?.focus()
+    })
   }
 
   return (
@@ -40,12 +53,17 @@ export function ConflictsDrawer({ day, entries, catalog, commands, readOnly }: C
         <TriangleAlertIcon aria-hidden className="size-4 text-conflict" />
         {n === 0 ? 'No conflicts' : n === 1 ? '1 conflict' : `${n} conflicts`}
       </h3>
+      {waiting && n > 0 && (
+        <p className="text-xs text-muted-foreground" role="status">
+          Updating…
+        </p>
+      )}
       {readOnly && n > 0 && <p className="text-xs text-muted-foreground">The day is approved: reopen it to give time away. Ignoring still works.</p>}
       <ul className="flex flex-col gap-2">
         {day.conflicts.map((c) => {
           const when = formatRange(parseInstant(c.start), parseInstant(c.end), tz)
           const parties = conflictParties(c, entries, catalog, tz)
-          const resolve = (r: ConflictResolution, party: number, done: string) => after(commands.resolveConflict(c.id, r, party, done))
+          const resolve = (r: ConflictResolution, party: ConflictParty | undefined, done: string) => after(commands.resolveConflict(c.id, r, party, done))
           const titleId = `${headingId}-${c.id}`
           return (
             <li
@@ -80,9 +98,9 @@ export function ConflictsDrawer({ day, entries, catalog, commands, readOnly }: C
                       key={p.index}
                       size="sm"
                       variant="outline"
-                      isDisabled={readOnly}
+                      isDisabled={readOnly || waiting}
                       aria-label={`Give ${when} to ${p.name}`}
-                      onPress={() => resolve('give', p.index, `${when} given to ${p.name}.`)}
+                      onPress={() => resolve('give', p.party, `${when} given to ${p.name}.`)}
                     >
                       Give to {p.name}
                     </Button>
@@ -91,14 +109,14 @@ export function ConflictsDrawer({ day, entries, catalog, commands, readOnly }: C
                     <Button
                       size="sm"
                       variant="outline"
-                      isDisabled={readOnly}
+                      isDisabled={readOnly || waiting}
                       aria-label={`Split ${when} evenly`}
-                      onPress={() => resolve('split_even', 0, `${when} split evenly.`)}
+                      onPress={() => resolve('split_even', undefined, `${when} split evenly.`)}
                     >
                       Split evenly
                     </Button>
                   )}
-                  <Button size="sm" variant="ghost" aria-label={`Ignore the conflict at ${when}`} onPress={() => after(commands.ignoreConflict(c.id))}>
+                  <Button size="sm" variant="ghost" isDisabled={waiting} aria-label={`Ignore the conflict at ${when}`} onPress={() => after(commands.ignoreConflict(c.id))}>
                     Ignore
                   </Button>
                 </div>
