@@ -45,7 +45,7 @@ const (
 // a full rebuild, spool ingest throughput and the process RSS, prints a
 // results table and fails on any missed target. TALLY_PERF_DAYS shortens
 // the year; TALLY_PERF_PROFILE=<dir> writes CPU and heap profiles;
-// TALLY_PERF_ONLY=day,week,memory,rebuild,ingest runs only those parts.
+// TALLY_PERF_ONLY=daemon,day,week,memory,rebuild,ingest runs only those parts.
 func TestYear(t *testing.T) {
 	if os.Getenv("TALLY_PERF") != "1" {
 		t.Skip("performance run: set TALLY_PERF=1 (task perf)")
@@ -87,6 +87,17 @@ func TestYear(t *testing.T) {
 			t.Fatal(err)
 		}
 		return d
+	}
+
+	// The composed daemon first, so its RSS is not inflated by the rest.
+	if only("daemon") {
+		d := open()
+		var ds []model.LocalDate
+		for i := -3; i <= 3; i++ {
+			ds = append(ds, rep.Mid.AddDays(i), rep.Busiest.AddDays(i))
+		}
+		daemonRSS(t, d, ds, res)
+		_ = d.Close()
 	}
 
 	// Day loads. Cold: a freshly opened store (empty SQLite page cache)
