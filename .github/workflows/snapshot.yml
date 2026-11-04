@@ -2,8 +2,9 @@ name: Snapshot
 
 # Dry run of the release pipeline (release-pipeline.yml): a GoReleaser
 # snapshot of the 6 cross-compiled targets, signed with a throwaway key in
-# the sign job and verified the way installs verify, so every packaging
-# change exercises build -> sign -> verify without the release key or a tag.
+# the sign job, verified the way installs verify, and put through the publish
+# job's checks, so every packaging change exercises build -> sign -> verify
+# -> publish-check without the release key or a tag. It passes no secret.
 # It runs on every push to main and on PRs that touch the packaging inputs.
 # Other PRs get `task vet:cross` in CI instead. Keep these paths in sync with
 # the "packaging snapshot" entries in .github/ghx.json.

@@ -77,23 +77,6 @@ runs:
         echo "goroot=$(go env GOROOT)" >> "$GITHUB_OUTPUT"
         echo "goversion=$(go env GOVERSION)" >> "$GITHUB_OUTPUT"
 
-    # GOPATH/bin (above) is writable by every later step, including the UI
-    # build's dependency scripts, so it must not shadow the toolchain: a
-    # planted `go` there would run in place of the real one. Prepending
-    # GOROOT/bin in a later step puts it ahead again (docs/RELEASING.md).
-    - name: Keep the Go toolchain ahead of GOPATH/bin on PATH
-      shell: bash
-      env:
-        GOROOT_DIR: ${{ steps.goenv.outputs.goroot }}
-      run: echo "$GOROOT_DIR/bin" >> "$GITHUB_PATH"
-
-    - name: Check which go is on PATH
-      if: runner.os != 'Windows'
-      shell: bash
-      env:
-        GOROOT_DIR: ${{ steps.goenv.outputs.goroot }}
-      run: test "$(command -v go)" = "$GOROOT_DIR/bin/go"
-
     # Keyed on go.sum with a prefix fallback, so a PR that changes go.sum
     # still starts from the last cache instead of from nothing.
     - name: Go module and build cache
@@ -159,3 +142,22 @@ runs:
       if: inputs.node == 'true'
       shell: bash
       run: task setup:ui
+
+    # Last, after every PATH change above: GOPATH/bin is writable by every
+    # later step, including the UI build's dependency scripts, so it must not
+    # shadow the toolchain (a planted `go` there would run in place of the
+    # real one). Prepending GOROOT/bin puts the toolchain first. This only
+    # orders PATH; it is not a boundary inside a job, whose steps can write
+    # anywhere the runner user can (docs/RELEASING.md).
+    - name: Keep the Go toolchain ahead of GOPATH/bin on PATH
+      shell: bash
+      env:
+        GOROOT_DIR: ${{ steps.goenv.outputs.goroot }}
+      run: echo "$GOROOT_DIR/bin" >> "$GITHUB_PATH"
+
+    - name: Check which go is on PATH
+      if: runner.os != 'Windows'
+      shell: bash
+      env:
+        GOROOT_DIR: ${{ steps.goenv.outputs.goroot }}
+      run: test "$(command -v go)" = "$GOROOT_DIR/bin/go"
