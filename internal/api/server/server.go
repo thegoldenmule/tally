@@ -17,7 +17,7 @@
 //     session cookie (browser). The browser gets the cookie from a one-time
 //     code: `tally open` asks POST /auth/code (bearer) for a code valid 60 s
 //     and opens GET /auth?code=…, which sets an HttpOnly, SameSite=Strict
-//     cookie holding an HMAC keyed by session.key (valid 30 days, so it survives
+//     cookie holding an HMAC keyed by session.key (valid 7 days after the last use, so it survives
 //     restarts and updates) and redirects to /. Unauthenticated UI requests
 //     get a small static page saying "Run `tally open`"; unauthenticated
 //     API requests get a 401 problem document.
