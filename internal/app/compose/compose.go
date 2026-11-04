@@ -90,6 +90,12 @@ type Options struct {
 	UpdateKeys []minisign.PublicKey
 	// HealthyAfter overrides update.HealthyAfter (tests).
 	HealthyAfter time.Duration
+	// Commit and BuildDate are the binary's build metadata (System page).
+	Commit, BuildDate string
+	// Doctor runs `tally doctor`'s checks for GET /api/system/doctor. The
+	// checks live in internal/app/doctorchecks, which imports this package,
+	// so cmd/daemon.go supplies it. Nil leaves the endpoint a 501.
+	Doctor func(ctx context.Context, p runtime.Paths, version string) (system.DoctorReport, error)
 }
 
 // Daemon holds the wired components, for tests and diagnostics.
@@ -346,14 +352,23 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 		cals.Poller = dm.Poller
 	}
 
+	var doctorFn func(context.Context) (system.DoctorReport, error)
+	if o.Doctor != nil {
+		doctorFn = func(ctx context.Context) (system.DoctorReport, error) { return o.Doctor(ctx, p, env.Version) }
+	}
+
 	return &app.Wiring{
 		Services: services,
 		Deps: api.Deps{
 			Days: days.Deps{Model: builder},
 			Catalog: catalog.Deps{Service: &catcmd.Service{Store: d, DB: d.ReadDB(), Builder: builder,
 				ExportDir: filepath.Join(p.DataDir, "exports"), Now: now}},
-			Live:    live.Deps{Hub: hub, Live: func(ctx context.Context) (model.LiveModel, error) { return builder.Live(ctx, d) }},
-			System:  system.Deps{Updates: updates{dm.Updates}},
+			Live: live.Deps{Hub: hub, Live: func(ctx context.Context) (model.LiveModel, error) { return builder.Live(ctx, d) }},
+			System: system.Deps{
+				Updates: updates{dm.Updates}, Plugin: plugin, Store: d, Settings: builder.Settings, UpdateSource: source, Paths: p,
+				Build:     system.Build{Version: env.Version, Commit: o.Commit, Date: o.BuildDate},
+				StartedAt: now().UTC(), Now: now, Doctor: doctorFn,
+			},
 			Sources: sources.Deps{Calendars: cals, Read: d.ReadDB(), Appender: d, Now: now},
 		},
 		PreferredPort: s.Server.PreferredPort,
@@ -437,7 +452,9 @@ func restartStrategy(p runtime.Paths, log *slog.Logger) func(ctx context.Context
 			log.Info("update: exiting for the service manager to restart", "code", update.ExitRestart)
 			return false, &app.ExitCodeError{Code: update.ExitRestart}
 		}
-		err := update.Takeover(ctx, update.TakeoverOptions{Paths: p, ReleaseLock: lc.Release, ReacquireLock: lc.Reacquire, Timeout: e2eTakeoverTimeout})
+		err := update.Takeover(ctx, update.TakeoverOptions{Paths: p, ReleaseLock: lc.Release, ReacquireLock: lc.Reacquire, Timeout: e2eTakeoverTimeout,
+			// A takeover daemon keeps CLAUDE_CONFIG_DIR (only hooks strip it).
+			Env: runtime.DaemonEnv(os.Environ())})
 		var te *update.TakeoverError
 		switch {
 		case err == nil:

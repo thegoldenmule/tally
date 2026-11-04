@@ -36,9 +36,13 @@ var rootCmd = &cobra.Command{
 	SilenceErrors: true,
 }
 
+// buildCommit and buildDate are the linker-injected metadata of SetVersion.
+var buildCommit, buildDate string
+
 // SetVersion records the build metadata injected by the linker (-ldflags -X)
 // and enables the --version flag.
 func SetVersion(version, commit, date string) {
+	buildCommit, buildDate = commit, date
 	rootCmd.Version = version
 	rootCmd.SetVersionTemplate(fmt.Sprintf("tally %s (commit %s, built %s)\n", version, commit, date))
 }
