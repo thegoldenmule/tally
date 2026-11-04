@@ -8,7 +8,9 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 import '@/index.css'
-import type { WeekModel } from '@/api/types'
+import type { DayModel, WeekModel } from '@/api/types'
+import { todayLocal } from '@/lib/time'
+import { scenarios } from '@/mocks/fixtures'
 import { WeekView } from './WeekView'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -32,7 +34,13 @@ const week = {
 let exportBody: Record<string, unknown> | null = null
 let weekRequests = 0
 
+// Today's DayModel gives the review badges their zone and review_time (WP L).
+const today: DayModel = { ...scenarios['sample:meeting-overlap'].day, date: todayLocal(), status: 'open', ready_for_review: true }
+
 const worker = setupWorker(
+  http.get('/api/days/:date', () => HttpResponse.json(today)),
+  // "system": today is the browser's date, as the test computes it.
+  http.get('/api/settings', () => HttpResponse.json({ ...today.settings, timezone: 'system' })),
   http.get('/api/weeks/:w', () => {
     weekRequests++
     return HttpResponse.json(week)
@@ -94,6 +102,13 @@ describe('WeekView', () => {
     expect(chips.filter((c) => c === 'Open')).toHaveLength(6)
     expect(page.getByTestId('unresolved').elements().map((e) => e.textContent)).toEqual(['3 to resolve'])
     expect(page.getByTestId('week-row-No project').elements()).toHaveLength(1)
+  })
+
+  it('marks open days whose review_time has passed as ready for review (WP L)', async () => {
+    await expect.element(page.getByTestId('week-table')).toBeVisible()
+    // 2026-11-02 is approved; the open days up to today are ready (today: the daemon says so).
+    const want = week.days.filter((d) => d.status === 'open' && d.date <= today.date).map((d) => d.date)
+    await expect.poll(() => week.days.filter((d) => page.getByTestId(`week-day-${d.date}`).element().querySelector('[data-testid="week-ready"]')).map((d) => d.date)).toEqual(want)
   })
 
   it('links each day to its day view', async () => {

@@ -74,6 +74,8 @@ func Register(api huma.API, d Deps) {
 		Summary: "Ignore a conflict (conflict.ignored)", Errors: apitypes.ErrsCommand}, h.ignoreConflict)
 	huma.Register(api, huma.Operation{OperationID: "unignoreConflict", Method: http.MethodPost, Path: "/api/days/{date}/conflicts/{id}/unignore", Tags: tag,
 		Summary: "Show an ignored conflict again (conflict.unignored)", Errors: apitypes.ErrsCommand}, h.unignoreConflict)
+	huma.Register(api, huma.Operation{OperationID: "resolveConflict", Method: http.MethodPost, Path: "/api/days/{date}/conflicts/{id}/resolve", Tags: tag,
+		Summary: "Resolve a conflict: give its time to one party or split it evenly (one correlation id)", Errors: apitypes.ErrsCommand}, h.resolveConflict)
 	huma.Register(api, huma.Operation{OperationID: "markGap", Method: http.MethodPost, Path: "/api/gaps", Tags: tag, DefaultStatus: http.StatusCreated,
 		Summary: "Mark a gap (break, personal, non-billable, unknown)", Errors: apitypes.ErrsCommand}, h.markGap)
 	huma.Register(api, huma.Operation{OperationID: "unmarkGap", Method: http.MethodDelete, Path: "/api/gaps/{gap_id}", Tags: tag,
@@ -279,6 +281,29 @@ type ProposalIDsInput struct {
 type ConflictInput struct {
 	DateInput
 	ID string `path:"id" doc:"Conflict.id"`
+}
+
+// ResolveConflictBody settles a conflict in one command (one undo step).
+// "give" gives the conflict's time to one party, named by value (never by
+// position, which live capture can change): for an overlap, entry_id (one
+// of the conflict's entry_ids), whose overlapping entry then loses the
+// overlap; otherwise the candidate's key (plus rule_id for a rule tie),
+// whose key the conflict's uncovered time is booked to. "split_even"
+// divides the time evenly among the parties (an overlap: the earlier entry
+// keeps the first half). A conflict that is no longer current is a 409
+// (reason conflict_gone), a party that is no longer one of its parties a
+// 409 (reason party_gone); a conflict with no parties is a 422.
+type ResolveConflictBody struct {
+	Resolution day.ResolutionKind `json:"resolution" enum:"give,split_even"`
+	EntryID    string             `json:"entry_id,omitempty" doc:"give, overlap: the entry that gets the time"`
+	Key        *model.ProjectKey  `json:"key,omitempty" doc:"give, candidates: the candidate key that gets the time"`
+	RuleID     string             `json:"rule_id,omitempty" doc:"give, candidates: the candidate's rule (tells a rule tie apart)"`
+}
+
+// ResolveConflictInput is the resolveConflict request.
+type ResolveConflictInput struct {
+	ConflictInput
+	Body ResolveConflictBody
 }
 
 // MarkGapBody marks [start, end) on a day.

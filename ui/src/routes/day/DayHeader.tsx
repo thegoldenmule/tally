@@ -1,21 +1,21 @@
-// The day header (PLAN.md §8.2): date navigation, zoom, grid, totals, status and day actions.
-import { useQueryClient } from '@tanstack/react-query'
+// The day header (PLAN.md §8.2): date navigation, zoom, grid, totals, status and day actions
+// (accept all, review mode, approve / reopen, export).
 import { Link } from '@tanstack/react-router'
-import { ChevronLeftIcon, ChevronRightIcon, CircleHelpIcon, Redo2Icon, Undo2Icon } from 'lucide-react'
-import { api } from '@/api/client'
-import { isPathQuery } from '@/api/queryKeys'
+import { ChevronLeftIcon, ChevronRightIcon, CircleHelpIcon, ClipboardCheckIcon, DownloadIcon, Redo2Icon, Undo2Icon } from 'lucide-react'
 import { GRID_OPTIONS, type DayModel, type GridMinutes } from '@/api/types'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Toggle } from '@/components/ui/toggle'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { addDays } from '@/lib/intervals'
 import { formatHours, formatLongDate, todayLocal } from '@/lib/time'
-import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 import type { DayCommands } from '@/timeline/commands'
 import type { Zoom } from '@/timeline/geometry'
 import { keyLabel, type Catalog } from '@/timeline/model'
+import type { Unresolved } from '@/timeline/review'
+import type { DayActions } from './dayActions'
 
 /** Props of {@link DayHeader}. */
 export interface DayHeaderProps {
@@ -28,14 +28,20 @@ export interface DayHeaderProps {
   commands: DayCommands
   onHelp: () => void
   pending: boolean
+  /** Edits in flight or the day refetching: Approve waits for the entries_hash to settle. */
+  settling: boolean
+  actions: DayActions
+  /** Whether the "Ready for review" badge shows (review_time passed, not approved). */
+  readyForReview: boolean
+  review: boolean
+  onReview: (on: boolean) => void
+  unresolved: Unresolved
 }
 
 /** The header above the timeline. */
 export function DayHeader(p: DayHeaderProps) {
-  const qc = useQueryClient()
-  const { day } = p
+  const { day, actions } = p
   const approved = day.status === 'approved'
-  const refresh = () => qc.invalidateQueries({ predicate: isPathQuery('/api/days/{date}', { date: day.date }) })
   const navClass = cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }))
   const projects = day.totals.by_project.filter((b) => b.entry_seconds > 0)
 
@@ -59,7 +65,12 @@ export function DayHeader(p: DayHeaderProps) {
         <Badge variant={approved ? 'default' : 'outline'} data-testid="day-status">
           {approved ? 'Approved' : 'Open'}
         </Badge>
-        {day.ready_for_review && !approved && <Badge variant="secondary">Ready for review</Badge>}
+        {p.readyForReview && (
+          <Badge variant="secondary" data-testid="ready-badge">
+            <ClipboardCheckIcon aria-hidden />
+            Ready for review
+          </Badge>
+        )}
         <span className="flex-1" />
         <Button variant="ghost" size="icon-sm" aria-label="Undo" aria-keyshortcuts="Control+Z Meta+Z" isDisabled={!p.commands.canUndo} onPress={() => void p.commands.undo()}>
           <Undo2Icon aria-hidden />
@@ -132,46 +143,45 @@ export function DayHeader(p: DayHeaderProps) {
             Saving…
           </span>
         )}
+        <Toggle
+          variant="outline"
+          size="sm"
+          isSelected={p.review}
+          onChange={p.onReview}
+          aria-label={`Review mode, ${p.unresolved.count} unresolved`}
+          data-testid="review-toggle"
+        >
+          Review
+          {p.unresolved.count > 0 && (
+            <Badge variant="secondary" className="ml-1 tabular-nums">
+              {p.unresolved.count}
+            </Badge>
+          )}
+        </Toggle>
         <Button size="sm" variant="outline" isDisabled={approved || day.proposals.length === 0} onPress={() => void p.commands.accept('all')}>
           Accept all suggestions
         </Button>
         {approved ? (
-          <Button
-            size="sm"
-            variant="outline"
-            onPress={() => void p.commands.reopen()}
-          >
+          <Button size="sm" variant="outline" isDisabled={actions.busy} onPress={() => void actions.reopen()}>
             Reopen day
           </Button>
         ) : (
-          <Button
-            size="sm"
-            onPress={async () => {
-              const { response } = await api.POST('/api/days/{date}/approve', {
-                params: { path: { date: day.date } },
-                body: { entries_hash: day.entries_hash ?? '' },
-              })
-              if (response.status === 409) toast('The day changed since you reviewed it. Check it again, then approve.', 'warning')
-              else if (!response.ok) toast(`Could not approve the day (${response.status}).`, 'error')
-              else toast('Day approved.', 'success')
-              await refresh()
-            }}
-          >
+          // Pending edits would change entries_hash: approve what the server has, once it has it.
+          <Button size="sm" isDisabled={actions.busy || p.settling} onPress={() => void actions.approve()}>
             Approve day
           </Button>
         )}
-        <Button
-          size="sm"
-          variant="outline"
-          onPress={async () => {
-            const { data, response } = await api.POST('/api/export', { body: { from: day.date, to: day.date, format: 'csv' } })
-            if (response.ok && data) toast(`Exported to ${data.artifact}.`, 'success')
-            else toast(`Export failed (${response.status}).`, 'error')
-          }}
-        >
+        <Button size="sm" variant="outline" isDisabled={actions.busy} onPress={() => void actions.exportDay()}>
+          <DownloadIcon aria-hidden />
           Export
         </Button>
       </div>
+      {actions.exported && (
+        <p className="text-xs text-muted-foreground" role="status" data-testid="export-path">
+          {actions.exported.reused ? 'Already exported: ' : 'Exported to '}
+          <code className="break-all">{actions.exported.artifact}</code>
+        </p>
+      )}
     </div>
   )
 }

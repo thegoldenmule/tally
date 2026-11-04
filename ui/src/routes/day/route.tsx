@@ -1,5 +1,5 @@
 // `#/day/:date` (home = today), PLAN.md §8.1. `?review=1` turns on review mode (§8.3, WP L).
-import { createRoute, redirect } from '@tanstack/react-router'
+import { createRoute, redirect, useNavigate } from '@tanstack/react-router'
 import { todayLocal } from '@/lib/time'
 import { rootRoute } from '../root'
 import { DayView } from './DayView'
@@ -29,6 +29,14 @@ export const dayRoute = createRoute({
   component: function DayRouteComponent() {
     const { date } = dayRoute.useParams()
     const { review } = dayRoute.useSearch()
-    return <DayView key={date} date={date} review={review} />
+    const navigate = useNavigate()
+    return (
+      <DayView
+        key={date}
+        date={date}
+        review={review}
+        onReview={(on) => void navigate({ to: '/day/$date', params: { date }, search: on ? { review: true } : {}, replace: true })}
+      />
+    )
   },
 })

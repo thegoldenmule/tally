@@ -1,0 +1,68 @@
+// Pure helpers of the gap popover and the conflicts drawer.
+import { describe, expect, it } from 'vitest'
+import type { Conflict, DayModel, Entry } from '@/api/types'
+import { scenarios } from '@/mocks/fixtures'
+import { conflictKindText, conflictParties, recentKeys } from './dayItems'
+
+const sample = scenarios['sample:meeting-overlap']
+const day: DayModel = sample.day
+const catalog = { projects: sample.catalog.projects, tasks: sample.catalog.tasks }
+const tz = day.timezone
+const entry = (id: string, start: string, end: string, project_id?: string, task_id?: string): Entry => ({
+  id,
+  version: 1,
+  date: '2026-11-02',
+  start,
+  end,
+  project_id,
+  task_id,
+  billable: false,
+  description: '',
+  origin: 'user',
+})
+
+describe('recentKeys', () => {
+  it('lists the latest entries’ projects first, once each, without archived projects', () => {
+    const [p1, p2] = catalog.projects
+    const days = [
+      { ...day, entries: [entry('a', '2026-11-02T14:00:00Z', '2026-11-02T15:00:00Z', p1.id)] },
+      {
+        ...day,
+        date: '2026-11-03',
+        entries: [
+          entry('b', '2026-11-03T14:00:00Z', '2026-11-03T15:00:00Z', p2.id),
+          entry('c', '2026-11-03T16:00:00Z', '2026-11-03T17:00:00Z', p1.id),
+          entry('d', '2026-11-03T18:00:00Z', '2026-11-03T19:00:00Z'),
+        ],
+      },
+    ]
+    expect(recentKeys(days, catalog).map((k) => k.project_id)).toEqual([p1.id, p2.id])
+    const archived = { ...catalog, projects: catalog.projects.map((p) => (p.id === p1.id ? { ...p, archived: true } : p)) }
+    expect(recentKeys(days, archived).map((k) => k.project_id)).toEqual([p2.id])
+    expect(recentKeys(days, catalog, 1)).toHaveLength(1)
+  })
+})
+
+describe('conflictParties', () => {
+  it('names the candidates of a multitasking conflict, in the order resolve indexes them', () => {
+    const c = day.conflicts.find((x) => x.kind === 'multitasking')!
+    const parties = conflictParties(c, day.entries, catalog, tz)
+    expect(parties.map((p) => p.index)).toEqual([0, 1])
+    expect(parties[0].name).toBe('Team standup')
+    expect(parties[0].description).toMatch(/^Team standup → .+, 30 min$/)
+  })
+
+  it('names the two entries of an overlap, with their times when the projects match', () => {
+    const p = catalog.projects[0]
+    const es = [entry('e1', '2026-11-02T15:00:00Z', '2026-11-02T16:00:00Z', p.id), entry('e2', '2026-11-02T15:30:00Z', '2026-11-02T17:00:00Z', p.id)]
+    const c: Conflict = { ...day.conflicts[0], kind: 'overlap', entry_ids: ['e1', 'e2'], candidates: [] }
+    const parties = conflictParties(c, es, catalog, tz)
+    expect(parties.map((x) => x.name)).toEqual([`${p.name} 9:00–10:00`, `${p.name} 9:30–11:00`])
+  })
+
+  it('has no parties for kinds with nothing to choose', () => {
+    const c = day.conflicts.find((x) => x.kind === 'meeting_unmapped')!
+    expect(conflictParties(c, day.entries, catalog, tz)).toEqual([])
+    expect(conflictKindText(c.kind)).toBe('Meeting without a project')
+  })
+})
