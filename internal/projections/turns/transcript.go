@@ -159,7 +159,7 @@ func transcriptDuplicate(ctx context.Context, q *db.Queries, session, key string
 	if err != nil {
 		return false, err
 	}
-	hooks, err := q.ListTurnFactsOfKindNear(ctx, db.ListTurnFactsOfKindNearParams{
+	hooks, err := q.ListPromptFactsNear(ctx, db.ListPromptFactsNearParams{
 		SessionID: session, HookEvent: hookUserPromptSubmit, FromAt: from, ToAt: to})
 	if err != nil {
 		return false, err
@@ -210,7 +210,7 @@ func recomputeTranscriptNear(ctx context.Context, q *db.Queries, session string,
 	if err != nil {
 		return err
 	}
-	facts, err := q.ListTurnFactsOfKindNear(ctx, db.ListTurnFactsOfKindNearParams{
+	facts, err := q.ListPromptFactsNear(ctx, db.ListPromptFactsNearParams{
 		SessionID: session, HookEvent: factTranscriptPrompt, FromAt: from, ToAt: to})
 	if err != nil {
 		return err
@@ -230,12 +230,14 @@ func recomputeTranscriptNear(ctx context.Context, q *db.Queries, session string,
 
 // recomputeOtherSessions recomputes the turns of key in every other
 // session after a prompt with that promptId arrived in session (forked
-// sessions share prompt ids).
+// sessions share prompt ids). Only sessions with a prompt fact of key can
+// have a turn of it: recomputing one without would delete a row that does
+// not exist.
 func recomputeOtherSessions(ctx context.Context, q *db.Queries, session, key string) error {
 	if key == "" || strings.HasPrefix(key, transcriptKeyPrefix) || strings.HasPrefix(key, "event:") {
 		return nil
 	}
-	sessions, err := q.ListSessionsWithPromptID(ctx, key)
+	sessions, err := q.ListPromptSessions(ctx, key)
 	if err != nil {
 		return err
 	}
