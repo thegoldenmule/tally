@@ -19,14 +19,14 @@ Override it with `--data-dir <dir>` or `TALLY_DATA_DIR` (the flag wins). Use a s
 ```
 <data>/
   bin/tally[.exe]          the installed binary (the self-update target)
-  bin/tally.prev[.exe]     the previous binary, kept for rollback
+  bin/tally.prev[.exe]     the previous binary, kept for rollback (pruned 7 days after an update)
   auth.token               256-bit secret for CLI access to the daemon
   session.key              HMAC key of the browser session cookie
   daemon.json              {pid, port, version, started_at}: how the CLI finds the daemon
   daemon.lock              held by the running daemon (single instance)
   update-state.json        update bookkeeping: start attempts, update-ok, pending rollback
   tally.db (-wal, -shm)    the SQLite database: events, blobs, projections
-  backups/                 daily, pre-migrate and manual backups, rollback exports
+  backups/                 daily, pre-migrate and manual backups, rollback-* and failed-* backups
   spool/incoming/          hook events waiting to be ingested
   spool/tmp/               hook events being written (renamed into incoming/)
   spool/quarantine/        spool files that could not be parsed
@@ -35,14 +35,15 @@ Override it with `--data-dir <dir>` or `TALLY_DATA_DIR` (the flag wins). Use a s
   logs/daemon.log          the daemon's log (size-rotated)
   logs/hook-errors.log     the hook's error log (size-capped)
   claude-plugin.lock       lock held during a plugin install, repair or uninstall
+  purge-state.json         time of the last purge (shown as last_purge in GET /api/system)
   secrets.json             only on headless Linux without a Secret Service (calendar secrets)
 ```
 
 | File | Mode and notes |
 |---|---|
 | The data directory and its subdirectories | `0700` on macOS and Linux |
-| `auth.token`, `session.key`, `daemon.json`, `update-state.json`, `secrets.json`, backups, exports | `0600` |
-| `tally.db` | SQLite's default mode; protected by the `0700` directory above it |
+| `auth.token`, `session.key`, `daemon.json`, `update-state.json`, `purge-state.json`, `secrets.json`, backups, exports | `0600` |
+| `tally.db`, `-wal`, `-shm` | `0600` |
 | `daemon.lock` | A lock file. `daemon.json` is a separate file because Windows locks are mandatory and other processes could not read a locked file |
 
 The data directory is never uploaded. Nothing in it is encrypted: protect it with the operating system account and full-disk encryption.
@@ -58,7 +59,7 @@ All backups are local, full copies of the database (made with `VACUUM INTO`, so 
 | `daily-YYYY-MM-DD.db` | Once per local day, checked hourly while the daemon runs | The newest `backups.daily_keep` (7 by default, 1 to 60) |
 | `pre-migrate-<from>-<to>.db` | Whenever migrations are pending at startup, however the binary got there (self-update, manual copy, reinstall). Written before the migration runs | The newest 3 |
 | `manual-<UTC time>.db` | System page, **Back up now** | Not pruned automatically |
-| `rollback-<UTC time>.jsonl` (plus `.blobs.jsonl`, `.purged.jsonl`) | A rollback exports the events newer than the restored backup first | Not pruned automatically |
+| `rollback-<UTC time>.jsonl` (plus `.blobs.jsonl`, `.purged.jsonl`) and `failed-*` backups | A rollback exports the events newer than the restored backup first; a failed update keeps the database it failed on | Pruned with text retention (they hold free text), and removed by `tally purge` |
 
 Each daily and manual backup also records a `system.backup_created` event.
 
@@ -80,9 +81,10 @@ If the backup's schema is newer than the binary, the daemon refuses to start (th
 
 Every free-text field the hook captures is stored as a separate blob that can be deleted, never inside an event: `prompt`, `command`, `last_assistant_message`, `error`, `error_details`, `compact_summary` and `custom_instructions`. Events reference blobs by random ids, never by a content hash, so purging really removes the text. Projections and the timesheet do not need the text.
 
-- **Automatic:** the daemon purges every text kind older than `prompt_retention_days` (90 by default) about every 6 hours. `-1` keeps everything. `0` stores no text at all from then on.
-- **On demand:** `tally purge --kind text --before 2026-10-01` (a date is midnight in the `timezone` setting; an RFC 3339 instant also works). `--kind` takes one or more of the kinds above, or `text` for all of them, and `hook_payload` for the redacted raw payload (which holds no free text and is not part of automatic retention). The System page has a button that purges per the retention setting.
+- **Automatic:** the daemon purges every text kind older than `prompt_retention_days` (90 by default) about every 6 hours. The redacted `hook_payload` blobs are purged on the same schedule, and so are the `rollback-*` and `failed-*` backups. `-1` keeps everything. `0` stores no text at all from then on.
+- **On demand:** `tally purge --kind text --before 2026-10-01` (a date is midnight in the `timezone` setting; an RFC 3339 instant also works). `--kind` takes one or more of the kinds above, or `text` for all of them, and `hook_payload` for the redacted raw payload. `--before` must not be in the future. `GET /api/system` reports `last_purge`. The System page has a button that purges per the retention setting.
 - A blob is dated by the time of the event that references it.
+- After a purge the database runs a WAL checkpoint, and `secure_delete` is on for every connection, so deleted text is zeroed in the database file and not left in free pages.
 - What is never stored: tool output (`tool_response` is replaced by a size marker), file contents, and any tool-input key outside an allowlist. Calendar URLs and passwords are not in the database; they are in the OS keychain.
 - Claude Code keeps its own transcripts for `cleanupPeriodDays` (30 by default). That is Claude's setting, not tally's; the Integrations page can raise it.
 
@@ -108,7 +110,7 @@ Projections (the tables the UI reads) are derived from the event log and can be 
 
 The hook never writes to stdout or stderr and always exits 0, so its errors only appear here.
 
-**`tally doctor`** prints a report of ok, warn, fail and skip results with a suggested fix. `--json` prints it as JSON for scripts. With the daemon running it also asks the daemon for its ingest counters and, through the System page, can run on demand.
+**`tally doctor`** prints a report of ok, warn, fail and skip results with a suggested fix. Besides the basics it checks for background panics (`background_panics`), the transcript roots in use and any that were ignored, and (on Windows) warns when the data directory is outside your profile. `--json` prints it as JSON for scripts. With the daemon running it also asks the daemon for its ingest counters and, through the System page, can run on demand.
 
 **`tally doctor --bundle <file.zip>`** writes a local zip for bug reports. It contains:
 
@@ -121,7 +123,7 @@ It does not contain the database, backups, `auth.token`, `session.key`, spool fi
 
 Only the daemon updates itself. The hook never does network or update work.
 
-**Source and channel.** Setting `update.source` is one of `github://<owner>/<repo>`, `https://host/path/`, `file:///abs/dir` or `off`; `update.channel` is `stable` or `beta` (beta also takes pre-releases such as `v1.2.0-beta.1`). A release build defaults to GitHub Releases of the repository it was published from. Dev and snapshot builds default to `off`, so nothing contacts GitHub until a real release exists. The daemon checks every `update.check_interval` (24 h by default, with 10% jitter) and on demand; a check reads release metadata only and sends `User-Agent: tally/<version>` with no machine identifier. An `https` or `file` source is a static mirror: a `releases.json` index at its root and one directory per tag in the GoReleaser layout (`checksums.txt`, `checksums.txt.minisig` and the archives).
+**Source and channel.** Setting `update.source` is one of `github://<owner>/<repo>`, `https://host/path/`, `file:///abs/dir` or `off`; `update.channel` is `stable` or `beta` (beta also takes pre-releases such as `v1.2.0-beta.1`). **v0.1.0 ships with updates off:** the repository is private, so installs could not read its releases anyway, and the default source is `off` (also for dev and snapshot builds). Nothing contacts GitHub or any other host until you set a source. The default is baked in from the `TALLY_UPDATE_SOURCE` repository variable when a release is built; see [RELEASING.md](RELEASING.md#turning-updates-on). To update with updates off, [install the new archive by hand](#offline-and-manual-updates). The daemon checks every `update.check_interval` (24 h by default, with 10% jitter) and on demand; a check reads release metadata only and sends `User-Agent: tally/<version>` with no machine identifier. An `https` or `file` source is a static mirror: a `releases.json` index at its root and one directory per tag in the GoReleaser layout (`checksums.txt`, `checksums.txt.minisig` and the archives).
 
 **Verification.** Releases publish `checksums.txt` and `checksums.txt.minisig`. The binary embeds its trusted minisign public keys (every `release/*.pub` file at build time, plus any set with the `TrustedKeys` linker flag). An update is applied only if all of these hold, and otherwise refused:
 
@@ -140,13 +142,13 @@ Only the daemon updates itself. The hook never does network or update work.
 
 ### Rolling back
 
-The rollback window is open as long as `bin/tally.prev` exists, that is until the next update replaces it. Roll back from the System page (**Roll back**) or with `tally update rollback` (daemon stopped). A rollback never loses data: it exports every event newer than the pre-migrate backup to `backups/rollback-<time>.jsonl`, swaps `tally.prev` back, restores the pre-migrate database, then re-appends the exported events (same ids, so it is safe to repeat). The older binary keeps events it does not understand and ignores them.
+The rollback window is 7 days after an update: the API and the UI refuse a rollback after that, and `bin/tally.prev` is pruned. Roll back from the System page (**Roll back**) or with `tally update rollback` (daemon stopped). A manual rollback does not skip the version you rolled back from, so a later update check offers it again. A rollback never loses data: it exports every event newer than the pre-migrate backup to `backups/rollback-<time>.jsonl`, swaps `tally.prev` back, restores the pre-migrate database, then re-appends the exported events (same ids, so it is safe to repeat). The older binary keeps events it does not understand and ignores them.
 
 If a binary refuses to start because the database schema is newer than it supports, restore the matching backup with `tally update rollback --db-only --backup <backups/pre-migrate-….db>`, or install the newer tally.
 
 ### Offline and manual updates
 
-`tally update --from-file <archive>` installs a release archive you downloaded, after the same verification; `checksums.txt` and `checksums.txt.minisig` must sit next to it. `tally update check`, `apply` and `rollback` work on the data directory with or without a running daemon. The `--source` and `--channel` flags override the settings for one command.
+`tally update --from-file <archive>` installs a release archive you downloaded, after the same minisign verification (this is the update path while updates are off); `checksums.txt` and `checksums.txt.minisig` must sit next to it. `tally update check`, `apply` and `rollback` work on the data directory with or without a running daemon. The `--source` and `--channel` flags override the settings for one command.
 
 Binaries are unsigned (no Apple Developer ID or Windows certificate). Self-updates and installs that do not go through a browser avoid Gatekeeper and SmartScreen, which only check quarantined downloads; for a manual download on macOS run `xattr -d com.apple.quarantine <file>`.
 
@@ -163,10 +165,14 @@ tally is a local service for a single user. The design assumes other programs on
 - **Cross-origin protection.** All handlers are wrapped in Go's `CrossOriginProtection`. There are no CORS headers, the CSP is strict (`default-src 'self'`, the UI loads nothing from a CDN) and framing is denied.
 - **Two credentials.**
   - The **bearer token** (`auth.token`, 256 bits, `0600`) is for the CLI. It is created on install and is stable across restarts and updates. `/control/*` and `POST /auth/code`, `POST /auth/sign-out-all` accept only the bearer token.
-  - The **session cookie** is for browsers. `tally open` obtains a **one-time code** (valid for 60 seconds, usable once) and opens `GET /auth?code=…`; the daemon answers with an `HttpOnly`, `SameSite=Strict` cookie that is an HMAC keyed by `session.key`, valid for 30 days.
+  - The **session cookie** is for browsers. `tally open` obtains a **one-time code** (valid for 60 seconds, usable once) and opens `GET /auth?code=…`; the daemon answers with an `HttpOnly`, `SameSite=Strict` cookie that is an HMAC keyed by `session.key`, valid for 7 days, sliding: each use extends it, and an unused session expires after 7 days.
   - **Sign out everywhere:** `tally open --sign-out-all` rotates `session.key`, which invalidates every browser session. CLI access is unaffected.
   - A request without either gets a small page that says to run `tally open`.
 - **Egress allowlist.** Every outbound HTTP request goes through one client with per-source allow rules. https only (loopback excepted), checked again on every redirect; a redirect from https to http is refused. The only destinations are the update source and the calendar sources you add (plus redirect hosts you approve). The dialer resolves names itself and refuses link-local, unspecified and multicast addresses, and loopback for a non-loopback name. Private (RFC 1918) addresses are allowed only for IP literals and `.local`/`.lan` names, or for a CalDAV source you gave the per-source "allow a private address" switch, and only for that source's own host. Environment proxies are ignored. Redirects drop `Referer`, and `Authorization` and cookies when the host changes.
+- **No Anthropic traffic.** The daemon's `claude` CLI calls (plugin install, repair, version checks) run with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` and the related variables set, so tally never causes traffic to Anthropic.
+- **Source control scans** run `git` with `GIT_NO_LAZY_FETCH` set and the other `GIT_*` variables stripped, so scanning a treeless partial clone never fetches; such repositories are skipped for `--name-only` scans.
+- **Spawned daemon PATH** drops relative entries and `node_modules` directories.
+- **Transcript roots** are accepted only as the `projects` directory under the daemon's or the hook-reported `CLAUDE_CONFIG_DIR`, or a deep `projects` directory; UNC and shallow paths are refused, and the doctor reports ignored roots.
 - **The hook** opens no database and no network, redacts as described in the [README](../README.md#privacy), and never blocks or alters Claude.
 - **Secrets.** Calendar URLs and passwords are in the OS keychain (on macOS through `/usr/bin/security`). Headless Linux without a Secret Service falls back to `<data>/secrets.json` (`0600`); the doctor and the Sources page warn about it. Secrets never appear in logs, API responses or the doctor bundle.
 - **Exports** are written `0600` into a `0700` directory, and CSV cells that start with `=`, `+`, `-` or `@` get a leading apostrophe (spreadsheet formula injection).
@@ -175,6 +181,9 @@ tally is a local service for a single user. The design assumes other programs on
 
 - **The one-time sign-in link is visible in process listings.** `tally open` passes the link (with its one-time code) to the browser on the browser's command line. Other processes of the same user can see it for the 60 seconds it is valid, and it works once. On a shared, multi-user host that means another local user could, in that window, race you to it. Use `tally open --print` and paste the link into a browser yourself if that matters.
 - **On Windows, a data directory outside your profile inherits its parent's ACLs.** The default `%LOCALAPPDATA%\tally` is private to your account. If you set `--data-dir` or `TALLY_DATA_DIR` to a folder elsewhere (another drive, a shared path), the files inherit that folder's permissions, and tally's `0600`/`0700` modes do not restrict other users. Keep the data directory inside your profile, or set the ACLs yourself.
+- **OneDrive placeholder files** (cloud-only files) are refused rather than downloaded.
+- **A symlinked `.git` file, `HEAD` or `config`** yields no branch or remote for that repository.
+- **A yarn-classic global `claude` is not found** by the daemon (see the user guide's troubleshooting).
 - **Backups keep purged text** until pruned (see [Backups](#backups)).
 - **The data directory is not encrypted** at rest by tally.
 - **A daemon tracks one Claude profile**: the `CLAUDE_CONFIG_DIR` of whatever started it.
@@ -184,20 +193,20 @@ tally is a local service for a single user. The design assumes other programs on
 
 The release pipeline reads the repository's coordinates from one place. This checklist is for creating or moving the repository that tally is published from.
 
-1. **`REPO_OWNER`.** The release workflow sets it from `github.repository_owner`, so a tagged release already bakes in `github://<owner>/tally` as the default update source. For local GoReleaser runs that are not snapshots, set `REPO_OWNER` in `Taskfile.yml` (it is empty by default); with an empty owner, or in any snapshot build, the default update source is `off`. `REPO_NAME` is `tally`.
-2. **Go module path.** It is `tally` until you choose to change it; building, testing and GoReleaser all work with it. To use `github.com/<owner>/tally`: `go mod edit -module github.com/<owner>/tally`, replace `"tally/` with `"github.com/<owner>/tally/` in every Go import, replace `tally/internal/update` in the two `-X` linker flags in `.goreleaser.yaml`, then run `task check`.
-3. **`MINISIGN_SECRET_KEY`.** Add the content of the minisign secret key file (passwordless) to the repository's Actions secrets. Until it exists, the release workflow skips every step and stays green, so a tag pushed early never publishes an unsigned release. The matching public key is `release/minisign.pub`. Generate a pair with `minisign -G -W -p release/minisign.pub -s <path outside the repo>`, commit only the `.pub` file, and keep the secret key out of the repository, logs and chat.
+1. **`REPO_OWNER`.** It is `thegoldenmule` in `Taskfile.yml`, and the release workflow sets it from `github.repository_owner`. It names the release target only; it no longer decides the default update source (that comes from the `TALLY_UPDATE_SOURCE` repository variable, `off` when unset). `REPO_NAME` is `tally`. When you move the repository, change `REPO_OWNER` in `Taskfile.yml`.
+2. **Go module path.** It is `github.com/thegoldenmule/tally`. If the repository moves, change it with `go mod edit -module <new path>`, replace the old path in every Go import and in the `-X` linker flags of `.goreleaser.yaml` and of the tests that build binaries with `-ldflags`, then run `task gen` and `task check` (`TestGoreleaserLdflagsMatchModule` guards the flags).
+3. **`MINISIGN_SECRET_KEY`.** Add the content of the minisign secret key file (passwordless) to the repository's Actions secrets (or, on a paid plan, to a `release` environment; see [RELEASING.md](RELEASING.md#one-time-setup-github-free-private-repository)). The release run fails if the key is missing or empty. The matching public key is `release/minisign.pub`. Generate a pair with `minisign -G -W -p release/minisign.pub -s <path outside the repo>`, commit only the `.pub` file, and keep the secret key out of the repository, logs and chat.
 4. **Cut the first release** with the [release procedure](#release-procedure).
 5. **Required checks.** The CI check names that branch protection should require are `check (ubuntu-latest)` and `check (windows-latest)`.
 
 ## Release procedure
 
-This section is a placeholder. The release procedure (versioning, tagging, verifying the signed archives and the first-release rehearsal) belongs in `docs/RELEASING.md`, which the release work package (P5-release) writes; link it here when it merges.
+The full procedure is in [RELEASING.md](RELEASING.md): the pipeline (build, sign, verify, publish, each in its own job), the one-time setup (repository secret on GitHub Free, a `release` environment on paid plans), cutting v0.1.0, turning updates on, the dry run and the threat model.
 
-What exists today:
+In short:
 
-- Pushing a tag that matches `v*` runs `.github/workflows/release.yml`, which builds the UI, runs GoReleaser for darwin, linux and windows on amd64 and arm64 (tar.gz, and zip for Windows), signs `checksums.txt` with minisign (trusted comment `tally <version>`, refusing keys that `release/*.pub` does not trust) and publishes a GitHub release.
-- `task release:snapshot` (`goreleaser release --snapshot --clean`) tests packaging without signing or publishing. CI runs it on pushes to `main` and on pull requests that touch the packaging inputs.
+- Pushing a tag that matches `v*` runs `.github/workflows/release.yml`, which builds archives for darwin, linux and windows on amd64 and arm64, signs `checksums.txt` with minisign, verifies the result like an installed tally would, and publishes a GitHub release.
+- `task release:snapshot` (`goreleaser release --snapshot --clean`) tests packaging without signing or publishing. CI runs the pipeline as a dry run on pushes to `main` and on pull requests that touch the packaging inputs.
 - Archives are named `tally_<version>_<os>_<arch>.tar.gz` (`.zip` on Windows). The updater finds its asset by that suffix, so do not rename them.
 
 ## VM checklist
