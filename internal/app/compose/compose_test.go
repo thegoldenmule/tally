@@ -15,6 +15,7 @@ import (
 
 	"tally/internal/app"
 	"tally/internal/app/compose"
+	"tally/internal/app/daymodel"
 	"tally/internal/app/scenario"
 	"tally/internal/claudeplugin/plugintest"
 	"tally/internal/engine"
@@ -151,6 +152,10 @@ func TestDaemonServesScenarioDays(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := d.waitDay(sc.Date, want.InputsHash)
+			if got.EntriesHash != daymodel.EntriesHash(sc.Date, got.Entries) {
+				t.Fatalf("entries_hash %q, want the digest of the entries", got.EntriesHash)
+			}
+			got.EntriesHash = "" // set by the builder, not part of the engine output
 			if g, w := marshal(t, got), marshal(t, want); !bytes.Equal(g, w) {
 				t.Fatalf("GET /api/days/%s differs from the engine on inputs.json (hash %s, want %s)", sc.Date, got.InputsHash, want.InputsHash)
 			}
@@ -276,11 +281,13 @@ func TestDaemonDayWithoutTimezone(t *testing.T) {
 	d := start(t, p, time.Now)
 	code, body := d.raw("/api/days/2026-11-02")
 	if !errors.Is(zerr, engine.ErrSystemZoneUnknown) {
+		t.Logf("system zone resolves on this host (%v): checking the 200 branch", zerr)
 		if code != http.StatusOK {
 			t.Fatalf("system zone resolves (%v), but GET day: %d %s", zerr, code, body)
 		}
 		return
 	}
+	t.Log("system zone has no IANA name on this host: checking the 409 branch")
 	var problem struct {
 		Status int    `json:"status"`
 		Detail string `json:"detail"`

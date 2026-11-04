@@ -39,6 +39,7 @@ import (
 
 	"tally/internal/api"
 	"tally/internal/api/apitypes"
+	"tally/internal/api/catalog"
 	"tally/internal/api/days"
 	"tally/internal/api/live"
 	"tally/internal/api/system"
@@ -46,6 +47,7 @@ import (
 	"tally/internal/app/daymodel"
 	"tally/internal/app/projectors"
 	"tally/internal/claudeplugin"
+	catcmd "tally/internal/commands/catalog"
 	"tally/internal/events"
 	"tally/internal/model"
 	"tally/internal/projections"
@@ -93,6 +95,12 @@ type Options struct {
 	UpdateKeys []minisign.PublicKey
 	// HealthyAfter overrides update.HealthyAfter (tests).
 	HealthyAfter time.Duration
+	// Commit and BuildDate are the binary's build metadata (System page).
+	Commit, BuildDate string
+	// Doctor runs `tally doctor`'s checks for GET /api/system/doctor. The
+	// checks live in internal/app/doctorchecks, which imports this package,
+	// so cmd/daemon.go supplies it. Nil leaves the endpoint a 501.
+	Doctor func(ctx context.Context, p runtime.Paths, version string) (system.DoctorReport, error)
 }
 
 // Daemon holds the wired components, for tests and diagnostics.
@@ -320,12 +328,23 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 		o.OnWired(dm)
 	}
 
+	var doctorFn func(context.Context) (system.DoctorReport, error)
+	if o.Doctor != nil {
+		doctorFn = func(ctx context.Context) (system.DoctorReport, error) { return o.Doctor(ctx, p, env.Version) }
+	}
+
 	return &app.Wiring{
 		Services: services,
 		Deps: api.Deps{
-			Days:   days.Deps{Model: builder},
-			Live:   live.Deps{Hub: hub, Live: func(ctx context.Context) (model.LiveModel, error) { return builder.Live(ctx, d) }},
-			System: system.Deps{Updates: updates{dm.Updates}},
+			Days: days.Deps{Model: builder},
+			Catalog: catalog.Deps{Service: &catcmd.Service{Store: d, DB: d.ReadDB(), Builder: builder,
+				ExportDir: filepath.Join(p.DataDir, "exports"), Now: now}},
+			Live: live.Deps{Hub: hub, Live: func(ctx context.Context) (model.LiveModel, error) { return builder.Live(ctx, d) }},
+			System: system.Deps{
+				Updates: updates{dm.Updates}, Plugin: plugin, Store: d, Settings: builder.Settings, UpdateSource: source, Paths: p,
+				Build:     system.Build{Version: env.Version, Commit: o.Commit, Date: o.BuildDate},
+				StartedAt: now().UTC(), Now: now, Doctor: doctorFn,
+			},
 		},
 		PreferredPort: s.Server.PreferredPort,
 		// update-ok after 30 s of health is written by the update service
@@ -396,6 +415,8 @@ func restartStrategy(p runtime.Paths, log *slog.Logger) func(ctx context.Context
 			log.Info("update: exiting for the service manager to restart", "code", update.ExitRestart)
 			return false, &app.ExitCodeError{Code: update.ExitRestart}
 		}
+		// Takeover's default Env is runtime.DaemonEnv: the new daemon keeps
+		// CLAUDE_CONFIG_DIR (only hooks strip it).
 		err := update.Takeover(ctx, update.TakeoverOptions{Paths: p, ReleaseLock: lc.Release, ReacquireLock: lc.Reacquire, Timeout: e2eTakeoverTimeout})
 		var te *update.TakeoverError
 		switch {

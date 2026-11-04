@@ -112,7 +112,7 @@ func (e ensurer) ensure(p Paths) error {
 	if err != nil {
 		return err
 	}
-	_, err = e.spawn(SpawnOptions{Exe: exe, Args: DaemonArgs(p.DataDir), Dir: p.DataDir, Env: ChildEnv(e.environ())})
+	_, err = e.spawn(SpawnOptions{Exe: exe, Args: DaemonArgs(p.DataDir), Dir: p.DataDir, Env: DaemonEnv(e.environ())})
 	return err
 }
 

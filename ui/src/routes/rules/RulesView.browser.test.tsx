@@ -1,0 +1,147 @@
+// Vitest browser mode: the rules screen against an in-memory API (MSW service worker).
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { http, HttpResponse } from 'msw'
+import { setupWorker } from 'msw/browser'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { page, userEvent } from 'vitest/browser'
+import '@/index.css'
+import type { Project, Rule } from '@/api/types'
+import { RulesView } from './RulesView'
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const projects = [
+  { id: 'p1', code: 'WEB', name: 'Website', billable_default: true, external_refs: {}, archived: false },
+  { id: 'p2', code: 'ADM', name: 'Admin', billable_default: false, external_refs: {}, archived: false },
+] as Project[]
+const repos = [{ id: 'r1', name: 'acme-api', root: '/work/acme-api' }]
+
+let rules: Rule[] = []
+let patched: { id: string; body: Record<string, unknown> }[] = []
+let created: Record<string, unknown>[] = []
+
+const worker = setupWorker(
+  http.get('/api/rules', () => HttpResponse.json([...rules].sort((a, b) => b.priority - a.priority))),
+  http.get('/api/projects', () => HttpResponse.json(projects)),
+  http.get('/api/tasks', () => HttpResponse.json([])),
+  http.get('/api/repos', () => HttpResponse.json(repos)),
+  http.get('/api/rules/:id', () => HttpResponse.json({}, { headers: { ETag: '3' } })),
+  http.post('/api/rules', async ({ request }) => {
+    const b = (await request.json()) as Record<string, unknown>
+    created.push(b)
+    const r = { id: `new${created.length}`, ...b, priority: b.priority || 100 } as unknown as Rule
+    rules = [...rules, r]
+    return HttpResponse.json(r, { status: 201 })
+  }),
+  http.patch('/api/rules/:id', async ({ params, request }) => {
+    const b = (await request.json()) as Record<string, unknown>
+    patched.push({ id: String(params.id), body: b })
+    rules = rules.map((r) => (r.id === params.id ? ({ id: r.id, ...b } as unknown as Rule) : r))
+    return HttpResponse.json(rules.find((r) => r.id === params.id))
+  }),
+  http.post('/api/rules/:id/test', ({ request }) => {
+    const date = new URL(request.url).searchParams.get('date')
+    return HttpResponse.json({
+      date,
+      matches: [{ kind: 'meeting', ref: 'm1', start: '2026-11-02T09:00:00Z', end: '2026-11-02T10:00:00Z', label: 'Standup', seconds: 3600 }],
+      seconds: 3600,
+      shadowed_by: ['hi'],
+      ties: ['lo2'],
+    })
+  }),
+)
+
+let root: Root
+let host: HTMLDivElement
+
+beforeAll(async () => {
+  await worker.start({ onUnhandledFrame: 'error', quiet: true })
+})
+afterAll(() => worker.stop())
+
+const rule = (id: string, priority: number, value: string): Rule => ({
+  id,
+  priority,
+  enabled: true,
+  match: { kind: 'calendar_title_regex', value },
+  then: { project_id: 'p1' },
+})
+
+beforeEach(() => {
+  rules = [rule('hi', 200, '^Planning$'), rule('lo1', 100, '^Standup$'), rule('lo2', 100, 'Stand')]
+  patched = []
+  created = []
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  act(() =>
+    root.render(
+      <QueryClientProvider client={qc}>
+        <RulesView />
+      </QueryClientProvider>,
+    ),
+  )
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+})
+
+describe('RulesView', () => {
+  it('lists rules by priority and flags equal priorities', async () => {
+    const rows = page.getByTestId('rule-row')
+    await expect.element(rows.first()).toBeVisible()
+    expect(rows.elements()).toHaveLength(3)
+    expect(rows.first().element().textContent).toContain('Planning')
+    const tied = page.getByText('Same priority as 1 other')
+    expect(tied.elements()).toHaveLength(2)
+  })
+
+  it('moves a rule down by changing only the priorities that must change', async () => {
+    await userEvent.click(page.getByRole('button', { name: 'Lower priority' }).first())
+    await expect.poll(() => patched.length).toBe(2)
+    // "hi" (200) passes below lo1 (100): it becomes 99, and lo2 (100) drops to 98 so nothing ties.
+    expect(patched[0]).toMatchObject({ id: 'hi', body: { priority: 99, enabled: true, expected_version: 3 } })
+    expect(patched[1]).toMatchObject({ id: 'lo2', body: { priority: 98 } })
+  })
+
+  it('creates a rule with the default priority when the field is blank', async () => {
+    await userEvent.click(page.getByRole('button', { name: 'Add rule' }))
+    await userEvent.selectOptions(page.getByLabelText('When the evidence is'), 'calendar_title_regex')
+    await userEvent.fill(page.getByLabelText('Value'), '^Retro$')
+    await userEvent.selectOptions(page.getByLabelText('Book it to project'), 'p2')
+    await userEvent.selectOptions(page.getByLabelText('Billable'), 'no')
+    await userEvent.click(page.getByRole('button', { name: 'Create' }))
+    await expect.poll(() => created.length).toBe(1)
+    expect(created[0]).toMatchObject({
+      priority: 0,
+      enabled: true,
+      match: { kind: 'calendar_title_regex', value: '^Retro$' },
+      then: { project_id: 'p2', billable: false },
+    })
+  })
+
+  it('picks a repository by name', async () => {
+    await userEvent.click(page.getByRole('button', { name: 'Add rule' }))
+    await userEvent.selectOptions(page.getByLabelText('Repository'), 'r1')
+    await userEvent.selectOptions(page.getByLabelText('Book it to project'), 'p1')
+    await userEvent.click(page.getByRole('button', { name: 'Create' }))
+    await expect.poll(() => created.length).toBe(1)
+    expect(created[0]).toMatchObject({ match: { kind: 'repo', value: 'r1' } })
+  })
+
+  it('tests a rule on a day and shows shadowing and ties', async () => {
+    await userEvent.click(page.getByRole('button', { name: 'Test rule on a day' }).nth(1))
+    await userEvent.fill(page.getByLabelText('Day'), '2026-11-02')
+    await userEvent.click(page.getByRole('button', { name: 'Run test' }))
+    const result = page.getByTestId('rule-test-result')
+    await expect.element(result).toBeVisible()
+    const text = result.element().textContent ?? ''
+    expect(text).toContain('Standup')
+    expect(text).toContain('Higher-priority rules win some of these')
+    expect(text).toContain('Same priority and also matching')
+  })
+})
