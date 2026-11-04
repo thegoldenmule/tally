@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import type { LiveModel } from '@/api/types'
 import { Badge } from '@/components/ui/badge'
+import { formatDateTime } from '@/lib/time'
 
 type Session = LiveModel['sessions'][number]
 
@@ -13,6 +14,8 @@ export interface LiveSessionsProps {
   now: number
   /** The daemon's plugin version; sessions on another one are flagged as old. */
   currentPluginVersion?: string
+  /** The settings zone, for clock times (default: the browser's). */
+  tz?: string
 }
 
 /** "4m 05s", "1h 02m 03s": a stopwatch reading. */
@@ -37,7 +40,7 @@ export function formatAgo(ms: number): string {
 }
 
 /** The open sessions as cards. */
-export function LiveSessions({ sessions, now, currentPluginVersion }: LiveSessionsProps) {
+export function LiveSessions({ sessions, now, currentPluginVersion, tz = Intl.DateTimeFormat().resolvedOptions().timeZone }: LiveSessionsProps) {
   if (sessions.length === 0) {
     return (
       <p className="rounded-xl border p-4 text-sm text-muted-foreground" role="status">
@@ -86,7 +89,7 @@ export function LiveSessions({ sessions, now, currentPluginVersion }: LiveSessio
               </div>
               <div>
                 <dt className="text-muted-foreground">Session started</dt>
-                <dd>{new Date(s.started_at).toLocaleTimeString()}</dd>
+                <dd data-testid="session-started">{formatDateTime(s.started_at, tz)}</dd>
               </div>
               <div>
                 <dt className="text-muted-foreground">Plugin version</dt>

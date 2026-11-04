@@ -73,4 +73,11 @@ describe('zoneOf', () => {
     expect(zoneOf('system')).toBe(browser)
     expect(zoneOf(undefined)).toBe(browser)
   })
+
+  it("prefers the daemon's resolved zone, so system is the daemon's zone, not the browser's", () => {
+    const browser = Intl.DateTimeFormat().resolvedOptions().timeZone
+    expect(zoneOf('system', 'Asia/Kathmandu')).toBe('Asia/Kathmandu')
+    expect(zoneOf('America/Chicago', 'America/Chicago')).toBe('America/Chicago')
+    expect(zoneOf('system', '')).toBe(browser) // the daemon cannot name its zone
+  })
 })

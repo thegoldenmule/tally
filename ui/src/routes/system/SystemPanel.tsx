@@ -4,6 +4,7 @@ import { useState } from 'react'
 import type { components } from '@/api/schema'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { formatDateTime } from '@/lib/time'
 import { baseName, formatBytes } from './format'
 
 /** GET /api/system. */
@@ -20,6 +21,8 @@ export interface SystemPanelProps {
   /** The outcome of the last maintenance action, shown under the buttons. */
   notice?: string
   onAction: (a: SystemAction) => void
+  /** The settings zone, for timestamps (default: the browser's). */
+  tz?: string
 }
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
@@ -43,10 +46,6 @@ const STATE_TEXT: Record<SystemInfo['update']['state'], string> = {
   disabled: 'Updates are off',
 }
 
-function when(iso: string): string {
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString()
-}
 
 /** A two-step button: the first press asks, the second confirms. */
 function Confirmed({ label, confirm, note, busyLabel, busy, disabled, variant = 'outline', onConfirm }: {
@@ -88,7 +87,8 @@ function Confirmed({ label, confirm, note, busyLabel, busy, disabled, variant = 
 }
 
 /** Version, update, data and backups. */
-export function SystemPanel({ info, busy, notice, onAction }: SystemPanelProps) {
+export function SystemPanel({ info, busy, notice, onAction, tz = Intl.DateTimeFormat().resolvedOptions().timeZone }: SystemPanelProps) {
+  const when = (iso: string) => formatDateTime(iso, tz)
   const u = info.update
   const working = busy !== undefined
   const canApply = u.state === 'available'

@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { page, userEvent } from 'vitest/browser'
 import '@/index.css'
 import type { Project, Rule } from '@/api/types'
+import { localDateOf } from '@/lib/intervals'
 import { RulesView } from './RulesView'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -26,6 +27,8 @@ const worker = setupWorker(
   http.get('/api/projects', () => HttpResponse.json(projects)),
   http.get('/api/tasks', () => HttpResponse.json([])),
   http.get('/api/repos', () => HttpResponse.json(repos)),
+  // The daemon's resolved zone: across the date line from most browsers (WP P5-time).
+  http.get('/api/settings', () => HttpResponse.json({ timezone: 'system', resolved_timezone: 'Pacific/Kiritimati' })),
   http.get('/api/rules/:id', () => HttpResponse.json({}, { headers: { ETag: '3' } })),
   http.post('/api/rules', async ({ request }) => {
     const b = (await request.json()) as Record<string, unknown>
@@ -143,5 +146,13 @@ describe('RulesView', () => {
     expect(text).toContain('Standup')
     expect(text).toContain('Higher-priority rules win some of these')
     expect(text).toContain('Same priority and also matching')
+  })
+
+  it("defaults the test day to today in the daemon's zone, and keeps a picked day", async () => {
+    await userEvent.click(page.getByRole('button', { name: 'Test rule on a day' }).nth(1))
+    const day = page.getByLabelText('Day')
+    await expect.poll(() => (day.element() as HTMLInputElement).value).toBe(localDateOf(Date.now(), 'Pacific/Kiritimati'))
+    await userEvent.fill(day, '2028-02-29')
+    expect((day.element() as HTMLInputElement).value).toBe('2028-02-29')
   })
 })

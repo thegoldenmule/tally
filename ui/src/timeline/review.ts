@@ -86,21 +86,43 @@ export function isReadyForReview(date: string, tz: string, reviewTime: string, n
   return at !== undefined && now >= at
 }
 
-/** The longest delay setTimeout takes (about 24.8 days). */
-const MAX_TIMEOUT = 2 ** 31 - 1
+/**
+ * The longest single wait for a wall-clock boundary. Browser timers run on a monotonic clock that
+ * stops while the machine sleeps (macOS), so one long setTimeout fires late by the sleep's length;
+ * waiting in steps of at most a minute re-reads the wall clock soon after a wake or a clock jump
+ * (WP P5-time).
+ */
+const RECHECK = 60_000
+
+/** The delay until wall-clock instant `at`, in steps of at most {@link RECHECK}. */
+function waitFor(at: Instant): number {
+  return Math.min(RECHECK, Math.max(0, at - Date.now()) + 50)
+}
+
+/**
+ * Calls `onPassed` once the wall clock reaches `at`, re-reading it every {@link RECHECK} at most;
+ * returns the cancel function.
+ */
+function whenPassed(at: Instant, onPassed: (now: Instant) => void): () => void {
+  let id = setTimeout(function step() {
+    const t = Date.now()
+    if (t >= at) onPassed(t)
+    else id = setTimeout(step, waitFor(at))
+  }, waitFor(at))
+  return () => clearTimeout(id)
+}
 
 /**
  * Re-renders at `at` (and returns whether it has passed), so a badge appears at the review_time
- * boundary without a reload or a polling interval.
+ * boundary without a reload.
  */
 export function usePassed(at: Instant | undefined): boolean {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     if (at === undefined || now >= at) return
-    // Short of the boundary: wait for it (in steps, past setTimeout's limit). At or past it
-    // already (the boundary moved, or the tab slept): update on the next tick.
-    const id = setTimeout(() => setNow(Date.now()), Math.min(MAX_TIMEOUT, Math.max(0, at - Date.now()) + 50))
-    return () => clearTimeout(id)
+    // Short of the boundary: wait for it (re-rendering only when it is reached). At or past it
+    // already (the boundary moved, the machine slept or the clock jumped): the next step updates.
+    return whenPassed(at, setNow)
   }, [at, now])
   return at !== undefined && now >= at
 }
@@ -121,8 +143,7 @@ export interface TodayReview {
  */
 export function useTodayReview(): TodayReview {
   // "Today" is in the configured zone (the daemon's), not necessarily the browser's.
-  const settingsQ = $api.useQuery('get', '/api/settings')
-  const today = useLocalToday(zoneOf(settingsQ.data?.timezone))
+  const today = useLocalToday(useSettingsZone())
   const q = $api.useQuery('get', '/api/days/{date}', { params: { path: { date: today } } })
   const day = q.data
   const ready = useReviewBadge(day)
@@ -134,20 +155,27 @@ export function useTodayReview(): TodayReview {
   }
 }
 
-/** The IANA zone of the timezone setting; "system" (or not loaded yet) is the browser's. */
-export function zoneOf(setting: string | undefined): string {
+/**
+ * The IANA zone days are computed in: the daemon's `resolved_timezone` when it sent one (for
+ * "system" that is the daemon's own zone), else an explicit timezone setting, else (not loaded
+ * yet, or a daemon that cannot name its system zone) the browser's.
+ */
+export function zoneOf(setting: string | undefined, resolved?: string): string {
+  if (resolved) return resolved
   return setting && setting !== 'system' ? setting : Intl.DateTimeFormat().resolvedOptions().timeZone
+}
+
+/** The settings zone ({@link zoneOf} of GET /api/settings), for screens without a DayModel. */
+export function useSettingsZone(): string {
+  const s = $api.useQuery('get', '/api/settings').data
+  return zoneOf(s?.timezone, s?.resolved_timezone)
 }
 
 /** Today's date in `tz`, re-evaluated at each local midnight. */
 export function useLocalToday(tz: string): string {
   const [now, setNow] = useState(() => Date.now())
   const today = localDateOf(now, tz)
-  useEffect(() => {
-    const next = dayStart(addDays(today, 1), tz)
-    const id = setTimeout(() => setNow(Date.now()), Math.min(MAX_TIMEOUT, Math.max(0, next - Date.now()) + 50))
-    return () => clearTimeout(id)
-  }, [today, tz])
+  useEffect(() => whenPassed(dayStart(addDays(today, 1), tz), setNow), [today, tz])
   return today
 }
 

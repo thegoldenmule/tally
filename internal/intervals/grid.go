@@ -86,7 +86,9 @@ func Grid(loc *time.Location, gridMinutes int, window Interval) []time.Time {
 			}
 		}
 	}
-	return out
+	// A local date skipped by an offset change (Pacific/Apia 2011-12-30)
+	// has an empty day whose start line is the next day's start: keep it once.
+	return slices.CompactFunc(out, time.Time.Equal)
 }
 
 // SnapMode selects how [Snap] rounds.
