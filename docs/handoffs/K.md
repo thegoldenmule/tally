@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Branch | `wp/K`, from `origin/main` at `b185759`, rebased onto `bf9d833` (WP V2), then `origin/main` with WP I (#16) merged in (one conflict in `compose.go`: I's `Catalog` deps and K's `Sources` deps, both kept) |
+| Branch | `wp/K`, from `origin/main` at `b185759`, rebased onto `bf9d833` (WP V2), then `origin/main` with WP I (#16) merged in (one conflict in `compose.go`: I's `Catalog` deps and K's `Sources` deps, both kept), then `origin/main` with WP J merged in (same block: J's `System` deps and K's `Sources`, both kept; after it `task gen` no diff, `task check` green, `task e2e` 44 passed) |
 | Date | 2026-11-03 |
 | Local OS | macOS (Darwin 25.3.0 arm64), Go 1.27.0, git 2.50.1, pnpm 11.1.3 |
 | Status | Done, except the per-source AllowPrivate toggle: **BLOCKED: CCR K-1** (that item only) |
@@ -60,7 +60,7 @@ Safety: tests use temp transcript roots, temp git repos with `GIT_CONFIG_GLOBAL`
 - **"on Stop"** is read as the Claude `Stop`/`StopFailure` hook (PLAN §7.4), not the service's Stop.
 - **Backfilled turns carry no repo id** (transcript lines have `cwd` and `gitBranch` but no repo root), so the engine keys them `dir:<cwd>`; `dir` rules map them.
 - **A heartbeat without a `promptId`** (older Claude Code) joins the latest transcript prompt of its session at apply time. Backfill appends in file order, so this holds in practice, but it is the one order-dependent path.
-- **Identity emails** use WP J's `GET/PUT /api/settings`; until J merges the editor shows a note instead of failing.
+- **Identity emails** use WP J's `GET/PUT /api/settings`; J has merged, so the editor is live; if the endpoint fails it shows a note instead of an error.
 - **Not done here**: the §7.2 retention action (`cleanupPeriodDays`, `/api/integrations/claude/retention`): it is WP J's endpoint and K.md does not list it.
 
 ## 5. `[verify]` items
