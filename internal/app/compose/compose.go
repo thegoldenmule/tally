@@ -327,7 +327,7 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 			Days: days.Deps{Model: builder},
 			Live: live.Deps{Hub: hub, Live: func(ctx context.Context) (model.LiveModel, error) { return builder.Live(ctx, d) }},
 			System: system.Deps{
-				Updates: updates{dm.Updates}, Plugin: plugin, Store: d, Settings: builder.Settings, Paths: p,
+				Updates: updates{dm.Updates}, Plugin: plugin, Store: d, Settings: builder.Settings, UpdateSource: source, Paths: p,
 				Build:     system.Build{Version: env.Version, Commit: o.Commit, Date: o.BuildDate},
 				StartedAt: now().UTC(), Now: now, Doctor: doctorFn,
 			},

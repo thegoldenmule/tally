@@ -76,7 +76,11 @@ export function SystemView() {
         })
       case 'purge':
         return void run(a, async () => {
-          const r = await purge.mutateAsync({})
+          // The purge needs an instant: now minus the retention setting.
+          const s = await qc.fetchQuery($api.queryOptions('get', '/api/settings'))
+          if (s.prompt_retention_days < 0) return 'Retention is set to keep everything; nothing to purge'
+          const before = new Date(Date.now() - s.prompt_retention_days * 86_400_000).toISOString()
+          const r = await purge.mutateAsync({ body: { before } })
           return r.deleted === 0 ? 'Nothing to purge' : `Purged ${r.deleted} blobs (${formatBytes(r.bytes)})`
         })
     }

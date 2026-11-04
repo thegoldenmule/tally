@@ -621,11 +621,10 @@ func (m *CLIManager) cli() (string, error) {
 		}
 		return m.cfg.CLI, nil
 	}
-	p, err := exec.LookPath("claude")
-	if err != nil {
-		return "", ErrCLINotFound
+	if p := lookCLI(); p != "" {
+		return p, nil
 	}
-	return p, nil
+	return "", ErrCLINotFound
 }
 
 func (m *CLIManager) cliVersion(ctx context.Context, cli string) string {

@@ -7,14 +7,14 @@ import '@/index.css'
 import type { Settings } from '@/api/types'
 import { scenarios } from '@/mocks/fixtures'
 import { SettingsForm, type SaveFailure } from './SettingsForm'
-import { FIELDS } from './settingsSchema'
+import { FIELDS, type SettingsPatch } from './settingsSchema'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const settings: Settings = scenarios['sample:meeting-overlap'].day.settings
 let root: Root
 let host: HTMLDivElement
-let onSave: ReturnType<typeof vi.fn<(s: Settings) => Promise<SaveFailure | undefined>>>
+let onSave: ReturnType<typeof vi.fn<(patch: SettingsPatch) => Promise<SaveFailure | undefined>>>
 
 function mount(s: Settings = settings) {
   act(() => root.render(<SettingsForm settings={s} onSave={onSave} />))
@@ -61,10 +61,8 @@ describe('SettingsForm', () => {
 
     await save().click()
     await vi.waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
-    const sent = onSave.mock.calls[0][0]
-    expect(sent.grid_minutes).toBe(30)
-    expect(sent.lead_in).toBe('1m30s')
-    expect(sent.idle_threshold).toBe(settings.idle_threshold)
+    // Only the keys the user changed are sent.
+    expect(onSave.mock.calls[0][0]).toEqual({ grid_minutes: 30, lead_in: '1m30s' })
   })
 
   it('edits work hours and rejects a reversed range', async () => {
@@ -78,7 +76,7 @@ describe('SettingsForm', () => {
     await end.fill('12:00')
     await save().click()
     await vi.waitFor(() => expect(onSave).toHaveBeenCalled())
-    expect(onSave.mock.calls[0][0].work_hours.sat).toEqual([{ start: '09:00', end: '12:00' }])
+    expect(onSave.mock.calls[0][0]).toEqual({ work_hours: { sat: [{ start: '09:00', end: '12:00' }] } })
   })
 
   it("shows the server's per-field errors and keeps the edits", async () => {

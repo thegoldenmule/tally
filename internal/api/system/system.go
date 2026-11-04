@@ -34,6 +34,8 @@ type Deps struct {
 	Store Store
 	// Settings loads the effective settings (daymodel.Builder.Settings).
 	Settings func(ctx context.Context) (model.Settings, error)
+	// UpdateSource is the build's default update.source (the default a null resets to).
+	UpdateSource string
 	// Paths is the data directory layout.
 	Paths runtime.Paths
 	// Build is the running binary's metadata.
@@ -54,6 +56,8 @@ type Build struct {
 // Store is the part of store.DB the system operations use.
 type Store interface {
 	Append(ctx context.Context, drafts []events.Draft) ([]events.Envelope, error)
+	// Command runs fn atomically (read projections, decide, append).
+	Command(ctx context.Context, fn func(ctx context.Context, tx store.Tx) ([]events.Draft, error)) ([]events.Envelope, error)
 	ReadAfter(ctx context.Context, afterSeq int64, limit int) ([]events.Envelope, error)
 	MaxSeq(ctx context.Context) (int64, error)
 	// Backup writes a consistent copy of the database to dest.
@@ -224,16 +228,18 @@ type RebuildOutput struct {
 	Body RebuildResult
 }
 
-// PurgeBody selects blobs to purge. Empty fields apply prompt_retention_days
-// to every text blob kind (store.TextBlobKinds).
+// PurgeBody selects blobs to purge. Before is required: a free-text blob
+// created before that instant is deleted (callers turn a local date into an
+// instant with the timezone setting; the UI uses now minus the retention).
+// An empty Kind means every text blob kind (store.TextBlobKinds).
 type PurgeBody struct {
-	Kind   string           `json:"kind,omitempty" enum:"prompt,command,last_assistant_message,error,error_details,compact_summary,custom_instructions"`
-	Before *model.LocalDate `json:"before,omitempty"`
+	Kind   string    `json:"kind,omitempty" enum:"prompt,command,last_assistant_message,error,error_details,compact_summary,custom_instructions"`
+	Before time.Time `json:"before" doc:"RFC 3339 instant; blobs created before it are purged"`
 }
 
 // PurgeInput is the purgeBlobs request.
 type PurgeInput struct {
-	Body *PurgeBody
+	Body PurgeBody
 }
 
 // PurgeResult reports a purge.
@@ -277,7 +283,7 @@ type SettingsOutput struct {
 
 // SettingsInput is the putSettings request.
 type SettingsInput struct {
-	Body model.Settings
+	Body SettingsPatch
 }
 
 // The update handlers are wired in Phase 3 (WP G's service, G.md §9).

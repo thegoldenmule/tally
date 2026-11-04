@@ -28,13 +28,13 @@ describe('failureOf (settings)', () => {
 describe('actionFailure (integrations)', () => {
   it('carries the manual commands of a 424', () => {
     const f = actionFailure(
-      { detail: 'the claude CLI was not found on PATH; run these commands yourself', errors: [{ message: 'claude plugin install tally@tally-local --scope user' }] },
+      { detail: 'the claude CLI was not found; run these commands yourself', code: 'claude_cli_missing', errors: [{ message: 'claude plugin install tally@tally-local --scope user' }] },
       'x',
     )
-    expect(f.message).toContain('not found on PATH')
+    expect(f.cliMissing).toBe(true)
     expect(f.commands).toEqual(['claude plugin install tally@tally-local --scope user'])
   })
   it('uses the fallback for an unknown error', () => {
-    expect(actionFailure(undefined, 'The action failed.')).toEqual({ message: 'The action failed.', commands: [] })
+    expect(actionFailure(undefined, 'The action failed.')).toEqual({ message: 'The action failed.', commands: [], cliMissing: false })
   })
 })

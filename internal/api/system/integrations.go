@@ -4,8 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/gofrs/flock"
 
 	"tally/internal/api/apitypes"
 	"tally/internal/claudeplugin"
@@ -28,7 +32,13 @@ func (h *handlers) claudeStatus(ctx context.Context, name string) (*ClaudeStatus
 	if err != nil {
 		return nil, huma.Error500InternalServerError("claude status", err)
 	}
-	return &ClaudeStatusOutput{Body: ClaudeIntegration{Status: normalize(st), ManualCommands: h.manualCommands()}}, nil
+	st = normalize(st)
+	// One daemon serves one Claude profile: the CLAUDE_CONFIG_DIR of the process that
+	// started it (a hook, the CLI or the service manager), for the daemon's life.
+	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
+		st.Advice = append(st.Advice, "This daemon follows one Claude profile, the CLAUDE_CONFIG_DIR it was started with ("+dir+"). Sessions using another profile are not tracked here; restart the daemon from that profile's environment to switch.")
+	}
+	return &ClaudeStatusOutput{Body: ClaudeIntegration{Status: st, ManualCommands: h.manualCommands()}}, nil
 }
 
 // normalize makes every array non-nil, so the JSON never has nulls.
@@ -62,16 +72,17 @@ func (h *handlers) pluginAction(ctx context.Context, name string, run func(conte
 	if h.d.Plugin == nil {
 		return nil, apitypes.NotImplemented(name)
 	}
-	if !h.pluginMu.TryLock() {
+	unlock, ok := h.lockPlugin()
+	if !ok {
 		return nil, huma.Error409Conflict("another plugin action is running")
 	}
-	defer h.pluginMu.Unlock()
+	defer unlock()
 	if err := run(ctx); err != nil {
-		msg := err.Error()
+		msg, code := err.Error(), CodeClaudeActionFailed
 		if errors.Is(err, claudeplugin.ErrCLINotFound) {
-			msg = "the claude CLI was not found on PATH; run these commands yourself"
+			msg, code = "the claude CLI was not found; run these commands yourself", CodeClaudeCLIMissing
 		}
-		return nil, huma.NewError(424, msg, manualErrors(manual(h.manualCommands()))...)
+		return nil, newCodedError(424, code, msg, manualErrors(manual(h.manualCommands()))...)
 	}
 	return h.claudeStatus(ctx, name)
 }
@@ -107,12 +118,64 @@ func (h *handlers) setTranscriptRetention(ctx context.Context, in *RetentionInpu
 	if !in.Body.Confirm {
 		return nil, huma.Error422UnprocessableEntity("changing Claude's transcript retention needs explicit confirmation (confirm: true)")
 	}
-	if !h.pluginMu.TryLock() {
+	cur, err := h.d.Plugin.Status(ctx)
+	if err != nil {
+		return nil, huma.Error500InternalServerError("claude status", err)
+	}
+	if in.Body.CleanupPeriodDays <= cur.Transcripts.CleanupPeriodDays {
+		return nil, huma.Error422UnprocessableEntity(fmt.Sprintf(
+			"cleanup_period_days can only be raised: Claude keeps transcripts for %d days now, and %d is not more",
+			cur.Transcripts.CleanupPeriodDays, in.Body.CleanupPeriodDays))
+	}
+	unlock, ok := h.lockPlugin()
+	if !ok {
 		return nil, huma.Error409Conflict("another plugin action is running")
 	}
-	defer h.pluginMu.Unlock()
+	defer unlock()
 	if err := h.d.Plugin.SetTranscriptRetention(ctx, in.Body.CleanupPeriodDays); err != nil {
 		return nil, huma.Error422UnprocessableEntity(fmt.Sprintf("set cleanupPeriodDays: %v", err))
 	}
 	return h.claudeStatus(ctx, "setTranscriptRetention")
+}
+
+// Problem codes of the integrations actions (the problem document's "code").
+const (
+	// CodeClaudeCLIMissing: the claude CLI is not on PATH or in a well-known location.
+	CodeClaudeCLIMissing = "claude_cli_missing"
+	// CodeClaudeActionFailed: a claude CLI command failed.
+	CodeClaudeActionFailed = "claude_action_failed"
+)
+
+// CodedError is a problem document with a machine-readable code.
+type CodedError struct {
+	huma.ErrorModel
+	Code string `json:"code"`
+}
+
+func newCodedError(status int, code, msg string, errs ...error) *CodedError {
+	base, _ := huma.NewError(status, msg, errs...).(*huma.ErrorModel)
+	if base == nil {
+		base = &huma.ErrorModel{Status: status, Title: http.StatusText(status), Detail: msg}
+	}
+	return &CodedError{ErrorModel: *base, Code: code}
+}
+
+// PluginLockPath is the file the CLI and the daemon lock around a plugin
+// action, so a CLI install and a UI click never run the claude CLI at once.
+func PluginLockPath(dataDir string) string { return filepath.Join(dataDir, "claude-plugin.lock") }
+
+// lockPlugin serialises plugin actions within the daemon and against the CLI.
+func (h *handlers) lockPlugin() (unlock func(), ok bool) {
+	if !h.pluginMu.TryLock() {
+		return nil, false
+	}
+	if h.d.Paths.DataDir == "" {
+		return h.pluginMu.Unlock, true
+	}
+	fl := flock.New(PluginLockPath(h.d.Paths.DataDir))
+	if got, err := fl.TryLock(); err != nil || !got {
+		h.pluginMu.Unlock()
+		return nil, false
+	}
+	return func() { _ = fl.Unlock(); h.pluginMu.Unlock() }, true
 }

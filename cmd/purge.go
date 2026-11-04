@@ -30,7 +30,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"tally/internal/engine"
+	"tally/internal/model"
+	"tally/internal/projections/settings"
 	"tally/internal/store"
+	"tally/internal/update"
 )
 
 var (
@@ -45,12 +49,11 @@ var purgeCmd = &cobra.Command{
 	Short: "Purge stored free text (prompts, commands, ...) older than a date",
 	Long: "Delete blobs of the given kinds whose event happened before --before. Events stay and keep\n" +
 		"a dangling blob id. Kinds: " + strings.Join(blobKindNames(), ", ") + ", or \"text\" for every\n" +
-		"free-text kind. --before is a local date (YYYY-MM-DD: its midnight) or an RFC 3339 instant.",
+		"free-text kind. --before is a date (YYYY-MM-DD: its midnight in the timezone setting) or an RFC 3339 instant.",
 	Example: "  tally purge --kind prompt --before 2026-10-01\n  tally purge --kind text --before 2026-11-01T00:00:00Z",
 	Args:    cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		before, err := parseBefore(purgeBefore)
-		if err != nil {
+		if _, err := parseBefore(purgeBefore, time.Local); err != nil {
 			return err
 		}
 		kinds, err := purgeKindsOf(purgeKinds)
@@ -59,7 +62,11 @@ var purgeCmd = &cobra.Command{
 		}
 		if p, err := dataPaths(purgeDataDir); err == nil {
 			if c := daemonFor(contextOf(cmd), p); c != nil { // the daemon holds the lock: ask it
-				return purgeViaDaemon(cmd, longClient(c), kinds, purgeBefore)
+				before, err := parseBefore(purgeBefore, daemonZone(cmd, c))
+				if err != nil {
+					return err
+				}
+				return purgeViaDaemon(cmd, longClient(c), kinds, before)
 			}
 		}
 		d, err := openStoreRW(cmd.Context(), purgeDataDir)
@@ -67,6 +74,14 @@ var purgeCmd = &cobra.Command{
 			return err
 		}
 		defer d.Close()
+		loc := time.Local
+		if s, err := settings.Load(cmd.Context(), d.ReadDB(), update.DefaultSource); err == nil {
+			loc = zoneOf(s.Timezone)
+		}
+		before, err := parseBefore(purgeBefore, loc)
+		if err != nil {
+			return err
+		}
 		n, err := store.PurgeText(cmd.Context(), d, kinds, before)
 		if err != nil {
 			return err
@@ -115,13 +130,23 @@ func purgeKindsOf(names []string) ([]store.BlobKind, error) {
 	return out, nil
 }
 
-// parseBefore accepts YYYY-MM-DD (local midnight) or RFC 3339.
-func parseBefore(s string) (time.Time, error) {
+// zoneOf resolves the timezone setting; a system zone with no IANA name
+// (Windows without TZ) falls back to the OS local zone.
+func zoneOf(tz string) *time.Location {
+	if loc, err := engine.ResolveZone(tz); err == nil {
+		return loc
+	}
+	return time.Local
+}
+
+// parseBefore accepts YYYY-MM-DD (midnight in loc, the settings time zone)
+// or RFC 3339.
+func parseBefore(s string, loc *time.Location) (time.Time, error) {
 	if s == "" {
 		return time.Time{}, errors.New("--before is required")
 	}
-	if t, err := time.ParseInLocation("2006-01-02", s, time.Local); err == nil {
-		return t, nil
+	if d, err := model.ParseLocalDate(s); err == nil {
+		return d.Start(loc), nil
 	}
 	t, err := time.Parse(time.RFC3339Nano, s)
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2/humatest"
+	"github.com/gofrs/flock"
 
 	"tally/internal/api/system"
 	"tally/internal/app/projectors"
@@ -227,7 +228,7 @@ func TestIntegrationActionsWithFake(t *testing.T) {
 	e.fake.CLIFound = false
 	resp := e.api.Post("/api/integrations/claude/install")
 	if resp.Code != http.StatusFailedDependency || !strings.Contains(resp.Body.String(), "claude plugin install tally@tally-local") ||
-		!strings.Contains(resp.Body.String(), "not found on PATH") {
+		!strings.Contains(resp.Body.String(), `"code":"claude_cli_missing"`) {
 		t.Fatalf("no CLI: %d %s", resp.Code, resp.Body)
 	}
 }
@@ -249,6 +250,16 @@ func TestRetentionNeedsConfirmation(t *testing.T) {
 	}
 	if resp := e.api.Post("/api/integrations/claude/retention", map[string]any{"cleanup_period_days": 0, "confirm": true}); resp.Code/100 != 4 {
 		t.Fatalf("zero days: %d", resp.Code)
+	}
+	// Only raising is allowed: equal and lower values are refused, with a reason.
+	for _, days := range []int{365, 100} {
+		resp := e.api.Post("/api/integrations/claude/retention", map[string]any{"cleanup_period_days": days, "confirm": true})
+		if resp.Code != http.StatusUnprocessableEntity || !strings.Contains(resp.Body.String(), "can only be raised") || e.fake.Retention() != 365 {
+			t.Fatalf("%d days: %d %s", days, resp.Code, resp.Body)
+		}
+	}
+	if resp := e.api.Post("/api/integrations/claude/retention", map[string]any{"cleanup_period_days": 400, "confirm": true}); resp.Code != 200 || e.fake.Retention() != 400 {
+		t.Fatalf("raise: %d %s", resp.Code, resp.Body)
 	}
 }
 
@@ -321,17 +332,23 @@ func TestPurge(t *testing.T) {
 		}
 	}
 	// Retention default 90 days: both old blobs go; kind filter first.
-	resp := e.api.Post("/api/system/purge", map[string]any{"kind": "prompt", "before": "2021-01-01"})
+	resp := e.api.Post("/api/system/purge", map[string]any{"kind": "prompt", "before": "2021-01-01T00:00:00Z"})
 	if resp.Code != 200 {
 		t.Fatalf("purge: %d %s", resp.Code, resp.Body)
 	}
 	if r := decode[system.PurgeResult](t, resp.Body.Bytes()); r.Deleted != 1 || r.Bytes != int64(len("secret text")) {
 		t.Fatalf("result %+v", r)
 	}
-	if r := decode[system.PurgeResult](t, e.api.Post("/api/system/purge").Body.Bytes()); r.Deleted != 1 {
-		t.Fatalf("retention purge %+v", r)
+	if r := decode[system.PurgeResult](t, e.api.Post("/api/system/purge", map[string]any{"before": "2021-01-01T00:00:00Z"}).Body.Bytes()); r.Deleted != 1 {
+		t.Fatalf("all-kinds purge %+v", r)
 	}
-	if resp := e.api.Post("/api/system/purge", map[string]any{"kind": "hook_payload"}); resp.Code/100 != 4 {
+	if resp := e.api.Post("/api/system/purge", map[string]any{"kind": "prompt"}); resp.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("purge without before: %d %s", resp.Code, resp.Body)
+	}
+	if resp := e.api.Post("/api/system/purge", map[string]any{"before": "2021-01-01"}); resp.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("a date is not an instant: %d", resp.Code)
+	}
+	if resp := e.api.Post("/api/system/purge", map[string]any{"kind": "hook_payload", "before": "2021-01-01T00:00:00Z"}); resp.Code/100 != 4 {
 		t.Fatalf("hook_payload accepted: %d", resp.Code)
 	}
 }
@@ -341,5 +358,97 @@ func TestDoctor(t *testing.T) {
 	resp := e.api.Get("/api/system/doctor")
 	if resp.Code != 200 || !strings.Contains(resp.Body.String(), `"results":[]`) {
 		t.Fatalf("doctor: %d %s", resp.Code, resp.Body)
+	}
+}
+
+func TestSettingsPartialAndNullReset(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	get := func() model.Settings {
+		return decode[model.Settings](t, e.api.Get("/api/settings").Body.Bytes())
+	}
+	// Only the keys present change; nested keys nest; one event each.
+	before, _ := e.db.MaxSeq(ctx)
+	resp := e.api.Put("/api/settings", map[string]any{"grid_minutes": 30, "update": map[string]any{"channel": "beta"}})
+	if resp.Code != 200 {
+		t.Fatalf("partial: %d %s", resp.Code, resp.Body)
+	}
+	if s := get(); s.GridMinutes != 30 || s.Update.Channel != model.ChannelBeta || s.LeadIn != model.DefaultSettings("off").LeadIn {
+		t.Fatalf("after partial %+v", s)
+	}
+	if evs, _ := e.db.ReadAfter(ctx, before, 10); len(evs) != 2 {
+		t.Fatalf("events %d", len(evs))
+	}
+	// An unchanged key appends nothing.
+	n, _ := e.db.MaxSeq(ctx)
+	if resp := e.api.Put("/api/settings", map[string]any{"grid_minutes": 30}); resp.Code != 200 {
+		t.Fatalf("same: %d", resp.Code)
+	}
+	if m, _ := e.db.MaxSeq(ctx); m != n {
+		t.Fatal("an unchanged key appended an event")
+	}
+	// null resets to the default and stores a null.
+	resp = e.api.Put("/api/settings", map[string]any{"grid_minutes": nil, "update": map[string]any{"channel": nil}})
+	if resp.Code != 200 {
+		t.Fatalf("reset: %d %s", resp.Code, resp.Body)
+	}
+	if s := get(); s.GridMinutes != 15 || s.Update.Channel != model.ChannelStable {
+		t.Fatalf("after reset %+v", s)
+	}
+	evs, _ := e.db.ReadAfter(ctx, n, 10)
+	if len(evs) != 2 || !strings.Contains(string(evs[0].Data), `"value":null`) {
+		t.Fatalf("reset events %+v", evs)
+	}
+	// Resetting what is already the default appends nothing.
+	n, _ = e.db.MaxSeq(ctx)
+	if resp := e.api.Put("/api/settings", map[string]any{"grid_minutes": nil}); resp.Code != 200 {
+		t.Fatalf("reset again: %d", resp.Code)
+	}
+	if m, _ := e.db.MaxSeq(ctx); m != n {
+		t.Fatal("resetting a default appended an event")
+	}
+	// Work hours merge by weekday.
+	if resp := e.api.Put("/api/settings", map[string]any{"work_hours": map[string]any{"sat": []map[string]string{{"start": "10:00", "end": "12:00"}}}}); resp.Code != 200 {
+		t.Fatalf("hours: %d %s", resp.Code, resp.Body)
+	}
+	if s := get(); len(s.WorkHours.Sat) != 1 || len(s.WorkHours.Mon) != 1 {
+		t.Fatalf("work hours %+v", s.WorkHours)
+	}
+	// Unknown keys, wrong types and invalid values are 422 and store nothing.
+	n, _ = e.db.MaxSeq(ctx)
+	for _, body := range []map[string]any{
+		{"nonsense": 1},
+		{"update": map[string]any{"nonsense": 1}},
+		{"grid_minutes": "fast"},
+		{"lead_in": "11m"},
+		{"grid_minutes": 45, "lead_in": "2m"},
+	} {
+		if resp := e.api.Put("/api/settings", body); resp.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%v: %d %s", body, resp.Code, resp.Body)
+		}
+	}
+	if m, _ := e.db.MaxSeq(ctx); m != n {
+		t.Fatal("a rejected patch stored something")
+	}
+}
+
+// A CLI action holding the plugin lock makes a UI action a 409, and the status
+// names the single Claude profile the daemon follows.
+func TestPluginLockAndProfileAdvice(t *testing.T) {
+	e := newEnv(t)
+	fl := flock.New(system.PluginLockPath(e.paths.DataDir))
+	if ok, err := fl.TryLock(); err != nil || !ok {
+		t.Fatalf("lock: %v %v", ok, err)
+	}
+	if resp := e.api.Post("/api/integrations/claude/install"); resp.Code != http.StatusConflict {
+		t.Fatalf("install while the CLI holds the lock: %d %s", resp.Code, resp.Body)
+	}
+	_ = fl.Unlock()
+	if resp := e.api.Post("/api/integrations/claude/install"); resp.Code != 200 {
+		t.Fatalf("install after unlock: %d", resp.Code)
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", "/profiles/work")
+	if body := e.api.Get("/api/integrations/claude").Body.String(); !strings.Contains(body, "one Claude profile") || !strings.Contains(body, "/profiles/work") {
+		t.Fatalf("advice lacks the profile note: %s", body)
 	}
 }
