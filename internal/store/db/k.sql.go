@@ -31,7 +31,7 @@ func (q *Queries) DeleteInteraction(ctx context.Context, eventID string) error {
 
 const getBackfillOffset = `-- name: GetBackfillOffset :one
 
-SELECT path, "offset", size, mtime, prompt_id, scanned_at
+SELECT path, "offset", size, mtime, head_hash, prompt_id, scanned_at
 FROM backfill_offsets WHERE path = ?1
 `
 
@@ -44,6 +44,7 @@ func (q *Queries) GetBackfillOffset(ctx context.Context, path string) (BackfillO
 		&i.Offset,
 		&i.Size,
 		&i.Mtime,
+		&i.HeadHash,
 		&i.PromptID,
 		&i.ScannedAt,
 	)
@@ -60,40 +61,6 @@ func (q *Queries) LatestCommitTime(ctx context.Context, repoID string) (string, 
 	var latest string
 	err := row.Scan(&latest)
 	return latest, err
-}
-
-const latestTurnFactOfKindAtOrBefore = `-- name: LatestTurnFactOfKindAtOrBefore :one
-SELECT event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch, attended,
-       file_paths_json
-FROM turn_facts
-WHERE session_id = ?1 AND hook_event = ?2 AND at <= ?3
-ORDER BY at DESC, event_id DESC
-LIMIT 1
-`
-
-type LatestTurnFactOfKindAtOrBeforeParams struct {
-	SessionID string
-	HookEvent string
-	At        string
-}
-
-func (q *Queries) LatestTurnFactOfKindAtOrBefore(ctx context.Context, arg LatestTurnFactOfKindAtOrBeforeParams) (TurnFact, error) {
-	row := q.db.QueryRowContext(ctx, latestTurnFactOfKindAtOrBefore, arg.SessionID, arg.HookEvent, arg.At)
-	var i TurnFact
-	err := row.Scan(
-		&i.EventID,
-		&i.SessionID,
-		&i.PromptID,
-		&i.At,
-		&i.HookEvent,
-		&i.Cwd,
-		&i.RepoID,
-		&i.RepoRoot,
-		&i.Branch,
-		&i.Attended,
-		&i.FilePathsJson,
-	)
-	return i, err
 }
 
 const listAllCommits = `-- name: ListAllCommits :many
@@ -165,6 +132,79 @@ func (q *Queries) ListCommitsAuthoredBetween(ctx context.Context, arg ListCommit
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPromptFactsByPromptID = `-- name: ListPromptFactsByPromptID :many
+SELECT event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch, attended,
+       file_paths_json
+FROM turn_facts
+WHERE prompt_id = ?1 AND hook_event IN ('UserPromptSubmit', 'transcript.prompt')
+ORDER BY at, session_id, event_id
+`
+
+// Prompt facts (hook or transcript) of one prompt id in every session:
+// promptId is a global UUID, and a forked session's transcript repeats the
+// parent's prompts.
+func (q *Queries) ListPromptFactsByPromptID(ctx context.Context, promptID string) ([]TurnFact, error) {
+	rows, err := q.db.QueryContext(ctx, listPromptFactsByPromptID, promptID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TurnFact
+	for rows.Next() {
+		var i TurnFact
+		if err := rows.Scan(
+			&i.EventID,
+			&i.SessionID,
+			&i.PromptID,
+			&i.At,
+			&i.HookEvent,
+			&i.Cwd,
+			&i.RepoID,
+			&i.RepoRoot,
+			&i.Branch,
+			&i.Attended,
+			&i.FilePathsJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSessionsWithPromptID = `-- name: ListSessionsWithPromptID :many
+SELECT DISTINCT session_id FROM turn_facts WHERE prompt_id = ?1 ORDER BY session_id
+`
+
+func (q *Queries) ListSessionsWithPromptID(ctx context.Context, promptID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionsWithPromptID, promptID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var session_id string
+		if err := rows.Scan(&session_id); err != nil {
+			return nil, err
+		}
+		items = append(items, session_id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -261,11 +301,11 @@ func (q *Queries) ListTurnFactsOfKindNear(ctx context.Context, arg ListTurnFacts
 }
 
 const upsertBackfillOffset = `-- name: UpsertBackfillOffset :exec
-INSERT INTO backfill_offsets (path, "offset", size, mtime, prompt_id, scanned_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+INSERT INTO backfill_offsets (path, "offset", size, mtime, head_hash, prompt_id, scanned_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
 ON CONFLICT (path) DO UPDATE SET
   "offset" = excluded."offset", size = excluded.size, mtime = excluded.mtime,
-  prompt_id = excluded.prompt_id, scanned_at = excluded.scanned_at
+  head_hash = excluded.head_hash, prompt_id = excluded.prompt_id, scanned_at = excluded.scanned_at
 `
 
 type UpsertBackfillOffsetParams struct {
@@ -273,6 +313,7 @@ type UpsertBackfillOffsetParams struct {
 	Offset    int64
 	Size      int64
 	Mtime     string
+	HeadHash  string
 	PromptID  string
 	ScannedAt string
 }
@@ -283,6 +324,7 @@ func (q *Queries) UpsertBackfillOffset(ctx context.Context, arg UpsertBackfillOf
 		arg.Offset,
 		arg.Size,
 		arg.Mtime,
+		arg.HeadHash,
 		arg.PromptID,
 		arg.ScannedAt,
 	)

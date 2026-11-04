@@ -6,8 +6,13 @@
 // For each repo it runs, every git_scan and after a Claude Stop in that
 // repo:
 //
-//	git -C <root> log --all --since=<last scan> --fixed-strings -i \
-//	    --author=<email1> --author=<email2> … --format=… --name-only
+//	git -C <root> log --exclude=refs/stash --exclude=refs/notes/* \
+//	    --exclude=refs/prefetch/* --all --since=<last scan> --fixed-strings -i \
+//	    --author=<email1> --author=<email2> … --format=<NUL-separated> -z --name-only
+//
+// When the email set of a repo grows, its next scan reaches back the full
+// lookback again. Records that do not parse are skipped and counted; no
+// commit text appears in errors, logs, RepoStatus or doctor.
 //
 // The emails are identity.emails plus `git -C <root> config user.email`
 // (which includes the global config). --author is repeated once per
@@ -17,13 +22,15 @@
 package git
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -33,7 +40,6 @@ import (
 	"tally/internal/events"
 	"tally/internal/model"
 	"tally/internal/projections/repos"
-	"tally/internal/sources/claude"
 	"tally/internal/sources/git/projector"
 	"tally/internal/store"
 	"tally/internal/store/db"
@@ -75,9 +81,10 @@ type Options struct {
 	// Interval returns the git_scan setting (default 15 min).
 	Interval func() time.Duration
 	// RepoEmail returns `git -C <root> config user.email` (default
-	// claude.UserEmail).
+	// [Scanner.RepoEmail]: the same git binary and environment as the scan).
 	RepoEmail func(ctx context.Context, root string) string
-	// Git is the git binary (default "git" on PATH).
+	// Git is the git binary, resolved with exec.LookPath (default "git" on
+	// PATH; a .cmd/.bat shim is refused on Windows).
 	Git string
 	// Lookback bounds the first scan of a repo (default [DefaultLookback]).
 	Lookback time.Duration
@@ -102,8 +109,10 @@ type RepoStatus struct {
 	Commits int `json:"commits"`
 	// Skipped says why the repo is not scanned (empty when it is).
 	Skipped string `json:"skipped,omitempty"`
-	// Error is the last scan error.
+	// Error is the last scan error (never repository content).
 	Error string `json:"error,omitempty"`
+	// Malformed counts log records that did not parse and were skipped.
+	Malformed int `json:"malformed"`
 }
 
 // Report is the scanner's state, served by GET /control/diagnostics for
@@ -122,6 +131,7 @@ type Scanner struct {
 	mu      sync.Mutex
 	status  map[string]*RepoStatus
 	last    map[string]time.Time
+	emails  map[string][]string // author emails of each repo's last scan
 	pending map[string]bool
 	scans   int
 
@@ -141,9 +151,6 @@ func New(opts Options) *Scanner {
 	if opts.Interval == nil {
 		opts.Interval = func() time.Duration { return 15 * time.Minute }
 	}
-	if opts.RepoEmail == nil {
-		opts.RepoEmail = claude.UserEmail
-	}
 	if opts.Git == "" {
 		opts.Git = "git"
 	}
@@ -159,8 +166,12 @@ func New(opts Options) *Scanner {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	return &Scanner{opts: opts, status: map[string]*RepoStatus{}, last: map[string]time.Time{},
-		pending: map[string]bool{}, wake: make(chan struct{}, 1)}
+	s := &Scanner{opts: opts, status: map[string]*RepoStatus{}, last: map[string]time.Time{},
+		emails: map[string][]string{}, pending: map[string]bool{}, wake: make(chan struct{}, 1)}
+	if s.opts.RepoEmail == nil {
+		s.opts.RepoEmail = s.RepoEmail
+	}
+	return s
 }
 
 // Name implements [app.Service].
@@ -356,17 +367,29 @@ func (s *Scanner) scanRepo(ctx context.Context, r model.Repo) error {
 	if len(emails) == 0 {
 		return skip(SkipNoEmail)
 	}
+	git, err := s.gitBinary()
+	if err != nil {
+		s.setStatus(r, func(st *RepoStatus) { st.Skipped, st.Error, st.Emails = "", err.Error(), emails })
+		return err
+	}
 	start := s.opts.Now()
 	s.mu.Lock()
-	last, ok := s.last[r.ID]
+	last, scanned := s.last[r.ID]
+	prev := s.emails[r.ID]
 	s.mu.Unlock()
 	since := start.Add(-s.opts.Lookback)
-	if ok {
+	switch {
+	case scanned && grew(prev, emails):
+		// A new address may have authored commits before the last scan:
+		// look back the full window again.
+	case scanned:
 		since = last.Add(-overlap)
-	} else if lt, err := projector.LatestCommitterTime(ctx, s.opts.Read, r.ID); err == nil && !lt.IsZero() && lt.After(since) {
-		since = lt.Add(-overlap)
+	default:
+		if lt, err := projector.LatestCommitterTime(ctx, s.opts.Read, r.ID); err == nil && !lt.IsZero() && lt.After(since) {
+			since = lt.Add(-overlap)
+		}
 	}
-	commits, err := s.Log(ctx, r, since, emails)
+	commits, malformed, err := s.Log(ctx, git, r, since, emails)
 	if err == nil {
 		err = s.append(ctx, r.ID, commits)
 	}
@@ -376,26 +399,63 @@ func (s *Scanner) scanRepo(ctx context.Context, r model.Repo) error {
 	}
 	s.mu.Lock()
 	s.last[r.ID] = start
+	s.emails[r.ID] = emails
 	s.mu.Unlock()
 	at := start.UTC()
 	s.setStatus(r, func(st *RepoStatus) {
 		st.Skipped, st.Error, st.Emails, st.LastScan = "", "", emails, &at
 		st.Commits += len(commits)
+		st.Malformed += malformed
 	})
 	return nil
 }
 
-// logFormat separates commits with RS and fields with US; --name-only lists
-// the changed files after each header.
-const logFormat = "--format=%x1e%H%x1f%aI%x1f%cI%x1f%ae%x1f%s"
+// grew reports whether cur holds an address prev does not.
+func grew(prev, cur []string) bool {
+	for _, e := range cur {
+		if !slices.Contains(prev, e) {
+			return true
+		}
+	}
+	return false
+}
+
+// gitBinary resolves the git executable with exec.LookPath. On Windows a
+// .cmd or .bat shim is refused: it would run through cmd.exe, which parses
+// the arguments again.
+func (s *Scanner) gitBinary() (string, error) {
+	p, err := exec.LookPath(s.opts.Git)
+	if err != nil {
+		return "", errors.New("git: the git binary was not found")
+	}
+	if goruntime.GOOS == "windows" {
+		switch strings.ToLower(filepath.Ext(p)) {
+		case ".cmd", ".bat":
+			return "", errors.New("git: refusing a .cmd/.bat git shim; put git.exe on PATH")
+		}
+	}
+	return p, nil
+}
+
+// commitMarker starts each commit in the log output. It is a token no path
+// can equal: git paths are repo-relative and never start with "/".
+const commitMarker = "/tally-commit"
+
+// logFormat is NUL-separated; with -z the file names are NUL-terminated
+// too. NUL cannot occur in a subject or a path, so no subject can break the
+// parse (newlines and control characters included).
+const logFormat = "--format=" + commitMarker + "%x00%H%x00%aI%x00%cI%x00%ae%x00%s%x00"
 
 // Args returns the git arguments of a scan. emails must not be empty:
-// without --author git log returns every author's commits.
+// without --author git log returns every author's commits. Stash, notes and
+// prefetch refs are excluded from --all: they are not commits the user made
+// on a branch.
 func Args(root string, since time.Time, emails []string) ([]string, error) {
 	if len(emails) == 0 {
 		return nil, errors.New("git: refusing to run git log without --author")
 	}
-	args := []string{"-c", "core.quotepath=false", "-c", "log.showSignature=false", "-C", root, "log", "--all",
+	args := []string{"-c", "core.quotepath=false", "-c", "log.showSignature=false", "-C", root, "log",
+		"--exclude=refs/stash", "--exclude=refs/notes/*", "--exclude=refs/prefetch/*", "--all",
 		"--since=" + since.UTC().Format(time.RFC3339), "--fixed-strings", "--regexp-ignore-case"}
 	for _, e := range emails {
 		if e == "" {
@@ -403,31 +463,48 @@ func Args(root string, since time.Time, emails []string) ([]string, error) {
 		}
 		args = append(args, "--author=<"+e+">")
 	}
-	return append(args, logFormat, "--name-only", "--no-color", "--no-renames"), nil
+	return append(args, logFormat, "-z", "--name-only", "--no-color", "--no-renames"), nil
 }
 
-// Log runs git log for one repo and parses its commits.
-func (s *Scanner) Log(ctx context.Context, r model.Repo, since time.Time, emails []string) ([]model.Commit, error) {
+// Log runs git log (the binary git) for one repo and parses its commits;
+// malformed counts the records it skipped.
+func (s *Scanner) Log(ctx context.Context, git string, r model.Repo, since time.Time, emails []string) ([]model.Commit, int, error) {
 	args, err := Args(r.Root, since, emails)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.opts.Timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, s.opts.Git, args...)
+	cmd := exec.CommandContext(ctx, git, args...)
 	cmd.Env = gitEnv()
 	hideWindow(cmd)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if len(msg) > 200 {
-			msg = msg[:200]
-		}
-		return nil, fmt.Errorf("git log: %w: %s", err, msg)
+		// git's output is not echoed: errors carry no repository content.
+		return nil, 0, fmt.Errorf("git log failed: %w", err)
 	}
-	return ParseLog(r.ID, out)
+	commits, malformed := ParseLog(r.ID, out)
+	return commits, malformed, nil
+}
+
+// RepoEmail runs `git -C <root> config user.email` (which includes the
+// global config) with the scanner's git binary and environment; "" when it
+// fails. It is the default [Options.RepoEmail].
+func (s *Scanner) RepoEmail(ctx context.Context, root string) string {
+	git, err := s.gitBinary()
+	if err != nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, git, "-C", root, "config", "user.email")
+	cmd.Env = gitEnv()
+	hideWindow(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 // gitEnv is the environment for git: the daemon's, without variables that
@@ -446,37 +523,44 @@ func gitEnv() []string {
 	return append(env, "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C")
 }
 
-// ParseLog parses the output of git log with [logFormat] and --name-only.
-func ParseLog(repoID string, out []byte) ([]model.Commit, error) {
-	var commits []model.Commit
-	for _, rec := range bytes.Split(out, []byte{0x1e}) {
-		rec = bytes.Trim(rec, "\r\n")
-		if len(rec) == 0 {
+var shaRe = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// token returns a NUL-separated output token without the newline git puts
+// between a commit header and its file list.
+func token(s string) string { return strings.TrimLeft(s, "\r\n") }
+
+// ParseLog parses the output of git log with [logFormat], -z and
+// --name-only. A record that does not parse is skipped and counted; its
+// text never appears in an error or a log.
+func ParseLog(repoID string, out []byte) (commits []model.Commit, malformed int) {
+	toks := strings.Split(string(out), "\x00")
+	for i := 0; i < len(toks); i++ {
+		if token(toks[i]) != commitMarker {
 			continue
 		}
-		lines := strings.Split(strings.ReplaceAll(string(rec), "\r\n", "\n"), "\n")
-		f := strings.SplitN(lines[0], "\x1f", 5)
-		if len(f) != 5 {
-			return nil, fmt.Errorf("git: unexpected log record %q", lines[0])
+		if i+5 >= len(toks) {
+			malformed++
+			break
 		}
-		at, err := time.Parse(time.RFC3339, f[1])
-		if err != nil {
-			return nil, fmt.Errorf("git: author date: %w", err)
-		}
-		ct, err := time.Parse(time.RFC3339, f[2])
-		if err != nil {
-			return nil, fmt.Errorf("git: committer date: %w", err)
+		f := toks[i+1 : i+6]
+		i += 5
+		at, aerr := time.Parse(time.RFC3339, f[1])
+		ct, cerr := time.Parse(time.RFC3339, f[2])
+		if !shaRe.MatchString(f[0]) || aerr != nil || cerr != nil {
+			malformed++
+			continue
 		}
 		c := model.Commit{RepoID: repoID, SHA: f[0], AuthorTime: at.UTC(), CommitterTime: ct.UTC(),
 			AuthorEmail: strings.ToLower(f[3]), Subject: f[4], FilesChanged: []string{}}
-		for _, l := range lines[1:] {
-			if l = strings.TrimSpace(l); l != "" && !slices.Contains(c.FilesChanged, l) {
-				c.FilesChanged = append(c.FilesChanged, l)
+		for i+1 < len(toks) && token(toks[i+1]) != commitMarker {
+			i++
+			if p := token(toks[i]); p != "" && !slices.Contains(c.FilesChanged, p) {
+				c.FilesChanged = append(c.FilesChanged, p)
 			}
 		}
 		commits = append(commits, c)
 	}
-	return commits, nil
+	return commits, malformed
 }
 
 // CommitEventID is the event id of a commit: stable, so rescans and

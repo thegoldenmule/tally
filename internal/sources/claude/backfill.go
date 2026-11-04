@@ -2,13 +2,16 @@ package claude
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -191,34 +194,87 @@ func (b *Backfill) Roots(ctx context.Context) ([]string, error) {
 	}
 	var roots []string
 	for _, p := range paths {
-		if !strings.EqualFold(filepath.Ext(p), ".jsonl") || !filepath.IsAbs(p) {
-			continue
+		if !strings.EqualFold(filepath.Ext(p), ".jsonl") || !filepath.IsAbs(p) || isUNC(p) {
+			continue // a network share is never scanned
 		}
 		roots = append(roots, filepath.Clean(filepath.Dir(filepath.Dir(p))))
 	}
 	if len(roots) == 0 && b.opts.FallbackRoots != nil {
 		for _, r := range b.opts.FallbackRoots() {
-			if r != "" {
+			if r != "" && !isUNC(r) {
 				roots = append(roots, filepath.Clean(r))
 			}
 		}
 	}
-	slices.Sort(roots)
-	return slices.Compact(roots), nil
+	return dedupeRoots(roots), nil
 }
 
-// transcriptFiles lists the session and subagent transcripts under root.
+// isUNC reports whether p is a UNC path (\\server\share or //server/share).
+func isUNC(p string) bool {
+	return strings.HasPrefix(p, `\\`) || strings.HasPrefix(p, "//")
+}
+
+// foldCase reports whether paths compare case-insensitively on this OS.
+var foldCase = goruntime.GOOS == "windows" || goruntime.GOOS == "darwin"
+
+// dedupeRoots sorts roots and drops duplicates (case-insensitively on
+// Windows and macOS).
+func dedupeRoots(roots []string) []string {
+	key := func(s string) string {
+		if foldCase {
+			return strings.ToLower(s)
+		}
+		return s
+	}
+	slices.SortFunc(roots, func(a, b string) int { return strings.Compare(key(a), key(b)) })
+	return slices.CompactFunc(roots, func(a, b string) bool { return key(a) == key(b) })
+}
+
+// transcriptFiles lists the session and subagent transcripts under root:
+// regular files only (no FIFOs or devices), and nothing whose real path
+// leaves the root through a symlink.
 func transcriptFiles(root string) []string {
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil
+	}
 	var files []string
 	for _, pat := range []string{
 		filepath.Join(root, "*", "*.jsonl"),
 		filepath.Join(root, "*", "*", "subagents", "*.jsonl"),
 	} {
 		m, _ := filepath.Glob(pat)
-		files = append(files, m...)
+		for _, f := range m {
+			if fi, err := os.Lstat(f); err != nil || !fi.Mode().IsRegular() {
+				continue
+			}
+			real, err := filepath.EvalSymlinks(f)
+			if err != nil {
+				continue
+			}
+			if rel, err := filepath.Rel(realRoot, real); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				continue
+			}
+			files = append(files, f)
+		}
 	}
 	slices.Sort(files)
 	return files
+}
+
+// headBytes is how much of a file's start headHash covers.
+const headBytes = 4096
+
+// headHash hashes the first min(n, headBytes) bytes of f, so a rewritten
+// file that did not get shorter is still noticed.
+func headHash(f *os.File, n int64) (string, error) {
+	n = min(n, headBytes)
+	buf := make([]byte, n)
+	if _, err := f.ReadAt(buf, 0); err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	sum := sha256.Sum256(buf)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // Pass scans every root once and returns what it did.
@@ -263,40 +319,53 @@ func (b *Backfill) Pass(ctx context.Context) (BackfillStats, error) {
 
 // file reads one transcript from its stored offset.
 func (b *Backfill) file(ctx context.Context, path string, pass *BackfillStats) error {
-	fi, err := os.Stat(path)
+	fi, err := os.Lstat(path)
 	if err != nil {
 		return err
 	}
+	if !fi.Mode().IsRegular() {
+		return nil // listed as regular, replaced since: skip
+	}
 	mtime := fi.ModTime().UTC().Format(time.RFC3339Nano)
-	var offset int64
-	var state TranscriptState
 	row, err := db.New(b.opts.Read).GetBackfillOffset(ctx, path)
-	switch {
-	case err == nil:
-		if row.Size == fi.Size() && row.Mtime == mtime && row.Offset == fi.Size() {
-			return nil // unchanged
-		}
-		offset, state.PromptID = row.Offset, row.PromptID
-		if fi.Size() < row.Offset {
-			// Shorter than what was read: rewritten or truncated. Read it
-			// again from the start; event ids deduplicate what was seen.
-			offset, state = 0, TranscriptState{}
-			pass.Truncated++
-		}
-	case !errors.Is(err, sql.ErrNoRows):
+	known := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	pass.Files++
+	if known && row.Size == fi.Size() && row.Mtime == mtime && row.Offset == fi.Size() {
+		return nil // unchanged
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	var offset int64
+	var state TranscriptState
+	if known {
+		offset, state.PromptID = row.Offset, row.PromptID
+		rewritten := fi.Size() < row.Offset
+		if !rewritten && row.HeadHash != "" {
+			h, err := headHash(f, row.Offset)
+			if err != nil {
+				return err
+			}
+			rewritten = h != row.HeadHash
+		}
+		if rewritten {
+			// Shorter than what was read, or its start changed: rewritten
+			// or truncated. Read it again from the start; event ids
+			// deduplicate what was seen.
+			offset, state = 0, TranscriptState{}
+			pass.Truncated++
+		}
+	}
+	pass.Files++
 	if _, err := f.Seek(offset, io.SeekStart); err != nil {
 		return err
 	}
 	p := &TranscriptParser{Path: path, State: state}
-	n, err := p.Parse(f)
+	n, err := p.Parse(ctx, f)
 	if err != nil {
 		return err
 	}
@@ -304,8 +373,12 @@ func (b *Backfill) file(ctx context.Context, path string, pass *BackfillStats) e
 	if err := b.append(ctx, p.Events()); err != nil {
 		return err
 	}
+	head, err := headHash(f, offset+n)
+	if err != nil {
+		return err
+	}
 	return db.New(b.opts.Write).UpsertBackfillOffset(ctx, db.UpsertBackfillOffsetParams{
-		Path: path, Offset: offset + n, Size: fi.Size(), Mtime: mtime, PromptID: p.State.PromptID,
+		Path: path, Offset: offset + n, Size: fi.Size(), Mtime: mtime, HeadHash: head, PromptID: p.State.PromptID,
 		ScannedAt: store.FormatTime(b.opts.Now()),
 	})
 }

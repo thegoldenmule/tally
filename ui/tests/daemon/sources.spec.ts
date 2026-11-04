@@ -135,3 +135,20 @@ test('ignore and track a repository', async ({ page }) => {
   await expect(toggle).not.toBeChecked()
   await expect.poll(ignored).toBe(false)
 })
+
+test('save an identity email', async ({ page }) => {
+  await signIn(page)
+  await page.goto('/#/sources')
+  const form = page.getByRole('form', { name: 'Identity emails' })
+  await form.getByLabel('Your emails').fill('E2E-Identity@Example.com')
+  await form.getByRole('button', { name: 'Save emails' }).click()
+  const emails = async () => ((await (await page.request.get('/api/settings')).json()) as { identity: { emails: string[] } }).identity.emails
+  try {
+    await expect.poll(emails).toContain('e2e-identity@example.com')
+    await page.reload()
+    await expect(form.getByLabel('Your emails')).toHaveValue(/e2e-identity@example\.com/)
+  } finally {
+    // Put the shared daemon's setting back (null resets a key to its default).
+    await page.request.put('/api/settings', { data: { identity: { emails: null } } })
+  }
+})

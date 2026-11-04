@@ -28,7 +28,7 @@ func fixtureTranscript(t *testing.T, name string) []byte {
 func parse(t *testing.T, b []byte) *TranscriptParser {
 	t.Helper()
 	p := &TranscriptParser{Path: "/x/s.jsonl"}
-	n, err := p.Parse(bytes.NewReader(b))
+	n, err := p.Parse(context.Background(), bytes.NewReader(b))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestParseUnknownAndPartialLines(t *testing.T) {
 	body := strings.Join(lines, "\n") + "\n"
 	partial := assistantLine("a1", t0.Add(time.Second))[:20]
 	p := &TranscriptParser{}
-	n, err := p.Parse(strings.NewReader(body + partial))
+	n, err := p.Parse(context.Background(), strings.NewReader(body+partial))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestParseOversizedLine(t *testing.T) {
 	big := `{"type":"api-request","params":"` + strings.Repeat("x", MaxTranscriptLine+10) + `"}`
 	body := big + "\n" + userLine("u1", "p1", "typed", t0) + "\n"
 	p := &TranscriptParser{}
-	n, err := p.Parse(strings.NewReader(body))
+	n, err := p.Parse(context.Background(), strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}

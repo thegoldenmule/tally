@@ -285,7 +285,7 @@ func TestArgsNeverWithoutAuthor(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(args, " ")
-	for _, want := range []string{"-C /r log --all", "--since=2026-11-01T00:00:00Z", "--author=<a@x.com>", "--author=<b@y.com>", "--fixed-strings"} {
+	for _, want := range []string{"-C /r log --exclude=refs/stash --exclude=refs/notes/* --exclude=refs/prefetch/* --all", " -z ", "--since=2026-11-01T00:00:00Z", "--author=<a@x.com>", "--author=<b@y.com>", "--fixed-strings"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("args %q lack %q", joined, want)
 		}
@@ -299,19 +299,94 @@ func TestEmails(t *testing.T) {
 	}
 }
 
-func TestParseLog(t *testing.T) {
-	out := "\x1eabc\x1f2026-11-02T10:00:00+01:00\x1f2026-11-02T10:05:00+01:00\x1fMe@X.com\x1ffix: a | b\n\nsrc/a.go\nsrc/b c.go\n" +
-		"\x1edef\x1f2026-11-02T11:00:00Z\x1f2026-11-02T11:00:00Z\x1fme@x.com\x1fmerge\n"
-	cs, err := git.ParseLog("r1", []byte(out))
-	if err != nil {
-		t.Fatal(err)
+const (
+	sha1 = "0123456789abcdef0123456789abcdef01234567"
+	sha2 = "89abcdef0123456789abcdef0123456789abcdef"
+	sha3 = "fedcba9876543210fedcba9876543210fedcba98"
+)
+
+// record is one commit as git log -z prints it with logFormat and
+// --name-only: the header, then "\n" and the NUL-terminated files.
+func record(sha, at, ct, email, subject string, files ...string) string {
+	s := "/tally-commit\x00" + sha + "\x00" + at + "\x00" + ct + "\x00" + email + "\x00" + subject + "\x00"
+	if len(files) > 0 {
+		s += "\x00\n" + strings.Join(files, "\x00") + "\x00"
 	}
-	if len(cs) != 2 || cs[0].SHA != "abc" || !cs[0].AuthorTime.Equal(time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)) ||
-		cs[0].AuthorTime.Location() != time.UTC || cs[0].Subject != "fix: a | b" || cs[0].AuthorEmail != "me@x.com" ||
-		!slices.Equal(cs[0].FilesChanged, []string{"src/a.go", "src/b c.go"}) || len(cs[1].FilesChanged) != 0 || cs[1].FilesChanged == nil {
+	return s + "\x00"
+}
+
+func TestParseLog(t *testing.T) {
+	out := record(sha1, "2026-11-02T10:00:00+01:00", "2026-11-02T10:05:00+01:00", "Me@X.com",
+		"fix: a | b \x1e with\nnewline and /tally-commit", "src/a.go", "src/b c.go", "src/new\nline.go") +
+		record(sha2, "2026-11-02T11:00:00Z", "2026-11-02T11:00:00Z", "me@x.com", "merge") +
+		record("not-a-sha", "2026-11-02T11:00:00Z", "2026-11-02T11:00:00Z", "me@x.com", "SECRET subject") +
+		record(sha3, "yesterday", "2026-11-02T11:00:00Z", "me@x.com", "bad date")
+	cs, malformed := git.ParseLog("r1", []byte(out))
+	if malformed != 2 || len(cs) != 2 {
+		t.Fatalf("%d malformed, %+v", malformed, cs)
+	}
+	if cs[0].SHA != sha1 || !cs[0].AuthorTime.Equal(time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)) ||
+		cs[0].AuthorTime.Location() != time.UTC || cs[0].Subject != "fix: a | b \x1e with\nnewline and /tally-commit" || cs[0].AuthorEmail != "me@x.com" ||
+		!slices.Equal(cs[0].FilesChanged, []string{"src/a.go", "src/b c.go", "src/new\nline.go"}) || len(cs[1].FilesChanged) != 0 || cs[1].FilesChanged == nil {
 		t.Fatalf("%+v", cs)
 	}
-	if _, err := git.ParseLog("r1", []byte("\x1ebroken")); err == nil {
-		t.Fatal("want an error")
+	if cs, n := git.ParseLog("r1", []byte("/tally-commit\x00truncated")); len(cs) != 0 || n != 1 {
+		t.Fatalf("truncated: %v %d", cs, n)
+	}
+}
+
+// Real git output with a subject full of separators and control
+// characters parses, and stash commits are not the user's commits.
+func TestScannerHandlesOddSubjectsAndStash(t *testing.T) {
+	isolateGit(t)
+	d := openStore(t)
+	now := time.Now().Truncate(time.Second)
+	a := newRepo(t, "me@example.com")
+	a.commit("me@example.com", "a.go", "odd \x1e subject\x1f with separators", now.Add(-time.Hour))
+	if err := os.WriteFile(filepath.Join(a.root, "a.go"), []byte("work in progress"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.git([]string{"GIT_AUTHOR_EMAIL=me@example.com", "GIT_COMMITTER_EMAIL=me@example.com", "GIT_AUTHOR_NAME=A", "GIT_COMMITTER_NAME=A"}, "stash", "-q")
+	if a.git(nil, "stash", "list") == "" {
+		t.Fatal("no stash made")
+	}
+	discover(t, d, a.root, "me@example.com", false)
+	s := git.New(git.Options{Appender: d, Read: d.ReadDB()})
+	if err := s.ScanAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := commits(t, d)
+	if len(got) != 1 || got[0].Subject != "odd \x1e subject\x1f with separators" {
+		t.Fatalf("commits %+v", got)
+	}
+	if st := s.Report().Repos[0]; st.Malformed != 0 || st.Error != "" {
+		t.Fatalf("status %+v", st)
+	}
+}
+
+// When a repo's email set grows, the next scan looks back the whole window
+// again: the new identity's older commits are found.
+func TestScannerRescansWhenEmailsGrow(t *testing.T) {
+	isolateGit(t)
+	d := openStore(t)
+	now := time.Now().Truncate(time.Second)
+	a := newRepo(t, "me@example.com")
+	a.commit("work@corp.example", "w.go", "older work commit", now.Add(-10*24*time.Hour))
+	a.commit("me@example.com", "m.go", "mine", now.Add(-time.Hour))
+	id := discover(t, d, a.root, "me@example.com", false)
+	var identity []string
+	s := git.New(git.Options{Appender: d, Read: d.ReadDB(), Emails: func() []string { return identity }})
+	if err := s.ScanRepos(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if got := subjects(commits(t, d)); !slices.Equal(got, []string{"mine"}) {
+		t.Fatalf("first scan %v", got)
+	}
+	identity = []string{"work@corp.example"}
+	if err := s.ScanRepos(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if got := subjects(commits(t, d)); !slices.Equal(got, []string{"mine", "older work commit"}) {
+		t.Fatalf("after adding an email %v", got)
 	}
 }

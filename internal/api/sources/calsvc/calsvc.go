@@ -13,7 +13,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
 
@@ -25,11 +24,6 @@ import (
 
 // TestTimeout bounds one test fetch, every redirect probe included.
 const TestTimeout = 30 * time.Second
-
-// maxRedirectProbes bounds how many unapproved redirect hosts one test
-// collects: each refused host is allowed for the next probe, so the whole
-// redirect chain is reported at once.
-const maxRedirectProbes = 5
 
 // testSourceID names test fetches in egress errors and logs.
 const testSourceID = "test"
@@ -204,10 +198,11 @@ func (s *Service) refresh() {
 
 // Test implements sources.Calendars: it fetches the source through the
 // egress client with exactly the rules it would have once saved (its own
-// host plus b.ApprovedHosts) and expands the window. A redirect to another
-// host is refused by egress; that host is reported in
-// HostsNeedingApproval, and probing continues past it so a whole redirect
-// chain is reported at once.
+// host plus b.ApprovedHosts) and expands the window. No request ever goes
+// to any other host: a redirect elsewhere is refused by egress before it is
+// followed (the secret URL and credentials never reach it), and only that
+// first refused hop is reported in HostsNeedingApproval. Once the user
+// approves it, the next Test may report the next hop.
 func (s *Service) Test(ctx context.Context, b sources.CalendarSourceBody) (sources.CalendarTestResult, error) {
 	res := sources.CalendarTestResult{HostsNeedingApproval: []string{}}
 	secret, host, err := Secret(b)
@@ -220,39 +215,27 @@ func (s *Service) Test(ctx context.Context, b sources.CalendarSourceBody) (sourc
 	if newClient == nil {
 		newClient = egress.New
 	}
-	allowed := slices.Clone(b.ApprovedHosts)
 	w := calendar.WindowAt(s.now())
-	var feed calendar.Feed
-	for range maxRedirectProbes + 1 {
-		client := newClient(calendar.Rules(testSourceID, host, allowed))
-		var f calendar.Fetcher
-		switch b.Kind {
-		case model.CalendarICSURL:
-			f = calendar.NewICSURLFetcher(client, secret)
-		case model.CalendarICSFile:
-			f = calendar.FileFetcher{Path: secret}
-		case model.CalendarCalDAV:
-			c, perr := calendar.ParseCalDAVSecret(secret)
-			if perr != nil {
-				return res, sources.Invalid(perr.Error())
-			}
-			f = calendar.NewCalDAVFetcher(client, c, s.now)
+	client := newClient(calendar.Rules(testSourceID, host, b.ApprovedHosts))
+	var f calendar.Fetcher
+	switch b.Kind {
+	case model.CalendarICSURL:
+		f = calendar.NewICSURLFetcher(client, secret)
+	case model.CalendarICSFile:
+		f = calendar.FileFetcher{Path: secret}
+	case model.CalendarCalDAV:
+		c, perr := calendar.ParseCalDAVSecret(secret)
+		if perr != nil {
+			return res, sources.Invalid(perr.Error())
 		}
-		feed, err = f.Fetch(ctx, w)
-		var be *egress.BlockedError
-		if err == nil || !errors.As(err, &be) || be.Reason != egress.ReasonHostNotAllowed {
-			break
-		}
-		blocked := strings.ToLower(be.Host)
-		if blocked == "" || blocked == host || slices.Contains(allowed, blocked) {
-			break
-		}
-		res.HostsNeedingApproval = append(res.HostsNeedingApproval, blocked)
-		allowed = append(allowed, blocked)
+		f = calendar.NewCalDAVFetcher(client, c, s.now)
 	}
-	if len(res.HostsNeedingApproval) > 0 {
-		res.Error = "the server redirects to " + strings.Join(res.HostsNeedingApproval, ", ") +
-			"; approve the host to allow it for this source"
+	feed, err := f.Fetch(ctx, w)
+	var be *egress.BlockedError
+	if err != nil && errors.As(err, &be) && be.Reason == egress.ReasonHostNotAllowed && be.Host != "" {
+		blocked := strings.ToLower(be.Host)
+		res.HostsNeedingApproval = append(res.HostsNeedingApproval, blocked)
+		res.Error = "the server redirects to " + blocked + "; approve the host to allow it for this source, then test again"
 		return res, nil
 	}
 	if err != nil {

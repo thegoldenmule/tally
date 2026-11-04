@@ -3,6 +3,8 @@ package turns
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -32,6 +34,13 @@ func IsHumanPrompt(tr events.ClaudeTranscriptSeenV1) bool {
 	return false
 }
 
+// TranscriptKey is the turn key of a human transcript prompt that carries no
+// promptId (older Claude Code): "transcript:" + its line uuid. Backfill
+// stamps it, in file order, into the prompt_id of the lines that follow
+// such a prompt, so the projection never has to guess which turn a line
+// belongs to.
+func TranscriptKey(uuid string) string { return transcriptKeyPrefix + uuid }
+
 // attendedPrompt reports whether a human prompt was typed interactively.
 func attendedPrompt(tr events.ClaudeTranscriptSeenV1) bool {
 	return tr.PromptSource == "typed" || tr.TurnOrigin == "human"
@@ -43,33 +52,69 @@ func transcript(ctx context.Context, q *db.Queries, env events.Envelope, tr even
 	if tr.SessionID == "" {
 		return projections.Skip(errors.New("turns: transcript line without a session id"))
 	}
-	at := pjutil.Time(env.OccurredAt)
 	kind, key, attended := factTranscriptHeartbeat, tr.PromptID, false
 	if IsHumanPrompt(tr) {
 		kind, attended = factTranscriptPrompt, attendedPrompt(tr)
 		if key == "" {
-			key = transcriptKeyPrefix + tr.UUID
+			key = TranscriptKey(tr.UUID)
 		}
 	} else if key == "" {
-		// No promptId (older Claude Code): the line belongs to the latest
-		// transcript prompt of the session at or before it.
-		p, err := q.LatestTurnFactOfKindAtOrBefore(ctx, db.LatestTurnFactOfKindAtOrBeforeParams{
-			SessionID: tr.SessionID, HookEvent: factTranscriptPrompt, At: at})
-		if pjutil.NotFound(err) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		key = p.PromptID
+		return nil // belongs to no prompt (backfill stamps the key in file order)
+	}
+	repoID, repoRoot, err := repoForCwd(ctx, q, tr.Cwd)
+	if err != nil {
+		return err
 	}
 	if err := q.InsertTurnFact(ctx, db.InsertTurnFactParams{
-		EventID: env.ID, SessionID: tr.SessionID, PromptID: key, At: at, HookEvent: kind,
-		Cwd: tr.Cwd, Branch: tr.GitBranch, Attended: pjutil.Int(attended), FilePathsJson: "[]",
+		EventID: env.ID, SessionID: tr.SessionID, PromptID: key, At: pjutil.Time(env.OccurredAt), HookEvent: kind,
+		Cwd: tr.Cwd, RepoID: repoID, RepoRoot: repoRoot, Branch: tr.GitBranch, Attended: pjutil.Int(attended), FilePathsJson: "[]",
 	}); err != nil {
 		return err
 	}
-	return recompute(ctx, q, tr.SessionID, key)
+	if err := recompute(ctx, q, tr.SessionID, key); err != nil {
+		return err
+	}
+	if kind == factTranscriptPrompt {
+		return recomputeOtherSessions(ctx, q, tr.SessionID, key)
+	}
+	return nil
+}
+
+// foldCase reports whether paths compare case-insensitively on this OS.
+var foldCase = runtime.GOOS == "windows" || runtime.GOOS == "darwin"
+
+func normPath(p string) string {
+	p = filepath.ToSlash(filepath.Clean(p))
+	if foldCase {
+		p = strings.ToLower(p)
+	}
+	return p
+}
+
+// repoForCwd maps a transcript line's cwd to the known repo whose root is
+// the longest path prefix of it (transcripts carry no repo root). Paths are
+// case-folded on Windows and macOS.
+func repoForCwd(ctx context.Context, q *db.Queries, cwd string) (string, string, error) {
+	if cwd == "" {
+		return "", "", nil
+	}
+	rs, err := q.ListRepos(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	c := normPath(cwd)
+	var id, root string
+	best := -1
+	for _, r := range rs {
+		if r.Root == "" {
+			continue
+		}
+		rr := normPath(r.Root)
+		if (c == rr || strings.HasPrefix(c, strings.TrimSuffix(rr, "/")+"/")) && len(rr) > best {
+			id, root, best = r.ID, r.Root, len(rr)
+		}
+	}
+	return id, root, nil
 }
 
 // near returns the stored-time bounds at ± DedupeTolerance.
@@ -81,14 +126,36 @@ func near(at string) (string, string, error) {
 	return pjutil.Time(t.Add(-DedupeTolerance)), pjutil.Time(t.Add(DedupeTolerance)), nil
 }
 
-// hookPromptNear reports whether the transcript prompt keyed key, at at,
-// duplicates a hook UserPromptSubmit of the same session that has another
-// key: a transcript prompt without a promptId matches any hook prompt
-// within ±2 s; one with a promptId matches only hook prompts that carry no
-// prompt_id themselves (keyed by event id). Same-key hook prompts are
-// found by the caller.
-func hookPromptNear(ctx context.Context, q *db.Queries, session, key, at string) (bool, error) {
-	from, to, err := near(at)
+// transcriptDuplicate reports whether the transcript prompt p (keyed key in
+// session) duplicates a prompt seen elsewhere:
+//   - with a promptId (a global UUID): a hook prompt with that id in
+//     another session, or a transcript prompt with that id in another
+//     session that sorts first by (time, session, event id) (a forked
+//     session's transcript repeats its parent's prompts);
+//   - in the same session: a hook prompt of another key within ±2 s, when
+//     either side has no promptId of its own.
+//
+// Same-key hook prompts of the session are found by the caller.
+func transcriptDuplicate(ctx context.Context, q *db.Queries, session, key string, p db.TurnFact) (bool, error) {
+	noID := strings.HasPrefix(key, transcriptKeyPrefix)
+	if !noID {
+		facts, err := q.ListPromptFactsByPromptID(ctx, key)
+		if err != nil {
+			return false, err
+		}
+		for _, f := range facts {
+			if f.SessionID == session {
+				continue
+			}
+			if f.HookEvent == hookUserPromptSubmit {
+				return true, nil
+			}
+			if f.At < p.At || (f.At == p.At && (f.SessionID < session || (f.SessionID == session && f.EventID < p.EventID))) {
+				return true, nil
+			}
+		}
+	}
+	from, to, err := near(p.At)
 	if err != nil {
 		return false, err
 	}
@@ -97,7 +164,6 @@ func hookPromptNear(ctx context.Context, q *db.Queries, session, key, at string)
 	if err != nil {
 		return false, err
 	}
-	noID := strings.HasPrefix(key, transcriptKeyPrefix)
 	for _, h := range hooks {
 		if h.PromptID == key {
 			continue
@@ -156,6 +222,28 @@ func recomputeTranscriptNear(ctx context.Context, q *db.Queries, session string,
 		}
 		done[f.PromptID] = true
 		if err := recompute(ctx, q, session, f.PromptID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// recomputeOtherSessions recomputes the turns of key in every other
+// session after a prompt with that promptId arrived in session (forked
+// sessions share prompt ids).
+func recomputeOtherSessions(ctx context.Context, q *db.Queries, session, key string) error {
+	if key == "" || strings.HasPrefix(key, transcriptKeyPrefix) || strings.HasPrefix(key, "event:") {
+		return nil
+	}
+	sessions, err := q.ListSessionsWithPromptID(ctx, key)
+	if err != nil {
+		return err
+	}
+	for _, s := range sessions {
+		if s == session {
+			continue
+		}
+		if err := recompute(ctx, q, s, key); err != nil {
 			return err
 		}
 	}

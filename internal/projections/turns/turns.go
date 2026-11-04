@@ -25,9 +25,14 @@
 //   - otherwise a transcript prompt starts the turn (source "backfill",
 //     plus a prompt interaction), and transcript heartbeats count with the
 //     hook facts (a hook Stop still ends it);
-//   - deduplication joins on promptId first (the hook prompt_id); a
-//     transcript prompt without one (older Claude Code) is dropped when a
-//     hook UserPromptSubmit of the same session lies within ±2 s.
+//   - deduplication joins on promptId first (the hook prompt_id), across
+//     sessions too: promptId is a global UUID and a forked session's
+//     transcript repeats its parent's prompts, so the first prompt by
+//     (time, session) wins; a transcript prompt without one (older Claude
+//     Code) is dropped when a hook UserPromptSubmit of the same session lies
+//     within ±2 s;
+//   - a backfilled line is attributed to the known repo whose root is the
+//     longest prefix of its cwd.
 //
 // Both directions are recomputed, so a hook prompt ingested after its
 // transcript line still replaces the backfilled turn.
@@ -125,7 +130,10 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 		if err := fact(ctx, q, env, h, promptKey(env, h)); err != nil {
 			return err
 		}
-		return recomputeTranscriptNear(ctx, q, h.SessionID, env.OccurredAt)
+		if err := recomputeTranscriptNear(ctx, q, h.SessionID, env.OccurredAt); err != nil {
+			return err
+		}
+		return recomputeOtherSessions(ctx, q, h.SessionID, h.PromptID)
 	case hookStop, hookStopFailure, hookPostToolUse, hookPostToolUseFailure, hookSubagentStart, hookSubagentStop:
 		if h.HookEvent == hookSubagentStop && h.AgentType == "" {
 			return nil // internal agent (compaction, title generator): not a heartbeat
@@ -201,7 +209,7 @@ func recompute(ctx context.Context, q *db.Queries, session, key string) error {
 	if pi < 0 {
 		ti := slices.IndexFunc(facts, func(f db.TurnFact) bool { return f.HookEvent == factTranscriptPrompt })
 		if ti >= 0 {
-			dup, err := hookPromptNear(ctx, q, session, key, facts[ti].At)
+			dup, err := transcriptDuplicate(ctx, q, session, key, facts[ti])
 			if err != nil {
 				return err
 			}

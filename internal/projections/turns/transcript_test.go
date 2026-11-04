@@ -32,9 +32,14 @@ func (e *evs) hook(at time.Duration, ev, prompt string) {
 
 func (e *evs) line(at time.Duration, uuid, typ, prompt, source string) {
 	e.t.Helper()
-	tr := events.ClaudeTranscriptSeenV1{SessionID: "s", UUID: uuid, Timestamp: tt0.Add(at), LineType: typ, PromptID: prompt,
-		PromptSource: source, Cwd: "/r/t", GitBranch: "feat", TranscriptPath: "/p/s.jsonl"}
-	d, err := events.NewDraft(events.SessionStream("s"), tr, events.Meta{ID: "transcript:" + uuid, Source: events.SourceBackfill, OccurredAt: tt0.Add(at)})
+	e.lineIn("s", at, uuid, typ, prompt, source)
+}
+
+func (e *evs) lineIn(session string, at time.Duration, uuid, typ, prompt, source string) {
+	e.t.Helper()
+	tr := events.ClaudeTranscriptSeenV1{SessionID: session, UUID: uuid, Timestamp: tt0.Add(at), LineType: typ, PromptID: prompt,
+		PromptSource: source, Cwd: "/r/t", GitBranch: "feat", TranscriptPath: "/p/" + session + ".jsonl"}
+	d, err := events.NewDraft(events.SessionStream(session), tr, events.Meta{ID: "transcript:" + session + ":" + uuid, Source: events.SourceBackfill, OccurredAt: tt0.Add(at)})
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -167,6 +172,49 @@ func TestTranscriptDedupedByTolerance(t *testing.T) {
 		t.Fatalf("turns %+v interactions %+v", turns, inter)
 	}
 	if turns[0].Source != SourceHook || turns[1].Source != SourceBackfill || turns[1].PromptID != "transcript:u2" {
+		t.Fatalf("turns %+v", turns)
+	}
+}
+
+// Lines after a prompt without a promptId carry the key backfill stamped
+// from file order (TranscriptKey of that prompt), so any order of the same
+// events gives the same rows.
+func TestPromptlessHeartbeatsAnyOrder(t *testing.T) {
+	e := &evs{t: t}
+	e.line(0, "u1", "user", "", "typed")
+	e.line(time.Minute, "a1", "assistant", TranscriptKey("u1"), "")
+	e.line(4*time.Minute, "a2", "assistant", TranscriptKey("u1"), "")
+	e.line(5*time.Minute, "u2", "user", "", "typed")
+	e.line(6*time.Minute, "a3", "assistant", TranscriptKey("u2"), "")
+	turns, inter := e.applyAll()
+	if len(turns) != 2 || len(inter) != 2 {
+		t.Fatalf("turns %+v interactions %+v", turns, inter)
+	}
+	if !turns[0].LastHeartbeatAt.Equal(tt0.Add(4*time.Minute)) || !turns[1].LastHeartbeatAt.Equal(tt0.Add(6*time.Minute)) {
+		t.Fatalf("turns %+v", turns)
+	}
+}
+
+// promptId is a global UUID: a forked session's transcript repeats the
+// parent's prompts, and only the first one counts, in any order.
+func TestTranscriptDedupedAcrossSessions(t *testing.T) {
+	e := &evs{t: t}
+	e.lineIn("parent", 0, "u1", "user", "p1", "typed")
+	e.lineIn("parent", time.Minute, "a1", "assistant", "p1", "")
+	e.lineIn("fork", 0, "u1", "user", "p1", "typed") // copied into the fork
+	e.lineIn("fork", 2*time.Minute, "u2", "user", "p2", "typed")
+	turns, _ := e.applyAll()
+	// One turn for p1 (equal times: the lower session id wins, deterministically).
+	if len(turns) != 2 || turns[0].PromptID != "p1" || turns[0].SessionID != "fork" || turns[1].SessionID != "fork" || turns[1].PromptID != "p2" {
+		t.Fatalf("turns %+v", turns)
+	}
+
+	// A hook prompt in another session wins over both.
+	e2 := &evs{t: t}
+	e2.lineIn("fork", 0, "u1", "user", "p1", "typed")
+	e2.hook(time.Second, "UserPromptSubmit", "p1") // session "s"
+	turns, _ = e2.applyAll()
+	if len(turns) != 1 || turns[0].SessionID != "s" || turns[0].Source != SourceHook {
 		t.Fatalf("turns %+v", turns)
 	}
 }
