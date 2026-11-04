@@ -66,12 +66,10 @@ func TestIncrementalEqualsRecompute(t *testing.T) {
 				envs[i-1], envs[i] = envs[i], envs[i-1]
 			}
 		}
-		dump := func(force bool) [][]string {
-			forceRecompute = force
-			defer func() { forceRecompute = false }()
+		dump := func(recomputeOnly bool) [][]string {
 			conn := storetest.OpenSQLite(t)
 			reg := projections.NewRegistry()
-			if err := reg.Register(New()); err != nil {
+			if err := reg.Register(Projector{recomputeOnly: recomputeOnly}); err != nil {
 				t.Fatal(err)
 			}
 			tx, err := conn.BeginTx(ctx, nil)
