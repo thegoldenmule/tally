@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Branch | `wp/K`, from `origin/main` at `b185759`, rebased onto `bf9d833` (WP V2 merged) |
+| Branch | `wp/K`, from `origin/main` at `b185759`, rebased onto `bf9d833` (WP V2), then `origin/main` with WP I (#16) merged in (one conflict in `compose.go`: I's `Catalog` deps and K's `Sources` deps, both kept) |
 | Date | 2026-11-03 |
 | Local OS | macOS (Darwin 25.3.0 arm64), Go 1.27.0, git 2.50.1, pnpm 11.1.3 |
 | Status | Done, except the per-source AllowPrivate toggle: **BLOCKED: CCR K-1** (that item only) |
@@ -45,6 +45,9 @@
 | `pnpm exec vitest run --project unit src/routes/sources` | 7 passed |
 | **`task check`** (after rebasing onto `bf9d833`) | **green**; only the existing oxlint warnings |
 | **`task e2e`** | **38 passed**, including `[daemon] sources.spec.ts` (ICS add with redirect approval, sync, remove; repo ignore/track) |
+| After merging `origin/main` (WP I): `task gen` | no diff |
+| After the merge: **`task check`** | **green** (the first run hit a one-off Vite dependency-optimisation failure in WP I's browser tests, `Cannot read properties of null (reading 'useEffect')`; `task test:ui` and a second `task check` passed: 187 UI tests) |
+| After the merge: **`task e2e`** | **39 passed**, incl. I's `catalog.spec.ts` and K's `sources.spec.ts`; I's Rules screen reads repo names from K's `GET /api/repos` |
 | `pgrep -fl 'daemon --port'` after the runs | nothing left running |
 
 Safety: tests use temp transcript roots, temp git repos with `GIT_CONFIG_GLOBAL` pointed at an empty file and a scratch `HOME`, and `keyring.MockInit()`. The Playwright daemon runs with `-tags tally_e2e` and `TALLY_E2E_MOCK_KEYRING=1`, so no calendar secret reaches the real keychain; its transcript roots are the fixture's nonexistent `/Users/me/...` paths and its `CLAUDE_CONFIG_DIR` is scratch. The real `~/.claude/projects` was never read.
