@@ -3,6 +3,7 @@ package store_test
 import (
 	"bytes"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -205,5 +206,52 @@ func TestPruneRollbackArtifacts(t *testing.T) {
 	}
 	if removed, err := store.PruneRollbackArtifacts(filepath.Join(dir, "missing"), now, now); err != nil || len(removed) != 0 {
 		t.Fatalf("missing dir: %v %v", removed, err)
+	}
+}
+
+// A reader holding a snapshot keeps the checkpoint from completing: the
+// purge still succeeds (the rows are deleted), it logs a warning, and the
+// next pass checkpoints even though it deletes nothing.
+func TestPurgeCheckpointBusyRetries(t *testing.T) {
+	var logs bytes.Buffer
+	path := filepath.Join(t.TempDir(), "tally.db")
+	d := openAt(t, path, store.Options{Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+	canary := []byte("CANARY-busy-checkpoint-prompt")
+	old := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := d.PutBlob(ctx, store.BlobPrompt, canary, old); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := d.ReadDB().Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	rtx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := rtx.QueryRowContext(ctx, "SELECT COUNT(*) FROM blobs").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("reader: %d %v", n, err)
+	}
+	if _, err := d.WriteDB().ExecContext(ctx, "PRAGMA busy_timeout = 0"); err != nil { // fail fast instead of waiting 5 s
+		t.Fatal(err)
+	}
+	rec, err := store.Purge(ctx, d, store.TextBlobKinds, old.Add(time.Hour), store.PurgeUser)
+	if err != nil || rec.Deleted != 1 {
+		t.Fatalf("purge with a reader: %+v %v", rec, err)
+	}
+	if !strings.Contains(logs.String(), "checkpoint incomplete") {
+		t.Fatalf("no warning logged:\n%s", logs.String())
+	}
+	_ = rtx.Rollback()
+	if rec, err := store.Purge(ctx, d, store.TextBlobKinds, old.Add(time.Hour), store.PurgeRetention); err != nil || rec.Deleted != 0 {
+		t.Fatalf("retry pass: %+v %v", rec, err)
+	}
+	if found := canaryFiles(t, path, canary); len(found) > 0 {
+		t.Fatalf("purged text survives in %v after the retry", found)
+	}
+	if fi, err := os.Stat(path + "-wal"); err == nil && fi.Size() != 0 {
+		t.Fatalf("WAL not truncated by the retry: %d bytes", fi.Size())
 	}
 }
