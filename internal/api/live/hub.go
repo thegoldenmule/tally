@@ -20,6 +20,9 @@ type Event struct {
 	// seq published so far and are not replayed.
 	Seq  int64
 	Data any
+	// late marks a stored-event message published after a newer seq (its
+	// Seq is that newer seq): a client that saw that id may have missed it.
+	late bool
 }
 
 // Hub fans SSE messages out to every connected /api/stream client and keeps
@@ -92,21 +95,28 @@ var streamTypes = func() map[reflect.Type]bool {
 }()
 
 // Publish sends data to every subscriber. seq > 0 marks a message derived
-// from stored event seq (kept for replay; seqs must not go backwards); seq
-// == 0 is an ephemeral message. Data must be a [StreamEvents] type.
+// from stored event seq (kept for replay); seq == 0 is an ephemeral
+// message. Data must be a [StreamEvents] type.
+//
+// Seqs may arrive out of order: the store reports concurrent commits in
+// whatever order their writers finish (store.Options.OnAppend). A message
+// older than the newest seq published is still sent, never dropped. Its SSE
+// id stays the newest seq (ids never go backwards, so Last-Event-ID keeps
+// meaning "everything up to here"), and it is replayed to a client resuming
+// from exactly that id, which may have disconnected before it was sent.
+// Every stream message is idempotent (day.changed and friends only
+// invalidate queries), so such a client may see it twice.
 func (h *Hub) Publish(seq int64, data any) error {
 	if !streamTypes[reflect.TypeOf(data)] {
 		return fmt.Errorf("live: %T is not a stream event type", data)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if seq > 0 {
-		if seq < h.last {
-			return fmt.Errorf("live: seq %d is older than %d", seq, h.last)
-		}
+	late := seq > 0 && seq < h.last
+	if seq > h.last {
 		h.last = seq
 	}
-	ev := Event{Seq: h.last, Data: data}
+	ev := Event{Seq: h.last, Data: data, late: late}
 	if seq > 0 {
 		h.ring = append(h.ring, ev)
 		if len(h.ring) > h.ringSize {
@@ -127,14 +137,15 @@ func (h *Hub) Publish(seq int64, data any) error {
 }
 
 // Subscribe registers a subscriber. With lastSeq > 0 the buffered messages
-// with Seq > lastSeq are returned for replay. The channel is closed when the
+// with Seq > lastSeq are returned for replay, plus the late messages (see
+// [Hub.Publish]) stamped with lastSeq itself. The channel is closed when the
 // hub drops the subscriber; call cancel when done.
 func (h *Hub) Subscribe(lastSeq int64) (replay []Event, ch <-chan Event, cancel func()) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if lastSeq > 0 {
 		for _, e := range h.ring {
-			if e.Seq > lastSeq {
+			if e.Seq > lastSeq || (e.late && e.Seq == lastSeq) {
 				replay = append(replay, e)
 			}
 		}
