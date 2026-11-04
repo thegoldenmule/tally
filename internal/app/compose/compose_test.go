@@ -125,8 +125,8 @@ func (d *daemon) waitDay(date model.LocalDate, want string) model.DayModel {
 // TestDaemonServesScenarioDays is the Phase 3 E2E smoke in process: every
 // C5 day scenario's events and spool records go into a fresh data dir,
 // the composed daemon ingests the spool, and GET /api/days/{date} must be
-// the engine's DayModel for inputs.json (minus commits); for scenarios
-// without commits that is expected.json byte for byte.
+// the engine's DayModel for inputs.json and expected.json byte for byte,
+// for all 18 scenarios (commits come from the commits projection).
 func TestDaemonServesScenarioDays(t *testing.T) {
 	root, err := scenario.Root()
 	if err != nil {
@@ -153,15 +153,14 @@ func TestDaemonServesScenarioDays(t *testing.T) {
 			if g, w := marshal(t, got), marshal(t, want); !bytes.Equal(g, w) {
 				t.Fatalf("GET /api/days/%s differs from the engine on inputs.json (hash %s, want %s)", sc.Date, got.InputsHash, want.InputsHash)
 			}
-			if len(sc.Extra.Commits) == 0 {
-				golden, _ := sc.ExpectedJSON()
-				var gm model.DayModel
-				if err := json.Unmarshal(golden, &gm); err != nil {
-					t.Fatal(err)
-				}
-				if g, w := marshal(t, got), marshal(t, gm); !bytes.Equal(g, w) {
-					t.Fatal("GET /api/days differs from expected.json")
-				}
+			// Every scenario, commits included (WP K): no exceptions left.
+			golden, _ := sc.ExpectedJSON()
+			var gm model.DayModel
+			if err := json.Unmarshal(golden, &gm); err != nil {
+				t.Fatal(err)
+			}
+			if g, w := marshal(t, got), marshal(t, gm); !bytes.Equal(g, w) {
+				t.Fatal("GET /api/days differs from expected.json")
 			}
 			if calls := d.plugin.Calls(); len(calls) == 0 || calls[0] != "Render" {
 				t.Fatalf("plugin calls %v, want a render first", calls)

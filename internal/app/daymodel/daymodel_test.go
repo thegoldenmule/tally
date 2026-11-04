@@ -89,10 +89,9 @@ func marshal(t *testing.T, v any) []byte {
 }
 
 // TestScenariosFromProjections checks, for every C5 day scenario, that the
-// inputs read back from the projections equal inputs.json (minus commits,
-// which have no source before WP K) and that the DayModel equals the
-// engine's output on them; for scenarios without commits that is exactly
-// the golden expected.json.
+// inputs read back from the projections equal inputs.json (commits
+// included, from the commits projection) and that the DayModel equals the
+// engine's output on them and the golden expected.json, byte for byte.
 func TestScenariosFromProjections(t *testing.T) {
 	root, err := scenario.Root()
 	if err != nil {
@@ -116,7 +115,7 @@ func TestScenariosFromProjections(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := sc.InputsWithoutCommits()
+			want := sc.Inputs
 			loc, _ := sc.Zone()
 			if h := engine.InputsHash(sc.Date, loc, want, sc.Settings); h != snap.Hash {
 				t.Fatalf("inputs differ from inputs.json (hash %s, want %s): %s", snap.Hash, h, fieldDiff(t, sc.Date, loc, snap.Inputs, want, sc.Settings))
@@ -132,18 +131,16 @@ func TestScenariosFromProjections(t *testing.T) {
 			if g, w := marshal(t, got), marshal(t, exp); !bytes.Equal(g, w) {
 				t.Fatalf("day model differs:\n%s", diff(g, w))
 			}
-			if len(sc.Extra.Commits) == 0 {
-				golden, err := sc.ExpectedJSON()
-				if err != nil {
-					t.Fatal(err)
-				}
-				var gm model.DayModel
-				if err := json.Unmarshal(golden, &gm); err != nil {
-					t.Fatal(err)
-				}
-				if g, w := marshal(t, got), marshal(t, gm); !bytes.Equal(g, w) {
-					t.Fatalf("day model differs from expected.json:\n%s", diff(g, w))
-				}
+			golden, err := sc.ExpectedJSON()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var gm model.DayModel
+			if err := json.Unmarshal(golden, &gm); err != nil {
+				t.Fatal(err)
+			}
+			if g, w := marshal(t, got), marshal(t, gm); !bytes.Equal(g, w) {
+				t.Fatalf("day model differs from expected.json:\n%s", diff(g, w))
 			}
 			// The cache returns the same model; ReadyForReview follows the clock.
 			b.Now = func() time.Time { return sc.Date.AddDays(1).Start(time.UTC) }
