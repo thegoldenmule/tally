@@ -333,7 +333,8 @@ else
   version=""
 fi
 
-work=$(mktemp -d "${TMPDIR:-/tmp}/tally-release.XXXXXX")
+tmp_root=${TMPDIR:-/tmp}
+work=$(mktemp -d "${tmp_root%/}/tally-release.XXXXXX")
 chmod 700 "$work"
 
 # ---------------------------------------------------------------- 11 build signer, verifier
