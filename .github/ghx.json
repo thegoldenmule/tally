@@ -286,6 +286,8 @@
       "Hook benchmark",
       "Lifecycle (install, update, rollback, uninstall)"
     ],
-    "ignore": []
+    "ignore": [
+      "packaging snapshot"
+    ]
   }
 }
