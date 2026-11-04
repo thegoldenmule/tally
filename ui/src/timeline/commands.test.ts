@@ -6,7 +6,9 @@ import { dayQueryKey } from '@/api/queryKeys'
 import type { DayModel } from '@/api/types'
 import { MockDb, type MockReply } from '@/mocks/db'
 import { parseInstant } from '@/lib/intervals'
-import { applyPatch, createDayCommands, forgetRefused, resetCommandState } from './commands'
+import { announce } from '@react-aria/live-announcer'
+import { ENTRY_GONE, applyPatch, createDayCommands, forgetRefused, resetCommandState } from './commands'
+import { applyOps, overlayStore, resolveId } from './overlay'
 import { emptyUndo, undoStore } from './undoStack'
 
 type Init = { params?: { path?: Record<string, string>; query?: Record<string, number> }; body?: never }
@@ -445,5 +447,150 @@ describe('gaps and conflicts (WP L)', () => {
     expect(cached).not.toBe(before)
     expect(cached).toBe(h.db.getDay(D).entries_hash)
     expect(h.db.approve(D, cached!).status).toBe(200)
+  })
+})
+
+describe('temporary ids (an action on an entry the server has not confirmed yet)', () => {
+  const tick = () => new Promise((r) => setTimeout(r, 0))
+  /** The entries as the view shows them: the cache with every pending edit applied. */
+  const visible = () => applyOps(qc.getQueryData<DayModel>(dayQueryKey(D))!.entries, overlayStore.get(D), resolveId)
+  const tmpIds = () => visible().filter((e) => e.id.startsWith('tmp-')).map((e) => e.id)
+  const ranges = () => h.db.getDay(D).entries.map((e) => `${e.start}/${e.end}`).sort()
+  /** Releases the oldest held reply and lets the queue move on. */
+  async function releaseOne() {
+    for (let i = 0; i < 50 && h.gates.length === 0; i++) await tick()
+    h.gates.shift()!()
+    for (let i = 0; i < 20; i++) await tick()
+  }
+  const announced = () => vi.mocked(announce).mock.calls.map((c) => c[0])
+
+  beforeEach(() => vi.mocked(announce).mockClear())
+
+  it('M pressed before the split returns merges with the new half by its server id; one undo step each', async () => {
+    const c = createDayCommands(qc, D)
+    h.hold = true
+    const s = c.split(E, parseInstant('2026-11-02T19:30:00Z'))
+    const [tmp] = tmpIds()
+    expect(tmp).toBeDefined()
+    const m = c.merge(E, tmp)
+    await drain(Promise.all([s, m]))
+    const sent = calls('/api/entries/merge').map((x) => (x.init as { body: { entry_ids: string[] } }).body.entry_ids)
+    expect(sent).toHaveLength(1)
+    expect(sent[0][0]).toBe(E)
+    expect(sent[0][1]).not.toMatch(/^tmp-/)
+    expect(resolveId(tmp)).toBe(sent[0][1])
+    expect(ranges()).toEqual(['2026-11-02T19:00:00Z/2026-11-02T20:00:00Z'])
+    expect(h.toasts).toEqual([])
+    expect(announced()).toEqual(['Entry split.', 'Entries merged.'])
+    expect(undoStore.get().undo).toHaveLength(2)
+
+    h.hold = false
+    await c.undo() // the merge
+    expect(ranges()).toEqual(['2026-11-02T19:00:00Z/2026-11-02T19:30:00Z', '2026-11-02T19:30:00Z/2026-11-02T20:00:00Z'])
+    await c.undo() // the split
+    expect(ranges()).toEqual(['2026-11-02T19:00:00Z/2026-11-02T20:00:00Z'])
+    await c.redo()
+    await c.redo()
+    expect(ranges()).toEqual(['2026-11-02T19:00:00Z/2026-11-02T20:00:00Z'])
+    expect(undoStore.get().undo).toHaveLength(2)
+  })
+
+  it('shows one block for the new half once the reply is in, under its server id', async () => {
+    const c = createDayCommands(qc, D)
+    h.hold = true
+    const s = c.split(E, parseInstant('2026-11-02T19:30:00Z'))
+    const [tmp] = tmpIds()
+    await drain(s)
+    expect(visible().map((e) => e.id)).toEqual([E, resolveId(tmp)])
+  })
+
+  it('D copies the entry as it is shown, pending edits included', async () => {
+    const c = createDayCommands(qc, D)
+    h.hold = true
+    const mv = c.move([E], HOUR, 'moved') // shown at 14:00–15:00 CST; the cache still has 13:00–14:00
+    const d = c.duplicate(E)
+    await drain(Promise.all([mv, d]))
+    const body = (calls('/api/entries')[0].init as { body: { start: string; end: string } }).body
+    expect([parseInstant(body.start), parseInstant(body.end)]).toEqual([parseInstant('2026-11-02T21:00:00Z'), parseInstant('2026-11-02T22:00:00Z')])
+    expect(ranges()).toEqual(['2026-11-02T20:00:00Z/2026-11-02T21:00:00Z', '2026-11-02T21:00:00Z/2026-11-02T22:00:00Z'])
+  })
+
+  it('an edit of the new half made before the split returns is sent with its server id', async () => {
+    const c = createDayCommands(qc, D)
+    h.hold = true
+    const s = c.split(E, parseInstant('2026-11-02T19:30:00Z'))
+    const [tmp] = tmpIds()
+    const p = c.patch(tmp, { description: 'second half' })
+    await drain(Promise.all([s, p]))
+    expect(h.db.getDay(D).entries.find((e) => e.start === '2026-11-02T19:30:00Z')).toMatchObject({ description: 'second half', version: 2 })
+    expect(h.toasts).toEqual([])
+  })
+
+  it('an edit by the server id chains on a queued edit made by the temporary id (no 409)', async () => {
+    const c = createDayCommands(qc, D)
+    h.hold = true
+    const created = c.create({ start: parseInstant('2026-11-02T16:00:00Z'), end: parseInstant('2026-11-02T17:00:00Z') })
+    const [tmp] = tmpIds()
+    const p = c.patch(tmp, { description: 'new' }) // queued behind the create
+    await releaseOne() // the create returns; the patch is now in flight
+    const real = await created
+    expect(real).toBe(resolveId(tmp))
+    const mv = c.move([real!], HOUR, 'moved') // a gesture on the confirmed block
+    await drain(Promise.all([p, mv]))
+    expect(h.db.getDay(D).entries.find((e) => e.id === real)).toMatchObject({ description: 'new', start: '2026-11-02T17:00:00Z', version: 3 })
+    expect(h.toasts).toEqual([])
+  })
+
+  it('an edit of an accepted suggestion made before the accept returns reaches its entry', async () => {
+    const c = createDayCommands(qc, D)
+    const p1 = h.db.getDay(D).proposals[0]
+    h.hold = true
+    const a = c.accept([p1.id])
+    const [tmp] = tmpIds()
+    const p = c.patch(tmp, { description: 'accepted' })
+    await drain(Promise.all([a, p]))
+    expect(h.db.getDay(D).entries.find((e) => e.origin === 'proposal')).toMatchObject({ description: 'accepted' })
+    expect(h.toasts).toEqual([])
+  })
+
+  it('an edit whose entry is gone is not sent; a toast and an announcement say why', async () => {
+    const c = createDayCommands(qc, D)
+    expect(h.db.deleteEntry(E, 1).status).toBe(200) // deleted elsewhere ...
+    seed() // ... and refetched
+    h.calls = []
+    await c.move([E], HOUR, 'moved')
+    expect(h.calls).toEqual([])
+    expect(h.toasts.map((t) => t.message)).toEqual([ENTRY_GONE])
+    expect(announced()).toEqual([ENTRY_GONE])
+    expect(undoStore.get().undo).toEqual([])
+  })
+
+  it('an edit of a new entry whose create failed says it was not saved', async () => {
+    const c = createDayCommands(qc, D)
+    h.hold = true
+    const created = c.create({ start: parseInstant('2026-11-02T17:00:00Z'), end: parseInstant('2026-11-02T16:00:00Z') }) // 422
+    const [tmp] = tmpIds()
+    const p = c.patch(tmp, { description: 'x' })
+    await drain(Promise.all([created, p]))
+    expect(calls('/api/entries/{id}')).toEqual([])
+    expect(h.toasts.map((t) => t.message)).toEqual(['start must be before end', ENTRY_GONE])
+  })
+
+  it('a multi-entry edit with one entry gone applies to the rest and says so', async () => {
+    const c = createDayCommands(qc, D)
+    await c.move([E, 'gone'], HOUR, 'moved')
+    expect(server()).toMatchObject({ start: '2026-11-02T20:00:00Z' })
+    expect(h.toasts.map((t) => t.message)).toEqual(['One of the entries no longer exists; the edit was applied to the others.'])
+  })
+
+  it('edits queued behind a 409 are reported as not saved, once', async () => {
+    const c = createDayCommands(qc, D)
+    h.db.bumpVersion(E) // changed elsewhere since the gesture started
+    h.hold = true
+    const a = c.move([E], HOUR, 'a', { [E]: 1 })
+    const b = c.move([E], HOUR, 'b')
+    const d = c.duplicate(E)
+    await drain(Promise.all([a, b, d]))
+    expect(h.toasts.map((t) => t.message)).toEqual([expect.stringMatching(/changed in another window/), 'The edits made after it were not saved either.'])
   })
 })
