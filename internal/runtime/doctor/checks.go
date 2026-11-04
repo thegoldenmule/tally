@@ -41,6 +41,20 @@ func (e Env) getenv(k string) string {
 	return e.Getenv(k)
 }
 
+// longPath resolves p with filepath.EvalSymlinks, which on Windows also
+// expands 8.3 short names (C:\Users\RUNNER~1 → C:\Users\runneradmin), so
+// that the profile comparison sees one spelling; p itself when it cannot be
+// resolved.
+func longPath(p string) string {
+	if p == "" {
+		return ""
+	}
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return p
+}
+
 // insideProfile reports whether dir is inside one of the Windows profile
 // directories (case-insensitive, either slash), whose ACLs grant only the
 // user, SYSTEM and Administrators. It is plain string logic, so it can be
@@ -98,7 +112,7 @@ func checkDataDir(_ context.Context, env Env) Result {
 	// user profile (%LOCALAPPDATA% by default) only the user, SYSTEM and
 	// Administrators can read it; elsewhere (C:\data, a shared drive) other
 	// users often can, and the directory holds the database and the token.
-	if env.GOOS == "windows" && !insideProfile(env.Paths.DataDir, env.getenv("USERPROFILE"), env.getenv("LOCALAPPDATA")) {
+	if env.GOOS == "windows" && !insideProfile(longPath(env.Paths.DataDir), longPath(env.getenv("USERPROFILE")), longPath(env.getenv("LOCALAPPDATA"))) {
 		return Result{Status: Warn, Detail: env.Paths.DataDir + " is outside your user profile; it inherits that location's permissions, which may let other users read your data and token",
 			Fix: "move it under %LOCALAPPDATA% (unset TALLY_DATA_DIR / --data-dir), or restrict its ACL to your account"}
 	}
