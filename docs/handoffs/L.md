@@ -2,17 +2,19 @@
 
 | | |
 |---|---|
-| Branch | `wp/L`, from `origin/main` at `027b123` (H #17, I #16, J #14, V1 #18 merged), then merged with `origin/main` at `3f655a1` (K1 #21, P5-life #22) |
+| Branch | `wp/L`, from `origin/main` at `027b123` (H #17, I #16, J #14, V1 #18 merged), then merged with `origin/main` at `3f655a1` (K1 #21, P5-life #22), `d260ed4` (P5-fuzz #23) and `4fa5cfe` (CI2 #24) |
+| Revision | 2: PR #25 review fixes (§8) |
 | Date | 2026-11-03 |
 | Local OS | macOS (Darwin 25.3.0 arm64), Go 1.27.0 |
 | Scope | PLAN.md §15.3 Phase 4 row L (§8.2 gap popover and conflicts drawer, §8.3 review mode, review_time badge, L3 spike); the orchestrator's extra item: repeatable daemon specs |
 
 ## 1. Summary
 
-- **Resolve a conflict in one command** (server). `POST /api/days/{date}/conflicts/{id}/resolve` `{resolution: "give" | "split_even", party}` (`resolveConflict`, an additive operation in `internal/api/days`) runs `day.Service.ResolveConflict` inside **one `store.Command`**: the approved-day lock (423) is read in the transaction, the conflict is looked up in the DayModel computed in the transaction (`Builder.Snapshot` + `engine.Propose`, as accept does), and every event carries one correlation id, so each resolution is **one undo step** (H's undo compensates the creates, patches and deletes it appends).
-  - **Overlap** (parties = `entry_ids`, in that order): give to A trims B by the overlap (B is cut in two when A lies inside it, deleted when A covers it); split evenly gives the earlier-starting entry the first half and the other the second half (cut on a whole minute).
+- **Resolve a conflict in one command** (server). `POST /api/days/{date}/conflicts/{id}/resolve` `{resolution: "give" | "split_even", entry_id | key + rule_id}` (`resolveConflict`, an additive operation in `internal/api/days`) runs `day.Service.ResolveConflict` inside **one `store.Command`**: the approved-day lock (423) is read in the transaction, the conflict is looked up in the DayModel computed in the transaction (`Builder.Snapshot` + `engine.Propose`, as accept does), and every event carries one correlation id, so each resolution is **one undo step** (H's undo compensates the creates, patches and deletes it appends).
+  - Parties are named **by value** (revision 2): `entry_id` for an overlap, the candidate `key` (plus `rule_id` for a rule tie) otherwise, matched against the conflict inside the transaction.
+  - **Overlap** (parties = `entry_ids`): give to A trims B by the overlap (B is cut in two when A lies inside it, deleted when A covers it); split evenly gives the earlier-starting entry the first half and the other the second half.
   - **Conflicts with candidates** (multitasking, fragmented, rule ties; parties = `candidates`): the conflict's time that no entry or gap mark covers becomes entries with the candidate's key (`description` = the candidate's label, origin `user`); split evenly gives consecutive equal shares in candidate order. Creating entries removes the conflict, because the engine skips time the user pinned.
-  - A conflict that is no longer current (the day changed, or it was ignored) is a **409 with reason `conflict_gone`**; one with nothing to choose between (needs_project, unattended_cap, meeting_unmapped) is a 422, as is a bad party. "Ignore" stays H's `…/ignore` (allowed on approved days).
+  - A conflict that is no longer current (the day changed, or it was ignored) is a **409 with reason `conflict_gone`**; one with nothing to choose between (needs_project, unattended_cap, meeting_unmapped) is a 422; a named party that is not one of the conflict's parties any more is a **409 with reason `party_gone`**. "Ignore" stays H's `…/ignore` (allowed on approved days).
 - **One definition of "unresolved"**: `daymodel.Unresolved(dm)` = gaps + conflicts (needs_project included) + **the day's own entries without a project** + low-confidence proposals. I's week `unresolved` now calls it (it lacked the project-less entries). The UI mirror is `ui/src/timeline/review.ts` (`unresolvedItems`, and `reviewFilter` for the blocks: those items plus every block a conflict involves).
 - **UI** (`ui/src/routes/day`, `ui/src/timeline`):
   - **Gap quick-fill popover** (`GapPopover.tsx`, in H's `renderGapPopover` slot): click or Enter on a hatched gap. Recent projects (the latest entries of the days in the query cache, one per project/task, archived left out), "Another project" (a select of the catalog), Break, Personal, Non-billable, Leave unknown. Each fills **exactly** the gap (`create` with the gap's range, or `POST /api/gaps`) and is one command. Focus starts on the first choice, Escape returns it to the gap, and after a fill the timeline moves focus to the new entry or gap mark (a small `Timeline.tsx` effect).
@@ -22,7 +24,7 @@
   - **"Remember this" dialog** (`RememberThisDialog.tsx`): shows the rule (match kind, value, target, priority 100/110, I's defaults), lets the user change the kind and value, and shows the rules API's 409/422 problem text inside the dialog.
   - **review_time badge**: "Ready for review" in the day header, per open day in the week view, and on the nav's Day link ("Day, ready for review"), when review_time has passed and the day is not approved. It follows the daemon's `ready_for_review` and also flips **at the boundary without a reload** (a timer to review_time on the day, in the day's zone: `usePassed`). Approving (SSE `day.changed`) or changing review_time (`days.changed`) refreshes today's DayModel, which the nav and the week share.
   - Day commands gained `markGap`, `unmarkGap`, `ignoreConflict`, `resolveConflict` (queued like the others, each one undo step). The MSW mock serves `resolve` and now records ignores for undo.
-- **Repeatable daemon specs** (orchestrator item): `editing.spec.ts` and `review.spec.ts` move each fixed day by whole weeks per `--repeat-each` copy and retry (`runDate`; the 423 test uses `pastDate(21 + 7k)`) and empty it first (`freshDay`: reopen, batched delete, unmark gaps). `catalog.spec.ts` and editing's accept test both use the one staged day with suggestions (2026-11-02), so they take turns through a file lock in the e2e data dir (`withSharedDay`); this also removes the parallel race H noted in his handoff. `playwright test --project daemon --repeat-each 2` passes, in parallel and with `CI=1`.
+- **Repeatable daemon specs** (orchestrator item): `editing.spec.ts` and `review.spec.ts` move each fixed day by whole weeks per `--repeat-each` copy and retry (`runDate`; the 423 test uses `pastDate(21 + 7k)`) and empty it first (`freshDay`: reopen, batched delete, unmark gaps). `catalog.spec.ts` and editing's accept test both use the one staged day with suggestions (2026-11-02), which is safe because the daemon project runs `workers: 1` (from K1) and each CI `--shard` runs its own daemon (revision 2 dropped the file lock revision 1 used). `playwright test --project daemon --repeat-each 2` passes, in parallel and with `CI=1`.
 - **L3 (desktop notification): evaluated, not built** (§4).
 
 ## 2. Files changed
@@ -76,3 +78,31 @@
 - `internal/model/views.go` `WeekDay.Unresolved`'s comment could say "the day's entries without a project" (contract file; not edited).
 - Notification WP (§4) with its CCR.
 - A "Conflicts (N)" header button that clears the selection and focuses the drawer, if users miss it while a block is selected.
+
+## 8. Review fixes (revision 2, PR #25)
+
+Merged (not rebased) with `origin/main` at `d260ed4` (P5-fuzz) and `4fa5cfe` (CI2: sharded e2e, more jobs). No migration added (K1 took `00007`).
+
+| # | Finding | Fix | Tests |
+|---|---|---|---|
+| M1 | Parties were indexes, but the engine orders candidates by seconds, which live capture changes under the same conflict id: "Give to X" could book Y. | The body names the party by value: `entry_id` (overlap) or `key` `{project_id, task_id, billable}` plus `rule_id` (ties). `findCandidate` matches it inside the transaction; a party that is gone is 409 `party_gone`; an ambiguous key without `rule_id` is 422. The UI sends `ConflictParty` values (`dayItems.conflictParties`). | Go `TestResolveGivesTheNamedCandidateNotAPosition` (the candidates reversed as a stale client saw them), `TestFindCandidateIsByValue` (reordered list, partial key, rule tie), refusals for `party_gone` |
+| M2 | Approve right after the user's own edit sent a stale `entries_hash`. | `CommandResult.days[]` carries `entries_hash` next to `inputs_hash` (additive); `mergeResult` takes it; Approve (header and review bar) also waits while edits are in flight or the day query is fetching. | Go `TestResultCarriesFreshEntriesHash`; Vitest "an edit returns the fresh entries_hash, so an approve right after it is not stale", `mergeResult` test |
+| M3 | Drawer actions could run on a conflict that was about to change; a gone conflict dropped the whole queue. | The drawer disables its actions while one runs or the day settles (`busy`), with an "Updating…" status. `conflict_gone`/`party_gone` toast "That conflict was already resolved. Showing the latest version." and mark the day dirty, without bumping the queue generation or clearing optimistic edits. | Vitest "a conflict already resolved … refetches without dropping the queue" (a move queued behind it still runs), `party_gone`; browser "waits while a resolve runs", "a conflict another window already resolved" |
+| L1 | `splitEvenly` drifted and could produce odd shares. | Cuts are the cumulative targets i·total/n along the free time, each rounded to the nearest minute only when both neighbouring shares keep free time, else exact. The overlap midpoint uses the same function. | `TestSplitEvenlyProbes`: 3 min at :50 s three ways (70/60/50 s), 5×90 s four ways, 3×59 s two ways, 10 min three ways (3/4/3 min), 40 s two ways (exact), 30 min two ways; every share non-empty, the free time partitioned, no share more than a minute off |
+| L2 | File lock: stale-lock breaking, catch-all, removal. | Dropped. The daemon project runs `workers: 1`, and each CI shard is its own job with its own daemon and data dir, so catalog.spec.ts and the accept test never overlap. `runDate` and `freshDay` stay for retries and `--repeat-each`. | `--project daemon --repeat-each 2`: 42 passed; `CI=1 --shard=1/2` and `2/2`: 30 + 30 passed |
+| L3 | A live refetch could close the Remember-this dialog mid-edit. | The dialog's state lives in `SelectionPanel` (above the selection) with a snapshot of the rule. A repo match is a select of repo names (`GET /api/repos`), keeping the id as the value; a text field when the list cannot be read. | Browser "stays open while a live refetch replaces or deselects the block", repo name shown |
+| L4 | Stale pointer in `daymodel.Unresolved`'s doc. | Points at `ui/src/timeline/review.ts`. | — |
+| L5 | "Today" for the badges was the browser's date. | `useTodayReview` takes today in the timezone setting (`zoneOf`: `system` → the browser's zone) and re-evaluates at local midnight (`useLocalToday`); SSE `days.changed` now also invalidates `/api/settings` (one line in `ui/src/lib/sse.ts` + its test). | `zoneOf` unit test, sse test, week badge test with `timezone: system` |
+| L6 | Missing Go tests. | Added. | `TestResolveThreeEntryChain`, `TestResolveOddSecondOverlap` (09:30:20–10:00:10 → cut at 09:45), `TestResolveSplitAmongThreeCandidates` (fragmented-cell), resolving the same id twice → 409 `conflict_gone`, `TestWeekUnresolvedIsTheReviewDefinition` (week vs `daymodel.Unresolved`, an entry without a project) |
+
+**Revision 2 commands (macOS local leg, after the merges):**
+
+| Command | Result |
+|---|---|
+| `go test ./internal/api/... ./internal/commands/... ./internal/app/...` | pass |
+| **`task check`** | **exit 0** (25 Vitest files, 343 tests) |
+| **`task e2e`** | **60 passed** |
+| `pnpm exec playwright test --project daemon --repeat-each 2` | 42 passed |
+| `CI=1 pnpm exec playwright test --shard=1/2`, `--shard=2/2` | 30 passed, 30 passed |
+
+Files touched outside revision 1's list: `internal/api/apitypes/apitypes.go` (`DayHash.entries_hash`, approved), `internal/commands/day/resolve_internal_test.go`, `internal/api/catalog/unresolved_test.go`, `ui/src/lib/sse.ts` + `sse.test.ts`, `ui/src/timeline/reducers.test.ts`.
