@@ -71,7 +71,7 @@ After the review fixes:
   - It built a snapshot `0.0.1-snapshot+f918f00` with update source `off` in a temp worktree, signed it with throwaway key `8EFDD91F9093296C`, verified 6 archives and publish-checked 8 files.
   - It reported `NOT READY` for [4] no tag at HEAD and [6] HEAD not on origin/main, as expected on a feature branch.
   - The guard recorded no forbidden call, and no worktree was left behind.
-- Local gate (`local-gate.sh`, the stand-in for CI, on macOS): see the end of this section.
+- Local gate (`local-gate.sh`, the stand-in for CI, on macOS), after the review fixes: `PASS gen-check 2s`, `lint 6s`, `vet-cross 2s`, `test-ui 13s`, `test-go 30s` (release package 18 s under the gate's load), `e2e 25s`, `bench-hook 9s`, `lifecycle 8s`, `snapshot 13s`, `OVERALL PASS`. The first version's gate also passed. CI is unavailable (billing), so there is no `ghx ci wait` result.
 
 ## 4. Deviations and decisions
 
