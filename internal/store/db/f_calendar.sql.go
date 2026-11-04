@@ -63,13 +63,24 @@ func (q *Queries) DeleteCalendarSyncState(ctx context.Context, sourceID string) 
 }
 
 const getCalendarSource = `-- name: GetCalendarSource :one
-SELECT id, kind, display_name, secret_ref, host, approved_hosts_json, added_at
+SELECT id, kind, display_name, secret_ref, host, approved_hosts_json, allow_private, added_at
 FROM calendar_sources WHERE id = ?1
 `
 
-func (q *Queries) GetCalendarSource(ctx context.Context, id string) (CalendarSource, error) {
+type GetCalendarSourceRow struct {
+	ID                string
+	Kind              string
+	DisplayName       string
+	SecretRef         string
+	Host              string
+	ApprovedHostsJson string
+	AllowPrivate      int64
+	AddedAt           string
+}
+
+func (q *Queries) GetCalendarSource(ctx context.Context, id string) (GetCalendarSourceRow, error) {
 	row := q.db.QueryRowContext(ctx, getCalendarSource, id)
-	var i CalendarSource
+	var i GetCalendarSourceRow
 	err := row.Scan(
 		&i.ID,
 		&i.Kind,
@@ -77,6 +88,7 @@ func (q *Queries) GetCalendarSource(ctx context.Context, id string) (CalendarSou
 		&i.SecretRef,
 		&i.Host,
 		&i.ApprovedHostsJson,
+		&i.AllowPrivate,
 		&i.AddedAt,
 	)
 	return i, err
@@ -138,19 +150,30 @@ func (q *Queries) ListCalendarEventsBySource(ctx context.Context, sourceID strin
 }
 
 const listCalendarSources = `-- name: ListCalendarSources :many
-SELECT id, kind, display_name, secret_ref, host, approved_hosts_json, added_at
+SELECT id, kind, display_name, secret_ref, host, approved_hosts_json, allow_private, added_at
 FROM calendar_sources ORDER BY added_at, id
 `
 
-func (q *Queries) ListCalendarSources(ctx context.Context) ([]CalendarSource, error) {
+type ListCalendarSourcesRow struct {
+	ID                string
+	Kind              string
+	DisplayName       string
+	SecretRef         string
+	Host              string
+	ApprovedHostsJson string
+	AllowPrivate      int64
+	AddedAt           string
+}
+
+func (q *Queries) ListCalendarSources(ctx context.Context) ([]ListCalendarSourcesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listCalendarSources)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []CalendarSource
+	var items []ListCalendarSourcesRow
 	for rows.Next() {
-		var i CalendarSource
+		var i ListCalendarSourcesRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Kind,
@@ -158,6 +181,7 @@ func (q *Queries) ListCalendarSources(ctx context.Context) ([]CalendarSource, er
 			&i.SecretRef,
 			&i.Host,
 			&i.ApprovedHostsJson,
+			&i.AllowPrivate,
 			&i.AddedAt,
 		); err != nil {
 			return nil, err
@@ -255,15 +279,16 @@ func (q *Queries) UpsertCalendarEvent(ctx context.Context, arg UpsertCalendarEve
 
 const upsertCalendarSource = `-- name: UpsertCalendarSource :exec
 
-INSERT INTO calendar_sources (id, kind, display_name, secret_ref, host, approved_hosts_json, added_at)
+INSERT INTO calendar_sources (id, kind, display_name, secret_ref, host, approved_hosts_json, allow_private, added_at)
 VALUES (?1, ?2, ?3, ?4, ?5,
-        ?6, ?7)
+        ?6, ?7, ?8)
 ON CONFLICT (id) DO UPDATE SET
   kind = excluded.kind,
   display_name = excluded.display_name,
   secret_ref = excluded.secret_ref,
   host = excluded.host,
-  approved_hosts_json = excluded.approved_hosts_json
+  approved_hosts_json = excluded.approved_hosts_json,
+  allow_private = excluded.allow_private
 `
 
 type UpsertCalendarSourceParams struct {
@@ -273,6 +298,7 @@ type UpsertCalendarSourceParams struct {
 	SecretRef         string
 	Host              string
 	ApprovedHostsJson string
+	AllowPrivate      int64
 	AddedAt           string
 }
 
@@ -287,6 +313,7 @@ func (q *Queries) UpsertCalendarSource(ctx context.Context, arg UpsertCalendarSo
 		arg.SecretRef,
 		arg.Host,
 		arg.ApprovedHostsJson,
+		arg.AllowPrivate,
 		arg.AddedAt,
 	)
 	return err
