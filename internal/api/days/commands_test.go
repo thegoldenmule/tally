@@ -1,6 +1,7 @@
 package days_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -365,31 +366,55 @@ func TestDismissIgnoreAndGaps(t *testing.T) {
 	}
 }
 
+// TestApprovedDayIsLocked checks the 423 lock of every command that changes
+// an approved day's entries (or its gap marks and dismissals). The lock is
+// read inside the command's own store transaction, so nothing can slip in
+// between WP I's approve reading the entries and appending day.approved;
+// each refused command appends no event at all.
 func TestApprovedDayIsLocked(t *testing.T) {
 	h := newHarness(t)
 	e := h.create(at(tue, 9, 0), at(tue, 10, 0), nil)
+	f := h.create(at(tue, 10, 0), at(tue, 11, 0), nil)
 	h.meeting("m1", at(tue, 14, 0), at(tue, 15, 0))
 	dm := h.day(tue)
+	split := h.cmd(http.MethodPost, "/api/entries/"+f.ID+"/split", map[string]any{"expected_version": 1, "at": at(tue, 10, 30)})
+	other := h.create(at("2026-11-02", 9, 0), at("2026-11-02", 10, 0), nil)
 	h.approve(tue)
+	ctx := context.Background()
 
 	locked := func(method, path string, args ...any) {
 		t.Helper()
+		before, err := h.store.MaxSeq(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
 		p := decodeProblem(t, h.call(http.StatusLocked, method, path, args...))
 		if !p.has("date") || !contains(p.Detail, "Reopen") {
 			t.Fatalf("%s %s: 423 body %+v", method, path, p)
 		}
+		if after, _ := h.store.MaxSeq(ctx); after != before {
+			t.Fatalf("%s %s: a refused command appended %d events", method, path, after-before)
+		}
 	}
+	both := map[string]int64{e.ID: 1, f.ID: 2}
 	locked(http.MethodPost, "/api/entries", map[string]any{"start": at(tue, 11, 0), "end": at(tue, 12, 0)})
+	// A create across midnight whose second half lands on the approved day.
+	locked(http.MethodPost, "/api/entries", map[string]any{"start": at("2026-11-02", 23, 0), "end": at(tue, 1, 0)})
 	locked(http.MethodPatch, "/api/entries/"+e.ID, map[string]any{"expected_version": 1, "description": "x"})
 	locked(http.MethodDelete, "/api/entries/"+e.ID+"?expected_version=1")
+	locked(http.MethodPost, "/api/entries/delete", map[string]any{"entry_ids": []string{e.ID, f.ID}, "expected_versions": both})
 	locked(http.MethodPost, "/api/entries/"+e.ID+"/split", map[string]any{"expected_version": 1, "at": at(tue, 9, 30)})
+	locked(http.MethodPost, "/api/entries/merge", map[string]any{"entry_ids": []string{e.ID, f.ID}, "expected_versions": both})
 	locked(http.MethodPost, "/api/entries/shift", map[string]any{"entry_ids": []string{e.ID}, "delta_seconds": 60, "expected_versions": map[string]int64{e.ID: 1}})
+	locked(http.MethodPost, "/api/entries/snap", map[string]any{"entry_ids": []string{e.ID}, "grid_minutes": 30, "expected_versions": map[string]int64{e.ID: 1}})
 	locked(http.MethodPost, "/api/days/"+tue+"/accept", map[string]any{"all": true, "inputs_hash": dm.InputsHash})
 	locked(http.MethodPost, "/api/days/"+tue+"/dismiss", map[string]any{"proposal_ids": []string{"x"}})
+	locked(http.MethodPost, "/api/days/"+tue+"/undismiss", map[string]any{"proposal_ids": []string{"x"}})
 	locked(http.MethodPost, "/api/gaps", map[string]any{"date": tue, "start": at(tue, 12, 0), "end": at(tue, 13, 0), "kind": "break"})
+	locked(http.MethodPost, "/api/undo", map[string]any{"correlation_id": split.CorrelationID})
 	// Moving an entry from an open day onto the approved day is locked too.
-	other := h.create(at("2026-11-02", 9, 0), at("2026-11-02", 10, 0), nil)
 	locked(http.MethodPost, "/api/entries/shift", map[string]any{"entry_ids": []string{other.ID}, "delta_seconds": 86400, "expected_versions": map[string]int64{other.ID: 1}})
+	locked(http.MethodPatch, "/api/entries/"+other.ID, map[string]any{"expected_version": 1, "start": at(tue, 9, 0), "end": at(tue, 9, 30)})
 	// Ignoring a conflict changes no entry and stays allowed.
 	h.cmd(http.MethodPost, "/api/days/"+tue+"/conflicts/c-1/ignore")
 }
