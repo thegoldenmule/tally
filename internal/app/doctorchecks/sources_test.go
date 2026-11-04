@@ -6,6 +6,7 @@ import (
 
 	"tally/internal/app/compose"
 	"tally/internal/app/doctorchecks"
+	"tally/internal/app/safego"
 	"tally/internal/runtime/doctor"
 	"tally/internal/sources/claude"
 	gitsrc "tally/internal/sources/git"
@@ -25,6 +26,11 @@ func TestTranscriptsResult(t *testing.T) {
 	if r := doctorchecks.TranscriptsResult(compose.Diagnostics{Backfill: &unknown}); r.Status != doctor.Warn || !strings.Contains(r.Detail, "3 unknown") {
 		t.Fatalf("unknown lines: %+v", r)
 	}
+	ignored := *ok
+	ignored.IgnoredRoots = []string{"/etc"}
+	if r := doctorchecks.TranscriptsResult(compose.Diagnostics{Backfill: &ignored}); r.Status != doctor.Warn || !strings.Contains(r.Detail, "ignored transcript roots") {
+		t.Fatalf("ignored roots: %+v", r)
+	}
 }
 
 func TestGitResult(t *testing.T) {
@@ -41,5 +47,15 @@ func TestGitResult(t *testing.T) {
 	rep.Repos = append(rep.Repos, gitsrc.RepoStatus{Name: "scratch", Skipped: gitsrc.SkipNoEmail})
 	if r := doctorchecks.GitResult(compose.Diagnostics{Git: rep}); r.Status != doctor.Warn || !strings.Contains(r.Detail, "no author email known: scratch") || r.Fix == "" {
 		t.Fatalf("no email: %+v", r)
+	}
+}
+
+func TestPanicsResult(t *testing.T) {
+	if r := doctorchecks.PanicsResult(compose.Diagnostics{}); r.Status != doctor.OK {
+		t.Fatalf("none: %+v", r)
+	}
+	dg := compose.Diagnostics{Panics: []safego.Stat{{Service: "spool-ingester", Panics: 2, LastType: "string"}}}
+	if r := doctorchecks.PanicsResult(dg); r.Status != doctor.Warn || !strings.Contains(r.Detail, "spool-ingester: 2") {
+		t.Fatalf("some: %+v", r)
 	}
 }

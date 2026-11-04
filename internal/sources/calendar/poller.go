@@ -15,6 +15,7 @@ import (
 	"github.com/fsnotify/fsnotify"
 
 	"tally/internal/app"
+	"tally/internal/app/safego"
 	"tally/internal/model"
 	"tally/internal/runtime/egress"
 	"tally/internal/store"
@@ -162,9 +163,14 @@ func (p *Poller) run(ctx context.Context, w *fsnotify.Watcher, done chan struct{
 	fileCh := make(chan string, 16)
 	var timers sync.Map // source id -> *time.Timer (debounce)
 
+	// Each iteration runs under safego.Do: a panic (a source whose feed
+	// trips a parser bug is already recorded by syncSource) never ends the
+	// loop.
 	syncAll := func() {
-		p.SyncAll(ctx)
-		p.reconcileWatches(ctx, w, watched, dirs)
+		_ = safego.Do(p.cfg.Logger, p.Name(), func() {
+			p.SyncAll(ctx)
+			p.reconcileWatches(ctx, w, watched, dirs)
+		})
 	}
 	syncAll()
 	timer := time.NewTimer(p.cfg.Interval())
@@ -203,7 +209,8 @@ func (p *Poller) run(ctx context.Context, w *fsnotify.Watcher, done chan struct{
 			}
 			p.cfg.Logger.Warn("calendar file watcher error", "err", err)
 		case id := <-fileCh:
-			if err := p.SyncSource(ctx, id); err != nil && ctx.Err() == nil {
+			err := safego.DoErr(p.cfg.Logger, p.Name(), func() error { return p.SyncSource(ctx, id) })
+			if err != nil && ctx.Err() == nil {
 				p.cfg.Logger.Warn("calendar file sync failed", "source", id, "err", scrub(err))
 			}
 		}
@@ -323,7 +330,10 @@ func (p *Poller) syncSource(ctx context.Context, src Source) error {
 	now := p.cfg.Now()
 	syncCtx, cancel := context.WithTimeout(ctx, p.cfg.SyncTimeout)
 	defer cancel()
-	err := p.sync(syncCtx, src, now)
+	// A panic while fetching, expanding or diffing this source (a feed that
+	// trips a parser bug) is recovered and recorded as the source's sync
+	// error, so the other sources and the next interval still run.
+	err := safego.DoErr(p.cfg.Logger, p.Name(), func() error { return p.sync(syncCtx, src, now) })
 	msg := ""
 	if err != nil {
 		msg = err.Error()

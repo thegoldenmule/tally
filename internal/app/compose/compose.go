@@ -50,6 +50,7 @@ import (
 	"tally/internal/app"
 	"tally/internal/app/daymodel"
 	"tally/internal/app/projectors"
+	"tally/internal/app/safego"
 	"tally/internal/claudeplugin"
 	catcmd "tally/internal/commands/catalog"
 	daycmd "tally/internal/commands/day"
@@ -335,7 +336,10 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 		// transcript_path, else <Claude config>/projects) and the git
 		// scanner (every git_scan and after a Claude Stop).
 		dm.Backfill = claude.NewBackfill(claude.BackfillOptions{Appender: d, Read: d.ReadDB(), Write: d.WriteDB(), Logger: log, Now: now,
-			FallbackRoots: func() []string { return []string{claude.DefaultTranscriptRoot(cfgDir)} }})
+			FallbackRoots: func() []string { return []string{claude.DefaultTranscriptRoot(cfgDir)} },
+			// Learned roots must lie in Claude Code's projects directory:
+			// the daemon's (CLAUDE_CONFIG_DIR) or the default ~/.claude one.
+			AllowedRoots: func() []string { return claude.AllowedTranscriptRoots(cfgDir) }})
 		dm.Scanner = gitsrc.New(gitsrc.Options{Appender: d, Read: d.ReadDB(), Logger: log, Now: now, Emails: identityEmails,
 			Interval: func() time.Duration { c, cancel := bg(); defer cancel(); return settingsNow(c).GitScan.Std() }})
 		scanner.Store(dm.Scanner)
@@ -423,6 +427,9 @@ type Diagnostics struct {
 	Backfill *claude.BackfillStats `json:"backfill,omitempty"`
 	// Git is the git scanner's per-repo state, with skip reasons (WP K).
 	Git *gitsrc.Report `json:"git,omitempty"`
+	// Panics are the panics recovered in background services since start
+	// (internal/app/safego): type and time only, never the value.
+	Panics []safego.Stat `json:"panics"`
 }
 
 // Skip is one projections skip counter.
@@ -433,7 +440,7 @@ type Skip struct {
 }
 
 func (dm *Daemon) diagnostics(context.Context) any {
-	out := Diagnostics{Skipped: []Skip{}, Migration: dm.Store.Migration(), Sync: dm.Store.ProjectionSync()}
+	out := Diagnostics{Skipped: []Skip{}, Migration: dm.Store.Migration(), Sync: dm.Store.ProjectionSync(), Panics: safego.Stats()}
 	if dm.Ingester != nil {
 		t := dm.Ingester.Totals()
 		out.Ingester = &t
