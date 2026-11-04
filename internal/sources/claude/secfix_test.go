@@ -44,6 +44,34 @@ func TestIngestGitInfoHangs(t *testing.T) {
 	}
 }
 
+// TestIngestGitInfoPassBudget (review of M1): several hanging repos cost a
+// pass the lookup budget, not one timeout each; their repo.discovered is
+// deferred and every record still ingests.
+func TestIngestGitInfoPassBudget(t *testing.T) {
+	d := openStore(t)
+	sp, names := stage(t, "fragmented-cell") // three repos
+	block := make(chan struct{})
+	t.Cleanup(func() { close(block) })
+	hang := func(context.Context, string) (string, string) { <-block; return "x", "y" }
+	ing := New(Options{Store: d, Spool: sp, GitInfo: hang})
+	ing.opts.gitInfoTimeout = time.Minute
+	ing.opts.gitInfoBudget = 200 * time.Millisecond
+	start := time.Now()
+	st, err := ing.IngestOnce(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Fatalf("pass took %v", took)
+	}
+	if st.Ingested != len(names) || st.Repos != 0 {
+		t.Fatalf("stats %+v for %d files", st, len(names))
+	}
+	if n := len(ing.known); n != 0 {
+		t.Fatalf("deferred repos marked known: %d", n)
+	}
+}
+
 // TestIngestGitInfoPanics (M2): a lookup that panics counts as unknown.
 func TestIngestGitInfoPanics(t *testing.T) {
 	d := openStore(t)

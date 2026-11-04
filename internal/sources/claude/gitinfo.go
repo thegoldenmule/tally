@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"tally/internal/runtime/safefile"
 	gitsrc "tally/internal/sources/git"
 )
 
@@ -19,7 +20,15 @@ type GitInfoFunc func(ctx context.Context, root string) (remoteURL, userEmail st
 // DefaultGitInfo reads the remote URL from the repository's config file
 // ([RemoteURL]) and the email with `git -C <root> config user.email`
 // ([UserEmail]), which includes the global config.
+//
+// A root that is not absolute on the running OS (relative, or a record
+// written on another OS) or is a UNC share yields ("", ""): nothing is read
+// and git never runs there (the spool record's string check accepts every
+// OS's absolute forms, for fixtures).
 func DefaultGitInfo(ctx context.Context, root string) (string, string) {
+	if !safefile.LocalAbs(root) {
+		return "", ""
+	}
 	return RemoteURL(root), UserEmail(ctx, root)
 }
 

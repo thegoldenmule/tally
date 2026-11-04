@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 )
 
 // ErrNotRegular is returned for a path that is a symlink, a directory, a
@@ -65,6 +66,20 @@ func ReadFile(path string, max int64) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %s is over %d bytes", ErrTooLarge, path, max)
 	}
 	return b, nil
+}
+
+// IsUNC reports whether p is a UNC network path (\\server\share or
+// //server/share, either slash, on any OS). Reading one can block on the
+// network or hand the user's credentials to the server (NTLM), so local
+// readers refuse to follow one.
+func IsUNC(p string) bool {
+	return len(p) >= 2 && (p[0] == '\\' || p[0] == '/') && (p[1] == '\\' || p[1] == '/')
+}
+
+// LocalAbs reports whether p is absolute on the running OS and not a UNC
+// path: a directory tally may read files in or run git in.
+func LocalAbs(p string) bool {
+	return filepath.IsAbs(p) && !IsUNC(p)
 }
 
 // ReadHead returns at most the first max bytes of the regular file at path

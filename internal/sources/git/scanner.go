@@ -41,6 +41,7 @@ import (
 	"tally/internal/events"
 	"tally/internal/model"
 	"tally/internal/projections/repos"
+	"tally/internal/runtime/safefile"
 	"tally/internal/sources/git/projector"
 	"tally/internal/store"
 	"tally/internal/store/db"
@@ -68,7 +69,10 @@ const (
 const (
 	SkipIgnored = "ignored by the user"
 	SkipMissing = "repository root not found"
-	SkipNoEmail = "no author email known: add one under identity emails (Sources page) or set git config user.email"
+	// SkipNotLocal is a root that is not an absolute local path on this OS
+	// (relative, another OS's form, or a UNC share): git never runs there.
+	SkipNotLocal = "repository root is not a local absolute path"
+	SkipNoEmail  = "no author email known: add one under identity emails (Sources page) or set git config user.email"
 )
 
 // Options configures a [Scanner].
@@ -366,6 +370,9 @@ func (s *Scanner) scanRepo(ctx context.Context, r model.Repo) error {
 	}
 	if r.Ignored {
 		return skip(SkipIgnored)
+	}
+	if !safefile.LocalAbs(r.Root) {
+		return skip(SkipNotLocal)
 	}
 	if fi, err := os.Stat(r.Root); err != nil || !fi.IsDir() {
 		return skip(SkipMissing)
