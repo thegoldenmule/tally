@@ -1604,6 +1604,22 @@ components:
         ignored:
           type: boolean
       type: object
+    ResolveConflictBody:
+      additionalProperties: false
+      properties:
+        party:
+          description: Index of the party that gets the time (give)
+          format: int64
+          minimum: 0
+          type: integer
+        resolution:
+          enum:
+            - give
+            - split_even
+          type: string
+      required:
+        - resolution
+      type: object
     RetentionBody:
       additionalProperties: false
       properties:
@@ -2990,6 +3006,77 @@ paths:
                 $ref: "#/components/schemas/ErrorModel"
           description: Internal Server Error
       summary: Ignore a conflict (conflict.ignored)
+      tags:
+        - days
+  /api/days/{date}/conflicts/{id}/resolve:
+    post:
+      operationId: resolveConflict
+      parameters:
+        - description: Local day, YYYY-MM-DD
+          in: path
+          name: date
+          required: true
+          schema:
+            description: Local day, YYYY-MM-DD
+            format: date
+            type: string
+        - description: Conflict.id
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Conflict.id
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResolveConflictBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommandResult"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Bad Request
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "423":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Locked
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: "Resolve a conflict: give its time to one party or split it evenly (one correlation id)"
       tags:
         - days
   /api/days/{date}/conflicts/{id}/unignore:
