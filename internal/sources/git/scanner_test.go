@@ -1,0 +1,317 @@
+package git_test
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"tally/internal/app/projectors"
+	"tally/internal/events"
+	"tally/internal/model"
+	"tally/internal/sources/git"
+	"tally/internal/sources/git/projector"
+	"tally/internal/store"
+)
+
+var ctx = context.Background()
+
+// isolateGit keeps the developer's and the machine's git config out of the
+// tests: no global or system config, a scratch HOME.
+func isolateGit(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	home := t.TempDir()
+	empty := filepath.Join(home, "empty.gitconfig")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("GIT_CONFIG_GLOBAL", empty)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+}
+
+// repo is a temp git repository.
+type repo struct {
+	t    *testing.T
+	root string
+}
+
+func newRepo(t *testing.T, email string) *repo {
+	t.Helper()
+	r := &repo{t: t, root: t.TempDir()}
+	r.git(nil, "init", "-q", "-b", "main")
+	if email != "" {
+		r.git(nil, "config", "user.email", email)
+	}
+	return r
+}
+
+func (r *repo) git(env []string, args ...string) string {
+	r.t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", r.root}, args...)...)
+	cmd.Env = append(os.Environ(), env...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		r.t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// commit writes file and commits it as author email at when.
+func (r *repo) commit(email, file, subject string, when time.Time) string {
+	r.t.Helper()
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(r.root, file)), 0o700); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.root, file), []byte(subject), 0o600); err != nil {
+		r.t.Fatal(err)
+	}
+	r.git(nil, "add", file)
+	date := when.Format(time.RFC3339)
+	r.git([]string{"GIT_AUTHOR_DATE=" + date, "GIT_COMMITTER_DATE=" + date, "GIT_AUTHOR_NAME=A", "GIT_COMMITTER_NAME=A",
+		"GIT_AUTHOR_EMAIL=" + email, "GIT_COMMITTER_EMAIL=" + email}, "commit", "-q", "--no-gpg-sign", "-m", subject)
+	return r.git(nil, "rev-parse", "HEAD")
+}
+
+func openStore(t *testing.T) *store.DB {
+	t.Helper()
+	reg, err := projectors.Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := store.Open(ctx, filepath.Join(t.TempDir(), "tally.db"), store.Options{Projections: reg, UnsafeFastTestIO: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	return d
+}
+
+func discover(t *testing.T, d *store.DB, root, email string, ignored bool) string {
+	t.Helper()
+	id := model.RepoIDForRoot(root)
+	m := events.Meta{Source: events.SourceHook, OccurredAt: time.Now()}
+	drafts := []events.Draft{mustDraft(t, events.RepoStream(id), events.RepoDiscoveredV1{Root: root, Name: filepath.Base(root), UserEmail: email}, m)}
+	if ignored {
+		drafts = append(drafts, mustDraft(t, events.RepoStream(id), events.RepoUpdatedV1{Ignored: true}, m))
+	}
+	if _, err := d.Append(ctx, drafts); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func mustDraft(t *testing.T, stream string, v any, m events.Meta) events.Draft {
+	t.Helper()
+	d, err := events.NewDraft(stream, v, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func commits(t *testing.T, d *store.DB) []model.Commit {
+	t.Helper()
+	cs, err := projector.List(ctx, d.ReadDB(), time.Now().Add(-365*24*time.Hour), time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cs
+}
+
+func subjects(cs []model.Commit) []string {
+	var out []string
+	for _, c := range cs {
+		out = append(out, c.Subject)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func TestScannerFindsOnlyTheUsersCommits(t *testing.T) {
+	isolateGit(t)
+	d := openStore(t)
+	now := time.Now().Truncate(time.Second)
+	a := newRepo(t, "me@example.com")
+	a.commit("me@example.com", "a.go", "mine on main", now.Add(-3*time.Hour))
+	a.commit("other@example.com", "b.go", "someone else", now.Add(-2*time.Hour))
+	a.commit("Me.Work@Corp.example", "c/d.go", "work identity", now.Add(-90*time.Minute))
+	a.git(nil, "checkout", "-q", "-b", "side")
+	sideSHA := a.commit("me@example.com", "side.go", "mine on a side branch", now.Add(-time.Hour))
+	a.git(nil, "checkout", "-q", "main")
+	a.commit("me+tag@example.com", "e.go", "plus address is another identity", now.Add(-30*time.Minute))
+	a.commit("me@example.com", "old.go", "too old", now.Add(-60*24*time.Hour))
+	idA := discover(t, d, a.root, "me@example.com", false)
+
+	noEmail := newRepo(t, "")
+	noEmail.commit("x@example.com", "x.go", "anyone", now.Add(-time.Hour))
+	idNo := discover(t, d, noEmail.root, "", false)
+
+	ign := newRepo(t, "me@example.com")
+	ign.commit("me@example.com", "i.go", "ignored repo", now.Add(-time.Hour))
+	idIgn := discover(t, d, ign.root, "me@example.com", true)
+
+	idGone := discover(t, d, filepath.Join(t.TempDir(), "gone"), "me@example.com", false)
+
+	s := git.New(git.Options{Appender: d, Read: d.ReadDB(), Emails: func() []string { return []string{"me.work@corp.example"} }})
+	if err := s.ScanAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := subjects(commits(t, d))
+	want := []string{"mine on a side branch", "mine on main", "work identity"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("commits %v, want %v", got, want)
+	}
+	for _, c := range commits(t, d) {
+		if c.RepoID != idA {
+			t.Fatalf("commit in repo %s", c.RepoID)
+		}
+		if c.SHA == sideSHA && !slices.Equal(c.FilesChanged, []string{"side.go"}) {
+			t.Fatalf("side commit files %v", c.FilesChanged)
+		}
+		if c.Subject == "work identity" && (c.AuthorEmail != "me.work@corp.example" || !slices.Equal(c.FilesChanged, []string{"c/d.go"})) {
+			t.Fatalf("work commit %+v", c)
+		}
+	}
+	rep := s.Report()
+	byID := map[string]git.RepoStatus{}
+	for _, r := range rep.Repos {
+		byID[r.RepoID] = r
+	}
+	if st := byID[idA]; st.Skipped != "" || st.Error != "" || st.Commits != 3 || st.LastScan == nil ||
+		!slices.Equal(st.Emails, []string{"me.work@corp.example", "me@example.com"}) {
+		t.Fatalf("repo a status %+v", st)
+	}
+	if byID[idIgn].Skipped != git.SkipIgnored || byID[idGone].Skipped != git.SkipMissing {
+		t.Fatalf("skips %+v", rep.Repos)
+	}
+
+	// A rescan appends nothing new; a new commit is picked up.
+	var before int
+	_ = d.ReadDB().QueryRow(`SELECT COUNT(*) FROM events WHERE type = 'git.commit_seen'`).Scan(&before)
+	a.commit("me@example.com", "f.go", "later", now.Add(-time.Minute))
+	if err := s.ScanRepos(ctx, idA); err != nil {
+		t.Fatal(err)
+	}
+	var after int
+	_ = d.ReadDB().QueryRow(`SELECT COUNT(*) FROM events WHERE type = 'git.commit_seen'`).Scan(&after)
+	if before != 3 || after != 4 || len(commits(t, d)) != 4 {
+		t.Fatalf("events %d then %d", before, after)
+	}
+
+	// Without identity emails a repo with no user.email is skipped, and
+	// git never runs for it.
+	s0 := git.New(git.Options{Appender: d, Read: d.ReadDB(), Git: "/nonexistent/git"})
+	if err := s0.ScanRepos(ctx, idNo); err != nil {
+		t.Fatal(err)
+	}
+	if r := s0.Report().Repos; len(r) != 1 || r[0].Skipped != git.SkipNoEmail {
+		t.Fatalf("no-email repo %+v", r)
+	}
+
+	// Identity emails added later reach a repo without an email.
+	s2 := git.New(git.Options{Appender: d, Read: d.ReadDB(), Emails: func() []string { return []string{"x@example.com"} }})
+	if err := s2.ScanRepos(ctx, idNo); err != nil {
+		t.Fatal(err)
+	}
+	if got := subjects(commits(t, d)); !slices.Contains(got, "anyone") {
+		t.Fatalf("commits %v", got)
+	}
+}
+
+// A Claude Stop in a known repo schedules a scan of that repo.
+func TestScannerScansOnStop(t *testing.T) {
+	isolateGit(t)
+	reg, err := projectors.Registry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s *git.Scanner
+	d, err := store.Open(ctx, filepath.Join(t.TempDir(), "tally.db"), store.Options{Projections: reg, UnsafeFastTestIO: true,
+		OnAppend: func(envs []events.Envelope) {
+			if s != nil {
+				s.Observe(envs)
+			}
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	a := newRepo(t, "me@example.com")
+	id := discover(t, d, a.root, "", false)
+	s = git.New(git.Options{Appender: d, Read: d.ReadDB(), Interval: func() time.Duration { return time.Hour }})
+	if err := s.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop(ctx)
+	waitFor(t, func() bool { return s.Report().Scans >= 1 })
+	a.commit("me@example.com", "a.go", "after the first scan", time.Now().Add(-time.Minute))
+	h := events.ClaudeHookV1{HookEvent: "Stop", SessionID: "s", PromptID: "p", RepoRoot: a.root, RepoID: id, Cwd: a.root}
+	if _, err := d.Append(ctx, []events.Draft{mustDraft(t, events.SessionStream("s"), h, events.Meta{Source: events.SourceHook, OccurredAt: time.Now()})}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return len(commits(t, d)) == 1 })
+}
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestArgsNeverWithoutAuthor(t *testing.T) {
+	if _, err := git.Args("/r", time.Now(), nil); err == nil {
+		t.Fatal("no emails must be refused")
+	}
+	if _, err := git.Args("/r", time.Now(), []string{""}); err == nil {
+		t.Fatal("an empty email must be refused")
+	}
+	args, err := git.Args("/r", time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), []string{"a@x.com", "b@y.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	for _, want := range []string{"-C /r log --all", "--since=2026-11-01T00:00:00Z", "--author=<a@x.com>", "--author=<b@y.com>", "--fixed-strings"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("args %q lack %q", joined, want)
+		}
+	}
+}
+
+func TestEmails(t *testing.T) {
+	got := git.Emails([]string{" Me@X.com ", "", "not-an-email", "b@y.com"}, "me@x.com")
+	if !slices.Equal(got, []string{"b@y.com", "me@x.com"}) {
+		t.Fatal(got)
+	}
+}
+
+func TestParseLog(t *testing.T) {
+	out := "\x1eabc\x1f2026-11-02T10:00:00+01:00\x1f2026-11-02T10:05:00+01:00\x1fMe@X.com\x1ffix: a | b\n\nsrc/a.go\nsrc/b c.go\n" +
+		"\x1edef\x1f2026-11-02T11:00:00Z\x1f2026-11-02T11:00:00Z\x1fme@x.com\x1fmerge\n"
+	cs, err := git.ParseLog("r1", []byte(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cs) != 2 || cs[0].SHA != "abc" || !cs[0].AuthorTime.Equal(time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)) ||
+		cs[0].AuthorTime.Location() != time.UTC || cs[0].Subject != "fix: a | b" || cs[0].AuthorEmail != "me@x.com" ||
+		!slices.Equal(cs[0].FilesChanged, []string{"src/a.go", "src/b c.go"}) || len(cs[1].FilesChanged) != 0 || cs[1].FilesChanged == nil {
+		t.Fatalf("%+v", cs)
+	}
+	if _, err := git.ParseLog("r1", []byte("\x1ebroken")); err == nil {
+		t.Fatal("want an error")
+	}
+}

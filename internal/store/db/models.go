@@ -8,6 +8,15 @@ import (
 	"database/sql"
 )
 
+type BackfillOffset struct {
+	Path      string
+	Offset    int64
+	Size      int64
+	Mtime     string
+	PromptID  string
+	ScannedAt string
+}
+
 type Blob struct {
 	ID        string
 	Kind      string
@@ -87,6 +96,16 @@ type Client struct {
 	BillableDefault  int64
 	ExternalRefsJson string
 	Archived         int64
+}
+
+type Commit struct {
+	RepoID           string
+	Sha              string
+	AuthorTime       string
+	CommitterTime    string
+	Subject          string
+	FilesChangedJson string
+	AuthorEmail      string
 }
 
 type Day struct {
