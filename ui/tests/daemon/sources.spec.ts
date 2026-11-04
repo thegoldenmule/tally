@@ -52,7 +52,9 @@ test('add an ICS calendar with a redirect host, sync and remove it', async ({ pa
     const approve = form.getByRole('checkbox', { name: 'Approve localhost' })
     await expect(approve).toBeVisible()
     await expect(form.getByRole('button', { name: 'Save' })).toBeDisabled()
-    await approve.check()
+    // React Aria's checkbox input is visually hidden; press its label like a user would.
+    await form.getByText('Approve localhost').click()
+    await expect(approve).toBeChecked()
     await form.getByRole('button', { name: 'Test' }).click()
     await expect(form.getByRole('status')).toContainText(/Test passed: \d+ meeting/)
 
@@ -108,26 +110,28 @@ function stageRepo(root: string) {
 
 test('ignore and track a repository', async ({ page }) => {
   // A repo of its own, so the lanes spec's acme-api is never ignored while it runs.
+  // The ingester sees the record through fsnotify, or at the latest at its 30 s safety poll.
+  test.setTimeout(90_000)
   stageRepo('/nonexistent/e2e/tally-e2e-sources-repo')
   await signIn(page)
   await expect
     .poll(async () => {
       const r = await page.request.get('/api/repos')
       return ((await r.json()) as { name: string }[]).some((x) => x.name === 'tally-e2e-sources-repo')
-    }, { timeout: 20_000 })
+    }, { timeout: 60_000 })
     .toBe(true)
 
   await page.goto('/#/sources')
   const toggle = page.getByRole('switch', { name: 'Ignore tally-e2e-sources-repo' })
   await expect(toggle).not.toBeChecked()
-  await toggle.click()
+  await page.getByText('Ignore tally-e2e-sources-repo').click()
   await expect(toggle).toBeChecked()
   const ignored = async () => {
     const r = await page.request.get('/api/repos')
     return ((await r.json()) as { name: string; ignored: boolean }[]).find((x) => x.name === 'tally-e2e-sources-repo')?.ignored
   }
   await expect.poll(ignored).toBe(true)
-  await toggle.click()
+  await page.getByText('Ignore tally-e2e-sources-repo').click()
   await expect(toggle).not.toBeChecked()
   await expect.poll(ignored).toBe(false)
 })
