@@ -110,6 +110,9 @@ func TestDefaultSettingsValid(t *testing.T) {
 	if s.Update.Source != UpdateSourceOff {
 		t.Fatalf("default source %q", s.Update.Source)
 	}
+	if !s.MCP.Enabled {
+		t.Fatal("mcp.enabled defaults to false; MCP-PLAN.md §13 decision 1 says true")
+	}
 	gh := DefaultSettings("github://thegoldenmule/tally")
 	if err := gh.Validate(); err != nil {
 		t.Fatal(err)
