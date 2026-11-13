@@ -132,7 +132,7 @@ func (g *gen) day() (string, any) {
 func (g *gen) catalog() (string, any) {
 	id := g.pick("k1", "k2", "k3")
 	refs := map[string]string{"bizinta": g.pick("1", "2")}
-	switch g.r.IntN(9) {
+	switch g.r.IntN(12) {
 	case 0:
 		return events.CatalogStream(id), events.ClientCreatedV1{Code: "C", Name: g.pick("n1", "n2"), ExternalRefs: refs}
 	case 1:
@@ -155,8 +155,14 @@ func (g *gen) catalog() (string, any) {
 	case 7:
 		b := g.maybe()
 		return events.CatalogStream(id), events.TaskUpdatedV1{BillableDefault: &b}
-	default:
+	case 8:
 		return events.CatalogStream(id), events.TaskArchivedV1{}
+	case 9:
+		return events.CatalogStream(id), events.ClientUnarchivedV1{}
+	case 10:
+		return events.CatalogStream(id), events.ProjectUnarchivedV1{}
+	default:
+		return events.CatalogStream(id), events.TaskUnarchivedV1{}
 	}
 }
 

@@ -49,6 +49,9 @@ func Register(api huma.API, d Deps) {
 		Summary: "Patch a client", Errors: apitypes.ErrsCommand}), h.patchClient)
 	huma.Register(api, reg(huma.Operation{OperationID: "archiveClient", Method: http.MethodDelete, Path: "/api/clients/{id}", DefaultStatus: http.StatusNoContent,
 		Summary: "Archive a client", Errors: apitypes.ErrsRead}), h.archiveClient)
+	huma.Register(api, reg(huma.Operation{OperationID: "unarchiveClient", Method: http.MethodPost, Path: "/api/clients/{id}/unarchive", DefaultStatus: http.StatusNoContent,
+		Summary: "Unarchive a client", Description: "Makes an archived client active again; an active one is left as it is. 409 when an active client now has the same code.",
+		Errors: errsUnarchive}), h.unarchiveClient)
 
 	huma.Register(api, reg(huma.Operation{OperationID: "listProjects", Method: http.MethodGet, Path: "/api/projects", Summary: "List projects"}), h.listProjects)
 	huma.Register(api, reg(huma.Operation{OperationID: "createProject", Method: http.MethodPost, Path: "/api/projects", DefaultStatus: http.StatusCreated,
@@ -58,6 +61,9 @@ func Register(api huma.API, d Deps) {
 		Summary: "Patch a project", Errors: apitypes.ErrsCommand}), h.patchProject)
 	huma.Register(api, reg(huma.Operation{OperationID: "archiveProject", Method: http.MethodDelete, Path: "/api/projects/{id}", DefaultStatus: http.StatusNoContent,
 		Summary: "Archive a project", Errors: apitypes.ErrsRead}), h.archiveProject)
+	huma.Register(api, reg(huma.Operation{OperationID: "unarchiveProject", Method: http.MethodPost, Path: "/api/projects/{id}/unarchive", DefaultStatus: http.StatusNoContent,
+		Summary: "Unarchive a project", Description: "Makes an archived project active again; an active one is left as it is. 409 when an active project now has the same code.",
+		Errors: errsUnarchive}), h.unarchiveProject)
 
 	huma.Register(api, reg(huma.Operation{OperationID: "listTasks", Method: http.MethodGet, Path: "/api/tasks", Summary: "List tasks"}), h.listTasks)
 	huma.Register(api, reg(huma.Operation{OperationID: "createTask", Method: http.MethodPost, Path: "/api/tasks", DefaultStatus: http.StatusCreated,
@@ -67,6 +73,9 @@ func Register(api huma.API, d Deps) {
 		Summary: "Patch a task", Errors: apitypes.ErrsCommand}), h.patchTask)
 	huma.Register(api, reg(huma.Operation{OperationID: "archiveTask", Method: http.MethodDelete, Path: "/api/tasks/{id}", DefaultStatus: http.StatusNoContent,
 		Summary: "Archive a task", Errors: apitypes.ErrsRead}), h.archiveTask)
+	huma.Register(api, reg(huma.Operation{OperationID: "unarchiveTask", Method: http.MethodPost, Path: "/api/tasks/{id}/unarchive", DefaultStatus: http.StatusNoContent,
+		Summary: "Unarchive a task", Description: "Makes an archived task active again; an active one is left as it is. 409 when an active task now has the same code.",
+		Errors: errsUnarchive}), h.unarchiveTask)
 
 	huma.Register(api, reg(huma.Operation{OperationID: "listRules", Method: http.MethodGet, Path: "/api/rules", Summary: "List rules by descending priority"}), h.listRules)
 	huma.Register(api, reg(huma.Operation{OperationID: "createRule", Method: http.MethodPost, Path: "/api/rules", DefaultStatus: http.StatusCreated,
@@ -84,6 +93,10 @@ func Register(api huma.API, d Deps) {
 }
 
 type handlers struct{ d Deps }
+
+// errsUnarchive are the errors of an unarchive: a read by id, plus 409 for a
+// code an active item took while this one was archived.
+var errsUnarchive = []int{400, 404, 409}
 
 // DateInput selects a local day.
 type DateInput struct {
@@ -431,6 +444,17 @@ func (h *handlers) archiveClient(ctx context.Context, in *IDInput) (*struct{}, e
 	return &struct{}{}, nil
 }
 
+func (h *handlers) unarchiveClient(ctx context.Context, in *IDInput) (*struct{}, error) {
+	s, err := h.svc("unarchiveClient")
+	if err != nil {
+		return nil, err
+	}
+	if err := s.UnarchiveClient(ctx, in.ID); err != nil {
+		return nil, mapErr(err)
+	}
+	return &struct{}{}, nil
+}
+
 func (h *handlers) listProjects(ctx context.Context, in *ListInput) (*Out[[]model.Project], error) {
 	s, err := h.svc("listProjects")
 	if err != nil {
@@ -496,6 +520,17 @@ func (h *handlers) archiveProject(ctx context.Context, in *IDInput) (*struct{}, 
 	return &struct{}{}, nil
 }
 
+func (h *handlers) unarchiveProject(ctx context.Context, in *IDInput) (*struct{}, error) {
+	s, err := h.svc("unarchiveProject")
+	if err != nil {
+		return nil, err
+	}
+	if err := s.UnarchiveProject(ctx, in.ID); err != nil {
+		return nil, mapErr(err)
+	}
+	return &struct{}{}, nil
+}
+
 func (h *handlers) listTasks(ctx context.Context, in *ListInput) (*Out[[]model.Task], error) {
 	s, err := h.svc("listTasks")
 	if err != nil {
@@ -556,6 +591,17 @@ func (h *handlers) archiveTask(ctx context.Context, in *IDInput) (*struct{}, err
 		return nil, err
 	}
 	if err := s.ArchiveTask(ctx, in.ID); err != nil {
+		return nil, mapErr(err)
+	}
+	return &struct{}{}, nil
+}
+
+func (h *handlers) unarchiveTask(ctx context.Context, in *IDInput) (*struct{}, error) {
+	s, err := h.svc("unarchiveTask")
+	if err != nil {
+		return nil, err
+	}
+	if err := s.UnarchiveTask(ctx, in.ID); err != nil {
 		return nil, mapErr(err)
 	}
 	return &struct{}{}, nil

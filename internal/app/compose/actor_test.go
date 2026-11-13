@@ -143,10 +143,18 @@ func TestActorHeader(t *testing.T) {
 	if err := mc.DoJSON(ctx, http.MethodPatch, "/api/repos/"+repoID, map[string]any{"ignored": true}, nil); err != nil {
 		t.Fatal(err)
 	}
+	// Archive and unarchive (CCR MCP-2), the pair behind MCP's archive_project.
+	if err := mc.DoJSON(ctx, http.MethodDelete, "/api/projects/"+proj.ID, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := mc.DoJSON(ctx, http.MethodPost, "/api/projects/"+proj.ID+"/unarchive", nil, nil); err != nil {
+		t.Fatal(err)
+	}
 	all := d.allEvents()
 	got := actorsOf(all, base)
 	for _, typ := range []string{events.TypeProjectCreated, events.TypeEntryCreated, events.TypeRuleCreated, events.TypeDayApproved,
-		events.TypeSettingsChanged, events.TypeSystemBackupCreated, events.TypeRepoUpdated} {
+		events.TypeSettingsChanged, events.TypeSystemBackupCreated, events.TypeRepoUpdated,
+		events.TypeProjectArchived, events.TypeProjectUnarchived} {
 		if len(got[typ]) == 0 {
 			t.Errorf("no %s event (have %v)", typ, got)
 		}

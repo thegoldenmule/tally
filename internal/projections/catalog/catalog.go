@@ -28,15 +28,18 @@ func New() Projector { return Projector{} }
 // Name implements projections.Projector.
 func (Projector) Name() string { return Name }
 
-// SchemaVersion implements projections.Projector.
-func (Projector) SchemaVersion() int { return 1 }
+// SchemaVersion implements projections.Projector. Version 2 handles the
+// *.unarchived events (CCR MCP-2): the bump rebuilds the catalog once, so
+// an unarchive that an older binary skipped after a rollback is applied when
+// this binary runs again.
+func (Projector) SchemaVersion() int { return 2 }
 
 // Handles implements projections.Projector.
 func (Projector) Handles() []string {
 	return []string{
-		events.TypeClientCreated, events.TypeClientUpdated, events.TypeClientArchived,
-		events.TypeProjectCreated, events.TypeProjectUpdated, events.TypeProjectArchived,
-		events.TypeTaskCreated, events.TypeTaskUpdated, events.TypeTaskArchived,
+		events.TypeClientCreated, events.TypeClientUpdated, events.TypeClientArchived, events.TypeClientUnarchived,
+		events.TypeProjectCreated, events.TypeProjectUpdated, events.TypeProjectArchived, events.TypeProjectUnarchived,
+		events.TypeTaskCreated, events.TypeTaskUpdated, events.TypeTaskArchived, events.TypeTaskUnarchived,
 	}
 }
 
@@ -45,8 +48,9 @@ func (Projector) Tables() []string { return []string{"clients", "projects", "tas
 
 // Apply implements projections.Projector. Patches follow the *UpdatedV1
 // semantics: nil fields are unchanged, a present external_refs replaces the
-// whole map. An update or archive of an id that was never created is
-// ignored.
+// whole map. Archive and unarchive set and clear the item's own flag only:
+// nothing cascades to a client's projects or a project's tasks. An update,
+// archive or unarchive of an id that was never created is ignored.
 func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) error {
 	id, err := pjutil.StreamID(env, "catalog")
 	if err != nil {
@@ -62,7 +66,7 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 	case events.ClientCreatedV1:
 		return q.UpsertClient(ctx, db.UpsertClientParams{ID: id, Version: ver, Code: p.Code, Name: p.Name,
 			BillableDefault: pjutil.Int(p.BillableDefault), ExternalRefsJson: refs(p.ExternalRefs)})
-	case events.ClientUpdatedV1, events.ClientArchivedV1:
+	case events.ClientUpdatedV1, events.ClientArchivedV1, events.ClientUnarchivedV1:
 		c, err := q.GetClient(ctx, id)
 		if pjutil.NotFound(err) {
 			return nil
@@ -76,13 +80,13 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 			patchBool(&c.BillableDefault, u.BillableDefault)
 			patchRefs(&c.ExternalRefsJson, u.ExternalRefs)
 		} else {
-			c.Archived = 1
+			c.Archived = archivedFlag(p)
 		}
 		return q.UpsertClient(ctx, db.UpsertClientParams(c))
 	case events.ProjectCreatedV1:
 		return q.UpsertProject(ctx, db.UpsertProjectParams{ID: id, Version: ver, ClientID: p.ClientID, Code: p.Code,
 			Name: p.Name, BillableDefault: pjutil.Int(p.BillableDefault), ExternalRefsJson: refs(p.ExternalRefs)})
-	case events.ProjectUpdatedV1, events.ProjectArchivedV1:
+	case events.ProjectUpdatedV1, events.ProjectArchivedV1, events.ProjectUnarchivedV1:
 		r, err := q.GetProject(ctx, id)
 		if pjutil.NotFound(err) {
 			return nil
@@ -97,13 +101,13 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 			patchBool(&r.BillableDefault, u.BillableDefault)
 			patchRefs(&r.ExternalRefsJson, u.ExternalRefs)
 		} else {
-			r.Archived = 1
+			r.Archived = archivedFlag(p)
 		}
 		return q.UpsertProject(ctx, db.UpsertProjectParams(r))
 	case events.TaskCreatedV1:
 		return q.UpsertTask(ctx, db.UpsertTaskParams{ID: id, Version: ver, ProjectID: p.ProjectID, Code: p.Code,
 			Name: p.Name, BillableDefault: pjutil.Int(p.BillableDefault), ExternalRefsJson: refs(p.ExternalRefs)})
-	case events.TaskUpdatedV1, events.TaskArchivedV1:
+	case events.TaskUpdatedV1, events.TaskArchivedV1, events.TaskUnarchivedV1:
 		r, err := q.GetTask(ctx, id)
 		if pjutil.NotFound(err) {
 			return nil
@@ -118,7 +122,7 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 			patchBool(&r.BillableDefault, u.BillableDefault)
 			patchRefs(&r.ExternalRefsJson, u.ExternalRefs)
 		} else {
-			r.Archived = 1
+			r.Archived = archivedFlag(p)
 		}
 		return q.UpsertTask(ctx, db.UpsertTaskParams(r))
 	}
@@ -140,6 +144,16 @@ func (Projector) SetStreamVersion(ctx context.Context, tx *sql.Tx, env events.En
 		return err
 	}
 	return q.SetTaskVersion(ctx, db.SetTaskVersionParams{ID: id, Version: env.StreamVersion})
+}
+
+// archivedFlag is the archived column after an *ArchivedV1 (1) or an
+// *UnarchivedV1 (0) event.
+func archivedFlag(v any) int64 {
+	switch v.(type) {
+	case events.ClientUnarchivedV1, events.ProjectUnarchivedV1, events.TaskUnarchivedV1:
+		return 0
+	}
+	return 1
 }
 
 func refs(m map[string]string) string {
