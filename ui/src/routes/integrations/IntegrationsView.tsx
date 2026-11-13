@@ -1,12 +1,13 @@
 // `#/integrations` (PLAN.md §8.1, §11.4): GET /api/integrations/claude and its actions.
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { $api } from '@/api/client'
+import { $api, api } from '@/api/client'
 import { isPathQuery } from '@/api/queryKeys'
 import type { ErrorModel } from '@/api/types'
 import { toast } from '@/lib/toast'
 import { useSettingsZone } from '@/timeline/review'
 import { IntegrationsPanel, type ActionFailure, type PluginAction } from './IntegrationsPanel'
+import { McpAccess } from './McpAccess'
 
 /** What an action's error body says, with the manual commands the daemon attached to a 424. */
 export function actionFailure(err: unknown, fallback: string): ActionFailure {
@@ -29,6 +30,21 @@ export function IntegrationsView() {
   const retention = $api.useMutation('post', '/api/integrations/claude/retention')
   const [busy, setBusy] = useState<PluginAction | 'retention' | undefined>()
   const [failure, setFailure] = useState<ActionFailure | undefined>()
+  const settings = $api.useQuery('get', '/api/settings')
+  const [mcpBusy, setMcpBusy] = useState(false)
+
+  // A partial settings document: only mcp.enabled changes. The daemon re-renders the plugin.
+  const setMcp = async (on: boolean) => {
+    setMcpBusy(true)
+    try {
+      const { error } = await api.PUT('/api/settings', { body: { mcp: { enabled: on } } })
+      if (error) toast(actionFailure(error, 'Could not change Claude MCP access.').message, 'error')
+      else toast(on ? 'Claude MCP access is on' : 'Claude MCP access is off', 'success')
+    } finally {
+      setMcpBusy(false)
+      await qc.invalidateQueries({ predicate: isPathQuery('/api/settings') })
+    }
+  }
 
   const refresh = () => qc.invalidateQueries({ predicate: isPathQuery('/api/integrations/claude') })
   const run = async (what: PluginAction | 'retention', fn: () => Promise<unknown>, done: string) => {
@@ -69,6 +85,9 @@ export function IntegrationsView() {
           }
         />
       )}
+      <div className="mt-6">
+        <McpAccess enabled={settings.data?.mcp?.enabled} busy={mcpBusy} onChange={(on) => void setMcp(on)} />
+      </div>
     </section>
   )
 }

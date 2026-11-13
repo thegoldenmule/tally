@@ -2,7 +2,7 @@
 // screen shows the data directory, takes a backup, lists events and runs the doctor, and the
 // integrations screen reports the Claude plugin. The daemon's Claude config is a scratch dir, and
 // nothing here clicks Install, Repair or Uninstall, so no claude CLI ever runs.
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 
@@ -113,6 +113,41 @@ test('integrations: status of the Claude plugin, with the CLI present or absent'
   }
   // Nothing was changed in Claude's config by looking.
   await expect(page.getByRole('button', { name: 'Confirm uninstall' })).toHaveCount(0)
+})
+
+// The MCP switch (docs/MCP-PLAN.md §3): mcp.enabled through the settings API, and the daemon's
+// re-render adds or removes the plugin's .mcp.json. It ends where it started (on), because the
+// setting is part of every day's inputs hash.
+test('integrations: the MCP switch renders and removes .mcp.json', async ({ page }) => {
+  const mcpFile = path.join(process.env.E2E_DATA_DIR!, 'claude-marketplace', 'plugins', 'tally', '.mcp.json')
+  const enabled = async () => ((await (await page.request.get('/api/settings')).json()) as { mcp: { enabled: boolean } }).mcp.enabled
+  await signIn(page)
+  expect(await enabled()).toBe(true)
+  await expect.poll(() => existsSync(mcpFile)).toBe(true)
+  const server = (JSON.parse(readFileSync(mcpFile, 'utf8')) as { mcpServers: Record<string, { command: string; args: string[] }> }).mcpServers.tally
+  expect(server.args).toEqual(['mcp', '--data-dir', process.env.E2E_DATA_DIR!])
+  expect(path.isAbsolute(server.command)).toBe(true)
+
+  await page.goto('/#/integrations')
+  const sw = page.getByRole('switch', { name: 'Claude can read and edit your timesheet (MCP)' })
+  await expect(sw).toBeChecked()
+  await expect(page.getByText('sent to your Claude model provider')).toBeVisible()
+
+  await sw.click({ force: true }) // the visible track covers react-aria's hidden input
+  await expect(sw).not.toBeChecked()
+  await expect.poll(enabled).toBe(false)
+  await expect.poll(() => existsSync(mcpFile)).toBe(false)
+  // The rest of the plugin stays.
+  expect(existsSync(path.join(path.dirname(mcpFile), 'hooks', 'hooks.json'))).toBe(true)
+
+  await sw.click({ force: true })
+  await expect(sw).toBeChecked()
+  await expect.poll(enabled).toBe(true)
+  await expect.poll(() => existsSync(mcpFile)).toBe(true)
+
+  const log = await page.request.get('/api/events?limit=1000')
+  const events = ((await log.json()) as { events: { type: string; actor?: string; data: { key?: string } }[] }).events
+  expect(events.filter((e) => e.type === 'settings.changed' && e.data.key === 'mcp.enabled' && e.actor === 'user').length).toBeGreaterThanOrEqual(2)
 })
 
 test('live: the screen loads with its empty state', async ({ page }) => {
