@@ -63,6 +63,9 @@ var claudeStatusCmd = &cobra.Command{
 			}
 		} else {
 			printClaudeStatus(cmd.OutOrStdout(), s)
+			if p, err := claudePaths(); err == nil {
+				printMCPState(contextOf(cmd), cmd.OutOrStdout(), p, false)
+			}
 		}
 		if s.Health == claudeplugin.HealthBroken {
 			return errClaudeBroken

@@ -53,9 +53,11 @@ func init() {
 	claudeCmd.PersistentFlags().StringVar(&claudeDataDir, "data-dir", "", "tally data directory (default $TALLY_DATA_DIR or the platform data dir)")
 }
 
-// claudeManager builds the real plugin manager for the CLI commands.
+// claudeManager builds the real plugin manager for the CLI commands. Its
+// renders read mcp.enabled from a running daemon; with none they keep the
+// .mcp.json on disk as it is (docs/MCP-PLAN.md §3).
 func claudeManager() (*claudeplugin.CLIManager, error) {
-	dir, err := claudeDataDirAbs(claudeDataDir)
+	p, err := claudePaths()
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +65,7 @@ func claudeManager() (*claudeplugin.CLIManager, error) {
 	if version == "" {
 		version = "dev"
 	}
-	return claudeplugin.New(claudeplugin.Config{DataDir: dir, Version: version, Actor: events.ActorCLI})
+	return claudeplugin.New(claudeplugin.Config{DataDir: p.DataDir, Version: version, Actor: events.ActorCLI, MCPEnabled: cliMCPEnabled(p)})
 }
 
 // claudeDataDirAbs is the shared resolveDataDir (flag, $TALLY_DATA_DIR, the
