@@ -91,6 +91,194 @@ func TestRenderFiles(t *testing.T) {
 	if _, err := RenderFiles(RenderConfig{DataDir: "/d", Version: "1", Command: "tally"}); err == nil {
 		t.Error("relative command accepted")
 	}
+
+	t.Run("mcp", func(t *testing.T) { testRenderMCP(t) })
+	t.Run("mcp modes on disk", func(t *testing.T) { testRenderMCPModes(t) })
+}
+
+// mcpFile is the shape of the rendered .mcp.json.
+type mcpFile struct {
+	MCPServers map[string]struct {
+		Command string   `json:"command"`
+		Args    []string `json:"args"`
+	} `json:"mcpServers"`
+}
+
+func mcpConfig(t *testing.T) RenderConfig {
+	c := testConfig(t)
+	c.MCP, c.MCPCommand = MCPOn, filepath.Join(c.DataDir, "bin", "tally"+exeSuffixForTest())
+	return c
+}
+
+// testRenderMCP: .mcp.json only when on, one server named tally running the
+// absolute full binary with exact args, and Windows paths escaped.
+func testRenderMCP(t *testing.T) {
+	c := mcpConfig(t)
+	for _, mode := range []MCPMode{MCPUnknown, MCPOff} {
+		c.MCP = mode
+		files, err := RenderFiles(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := files[MCPFile]; ok {
+			t.Errorf("mode %s rendered %s", mode, MCPFile)
+		}
+	}
+	c.MCP = MCPOn
+	files, err := RenderFiles(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m mcpFile
+	mustUnmarshal(t, files[MCPFile], &m)
+	srv, ok := m.MCPServers[MCPServerName]
+	if len(m.MCPServers) != 1 || !ok {
+		t.Fatalf(".mcp.json servers %+v", m.MCPServers)
+	}
+	if srv.Command != c.MCPCommand || !filepath.IsAbs(srv.Command) || strings.Contains(srv.Command, "tally-hook") {
+		t.Errorf("command %q", srv.Command)
+	}
+	if !slices.Equal(srv.Args, []string{"mcp", "--data-dir", c.DataDir}) {
+		t.Errorf("args %q", srv.Args)
+	}
+	// Every other file is the same as with MCP off: the setting changes one file.
+	off := c
+	off.MCP = MCPOff
+	offFiles, _ := RenderFiles(off)
+	for k, v := range offFiles {
+		if string(files[k]) != string(v) {
+			t.Errorf("%s differs between MCP on and off", k)
+		}
+	}
+
+	for name, cmd := range map[string]string{
+		"relative":  "tally",
+		"empty":     "",
+		"hook-only": filepath.Join(c.DataDir, "bin", "tally-hook"+exeSuffixForTest()),
+	} {
+		bad := c
+		bad.MCPCommand = cmd
+		if _, err := RenderFiles(bad); err == nil {
+			t.Errorf("%s MCP command %q accepted", name, cmd)
+		}
+	}
+
+	// A Windows install path (spaces, backslashes, a quote) is JSON-escaped
+	// and round-trips exactly. Off Windows the same characters sit in an
+	// absolute Unix path, so the escaping is covered on every OS.
+	win := c
+	win.DataDir = `C:\Users\First "Q" Last\AppData\Local\tally`
+	if !filepath.IsAbs(win.DataDir) {
+		win.DataDir = "/" + win.DataDir
+	}
+	win.Command = win.DataDir + `\bin\tally.exe`
+	win.MCPCommand = win.Command
+	files, err = RenderFiles(win)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := string(files[MCPFile])
+	if !strings.Contains(raw, `\\Users\\First \"Q\" Last\\AppData`) {
+		t.Errorf("backslashes and quotes not escaped:\n%s", raw)
+	}
+	mustUnmarshal(t, files[MCPFile], &m)
+	if got := m.MCPServers[MCPServerName]; got.Command != win.MCPCommand || got.Args[2] != win.DataDir {
+		t.Errorf("windows path mangled: %+v", got)
+	}
+}
+
+// testRenderMCPModes: on writes .mcp.json, unknown keeps whatever is there
+// (present or absent, byte for byte), off removes it in one render.
+func testRenderMCPModes(t *testing.T) {
+	c := mcpConfig(t)
+	dir := filepath.Join(c.DataDir, "claude-marketplace")
+	path := filepath.Join(dir, filepath.FromSlash(MCPFile))
+	render := func(mode MCPMode) bool {
+		t.Helper()
+		c.MCP = mode
+		files, err := RenderFiles(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mode == MCPUnknown {
+			if err := KeepMCP(dir, files); err != nil {
+				t.Fatal(err)
+			}
+		}
+		changed, err := RenderTo(dir, files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return changed
+	}
+
+	render(MCPUnknown)
+	if MCPRendered(dir) {
+		t.Fatal("unknown on a fresh dir rendered .mcp.json")
+	}
+	if !render(MCPOn) || !MCPRendered(dir) {
+		t.Fatal("on did not render .mcp.json")
+	}
+	before := readFileT(t, path)
+	if render(MCPUnknown) || !MCPRendered(dir) || string(readFileT(t, path)) != string(before) {
+		t.Fatal("unknown changed or removed the rendered .mcp.json")
+	}
+	// Unknown keeps the bytes even when another render wrote them differently.
+	if err := os.WriteFile(path, []byte(`{"mcpServers":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if render(MCPUnknown) || string(readFileT(t, path)) != `{"mcpServers":{}}` {
+		t.Fatal("unknown rewrote .mcp.json")
+	}
+	if !render(MCPOff) || MCPRendered(dir) {
+		t.Fatal("off did not remove .mcp.json in one render")
+	}
+	if render(MCPUnknown) || MCPRendered(dir) {
+		t.Fatal("unknown after off changed something or brought .mcp.json back")
+	}
+	for _, rel := range []string{PluginManifestFile, HooksFile, MarketplaceManifestFile, ReadmeFile} {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(rel))); err != nil {
+			t.Errorf("%s: %v", rel, err)
+		}
+	}
+}
+
+func readFileT(t *testing.T, p string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestMCPCommand(t *testing.T) {
+	data := t.TempDir()
+	exeDir := t.TempDir()
+	exe := filepath.Join(exeDir, "tally"+exeSuffixForTest())
+	if got := MCPCommand(data, exe); got != exe {
+		t.Errorf("fallback = %s", got)
+	}
+	// A split hook binary is never chosen, wherever it is.
+	touch(t, filepath.Join(exeDir, "tally-hook"+exeSuffixForTest()))
+	touch(t, filepath.Join(data, "bin", "tally-hook"+exeSuffixForTest()))
+	if got := MCPCommand(data, exe); got != exe {
+		t.Errorf("with tally-hook present = %s", got)
+	}
+	if got := MCPCommand(data, filepath.Join(exeDir, "tally-hook"+exeSuffixForTest())); got != "" {
+		t.Errorf("invoked as tally-hook = %q, want none", got)
+	}
+	installed := filepath.Join(data, "bin", "tally"+exeSuffixForTest())
+	touch(t, installed)
+	if got := MCPCommand(data, exe); got != installed {
+		t.Errorf("installed = %s", got)
+	}
+	if got := MCPCommand(data, ""); got != installed {
+		t.Errorf("installed without exe = %s", got)
+	}
+	if got := MCPCommand(t.TempDir(), "relative/tally"); !filepath.IsAbs(got) {
+		t.Errorf("relative exe not made absolute: %s", got)
+	}
 }
 
 func mustUnmarshal(t *testing.T, b []byte, v any) {
@@ -309,13 +497,19 @@ func isolatedClaudeEnv(t *testing.T) []string {
 }
 
 // TestClaudeValidateStrict validates the rendered marketplace and plugin
-// with the real CLI (PLAN.md §11.1). Skipped without `claude`.
+// with the real CLI (PLAN.md §11.1), with and without the MCP server
+// (Claude Code 2.1.281 and later check .mcp.json entries). Skipped without
+// `claude`.
 func TestClaudeValidateStrict(t *testing.T) {
 	claude := claudeCLI(t)
-	c := testConfig(t)
+	c := mcpConfig(t)
 	dir := filepath.Join(c.DataDir, "claude-marketplace")
-	for _, version := range []string{"0.3.0", "0.3.1-rc.1+abc", "dev", "ac90229-dirty"} {
+	for i, version := range []string{"0.3.0", "0.3.1-rc.1+abc", "dev", "ac90229-dirty"} {
 		c.Version = version
+		c.MCP = MCPOn
+		if i%2 == 1 {
+			c.MCP = MCPOff
+		}
 		files, err := RenderFiles(c)
 		if err != nil {
 			t.Fatal(err)

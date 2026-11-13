@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -629,5 +630,77 @@ func TestStatusServiceQuickStop(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// TestManagerRenderMCP: the manager renders .mcp.json from the setting it
+// reads, and a render that cannot read it (no reader, or a failing one: a
+// CLI with no daemon) leaves the file as it is, present or absent.
+func TestManagerRenderMCP(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, "0.3.0")
+	exe := filepath.Join(t.TempDir(), "tally"+exeSuffixForTest())
+	touch(t, exe)
+	var on, fail atomic.Bool
+	cfg := e.cfg
+	cfg.Exe = exe
+	cfg.MCPEnabled = func(context.Context) (bool, error) {
+		if fail.Load() {
+			return false, errors.New("no daemon")
+		}
+		return on.Load(), nil
+	}
+	m := e.mk(t, cfg)
+	noReader := e.cfg
+	noReader.Exe = exe
+	cli := e.mk(t, noReader) // MCPEnabled nil: always unknown
+
+	render := func(m *CLIManager) RenderResult {
+		t.Helper()
+		r, err := m.Render(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if m.MCPMode(ctx) != MCPOff || cli.MCPMode(ctx) != MCPUnknown {
+		t.Fatalf("modes %s %s", m.MCPMode(ctx), cli.MCPMode(ctx))
+	}
+	render(m)
+	if m.MCPRendered() {
+		t.Fatal("off rendered .mcp.json")
+	}
+	on.Store(true)
+	if !render(m).Changed || !m.MCPRendered() {
+		t.Fatal("on did not render .mcp.json")
+	}
+	var f mcpFile
+	mustUnmarshal(t, readFileT(t, m.MCPFile()), &f)
+	if got := f.MCPServers[MCPServerName]; got.Command != exe || !slices.Equal(got.Args, MCPArgs(m.cfg.DataDir)) {
+		t.Errorf(".mcp.json %+v", got)
+	}
+	// The installed binary wins once it exists.
+	installed := filepath.Join(m.cfg.DataDir, "bin", "tally"+exeSuffixForTest())
+	touch(t, installed)
+	render(m)
+	mustUnmarshal(t, readFileT(t, m.MCPFile()), &f)
+	if got := f.MCPServers[MCPServerName].Command; got != installed {
+		t.Errorf("command %s, want the installed %s", got, installed)
+	}
+
+	before := readFileT(t, m.MCPFile())
+	for name, mgr := range map[string]*CLIManager{"no reader": cli, "failing reader": m} {
+		fail.Store(name == "failing reader")
+		if render(mgr).Changed || string(readFileT(t, m.MCPFile())) != string(before) {
+			t.Errorf("%s: an unknown render changed .mcp.json", name)
+		}
+	}
+	fail.Store(false)
+	on.Store(false)
+	if !render(m).Changed || m.MCPRendered() {
+		t.Fatal("off did not remove .mcp.json in one render")
+	}
+	if render(cli).Changed || cli.MCPRendered() {
+		t.Fatal("an unknown render brought .mcp.json back")
 	}
 }
