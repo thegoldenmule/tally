@@ -176,3 +176,9 @@ All items fixed on this branch; helper names and signatures are unchanged (`newC
 10. `catalogCovering` reloads the catalog once when an id about to be named is missing. `TestCatalogMissRefreshes`.
 11. `TestDaemonDown/started`: `EnsureDaemon` only signals the test goroutine, which starts the daemon.
 - Concurrency: `TestConcurrentReads` (parallel read tools while every TTL expires), passing under `-race`.
+
+## 9. Review round 2
+
+1. Regression fix: `conn.health` drops the client and redials once on any failure but a daemon problem, as before round 1. Before, it did so only on transport errors. `client.Health` reports a pid mismatch (after `tally restart` or a self-update on the same port) as a plain error, so `status` kept a stale client for up to 30 s. `TestHealthPIDChange` covers this: the fake daemon's health pid changes and `daemon.json` is rewritten, and `status` succeeds after one redial. Restoring the round-1 condition makes the test fail.
+2. `conn.do` reports "applied" only for a decode failure of a 2xx answer (`*json.SyntaxError`, `*json.UnmarshalTypeError`, `io.ErrUnexpectedEOF`, never under a `*json.MarshalerError`; `isDecode`). A request body that cannot be marshalled is reported as "could not send …; nothing was sent or changed". `TestUndecodableAnswer` has a case for it.
+3. `cached.get` uses the same one-slot-semaphore pattern as `conn`. One caller loads while the others wait only as long as their context allows. The zero value still works. `TestCachedLoadWaitHonoursContext` covers it.
