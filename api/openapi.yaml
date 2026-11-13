@@ -778,6 +778,7 @@ components:
             - user
             - daemon
             - cli
+            - mcp
           type: string
         causation_id:
           type: string
@@ -1165,6 +1166,15 @@ components:
         - started_at
         - last_heartbeat_at
         - tool_count
+      type: object
+    MCPSettings:
+      additionalProperties: false
+      properties:
+        enabled:
+          description: Let Claude read and edit the timesheet through MCP (tally mcp)
+          type: boolean
+      required:
+        - enabled
       type: object
     ManualCommands:
       additionalProperties: false
@@ -1890,6 +1900,8 @@ components:
         max_unattended_turn:
           description: Cap on a single turn's length (5m–4h)
           type: string
+        mcp:
+          $ref: "#/components/schemas/MCPSettings"
         meeting_precedence:
           enum:
             - meeting_over_claude
@@ -1953,6 +1965,7 @@ components:
         - update
         - server
         - backups
+        - mcp
       type: object
     SettingsBody:
       additionalProperties: false
@@ -1993,6 +2006,8 @@ components:
         max_unattended_turn:
           description: Cap on a single turn's length (5m–4h)
           type: string
+        mcp:
+          $ref: "#/components/schemas/MCPSettings"
         meeting_precedence:
           enum:
             - meeting_over_claude
@@ -2060,6 +2075,7 @@ components:
         - update
         - server
         - backups
+        - mcp
       type: object
     ShiftEntriesBody:
       additionalProperties: false
