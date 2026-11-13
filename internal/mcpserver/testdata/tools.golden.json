@@ -1,0 +1,132 @@
+[
+  {
+    "annotations": {
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Get a day"
+    },
+    "description": "One day of the timesheet: entries, suggestions (engine proposals, not yet on the timesheet; project null means it needs one), gaps, gap marks, conflicts, totals, the review status and the count of unresolved items. detail full adds meetings, Claude activity per repo and branch, commits and evidence refs.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "description": "Local day, YYYY-MM-DD (default: today)",
+          "type": "string"
+        },
+        "detail": {
+          "description": "summary (default) or full; full adds meetings, Claude activity, commits and evidence refs",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_day",
+    "title": "Get a day"
+  },
+  {
+    "annotations": {
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Get a week"
+    },
+    "description": "An ISO week, Monday to Sunday: each day's status, entry minutes, unresolved count and per-project minutes, plus the week's totals.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "description": "Any day of the week, YYYY-MM-DD, instead of week",
+          "type": "string"
+        },
+        "week": {
+          "description": "ISO week, e.g. 2026-W46 (default: this week)",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_week",
+    "title": "Get a week"
+  },
+  {
+    "annotations": {
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "List projects"
+    },
+    "description": "The catalog as a tree: clients with their projects and tasks, plus projects without a client. Ids and codes from here are what project and task inputs take.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "include_archived": {
+          "description": "Also list archived clients, projects and tasks (default false)",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "name": "list_projects",
+    "title": "List projects"
+  },
+  {
+    "annotations": {
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "List rules"
+    },
+    "description": "Attribution rules in evaluation order (highest priority first) with what they match and the project they map to, ties (enabled rules of equal priority, a configuration error), and the known repos.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "name": "list_rules",
+    "title": "List rules"
+  },
+  {
+    "annotations": {
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "tally status"
+    },
+    "description": "Versions, time zone, today's date and ISO week, the snap grid, and whether MCP access is on. Works even when MCP access is off. version_skew means this server is older or newer than the daemon: start a new Claude session.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "name": "status",
+    "title": "tally status"
+  },
+  {
+    "annotations": {
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Test a rule"
+    },
+    "description": "What one rule would map on a day, as if it were enabled: the matching evidence, the minutes, and the rules that shadow it (higher priority) or tie with it.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "description": "Local day to test on, YYYY-MM-DD",
+          "type": "string"
+        },
+        "rule_id": {
+          "description": "Rule id from list_rules",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule_id",
+        "date"
+      ],
+      "type": "object"
+    },
+    "name": "test_rule",
+    "title": "Test a rule"
+  }
+]
