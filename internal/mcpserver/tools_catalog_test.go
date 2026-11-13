@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -196,15 +197,65 @@ func TestSuggestRuleDir(t *testing.T) {
 	if out.DuplicateOf == nil || out.DuplicateOf.ID != ruleNotesDir {
 		t.Fatalf("duplicate_of %+v", out.DuplicateOf)
 	}
+	// No repo lies under /Users/me/notes: an ordinary, enabled draft.
+	if !out.Rule.Enabled || out.Warning != "" || out.CreateRuleArgs["enabled"] != nil || out.CreateRuleArgs["test_on"] != nil {
+		t.Fatalf("narrow dir draft %+v, warning %q, args %v", out.Rule, out.Warning, out.CreateRuleArgs)
+	}
 	// A dir draft at another priority is accepted by the API (the UI's
 	// ruleFrom produced a repo rule on "dir:…", which it refused).
 	args := out.CreateRuleArgs
 	args["priority"] = 120
-	args["enabled"] = false
 	created := ok[ruleWriteOut](t, cs, "create_rule", args)
-	if created.Rule.Match.Kind != "dir" || created.Rule.Match.Value != "/Users/me/notes" || created.Rule.Priority != 120 || created.Rule.Enabled {
+	if created.Rule.Match.Kind != "dir" || created.Rule.Match.Value != "/Users/me/notes" || created.Rule.Priority != 120 || !created.Rule.Enabled {
 		t.Fatalf("created %+v", created.Rule)
 	}
+}
+
+// TestBroadDirRule: a dir rule that also matches known repos is drafted
+// disabled with a test, and create_rule refuses it enabled without one.
+// The rules-config day gets a second repo inside /Users/me/notes.
+func TestBroadDirRule(t *testing.T) {
+	t.Parallel()
+	sc := loadScenario(t, "rules-config")
+	inner := model.Repo{ID: model.RepoIDForRoot("/Users/me/notes/site"), Root: "/Users/me/notes/site", Name: "notes-site",
+		FirstSeen: sc.Date.Start(time.UTC), LastSeen: sc.Date.Start(time.UTC)}
+	sc.Inputs.Repos = append(sc.Inputs.Repos, inner)
+	f := serveScenario(t, sc, nil)
+	cs := session(t, f.server(composetest.Version))
+
+	out := ok[suggestRuleOut](t, cs, "suggest_rule", map[string]any{"date": "2026-11-03", "suggestion_id": sugNotes})
+	if out.Rule.Match.Kind != "dir" || out.Rule.Enabled || out.CreateRuleArgs["enabled"] != false || out.CreateRuleArgs["test_on"] != "2026-11-03" {
+		t.Fatalf("broad dir draft %+v, args %v", out.Rule, out.CreateRuleArgs)
+	}
+	if !contains(out.Warning, "a dir rule on /Users/me/notes", "notes-site (/Users/me/notes/site)", "update_rule enabled:true") {
+		t.Fatalf("warning %q", out.Warning)
+	}
+	// The suggested arguments create a tested draft.
+	args := out.CreateRuleArgs
+	args["priority"] = 120 // the scenario's own notes rule holds 100
+	draft := ok[ruleWriteOut](t, cs, "create_rule", args)
+	if draft.Rule.Enabled || draft.Test == nil || draft.TestError != "" {
+		t.Fatalf("draft %+v (%s)", draft.Rule, draft.TestError)
+	}
+
+	// Enabled without test_on: refused, for a covered repo and for "/".
+	for _, value := range []string{"/Users/me/notes", "/Users/me", "/Users/me/notes/site", "/"} {
+		txt := fails(t, cs, "create_rule", map[string]any{"match": map[string]any{"kind": "dir", "value": value}, "project": "INT-MTG", "priority": 130})
+		if !contains(txt, "a dir rule on "+value, "Create it with enabled false and test_on", "update_rule enabled:true") {
+			t.Errorf("%s: %s", value, txt)
+		}
+	}
+	if txt := fails(t, cs, "create_rule", map[string]any{"match": map[string]any{"kind": "dir", "value": "/Users/me"}, "project": "INT-MTG"}); !strings.Contains(txt, "notes-site") {
+		t.Errorf("covered repos not named: %s", txt)
+	}
+	// Disabled, or with test_on, it is created; a dir beside the repos is not broad.
+	ok[ruleWriteOut](t, cs, "create_rule", map[string]any{"match": map[string]any{"kind": "dir", "value": "/Users/me"}, "project": "INT-MTG", "priority": 131, "enabled": false})
+	tested := ok[ruleWriteOut](t, cs, "create_rule", map[string]any{"match": map[string]any{"kind": "dir", "value": "/Users/me"}, "project": "INT-MTG",
+		"priority": 132, "test_on": "2026-11-03"})
+	if !tested.Rule.Enabled || tested.Test == nil {
+		t.Fatalf("tested %+v", tested)
+	}
+	ok[ruleWriteOut](t, cs, "create_rule", map[string]any{"match": map[string]any{"kind": "dir", "value": "/Users/me/notes-other"}, "project": "INT-MTG", "priority": 133})
 }
 
 // TestRuleWrites covers create_rule and update_rule: problem texts passed
@@ -302,7 +353,7 @@ func TestRuleWrites(t *testing.T) {
 	})
 
 	t.Run("stale ETag gives 409", func(t *testing.T) {
-		catalogPatchHook.Store(s, func() {
+		setHook(t, s, "update_rule.before_write", func() {
 			// Someone else edits the rule between the tool's read and its write.
 			if err := f.d.Client.DoJSON(ctx, http.MethodPatch, "/api/rules/"+ruleStandup, map[string]any{"priority": 201, "enabled": true,
 				"match": map[string]any{"kind": "calendar_title_regex", "value": "(?i)standup"},
@@ -311,7 +362,7 @@ func TestRuleWrites(t *testing.T) {
 			}
 		})
 		txt := fails(t, cs, "update_rule", map[string]any{"rule_id": ruleStandup, "enabled": false})
-		catalogPatchHook.Delete(s)
+		s.testHook = nil
 		if !contains(txt, "rule "+ruleStandup+" changed since you loaded it", "call list_rules again") {
 			t.Fatalf("stale: %s", txt)
 		}
@@ -323,6 +374,18 @@ func TestRuleWrites(t *testing.T) {
 			t.Fatalf("the stale write landed: %+v", cur)
 		}
 	})
+}
+
+// setHook sets s's test hook to run fn at point only, until the test ends
+// (or the caller clears s.testHook).
+func setHook(t *testing.T, s *Server, point string, fn func()) {
+	t.Helper()
+	s.testHook = func(p string) {
+		if p == point {
+			fn()
+		}
+	}
+	t.Cleanup(func() { s.testHook = nil })
 }
 
 // suggestionAt is the suggestion of day that starts at start (local RFC 3339).
@@ -418,15 +481,22 @@ func TestCatalogWriteTools(t *testing.T) {
 			t.Fatalf("task update %+v", ut)
 		}
 		// A stale ETag: someone renames the client between read and write.
-		catalogPatchHook.Store(s, func() {
+		setHook(t, s, "update_project.before_write", func() {
 			if err := f.d.Client.DoJSON(ctx, http.MethodPatch, "/api/clients/"+cl.ID, map[string]any{"name": "Renamed elsewhere"}, nil); err != nil {
 				t.Error(err)
 			}
 		})
 		txt := fails(t, cs, "update_project", map[string]any{"kind": "client", "item": "NEWCO", "name": "Mine"})
-		catalogPatchHook.Delete(s)
+		s.testHook = nil
 		if !strings.Contains(txt, "client "+cl.ID+" changed since you loaded it") {
 			t.Fatalf("stale: %s", txt)
+		}
+		var cur model.Client
+		if err := f.d.Client.Do(ctx, http.MethodGet, "/api/clients/"+cl.ID, &cur); err != nil {
+			t.Fatal(err)
+		}
+		if cur.Name != "Renamed elsewhere" {
+			t.Fatalf("the stale write landed: %+v", cur)
 		}
 	})
 
@@ -464,6 +534,21 @@ func TestCatalogWriteTools(t *testing.T) {
 		}
 	})
 
+	t.Run("archived items: no update, fresh changed", func(t *testing.T) {
+		ok[projectsOut](t, cs, "list_projects", nil) // the cache now holds NEWCO-APPL active
+		if err := f.d.Client.Do(ctx, http.MethodDelete, "/api/projects/"+pr.ID, nil); err != nil {
+			t.Fatal(err)
+		}
+		// Archived elsewhere moments ago: archive_project reads a fresh catalog.
+		if a := ok[itemOut](t, cs, "archive_project", map[string]any{"item": "NEWCO-APPL"}); !a.Archived || *a.Changed {
+			t.Fatalf("archive of an archived project %+v", a)
+		}
+		if txt := fails(t, cs, "update_project", map[string]any{"item": "NEWCO-APPL", "name": "x"}); txt != "project NEWCO-APPL is archived; restore it first with archive_project restore:true" {
+			t.Fatalf("update of archived: %s", txt)
+		}
+		ok[itemOut](t, cs, "archive_project", map[string]any{"item": pr.ID, "restore": true})
+	})
+
 	t.Run("restore with the code taken: 409 verbatim", func(t *testing.T) {
 		old := ok[itemOut](t, cs, "create_project", map[string]any{"code": "TWIN", "name": "Old twin"})
 		ok[itemOut](t, cs, "archive_project", map[string]any{"item": old.ID})
@@ -493,9 +578,13 @@ func TestCatalogWriteTools(t *testing.T) {
 			}
 			switch {
 			case e.Stream == events.CatalogStream(pr.ID), e.Stream == events.CatalogStream(cl.ID), e.Stream == events.CatalogStream(tk.ID):
-				seen[e.Type] = true
-				// The fixture's own edits (the stale-ETag rename) go through the plain client.
-				if e.Actor != events.ActorMCP && !(e.Type == "client.updated" && e.Actor == events.ActorUser) {
+				if e.Actor == events.ActorMCP {
+					seen[e.Type] = true
+					continue
+				}
+				// The fixture's own edits (the stale-ETag rename, the archive
+				// behind the cache) go through the plain client.
+				if e.Actor != events.ActorUser || (e.Type != "client.updated" && e.Type != "project.archived") {
 					t.Errorf("%s on %s: actor %q", e.Type, e.Stream, e.Actor)
 				}
 			}
@@ -651,9 +740,13 @@ func init() {
 		privacyProbe{"create_rule, update_rule (disabled, tested)", func(t *testing.T, cs *mcp.ClientSession) []*mcp.CallToolResult {
 			res := succeeds(t, cs, "create_rule", map[string]any{"match": map[string]any{"kind": "repo", "value": "acme-api"}, "project": "ACME-WEB",
 				"priority": 90, "enabled": false, "test_on": meetingOverlapDay})
-			created := ok[ruleWriteOut](t, cs, "create_rule", map[string]any{"match": map[string]any{"kind": "calendar_title_regex", "value": "."},
+			res2 := succeeds(t, cs, "create_rule", map[string]any{"match": map[string]any{"kind": "calendar_title_regex", "value": "."},
 				"project": "INT-MTG", "priority": 91, "enabled": false, "test_on": meetingOverlapDay})
-			return []*mcp.CallToolResult{res,
+			var created ruleWriteOut
+			if err := json.Unmarshal([]byte(text(t, res2)), &created); err != nil {
+				t.Fatal(err)
+			}
+			return []*mcp.CallToolResult{res, res2,
 				succeeds(t, cs, "update_rule", map[string]any{"rule_id": created.Rule.ID, "priority": 92, "test_on": meetingOverlapDay})}
 		}},
 		privacyProbe{"create_project, update_project, archive_project", func(t *testing.T, cs *mcp.ClientSession) []*mcp.CallToolResult {

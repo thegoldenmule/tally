@@ -5,9 +5,9 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -60,19 +60,26 @@ func (s *Server) registerCatalogTools(srv *mcp.Server) {
 	addTool(s, srv, toolSpec{name: "set_day_status", title: "Approve or reopen a day", tier: tierG,
 		description: "Approves a day (locks its timesheet as reviewed; export reads approved days only) or reopens an approved day. " +
 			"Call it only when the user explicitly asked for that action in this conversation, never on your own initiative. " +
-			"Approving uses the entries as they are now: a change since the user's review is refused."},
+			"Approves the entries as they are at the time of the call: re-read the day with get_day and confirm with the user if anything changed since they reviewed it."},
 		s.setDayStatus)
 }
 
-// catalogPatchHook, when set for a server (tests only), runs between the
-// read of an item's ETag and the conditional write, so a test can change
-// the item in between and see the 409.
-var catalogPatchHook sync.Map // *Server → func()
-
-func (s *Server) beforeConditionalWrite() {
-	if h, ok := catalogPatchHook.Load(s); ok {
-		h.(func())()
+// hook runs the test hook at point (see Server.testHook); a no-op in
+// production.
+func (s *Server) hook(point string) {
+	if s.testHook != nil {
+		s.testHook(point)
 	}
+}
+
+// userHome is the user's home directory ("" when unknown). The daemon runs
+// on this machine as this user.
+func userHome() string {
+	h, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return h
 }
 
 // ifMatch is the request header of a write conditional on etag.
@@ -226,6 +233,9 @@ type suggestRuleOut struct {
 	DuplicateOf *ruleOut `json:"duplicate_of,omitempty"`
 	// CreateRuleArgs are create_rule's arguments for the draft.
 	CreateRuleArgs map[string]any `json:"create_rule_args"`
+	// Warning explains a draft that create_rule_args create disabled with a
+	// test (a dir rule that also matches repos, the home directory or /).
+	Warning string `json:"warning,omitempty"`
 }
 
 func (s *Server) suggestRule(ctx context.Context, in suggestRuleIn) (any, error) {
@@ -316,6 +326,15 @@ func (s *Server) suggestRule(ctx context.Context, in suggestRuleIn) (any, error)
 	if taskID != "" {
 		out.CreateRuleArgs["task"] = taskID
 	}
+	if ev.match.Kind == model.MatchDir {
+		if reach := reachOf(ev.match.Value, repos, userHome()); reach.broad() {
+			out.Rule.Enabled = false
+			out.CreateRuleArgs["enabled"] = false
+			out.CreateRuleArgs["test_on"] = date.String()
+			out.Warning = reach.describe() + ". So create_rule_args create it disabled and test it on " + date.String() +
+				": show the user the matches, and enable it with update_rule enabled:true only if they agree."
+		}
+	}
 	if dup, ok := duplicateRule(rules, ev.match, ev.priority); ok {
 		for _, r := range shapeRules(rules, repos, cat).Rules {
 			if r.ID == dup.ID {
@@ -360,11 +379,23 @@ func (s *Server) createRule(ctx context.Context, in createRuleIn) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	enabled := in.Enabled == nil || *in.Enabled
+	if m.Kind == model.MatchDir && enabled && testOn.IsZero() {
+		// A broad dir rule is created only as a tested draft (see dirReach).
+		var repos []repoDoc
+		if err := s.conn.get(ctx, "/api/repos", &repos); err != nil {
+			return nil, err
+		}
+		if reach := reachOf(m.Value, repos, userHome()); reach.broad() {
+			return nil, errorf(reach.describe() + ". Create it with enabled false and test_on (a past date), check the matches with the user, " +
+				"then enable it with update_rule enabled:true.")
+		}
+	}
 	p, taskID, err := s.target(ctx, in.Project, in.Task)
 	if err != nil {
 		return nil, err
 	}
-	body := ruleBody{Priority: in.Priority, Enabled: in.Enabled == nil || *in.Enabled, Match: m,
+	body := ruleBody{Priority: in.Priority, Enabled: enabled, Match: m,
 		Then: model.RuleThen{ProjectID: p.ID, TaskID: taskID, Billable: in.Billable, DescriptionTemplate: in.DescriptionTemplate}}
 	var created model.Rule
 	if _, err := s.conn.do(ctx, http.MethodPost, "/api/rules", nil, body, &created); err != nil {
@@ -474,7 +505,7 @@ func (s *Server) updateRule(ctx context.Context, in updateRuleIn) (any, error) {
 	if in.DescriptionTemplate != nil {
 		body.Then.DescriptionTemplate = *in.DescriptionTemplate
 	}
-	s.beforeConditionalWrite()
+	s.hook("update_rule.before_write")
 	if _, err := s.conn.do(ctx, http.MethodPatch, "/api/rules/"+pathEscape(id), ifMatch(hdr.Get("ETag")), body, nil); err != nil {
 		if statusOf(err) == http.StatusConflict && strings.Contains(toolError(err).Error(), "changed since you loaded it") {
 			return nil, errorf(toolError(err).Error() + "\nthe rule changed meanwhile; call list_rules again")
@@ -830,6 +861,9 @@ func (s *Server) updateProject(ctx context.Context, in updateProjectIn) (any, er
 	if err != nil {
 		return nil, err
 	}
+	if it.archived {
+		return nil, errorf(fmt.Sprintf("%s %s is archived; restore it first with archive_project restore:true", k, it.code))
+	}
 	body := map[string]any{}
 	if in.Name != nil {
 		body["name"] = *in.Name
@@ -858,7 +892,7 @@ func (s *Server) updateProject(ctx context.Context, in updateProjectIn) (any, er
 	if err != nil {
 		return nil, err
 	}
-	s.beforeConditionalWrite()
+	s.hook("update_project.before_write")
 	var d itemDoc
 	_, err = s.conn.do(ctx, http.MethodPatch, path, ifMatch(hdr.Get("ETag")), body, &d)
 	s.catalogCache.reset()
@@ -882,6 +916,8 @@ func (s *Server) archiveProject(ctx context.Context, in archiveProjectIn) (any, 
 	if err != nil {
 		return nil, err
 	}
+	// A fresh catalog: changed compares the state before and after.
+	s.catalogCache.reset()
 	it, err := s.resolveItem(ctx, k, in.Item, in.Project, in.Restore)
 	if err != nil {
 		return nil, err
