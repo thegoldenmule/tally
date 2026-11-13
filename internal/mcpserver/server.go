@@ -53,7 +53,7 @@ func New(opts Options) *Server {
 		opts.Logger = slog.New(slog.DiscardHandler)
 	}
 	s := &Server{opts: opts, clock: time.Now}
-	s.conn = &conn{paths: opts.Paths, ensure: opts.EnsureDaemon, clock: func() time.Time { return s.clock() }}
+	s.conn = newConn(opts.Paths, opts.EnsureDaemon, func() time.Time { return s.clock() })
 	return s
 }
 

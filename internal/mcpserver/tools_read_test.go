@@ -3,10 +3,16 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/thegoldenmule/tally/internal/app/compose/composetest"
 	"github.com/thegoldenmule/tally/internal/app/daymodel"
@@ -185,6 +191,9 @@ func TestReadTools(t *testing.T) {
 		if res.Date != "2026-11-02" || res.Minutes == 0 || len(res.Matches) == 0 || res.ShadowedBy == nil || res.Ties == nil {
 			t.Fatalf("test %+v", res)
 		}
+		if res.Timezone != "America/Chicago" {
+			t.Fatalf("test_rule zone %q, want the day's", res.Timezone)
+		}
 		if m := res.Matches[0]; m.Kind != "turn" || !strings.HasSuffix(m.Start, "-06:00") || m.Label == "" {
 			t.Fatalf("match %+v", m)
 		}
@@ -253,6 +262,8 @@ func TestProblemText(t *testing.T) {
 			"validation failed\nmatch.value: bad regex"},
 		{client.StatusError{Status: 423, Detail: "day 2026-11-02 is approved"}, "day 2026-11-02 is approved\n" + hintLocked},
 		{client.StatusError{Status: 500, Detail: "boom"}, "tally's daemon failed: boom"},
+		// huma puts internal error strings into a 5xx's errors[]: never passed on.
+		{client.StatusError{Status: 500, Detail: "settings", Messages: []string{"open /Users/me/x/tally.db: disk I/O error"}}, "tally's daemon failed: settings"},
 	} {
 		se := c.se
 		if got := toolError(&se).Error(); got != c.want {
@@ -261,5 +272,133 @@ func TestProblemText(t *testing.T) {
 	}
 	if got := toolError(&daemonDown{errors.New("no daemon")}).Error(); !strings.Contains(got, "is not running and could not be started: no daemon. Run `tally start` or `tally doctor`.") {
 		t.Errorf("daemon down: %q", got)
+	}
+}
+
+// TestUnattendedCapDetail: the engine's unattended_cap detail names the
+// turn's prompt id; summary mode says "A turn" instead, full mode keeps it.
+func TestUnattendedCapDetail(t *testing.T) {
+	t.Parallel()
+	sc := loadScenario(t, "unattended-cap")
+	f := serveScenario(t, sc, nil)
+	cs := session(t, f.server("v"))
+	var raw model.DayModel
+	if err := f.d.Client.Do(context.Background(), http.MethodGet, "/api/days/"+sc.Date.String(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	var prompts []string
+	for _, c := range raw.Conflicts {
+		if c.Kind == model.ConflictUnattendedCap {
+			prompts = append(prompts, strings.Fields(c.Detail)[1])
+		}
+	}
+	if len(prompts) == 0 {
+		t.Fatal("the scenario has no unattended_cap conflict")
+	}
+	summary := ok[dayOut](t, cs, "get_day", map[string]any{"date": sc.Date.String()})
+	full := ok[dayOut](t, cs, "get_day", map[string]any{"date": sc.Date.String(), "detail": "full"})
+	js := mustJSON(t, summary)
+	for _, id := range prompts {
+		if strings.Contains(js, id) {
+			t.Fatalf("summary names prompt id %s", id)
+		}
+		if !strings.Contains(mustJSON(t, full), id) {
+			t.Fatalf("full mode lost the engine detail for %s", id)
+		}
+	}
+	for _, c := range summary.Conflicts {
+		if c.Kind == "unattended_cap" && !strings.HasPrefix(c.Detail, "A turn ran ") {
+			t.Fatalf("detail %q", c.Detail)
+		}
+	}
+}
+
+// TestCatalogMissRefreshes: an item created after the catalog was cached
+// is named, not shown as a bare id.
+func TestCatalogMissRefreshes(t *testing.T) {
+	t.Parallel()
+	f := serveScenario(t, loadScenario(t, "meeting-overlap"), nil)
+	s := f.server("v")
+	cs := session(t, s)
+	ok[rulesOut](t, cs, "list_rules", nil) // caches the catalog
+	ctx := context.Background()
+	var p model.Project
+	if err := f.d.Client.DoJSON(ctx, http.MethodPost, "/api/projects", map[string]any{"code": "FRESH", "name": "Fresh project"}, &p); err != nil {
+		t.Fatal(err)
+	}
+	rule := map[string]any{"priority": 50, "enabled": true, "match": map[string]any{"kind": "dir", "value": "/tmp/fresh"},
+		"then": map[string]any{"project_id": p.ID}}
+	if err := f.d.Client.DoJSON(ctx, http.MethodPost, "/api/rules", rule, nil); err != nil {
+		t.Fatal(err)
+	}
+	rules := ok[rulesOut](t, cs, "list_rules", nil)
+	i := slices.IndexFunc(rules.Rules, func(r ruleOut) bool { return r.Then.Project != nil && r.Then.Project.ID == p.ID })
+	if i < 0 || rules.Rules[i].Then.Project.Code != "FRESH" || rules.Rules[i].Then.Project.Name != "Fresh project" {
+		t.Fatalf("new rule's project not named: %+v", rules.Rules)
+	}
+}
+
+// TestConcurrentReads runs the read tools in parallel while the cache and
+// client TTLs expire under them (run with -race).
+func TestConcurrentReads(t *testing.T) {
+	t.Parallel()
+	f := serveScenario(t, loadScenario(t, "meeting-overlap"), nil)
+	s := f.server("v")
+	var now atomic.Int64
+	now.Store(time.Now().UnixNano())
+	s.clock = func() time.Time { return time.Unix(0, now.Load()) }
+	cs := session(t, s)
+	calls := []struct {
+		tool string
+		args map[string]any
+	}{
+		{"status", nil},
+		{"get_day", map[string]any{"date": "2026-11-02"}},
+		{"get_day", map[string]any{"date": "2026-11-02", "detail": "full"}},
+		{"get_week", map[string]any{"week": "2026-W45"}},
+		{"list_projects", nil},
+		{"list_rules", nil},
+	}
+	stop := make(chan struct{})
+	ticker := make(chan struct{})
+	go func() { // expire every TTL again and again
+		defer close(ticker)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(2 * time.Millisecond):
+				now.Add(int64(cacheTTL))
+			}
+		}
+	}()
+	var wg sync.WaitGroup
+	errs := make(chan string, 64)
+	for w := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range 12 {
+				c := calls[(w+i)%len(calls)]
+				args := c.args
+				if args == nil {
+					args = map[string]any{}
+				}
+				res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: c.tool, Arguments: args})
+				if err != nil || res.IsError {
+					select {
+					case errs <- fmt.Sprintf("%s: %v %+v", c.tool, err, res):
+					default:
+					}
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(stop)
+	<-ticker
+	close(errs)
+	for e := range errs {
+		t.Error(e)
 	}
 }

@@ -2,6 +2,8 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"sync"
@@ -38,52 +40,101 @@ func (e *daemonDown) Error() string {
 func (e *daemonDown) Unwrap() error { return e.err }
 
 // conn is the connection manager: it connects lazily, starts the daemon
-// when it is down (once per attempt, through ensure), reuses a healthy
-// client for [clientTTL] and drops it on any transport error, so the next
-// call re-reads daemon.json (the port can change after a restart or an
-// update). It is safe for concurrent use: Claude Code runs read-only tools
-// in parallel.
+// when it is down (through ensure), reuses a healthy client for
+// [clientTTL] and drops it on any transport error, so the next call
+// re-reads daemon.json (the port can change after a restart or an update).
+//
+// It is safe for concurrent use (Claude Code runs read-only tools in
+// parallel). Connecting is single-flight: one call dials and, if needed,
+// runs ensure while the others wait (each for as long as its own context
+// allows) and then share the outcome. A failure is remembered for
+// [downTTL], so a burst of calls against a dead daemon costs one start
+// attempt, not one each.
 type conn struct {
 	paths  runtime.Paths
 	ensure func(context.Context) error
 	clock  func() time.Time
 
-	mu sync.Mutex
-	c  *client.Client
-	at time.Time
+	// dialing serialises dial and ensure (a one-slot semaphore, so waiters
+	// can give up when their context ends).
+	dialing chan struct{}
+
+	mu     sync.Mutex // guards the fields below
+	c      *client.Client
+	at     time.Time
+	down   error // the last *daemonDown, remembered until downAt+downTTL
+	downAt time.Time
+}
+
+// downTTL is how long a failed connect (daemon down and not startable) is
+// remembered before the next call tries again.
+const downTTL = 5 * time.Second
+
+func newConn(paths runtime.Paths, ensure func(context.Context) error, clock func() time.Time) *conn {
+	return &conn{paths: paths, ensure: ensure, clock: clock, dialing: make(chan struct{}, 1)}
+}
+
+// cachedClient returns the reused client or the remembered failure, if any.
+func (m *conn) cachedClient() (*client.Client, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.clock()
+	if m.c != nil && now.Sub(m.at) < clientTTL {
+		return m.c, nil
+	}
+	if m.down != nil && now.Sub(m.downAt) < downTTL {
+		return nil, m.down
+	}
+	return nil, nil
 }
 
 // client returns a connected, recently health-checked client. When the
 // daemon cannot be reached it runs ensure (with [ensureBudget]) and
-// connects again; if that fails too the error is a *daemonDown.
+// connects again; if that fails too the error is a *daemonDown, which is
+// remembered for [downTTL].
 func (m *conn) client(ctx context.Context) (*client.Client, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.c != nil && m.clock().Sub(m.at) < clientTTL {
-		return m.c, nil
+	if c, err := m.cachedClient(); c != nil || err != nil {
+		return c, err
 	}
-	m.c = nil
+	select {
+	case m.dialing <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-m.dialing }()
+	// Another call may have connected (or failed) while this one waited.
+	if c, err := m.cachedClient(); c != nil || err != nil {
+		return c, err
+	}
 	c, err := m.dial(ctx)
-	if err != nil && ctx.Err() == nil {
-		if m.ensure == nil {
-			return nil, &daemonDown{err}
-		}
+	if err != nil && ctx.Err() == nil && m.ensure != nil {
 		ectx, cancel := context.WithTimeout(ctx, ensureBudget)
 		eerr := m.ensure(ectx)
 		cancel()
-		if eerr != nil {
-			return nil, &daemonDown{eerr}
+		if eerr == nil {
+			c, err = m.dial(ctx)
+		} else {
+			err = eerr
 		}
-		c, err = m.dial(ctx)
 	}
 	if err != nil {
-		return nil, &daemonDown{err}
+		if ctx.Err() != nil {
+			return nil, ctx.Err() // this caller gave up; nothing to remember
+		}
+		down := &daemonDown{err}
+		m.mu.Lock()
+		m.c, m.down, m.downAt = nil, down, m.clock()
+		m.mu.Unlock()
+		return nil, down
 	}
-	m.c, m.at = c, m.clock()
+	m.mu.Lock()
+	m.c, m.at, m.down = c, m.clock(), nil
+	m.mu.Unlock()
 	return c, nil
 }
 
 // dial reads daemon.json and auth.token and health-checks the daemon.
+// Every request of the client carries X-Tally-Actor: mcp.
 func (m *conn) dial(ctx context.Context) (*client.Client, error) {
 	c, err := client.Connect(m.paths)
 	if err != nil {
@@ -108,10 +159,22 @@ func (m *conn) drop(c *client.Client) {
 	}
 }
 
-// do sends one request (see client.DoJSONHeader). A transport error drops
-// the cached client; a GET is then retried once on a fresh connection,
-// which starts the daemon again if needed. Writes are not retried: the
-// daemon may have applied them.
+// isTransport reports whether err is a transport failure (no usable HTTP
+// answer: refused, reset, timeout), as opposed to a daemon problem or a
+// 2xx answer that could not be decoded.
+func isTransport(err error) bool {
+	var ue *url.Error
+	return errors.As(err, &ue)
+}
+
+// do sends one request (see client.DoJSONHeader):
+//   - a daemon problem (*client.StatusError) is returned as is;
+//   - a transport error drops the cached client; a GET is then retried
+//     once on a fresh connection (which starts the daemon again if
+//     needed); a write is not retried and becomes a tool error saying it
+//     may or may not have been applied;
+//   - a 2xx answer that cannot be decoded keeps the client and is never
+//     retried; for a write the error says it was applied.
 func (m *conn) do(ctx context.Context, method, path string, hdr http.Header, in, out any) (http.Header, error) {
 	for attempt := 0; ; attempt++ {
 		c, err := m.client(ctx)
@@ -119,11 +182,22 @@ func (m *conn) do(ctx context.Context, method, path string, hdr http.Header, in,
 			return nil, err
 		}
 		h, err := c.DoJSONHeader(ctx, method, path, hdr, in, out)
-		if err == nil || statusOf(err) != 0 || ctx.Err() != nil {
+		switch {
+		case err == nil || statusOf(err) != 0 || ctx.Err() != nil:
 			return h, err
+		case !isTransport(err):
+			if method == http.MethodGet {
+				return h, errorf(fmt.Sprintf("could not read tally's answer to GET %s: %v", path, err))
+			}
+			return h, errorf(fmt.Sprintf("tally applied %s %s, but its answer could not be read (%v). "+
+				"Do not repeat the call: call get_day to see the result.", method, path, err))
 		}
 		m.drop(c)
-		if method != http.MethodGet || attempt > 0 {
+		if method != http.MethodGet {
+			return h, errorf(fmt.Sprintf("lost the connection to tally's daemon during %s %s (%v); the change may or may not "+
+				"have been applied. Call get_day to check before repeating it.", method, path, err))
+		}
+		if attempt > 0 {
 			return h, err
 		}
 	}
@@ -143,7 +217,7 @@ func (m *conn) health(ctx context.Context) (client.Health, error) {
 			return client.Health{}, err
 		}
 		h, err := c.Health(ctx)
-		if err == nil || statusOf(err) != 0 || ctx.Err() != nil || attempt > 0 {
+		if err == nil || !isTransport(err) || ctx.Err() != nil || attempt > 0 {
 			return h, err
 		}
 		m.drop(c)

@@ -32,7 +32,7 @@ const hintLocked = "the day is approved; ask the user before reopening it (set_d
 //   - a daemon problem (*client.StatusError): its detail and each
 //     errors[].message on their own lines, verbatim, so the model reads the
 //     API's refusal exactly as the UI shows it; a 423 adds [hintLocked];
-//     a 5xx is prefixed "tally's daemon failed: ";
+//     a 5xx passes on only its detail, prefixed "tally's daemon failed: ";
 //   - a daemon that is down and could not be started: the daemonDown text;
 //   - anything already a tool error: unchanged.
 func toolError(err error) error {
@@ -53,8 +53,13 @@ func toolError(err error) error {
 	return &toolErr{msg: err.Error(), cause: err}
 }
 
-// problemText is the verbatim text of a problem document.
+// problemText is the verbatim text of a problem document. For a 5xx only
+// the detail is passed on: huma puts internal err.Error() strings (paths,
+// SQL) into errors[].message there.
 func problemText(se *client.StatusError) string {
+	if se.Status >= 500 {
+		return "tally's daemon failed: " + se.Detail
+	}
 	lines := []string{se.Detail}
 	for _, m := range se.Messages {
 		if m != "" && m != se.Detail {
@@ -62,11 +67,8 @@ func problemText(se *client.StatusError) string {
 		}
 	}
 	text := strings.Join(lines, "\n")
-	switch {
-	case se.Status == http.StatusLocked:
+	if se.Status == http.StatusLocked {
 		text += "\n" + hintLocked
-	case se.Status >= 500:
-		text = "tally's daemon failed: " + text
 	}
 	return text
 }
