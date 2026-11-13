@@ -336,8 +336,14 @@ func (s *Service) PatchProject(ctx context.Context, id string, in events.Project
 		if in.ClientID != nil {
 			clientID = *in.ClientID
 			if clientID != "" {
-				if _, ok := findClient(cat, clientID); !ok {
+				c, ok := findClient(cat, clientID)
+				if !ok {
 					return nil, invalid("client %s does not exist", clientID)
+				}
+				// Moving to an archived client is refused as on create; keeping
+				// the current client (archived or not) is fine.
+				if c.Archived && clientID != cur.ClientID {
+					return nil, invalid("client %s is archived", c.Code)
 				}
 			}
 		}
@@ -475,8 +481,13 @@ func (s *Service) PatchTask(ctx context.Context, id string, in events.TaskUpdate
 		projectID, code := cur.ProjectID, cur.Code
 		if in.ProjectID != nil {
 			projectID = *in.ProjectID
-			if _, ok := findProject(cat, projectID); !ok {
+			p, ok := findProject(cat, projectID)
+			if !ok {
 				return nil, invalid("project %s does not exist", projectID)
+			}
+			// As for a project's client: no moving into an archived project.
+			if p.Archived && projectID != cur.ProjectID {
+				return nil, invalid("project %s is archived", p.Code)
 			}
 		}
 		if in.Code != nil {
@@ -545,7 +556,7 @@ func (s *Service) UnarchiveClient(ctx context.Context, id string) error {
 		}
 		for _, x := range cat.Clients {
 			if x.ID != id && !x.Archived && sameCode(x.Code, cur.Code) {
-				return nil, conflict("an active client with code %q already exists; change one of the codes first", x.Code)
+				return nil, conflict("an active client with code %q already exists; rename or archive it first", x.Code)
 			}
 		}
 		d, err := s.draft(ctx, events.CatalogStream(id), events.ClientUnarchivedV1{}, events.ExpectAny, newID())
