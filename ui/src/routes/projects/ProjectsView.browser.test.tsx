@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { page, userEvent } from 'vitest/browser'
 import '@/index.css'
 import type { Client, Project, Task } from '@/api/types'
+import { toastQueue } from '@/lib/toast'
 import { ProjectsView } from './ProjectsView'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -17,10 +18,15 @@ let tasks: Task[] = []
 let posted: { path: string; body: Record<string, unknown> }[] = []
 let seq = 0
 
+// Lists leave archived items out unless ?include_archived=true, as the daemon does.
+const listed = <T extends { archived: boolean }>(xs: T[], request: Request) =>
+  HttpResponse.json(new URL(request.url).searchParams.get('include_archived') === 'true' ? xs : xs.filter((x) => !x.archived))
+let unarchiveStatus = 204
+
 const worker = setupWorker(
-  http.get('/api/clients', () => HttpResponse.json(clients)),
-  http.get('/api/projects', () => HttpResponse.json(projects)),
-  http.get('/api/tasks', () => HttpResponse.json(tasks)),
+  http.get('/api/clients', ({ request }) => listed(clients, request)),
+  http.get('/api/projects', ({ request }) => listed(projects, request)),
+  http.get('/api/tasks', ({ request }) => listed(tasks, request)),
   http.post('/api/clients', async ({ request }) => {
     const b = (await request.json()) as Record<string, unknown>
     posted.push({ path: '/api/clients', body: b })
@@ -37,7 +43,17 @@ const worker = setupWorker(
     return HttpResponse.json(p, { status: 201 })
   }),
   http.delete('/api/projects/:id', ({ params }) => {
-    projects = projects.filter((p) => p.id !== params.id)
+    projects = projects.map((p) => (p.id === params.id ? { ...p, archived: true } : p))
+    return new HttpResponse(null, { status: 204 })
+  }),
+  http.post('/api/:kind/:id/unarchive', ({ params }) => {
+    posted.push({ path: `/api/${String(params.kind)}/${String(params.id)}/unarchive`, body: {} })
+    if (unarchiveStatus !== 204)
+      return HttpResponse.json({ title: 'Conflict', status: unarchiveStatus, detail: 'a project with code "OLD" already exists for this client' }, { status: unarchiveStatus })
+    const un = <T extends { id: string; archived: boolean }>(xs: T[]) => xs.map((x) => (x.id === params.id ? { ...x, archived: false } : x))
+    if (params.kind === 'clients') clients = un(clients)
+    if (params.kind === 'projects') projects = un(projects)
+    if (params.kind === 'tasks') tasks = un(tasks)
     return new HttpResponse(null, { status: 204 })
   }),
 )
@@ -55,6 +71,8 @@ beforeEach(() => {
   projects = []
   tasks = []
   posted = []
+  unarchiveStatus = 204
+  toastQueue.clear()
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -121,5 +139,46 @@ describe('ProjectsView', () => {
     await userEvent.click(page.getByRole('button', { name: 'Archive project Old' }))
     await userEvent.click(page.getByRole('button', { name: 'Archive', exact: true }))
     await expect.element(page.getByTestId('catalog-empty')).toBeVisible()
+  })
+
+  it('shows archived items on request and unarchives them', async () => {
+    clients = [{ id: 'c0', code: 'ACME', name: 'Acme', billable_default: false, external_refs: {}, archived: true }]
+    projects = [{ id: 'p0', client_id: 'c0', code: 'OLD', name: 'Old', billable_default: false, external_refs: {}, archived: true }]
+    tasks = [
+      { id: 't0', project_id: 'p0', code: 'DEV', name: 'Dev', billable_default: false, external_refs: {}, archived: false },
+      { id: 't1', project_id: 'p0', code: 'GONE', name: 'Gone', billable_default: false, external_refs: {}, archived: true },
+    ]
+    await expect.element(page.getByTestId('catalog-empty')).toBeVisible()
+
+    await userEvent.click(page.getByTestId('show-archived'))
+    await expect.element(page.getByRole('switch', { name: 'Show archived' })).toBeChecked()
+    const project = page.getByTestId('project-OLD')
+    await expect.element(project).toBeVisible()
+    await expect.element(project.getByText('Archived', { exact: true }).first()).toBeVisible()
+    await expect.element(page.getByTestId('task-GONE')).toBeVisible()
+    // An archived item offers Unarchive instead of edit, add and archive.
+    expect(page.getByRole('button', { name: 'Archive project Old' }).query()).toBeNull()
+    expect(page.getByRole('button', { name: 'Edit client Acme' }).query()).toBeNull()
+
+    await userEvent.click(page.getByRole('button', { name: 'Unarchive client Acme' }))
+    await userEvent.click(page.getByRole('button', { name: 'Unarchive project Old' }))
+    await expect.element(page.getByRole('button', { name: 'Archive project Old' })).toBeVisible()
+    expect(posted.map((x) => x.path)).toEqual(['/api/clients/c0/unarchive', '/api/projects/p0/unarchive'])
+    expect(toastQueue.visibleToasts.map((t) => t.content.message)).toContain('Unarchived project Old.')
+
+    // Back to active items only: the client, the project and its active task are listed again.
+    await userEvent.click(page.getByTestId('show-archived'))
+    await expect.element(page.getByTestId('client-ACME')).toBeVisible()
+    await expect.element(page.getByTestId('task-DEV')).toBeVisible()
+    expect(page.getByTestId('task-GONE').query()).toBeNull()
+  })
+
+  it('shows the server problem when an unarchive conflicts', async () => {
+    projects = [{ id: 'p0', code: 'OLD', name: 'Old', billable_default: false, external_refs: {}, archived: true }]
+    unarchiveStatus = 409
+    await userEvent.click(page.getByTestId('show-archived'))
+    await userEvent.click(page.getByRole('button', { name: 'Unarchive project Old' }))
+    await expect.poll(() => toastQueue.visibleToasts.map((t) => t.content.message)).toContain('a project with code "OLD" already exists for this client')
+    await expect.element(page.getByRole('button', { name: 'Unarchive project Old' })).toBeVisible()
   })
 })
