@@ -29,6 +29,7 @@ var planOps = []string{
 	"GET /api/clients", "POST /api/clients", "GET /api/clients/{id}", "PATCH /api/clients/{id}", "DELETE /api/clients/{id}",
 	"GET /api/projects", "POST /api/projects", "GET /api/projects/{id}", "PATCH /api/projects/{id}", "DELETE /api/projects/{id}",
 	"GET /api/tasks", "POST /api/tasks", "GET /api/tasks/{id}", "PATCH /api/tasks/{id}", "DELETE /api/tasks/{id}",
+	"POST /api/clients/{id}/unarchive", "POST /api/projects/{id}/unarchive", "POST /api/tasks/{id}/unarchive", // CCR MCP-2
 	"GET /api/rules", "POST /api/rules", "GET /api/rules/{id}", "PATCH /api/rules/{id}", "DELETE /api/rules/{id}", "POST /api/rules/{id}/test",
 	"GET /api/live",
 	"GET /api/settings", "PUT /api/settings",
