@@ -12,7 +12,9 @@
 //     (internal/app/projectors): pre-migrate backup when migrations are
 //     pending, migrate, sync the projections; start the SSE [Bridge] (the
 //     store's OnAppend) and append system.daemon_started;
-//  4. render the Claude plugin (claudeplugin.Manager.Render);
+//  4. render the Claude plugin (claudeplugin.Manager.Render), with
+//     .mcp.json following the mcp.enabled setting; a settings.changed for
+//     that key re-renders it (docs/MCP-PLAN.md §3);
 //  5. build the services (spool ingester, calendar poller, transcript
 //     backfill, git scanner, sleep detector, daily backup, blob retention,
 //     Claude plugin status, the update service) and the API dependencies
@@ -196,11 +198,17 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 	// The git scanner (built below, after the store) watches committed
 	// hook events for Claude Stops.
 	var scanner atomic.Pointer[gitsrc.Scanner]
+	// A change of mcp.enabled re-renders the plugin (.mcp.json comes or
+	// goes, docs/MCP-PLAN.md §3). The manager is built below; until then a
+	// request is a no-op, and the start render covers it.
+	mcpRR := newMCPRerender()
+	var pluginRef atomic.Pointer[claudeplugin.Manager]
 	onAppend := func(envs []events.Envelope) {
 		bridge.OnAppend(envs)
 		if s := scanner.Load(); s != nil {
 			s.Observe(envs)
 		}
+		mcpRR.Observe(envs)
 	}
 	d, err := store.Open(ctx, p.DB, store.Options{Projections: reg, BackupDir: p.Backups, OnAppend: onAppend, Logger: log})
 	if err != nil {
@@ -213,9 +221,11 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 	bridgeDone := make(chan struct{})
 	closeAll := func(cctx context.Context) error {
 		stopBridge()
-		select {
-		case <-bridgeDone:
-		case <-cctx.Done():
+		for _, done := range []chan struct{}{bridgeDone, mcpRR.done} {
+			select {
+			case <-done:
+			case <-cctx.Done():
+			}
 		}
 		return d.Close()
 	}
@@ -229,6 +239,17 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 		defer close(bridgeDone)
 		bridge.Run(bctx)
 	}()
+	go mcpRR.Run(bctx, log, func(ctx context.Context) error {
+		pm := pluginRef.Load()
+		if pm == nil {
+			return nil
+		}
+		res, err := (*pm).Render(ctx)
+		if err == nil {
+			log.Info("claude plugin re-rendered after an MCP setting change", "changed", res.Changed)
+		}
+		return err
+	})
 	if mig := d.Migration(); mig.From != mig.To {
 		log.Info("schema migrated", "from", mig.From, "to", mig.To, "backup", mig.Backup)
 		// store.Open appended system.migrated and system.backup_created.
@@ -275,12 +296,18 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 			exe = InvokedExe()
 		}
 		m, err := claudeplugin.New(claudeplugin.Config{DataDir: p.DataDir, Version: env.Version, Exe: exe,
-			ClaudeConfigDir: cfgDir, CLI: cli, Appender: d, DB: d.ReadDB(), Now: now})
+			ClaudeConfigDir: cfgDir, CLI: cli, Appender: d, DB: d.ReadDB(), Now: now,
+			// .mcp.json follows the setting (docs/MCP-PLAN.md §3).
+			MCPEnabled: func(ctx context.Context) (bool, error) {
+				s, err := builder.Settings(ctx)
+				return s.MCP.Enabled, err
+			}})
 		if err != nil {
 			return nil, fmt.Errorf("claude plugin: %w", err)
 		}
 		plugin = m
 	}
+	pluginRef.Store(&plugin)
 	// Render on every start, so a new daemon version (self-update, manual
 	// copy) is what the next Claude session loads (PLAN.md §11.1). A render
 	// failure degrades the integration; it does not stop the daemon.

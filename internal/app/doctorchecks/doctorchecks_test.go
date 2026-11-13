@@ -89,3 +89,63 @@ func TestChecks(t *testing.T) {
 		t.Fatalf("plugin: %+v", r["claude_plugin"])
 	}
 }
+
+// The claude_plugin check reports the MCP switch and whether .mcp.json is
+// rendered, and warns when they disagree.
+func TestClaudePluginMCP(t *testing.T) {
+	ctx := context.Background()
+	fake := plugintest.NewFake()
+	doctorchecks.PluginManager = func(doctor.Env, *store.DB) (claudeplugin.Manager, error) { return fake, nil }
+	p := runtime.NewPaths(t.TempDir(), "")
+	env := doctor.Env{Paths: p, Version: "0.0.0-test", Now: time.Now}
+	if _, err := fake.Render(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := fake.Install(ctx); err != nil { // health ok
+		t.Fatal(err)
+	}
+	if r := run(t, env)["claude_plugin"]; !strings.Contains(r.Detail, "mcp: unknown, rendered: no") || r.Status != doctor.OK {
+		t.Fatalf("no database: %+v", r)
+	}
+
+	if err := runtime.EnsureDirs(p); err != nil {
+		t.Fatal(err)
+	}
+	reg, _ := projectors.Registry()
+	d, err := store.Open(ctx, p.DB, store.Options{Projections: reg, Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcpFile := filepath.Join(p.ClaudeMarketplace, filepath.FromSlash(claudeplugin.MCPFile))
+	if err := os.MkdirAll(filepath.Dir(mcpFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mcpFile, []byte(`{"mcpServers":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = d.Close()
+	if r := run(t, env)["claude_plugin"]; !strings.Contains(r.Detail, "mcp: on, rendered: yes") || r.Status != doctor.OK {
+		t.Fatalf("default on, rendered: %+v", r)
+	}
+
+	d, err = store.Open(ctx, p.DB, store.Options{Projections: reg, Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dr, _ := events.NewDraft(events.SettingsStream, events.SettingsChangedV1{Key: "mcp.enabled", Value: json.RawMessage(`false`)},
+		events.Meta{OccurredAt: time.Now(), Source: events.SourceUser})
+	if _, err := d.Append(ctx, []events.Draft{dr}); err != nil {
+		t.Fatal(err)
+	}
+	_ = d.Close()
+	r := run(t, env)["claude_plugin"]
+	if !strings.Contains(r.Detail, "mcp: off, rendered: yes") || r.Status != doctor.Warn || !strings.Contains(r.Fix, "tally restart") {
+		t.Fatalf("off but rendered: %+v", r)
+	}
+	if err := os.Remove(mcpFile); err != nil {
+		t.Fatal(err)
+	}
+	if r := run(t, env)["claude_plugin"]; !strings.Contains(r.Detail, "mcp: off, rendered: no") || r.Status != doctor.OK {
+		t.Fatalf("off, not rendered: %+v", r)
+	}
+}

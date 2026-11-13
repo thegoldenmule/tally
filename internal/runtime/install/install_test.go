@@ -410,6 +410,54 @@ func TestInstallNoClaude(t *testing.T) {
 	}
 }
 
+// --no-mcp turns MCP off once the daemon is up and before the plugin is
+// rendered or installed; the notice comes after the plugin step and learns
+// whether the plugin was installed.
+func TestInstallMCP(t *testing.T) {
+	s := newSetup(t, "supervised")
+	var noticeInstalled []bool
+	s.in.MCPOff = func(context.Context) error { s.w.add("mcp.off"); return nil }
+	s.in.MCPNotice = func(_ context.Context, installed bool) string {
+		s.w.add("mcp.notice")
+		noticeInstalled = append(noticeInstalled, installed)
+		return "MCP NOTICE"
+	}
+	if err := s.in.Install(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	before(t, s.w, "autostart.start", "mcp.off")
+	before(t, s.w, "mcp.off", "plugin.render")
+	before(t, s.w, "plugin.install", "mcp.notice")
+	before(t, s.w, "mcp.notice", "open")
+	if !slices.Equal(noticeInstalled, []bool{true}) || !strings.Contains(s.out.String(), "Turned off Claude's MCP access") ||
+		!strings.Contains(s.out.String(), "MCP NOTICE\n") {
+		t.Fatalf("notice %v, output:\n%s", noticeInstalled, s.out)
+	}
+
+	// Without the plugin the notice hears so; a failing --no-mcp stops the
+	// install before the plugin is touched.
+	s = newSetup(t, "supervised")
+	s.in.Claude = ClaudeNo
+	s.in.MCPNotice = func(_ context.Context, installed bool) string {
+		noticeInstalled = append(noticeInstalled, installed)
+		return ""
+	}
+	if err := s.in.Install(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if noticeInstalled[len(noticeInstalled)-1] {
+		t.Error("notice told the plugin was installed with --no-claude")
+	}
+	s = newSetup(t, "supervised")
+	s.in.MCPOff = func(context.Context) error { return errors.New("daemon refused") }
+	if err := s.in.Install(context.Background()); err == nil || !strings.Contains(err.Error(), "daemon refused") {
+		t.Fatalf("err %v", err)
+	}
+	if s.w.index("plugin.render") >= 0 || s.w.index("plugin.install") >= 0 {
+		t.Fatalf("plugin touched after a failed --no-mcp: %v", s.w.log)
+	}
+}
+
 func TestUninstallStopsWhenPluginUninstallFails(t *testing.T) {
 	s := newSetup(t, "supervised")
 	ctx := context.Background()
