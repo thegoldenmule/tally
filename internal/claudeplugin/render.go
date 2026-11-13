@@ -30,7 +30,47 @@ const (
 	PluginManifestFile      = PluginDir + "/.claude-plugin/plugin.json"
 	HooksFile               = PluginDir + "/hooks/hooks.json"
 	ReadmeFile              = PluginDir + "/README.md"
+	// MCPFile declares the `tally mcp` server (docs/MCP-PLAN.md §3). It is
+	// rendered only while the mcp.enabled setting is on.
+	MCPFile = PluginDir + "/.mcp.json"
 )
+
+// MCPServerName is the server's name in .mcp.json. Claude Code registers it
+// as plugin:tally:tally and names its tools mcp__plugin_tally_tally__<tool>.
+const MCPServerName = "tally"
+
+// MCPMode says whether a render writes .mcp.json.
+type MCPMode int
+
+// MCPMode values. The zero value is MCPUnknown.
+const (
+	// MCPUnknown keeps whatever .mcp.json is on disk: the renderer cannot
+	// read the setting (a CLI render with no daemon), so it neither adds nor
+	// removes the file and never flaps against the daemon's render.
+	MCPUnknown MCPMode = iota
+	// MCPOn renders .mcp.json.
+	MCPOn
+	// MCPOff leaves it out, so RenderTo removes an old one.
+	MCPOff
+)
+
+func (m MCPMode) String() string {
+	switch m {
+	case MCPOn:
+		return "on"
+	case MCPOff:
+		return "off"
+	}
+	return "unknown"
+}
+
+// MCPModeOf maps the mcp.enabled setting to a mode.
+func MCPModeOf(enabled bool) MCPMode {
+	if enabled {
+		return MCPOn
+	}
+	return MCPOff
+}
 
 // HookEvent is one hooks.json registration (PLAN.md §4.1).
 type HookEvent struct {
@@ -86,6 +126,11 @@ type RenderConfig struct {
 	Version string
 	// Command is the absolute path of the hook executable.
 	Command string
+	// MCP says whether .mcp.json is rendered (see [MCPMode]).
+	MCP MCPMode
+	// MCPCommand is the absolute path of the full tally binary the MCP
+	// server runs ([MCPCommand]); required when MCP is MCPOn.
+	MCPCommand string
 }
 
 // templateData feeds the templates.
@@ -93,11 +138,18 @@ type templateData struct {
 	Marketplace, Plugin, Description, Version, Command, DataDir string
 	Args                                                        []string
 	Events                                                      []HookEvent
+	MCPServer, MCPCommand                                       string
+	MCPArgs                                                     []string
 }
 
 // HookArgs returns the exec-form arguments of every hook.
 func HookArgs(dataDir, version string) []string {
 	return []string{"hook", "--data-dir", dataDir, "--plugin-version", version}
+}
+
+// MCPArgs returns the exec-form arguments of the MCP server.
+func MCPArgs(dataDir string) []string {
+	return []string{"mcp", "--data-dir", dataDir}
 }
 
 // RenderFiles renders the marketplace in memory: relative slash path →
@@ -118,13 +170,25 @@ func RenderFiles(c RenderConfig) (map[string][]byte, error) {
 		Version: c.Version, Command: c.Command, DataDir: c.DataDir,
 		Args: HookArgs(c.DataDir, c.Version), Events: HookEvents,
 	}
-	out := map[string][]byte{}
-	for path, tmpl := range map[string]string{
+	tmpls := map[string]string{
 		MarketplaceManifestFile: "marketplace.json.tmpl",
 		PluginManifestFile:      "plugin.json.tmpl",
 		HooksFile:               "hooks.json.tmpl",
 		ReadmeFile:              "README.md.tmpl",
-	} {
+	}
+	if c.MCP == MCPOn {
+		switch {
+		case !filepath.IsAbs(c.MCPCommand):
+			return nil, fmt.Errorf("claudeplugin: MCP command %q is not absolute", c.MCPCommand)
+		case isHookBinary(c.MCPCommand):
+			// The split hook binary has no `mcp` command.
+			return nil, fmt.Errorf("claudeplugin: MCP command %q is the hook-only binary", c.MCPCommand)
+		}
+		d.MCPServer, d.MCPCommand, d.MCPArgs = MCPServerName, c.MCPCommand, MCPArgs(c.DataDir)
+		tmpls[MCPFile] = "mcp.json.tmpl"
+	}
+	out := map[string][]byte{}
+	for path, tmpl := range tmpls {
 		var buf bytes.Buffer
 		if err := templates.ExecuteTemplate(&buf, tmpl, d); err != nil {
 			return nil, fmt.Errorf("claudeplugin: render %s: %w", path, err)
@@ -146,9 +210,54 @@ func RenderFiles(c RenderConfig) (map[string][]byte, error) {
 	return out, nil
 }
 
-// swapOrder replaces files so that the hooks change before the version
-// that announces them, and the marketplace manifest last.
-var swapOrder = []string{ReadmeFile, HooksFile, PluginManifestFile, MarketplaceManifestFile}
+// swapOrder replaces files so that the hooks and the MCP server change
+// before the version that announces them, and the marketplace manifest last.
+var swapOrder = []string{ReadmeFile, HooksFile, MCPFile, PluginManifestFile, MarketplaceManifestFile}
+
+// KeepMCP adds the .mcp.json already under dir (<data>/claude-marketplace)
+// to files, byte for byte, so that RenderTo neither removes nor rewrites
+// it: what an [MCPUnknown] render does. A missing file stays missing.
+func KeepMCP(dir string, files map[string][]byte) error {
+	b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(MCPFile)))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return fmt.Errorf("claudeplugin: %w", err)
+	}
+	files[MCPFile] = b
+	return nil
+}
+
+// MCPSummary is the one-line MCP state `tally claude status`, `tally claude
+// mcp status` and doctor print: "mcp: on|off|unknown, rendered: yes|no".
+func MCPSummary(mode MCPMode, rendered bool) string {
+	r := "no"
+	if rendered {
+		r = "yes"
+	}
+	return fmt.Sprintf("mcp: %s, rendered: %s", mode, r)
+}
+
+// MCPAdvice says how to fix a .mcp.json that disagrees with the setting
+// ("" when they agree or the setting is unknown). The daemon renders on
+// start, so a restart re-renders with the setting it reads.
+func MCPAdvice(mode MCPMode, rendered bool) string {
+	switch {
+	case mode == MCPOn && !rendered:
+		return "MCP is on but .mcp.json is not rendered: run `tally restart` to re-render the plugin."
+	case mode == MCPOff && rendered:
+		return "MCP is off but .mcp.json is still rendered: run `tally restart` to re-render the plugin."
+	}
+	return ""
+}
+
+// MCPRendered reports whether .mcp.json is rendered under dir
+// (<data>/claude-marketplace).
+func MCPRendered(dir string) bool {
+	fi, err := os.Stat(filepath.Join(dir, filepath.FromSlash(MCPFile)))
+	return err == nil && fi.Mode().IsRegular()
+}
 
 // RenderTo writes files into dir (<data>/claude-marketplace) without ever
 // removing the live plugin folder: C0 found that a session starting while
@@ -329,4 +438,36 @@ func HookCommand(dataDir, exe string) string {
 		}
 	}
 	return exe
+}
+
+// MCPCommand picks the executable of the MCP server for dataDir:
+// <data>/bin/tally[.exe] when it exists, otherwise exe (made absolute;
+// symlinks are kept, for the same Homebrew reason as [HookCommand]). It
+// never returns the split tally-hook binary, which has no `mcp` command:
+// with only that to offer it returns "".
+func MCPCommand(dataDir, exe string) string {
+	suffix := ""
+	if goruntime.GOOS == "windows" {
+		suffix = ".exe"
+	}
+	installed := filepath.Join(dataDir, "bin", "tally"+suffix)
+	if fi, err := os.Stat(installed); err == nil && fi.Mode().IsRegular() {
+		return installed
+	}
+	if exe == "" || isHookBinary(exe) {
+		return ""
+	}
+	if a, err := filepath.Abs(exe); err == nil {
+		exe = a
+	}
+	return exe
+}
+
+// isHookBinary reports whether p names the split tally-hook binary.
+func isHookBinary(p string) bool {
+	base := filepath.Base(p)
+	if goruntime.GOOS == "windows" {
+		base = strings.TrimSuffix(strings.ToLower(base), ".exe")
+	}
+	return base == "tally-hook"
 }

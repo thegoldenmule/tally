@@ -44,6 +44,11 @@ type Config struct {
 	Exe string
 	// HookCommand overrides the hook executable written to hooks.json.
 	HookCommand string
+	// MCPEnabled reads the mcp.enabled setting (the daemon reads its
+	// settings projection; the CLI asks a running daemon). Nil, or an
+	// error, renders with [MCPUnknown]: the .mcp.json on disk is kept as it
+	// is (docs/MCP-PLAN.md §3).
+	MCPEnabled func(ctx context.Context) (bool, error)
 	// CLI is the claude executable; empty means look it up on PATH
 	// (claude.exe on Windows).
 	CLI string
@@ -168,10 +173,42 @@ func (m *CLIManager) Render(ctx context.Context) (RenderResult, error) {
 	return m.render(ctx)
 }
 
+// MCPMode reads the mcp.enabled setting through Config.MCPEnabled:
+// [MCPUnknown] without one or when it fails.
+func (m *CLIManager) MCPMode(ctx context.Context) MCPMode {
+	if m.cfg.MCPEnabled == nil {
+		return MCPUnknown
+	}
+	on, err := m.cfg.MCPEnabled(ctx)
+	if err != nil {
+		return MCPUnknown
+	}
+	return MCPModeOf(on)
+}
+
+// MCPRendered reports whether .mcp.json is rendered.
+func (m *CLIManager) MCPRendered() bool { return MCPRendered(m.MarketplaceDir()) }
+
+// MCPFile is the rendered .mcp.json's path (it may not exist).
+func (m *CLIManager) MCPFile() string {
+	return filepath.Join(m.MarketplaceDir(), filepath.FromSlash(MCPFile))
+}
+
 func (m *CLIManager) render(ctx context.Context) (RenderResult, error) {
-	files, err := RenderFiles(RenderConfig{DataDir: m.cfg.DataDir, Version: m.cfg.Version, Command: m.hookCommand()})
+	c := RenderConfig{DataDir: m.cfg.DataDir, Version: m.cfg.Version, Command: m.hookCommand(), MCP: m.MCPMode(ctx)}
+	if c.MCP == MCPOn {
+		if c.MCPCommand = MCPCommand(m.cfg.DataDir, m.cfg.Exe); c.MCPCommand == "" {
+			c.MCP = MCPUnknown // only a hook-only binary to offer: keep what is there
+		}
+	}
+	files, err := RenderFiles(c)
 	if err != nil {
 		return RenderResult{}, err
+	}
+	if c.MCP == MCPUnknown {
+		if err := KeepMCP(m.MarketplaceDir(), files); err != nil {
+			return RenderResult{}, err
+		}
 	}
 	changed, err := RenderTo(m.MarketplaceDir(), files)
 	if err != nil {
