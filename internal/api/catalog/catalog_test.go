@@ -784,6 +784,42 @@ func TestUnarchive(t *testing.T) {
 		e.must(409, "POST", "/api/tasks/"+old.ID+"/unarchive", nil, nil)
 	})
 
+	t.Run("codes are scoped and archived parents are allowed", func(t *testing.T) {
+		// A project code is unique per client and a task code per project, so the
+		// same code elsewhere does not block an unarchive.
+		var q model.Project
+		e.must(201, "POST", "/api/projects", map[string]any{"client_id": c.ID, "code": "SCOPE", "name": "Scoped"}, &q)
+		e.must(204, "DELETE", "/api/projects/"+q.ID, nil, nil)
+		e.must(201, "POST", "/api/projects", map[string]any{"code": "SCOPE", "name": "Scoped, no client"}, nil)
+		e.must(204, "POST", "/api/projects/"+q.ID+"/unarchive", nil, nil)
+		var u model.Task
+		e.must(201, "POST", "/api/tasks", map[string]any{"project_id": p.ID, "code": "T1", "name": "T1"}, &u)
+		e.must(204, "DELETE", "/api/tasks/"+u.ID, nil, nil)
+		e.must(201, "POST", "/api/tasks", map[string]any{"project_id": q.ID, "code": "T1", "name": "T1 elsewhere"}, nil)
+		e.must(204, "POST", "/api/tasks/"+u.ID+"/unarchive", nil, nil)
+
+		// Archive leaves active children under archived parents, so unarchiving
+		// a child of an archived parent is allowed too.
+		var c3 model.Client
+		e.must(201, "POST", "/api/clients", map[string]any{"code": "PARENT", "name": "Parent"}, &c3)
+		var r3 model.Project
+		e.must(201, "POST", "/api/projects", map[string]any{"client_id": c3.ID, "code": "CHILD", "name": "Child"}, &r3)
+		var t3 model.Task
+		e.must(201, "POST", "/api/tasks", map[string]any{"project_id": r3.ID, "code": "LEAF", "name": "Leaf"}, &t3)
+		e.must(204, "DELETE", "/api/tasks/"+t3.ID, nil, nil)
+		e.must(204, "DELETE", "/api/projects/"+r3.ID, nil, nil)
+		e.must(204, "DELETE", "/api/clients/"+c3.ID, nil, nil)
+		e.must(204, "POST", "/api/tasks/"+t3.ID+"/unarchive", nil, nil) // its project is archived
+		e.must(204, "POST", "/api/projects/"+r3.ID+"/unarchive", nil, nil) // its client is archived
+		var gotT model.Task
+		var gotP model.Project
+		e.must(200, "GET", "/api/tasks/"+t3.ID, nil, &gotT)
+		e.must(200, "GET", "/api/projects/"+r3.ID, nil, &gotP)
+		if gotT.Archived || gotP.Archived {
+			t.Fatalf("not unarchived: task %+v project %+v", gotT, gotP)
+		}
+	})
+
 	// A rebuild replays archive and unarchive to the same catalog.
 	want := e.archivedByID()
 	if _, err := e.st.Rebuild(ctx, "catalog"); err != nil {
@@ -792,6 +828,33 @@ func TestUnarchive(t *testing.T) {
 	if got := e.archivedByID(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("rebuild differs\n got %+v\nwant %+v", got, want)
 	}
+}
+
+// TestNoMoveIntoArchivedParent: a patch cannot move a project under an
+// archived client or a task into an archived project (as create cannot), but
+// an item already under an archived parent can still be patched in place.
+func TestNoMoveIntoArchivedParent(t *testing.T) {
+	e := newEnv(t)
+	var gone, live model.Client
+	e.must(201, "POST", "/api/clients", map[string]any{"code": "GONE", "name": "Gone"}, &gone)
+	e.must(201, "POST", "/api/clients", map[string]any{"code": "LIVE", "name": "Live"}, &live)
+	var under, free model.Project
+	e.must(201, "POST", "/api/projects", map[string]any{"client_id": gone.ID, "code": "UNDER", "name": "Under"}, &under)
+	e.must(201, "POST", "/api/projects", map[string]any{"client_id": live.ID, "code": "FREE", "name": "Free"}, &free)
+	var inUnder, inFree model.Task
+	e.must(201, "POST", "/api/tasks", map[string]any{"project_id": under.ID, "code": "A", "name": "A"}, &inUnder)
+	e.must(201, "POST", "/api/tasks", map[string]any{"project_id": free.ID, "code": "B", "name": "B"}, &inFree)
+	e.must(204, "DELETE", "/api/clients/"+gone.ID, nil, nil)
+	e.must(204, "DELETE", "/api/projects/"+under.ID, nil, nil)
+
+	e.must(422, "PATCH", "/api/projects/"+free.ID, map[string]any{"client_id": gone.ID}, nil)
+	e.must(422, "PATCH", "/api/tasks/"+inFree.ID, map[string]any{"project_id": under.ID}, nil)
+	// Unchanged parents (sent as the edit dialog sends them) are fine.
+	e.must(200, "PATCH", "/api/projects/"+under.ID, map[string]any{"client_id": gone.ID, "name": "Under, renamed"}, nil)
+	e.must(200, "PATCH", "/api/tasks/"+inUnder.ID, map[string]any{"project_id": under.ID, "name": "A, renamed"}, nil)
+	// Moving out of an archived client works, and so does moving to an active one.
+	e.must(200, "PATCH", "/api/projects/"+free.ID, map[string]any{"client_id": live.ID, "name": "Free, renamed"}, nil)
+	e.must(200, "PATCH", "/api/projects/"+under.ID, map[string]any{"client_id": live.ID}, nil)
 }
 
 // archivedByID maps every client, project and task id to its archived flag.
