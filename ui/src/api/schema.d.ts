@@ -1243,7 +1243,7 @@ export interface components {
         };
         Envelope: {
             /** @enum {string} */
-            actor?: "user" | "daemon" | "cli";
+            actor?: "user" | "daemon" | "cli" | "mcp";
             causation_id?: string;
             correlation_id?: string;
             data: unknown;
@@ -1416,6 +1416,10 @@ export interface components {
             started_at: string;
             /** Format: int64 */
             tool_count: number;
+        };
+        MCPSettings: {
+            /** @description Let Claude read and edit the timesheet through MCP (tally mcp) */
+            enabled: boolean;
         };
         ManualCommands: {
             install: string[];
@@ -1733,6 +1737,7 @@ export interface components {
             lead_in: string;
             /** @description Cap on a single turn's length (5m–4h) */
             max_unattended_turn: string;
+            mcp: components["schemas"]["MCPSettings"];
             /** @enum {string} */
             meeting_precedence: "meeting_over_claude" | "claude_over_meeting" | "conflict";
             /**
@@ -1782,6 +1787,7 @@ export interface components {
             lead_in: string;
             /** @description Cap on a single turn's length (5m–4h) */
             max_unattended_turn: string;
+            mcp: components["schemas"]["MCPSettings"];
             /** @enum {string} */
             meeting_precedence: "meeting_over_claude" | "claude_over_meeting" | "conflict";
             /**

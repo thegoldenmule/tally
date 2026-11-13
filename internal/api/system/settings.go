@@ -53,7 +53,7 @@ func (h *handlers) putSettings(ctx context.Context, in *SettingsInput) (*Setting
 		return nil, validationError(err)
 	}
 	corr := ulid.Make().String()
-	meta := events.Meta{OccurredAt: h.now().UTC(), Source: events.SourceUser, Actor: events.ActorUser, CorrelationID: corr}
+	meta := events.Meta{OccurredAt: h.now().UTC(), Source: events.SourceUser, Actor: events.ActorFrom(ctx), CorrelationID: corr}
 	_, err = h.d.Store.Command(ctx, func(ctx context.Context, tx store.Tx) ([]events.Draft, error) {
 		cur, err := settings.Load(ctx, tx.DB(), h.d.UpdateSource)
 		if err != nil {

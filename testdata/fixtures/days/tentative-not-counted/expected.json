@@ -4,7 +4,7 @@
   "start": "2026-11-03T06:00:00Z",
   "end": "2026-11-04T06:00:00Z",
   "engine_version": 1,
-  "inputs_hash": "dd87db4d63ebc405aaca48b4677633d9",
+  "inputs_hash": "141ad3da1686d37cee7bae033ec0e7cd",
   "status": "open",
   "ready_for_review": false,
   "work_hours": [
@@ -358,6 +358,9 @@
     },
     "backups": {
       "daily_keep": 7
+    },
+    "mcp": {
+      "enabled": true
     }
   }
 }

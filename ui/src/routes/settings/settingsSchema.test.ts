@@ -116,7 +116,9 @@ describe('every Appendix B range', () => {
   it('covers every key except work_hours', () => {
     const keys = new Set(cases.map((c) => c[0]))
     for (const f of FIELDS) if (f.kind !== 'bool') expect(keys.has(f.key), f.key).toBe(true)
-    expect(FIELDS.length + 1).toBe(23) // Appendix B has 23 keys; work_hours is the one more
+    // Appendix B has 24 keys: work_hours has its own editor, and mcp.enabled is the Integrations page's switch (MCP-PLAN.md §3).
+    expect(FIELDS.length + 2).toBe(24)
+    expect(FIELDS.some((f) => f.key === 'mcp.enabled')).toBe(false)
   })
 })
 

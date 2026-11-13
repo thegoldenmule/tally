@@ -124,6 +124,7 @@ Versions were checked on 2026-11-02. Agents may add only these dependencies with
 | CalDAV client | `github.com/emersion/go-webdav` | v0.7.0 |
 | Secrets | `github.com/zalando/go-keyring` (headless Linux falls back to a 0600 file, §7.3) | v0.2.8 |
 | OAuth (Phase 6) | `golang.org/x/oauth2` | v0.37.0 |
+| MCP server (`tally mcp`; CCR MCP-1, import only `.../mcp`) | `github.com/modelcontextprotocol/go-sdk` | v1.8.0 |
 | Releases | GoReleaser (tool) | v2.19.0 |
 | Task runner | go-task (`task`) | v3 latest |
 | Lint | `go vet`, `staticcheck` | latest |
@@ -284,7 +285,7 @@ CREATE TABLE events (
   occurred_at    TEXT    NOT NULL,             -- RFC3339Nano UTC
   recorded_at    TEXT    NOT NULL,
   source         TEXT    NOT NULL,             -- hook|backfill|calendar|git|user|engine|system
-  actor          TEXT,                         -- user|daemon|cli
+  actor          TEXT,                         -- user|daemon|cli|mcp (mcp: X-Tally-Actor, MCP-PLAN.md §8)
   causation_id   TEXT,
   correlation_id TEXT,                         -- groups one user action (split = several events)
   data           TEXT    NOT NULL CHECK (json_valid(data)),
@@ -1419,3 +1420,4 @@ type Exporter interface {
 | `update.check_interval` | 24h | 1h–7d |
 | `server.preferred_port` | 47615 | 1024–65535 |
 | `backups.daily_keep` | 7 | 1–60 |
+| `mcp.enabled` | true | bool. Lets the user's Claude read and edit the timesheet through `tally mcp` (MCP-PLAN.md §3, §6); off: the plugin does not declare the server and the server refuses every tool except `status` |

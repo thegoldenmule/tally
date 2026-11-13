@@ -137,7 +137,7 @@ func (s *Service) CreateClient(ctx context.Context, in events.ClientCreatedV1) (
 				return nil, conflict("a client with code %q already exists", x.Code)
 			}
 		}
-		d, err := s.draft(events.CatalogStream(id), in, events.ExpectNew, newID())
+		d, err := s.draft(ctx, events.CatalogStream(id), in, events.ExpectNew, newID())
 		return []events.Draft{d}, err
 	})
 	if err != nil {
@@ -197,7 +197,7 @@ func (s *Service) PatchClient(ctx context.Context, id string, in events.ClientUp
 		if clientUnchanged(cur, in) {
 			return nil, nil
 		}
-		d, err := s.draft(events.CatalogStream(id), in, events.ExpectAny, newID())
+		d, err := s.draft(ctx, events.CatalogStream(id), in, events.ExpectAny, newID())
 		return []events.Draft{d}, err
 	})
 	if err != nil {
@@ -238,7 +238,7 @@ func (s *Service) ArchiveClient(ctx context.Context, id string) error {
 		if cur.Archived {
 			return nil, nil
 		}
-		d, err := s.draft(events.CatalogStream(id), events.ClientArchivedV1{}, events.ExpectAny, newID())
+		d, err := s.draft(ctx, events.CatalogStream(id), events.ClientArchivedV1{}, events.ExpectAny, newID())
 		return []events.Draft{d}, err
 	})
 	return err
@@ -275,7 +275,7 @@ func (s *Service) CreateProject(ctx context.Context, in events.ProjectCreatedV1)
 		if err := projectCodeFree(cat, "", in.ClientID, in.Code); err != nil {
 			return nil, err
 		}
-		d, err := s.draft(events.CatalogStream(id), in, events.ExpectNew, newID())
+		d, err := s.draft(ctx, events.CatalogStream(id), in, events.ExpectNew, newID())
 		return []events.Draft{d}, err
 	})
 	if err != nil {
@@ -352,7 +352,7 @@ func (s *Service) PatchProject(ctx context.Context, id string, in events.Project
 		if projectUnchanged(cur, in) {
 			return nil, nil
 		}
-		d, err := s.draft(events.CatalogStream(id), in, events.ExpectAny, newID())
+		d, err := s.draft(ctx, events.CatalogStream(id), in, events.ExpectAny, newID())
 		return []events.Draft{d}, err
 	})
 	if err != nil {
@@ -381,7 +381,7 @@ func (s *Service) ArchiveProject(ctx context.Context, id string) error {
 		if cur.Archived {
 			return nil, nil
 		}
-		d, err := s.draft(events.CatalogStream(id), events.ProjectArchivedV1{}, events.ExpectAny, newID())
+		d, err := s.draft(ctx, events.CatalogStream(id), events.ProjectArchivedV1{}, events.ExpectAny, newID())
 		return []events.Draft{d}, err
 	})
 	return err
@@ -416,7 +416,7 @@ func (s *Service) CreateTask(ctx context.Context, in events.TaskCreatedV1) (mode
 		if err := taskCodeFree(cat, "", in.ProjectID, in.Code); err != nil {
 			return nil, err
 		}
-		d, err := s.draft(events.CatalogStream(id), in, events.ExpectNew, newID())
+		d, err := s.draft(ctx, events.CatalogStream(id), in, events.ExpectNew, newID())
 		return []events.Draft{d}, err
 	})
 	if err != nil {
@@ -490,7 +490,7 @@ func (s *Service) PatchTask(ctx context.Context, id string, in events.TaskUpdate
 		if taskUnchanged(cur, in) {
 			return nil, nil
 		}
-		d, err := s.draft(events.CatalogStream(id), in, events.ExpectAny, newID())
+		d, err := s.draft(ctx, events.CatalogStream(id), in, events.ExpectAny, newID())
 		return []events.Draft{d}, err
 	})
 	if err != nil {
@@ -519,7 +519,7 @@ func (s *Service) ArchiveTask(ctx context.Context, id string) error {
 		if cur.Archived {
 			return nil, nil
 		}
-		d, err := s.draft(events.CatalogStream(id), events.TaskArchivedV1{}, events.ExpectAny, newID())
+		d, err := s.draft(ctx, events.CatalogStream(id), events.TaskArchivedV1{}, events.ExpectAny, newID())
 		return []events.Draft{d}, err
 	})
 	return err

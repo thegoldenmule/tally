@@ -22,6 +22,7 @@
 package events
 
 import (
+	"context"
 	"encoding/json"
 	"time"
 )
@@ -48,7 +49,30 @@ const (
 	ActorUser   Actor = "user"
 	ActorDaemon Actor = "daemon"
 	ActorCLI    Actor = "cli"
+	// ActorMCP marks a change the user asked for through `tally mcp`, the
+	// MCP server their Claude runs (docs/MCP-PLAN.md §8). The source stays
+	// user: the user directed the change.
+	ActorMCP Actor = "mcp"
 )
+
+// actorKey is the context key of [WithActor].
+type actorKey struct{}
+
+// WithActor returns ctx carrying a, the actor of the request it serves. The
+// API's security middleware sets it from the bearer-only X-Tally-Actor
+// header; user commands read it back with [ActorFrom].
+func WithActor(ctx context.Context, a Actor) context.Context {
+	return context.WithValue(ctx, actorKey{}, a)
+}
+
+// ActorFrom returns the actor stored by [WithActor], or [ActorUser] when ctx
+// carries none (a browser request, a test, an internal call).
+func ActorFrom(ctx context.Context) Actor {
+	if a, ok := ctx.Value(actorKey{}).(Actor); ok && a != "" {
+		return a
+	}
+	return ActorUser
+}
 
 // Envelope is one stored event: a row of the events table (PLAN.md §5.1).
 type Envelope struct {
@@ -69,7 +93,7 @@ type Envelope struct {
 	// RecordedAt is when the store appended it, UTC.
 	RecordedAt time.Time `json:"recorded_at"`
 	Source     Source    `json:"source" enum:"hook,backfill,calendar,git,user,engine,system"`
-	Actor      Actor     `json:"actor,omitempty" enum:"user,daemon,cli"`
+	Actor      Actor     `json:"actor,omitempty" enum:"user,daemon,cli,mcp"`
 	// CausationID is the id of the event or command that caused this one.
 	CausationID string `json:"causation_id,omitempty"`
 	// CorrelationID groups the events of one user action (a split appends
