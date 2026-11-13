@@ -355,7 +355,7 @@ CREATE TABLE projection_checkpoints (name TEXT PRIMARY KEY, last_seq INTEGER NOT
 | `gap.marked` / `gap.unmarked` | `day:<date>` | `gap_id` (ULID), `start`, `end`, `kind` (`break|personal|non_billable|unknown_ack`) |
 | `day.approved` / `day.reopened` | `day:<date>` | `entries_hash` (snapshot of what was approved); `day.approved` also lists `entry_ids[]` |
 | `export.completed` | `day:<date>` | `exporter`, `entry_ids[]`, `artifact` (file path) |
-| `client.*`, `project.*`, `task.*` (`created`, `updated`, `archived`) | `catalog:<id>` | `code`, `name`, `billable_default`, `external_refs{}` (for example `{"bizinta": "…"}` later) |
+| `client.*`, `project.*`, `task.*` (`created`, `updated`, `archived`, `unarchived`) | `catalog:<id>` | `code`, `name`, `billable_default`, `external_refs{}` (for example `{"bizinta": "…"}` later). `archived` and `unarchived` have no fields and touch only their own item (no cascade); `unarchived` was added by CCR MCP-2 |
 | `rule.created` / `_updated` / `_deleted` | `rule:<id>` | §6.4 |
 | `settings.changed` | `settings` | `key`, `value` |
 | `undo.applied` / `redo.applied` | (target stream) | `target_correlation_id`; the compensating (or re-applied) events follow with a new correlation id |
@@ -563,7 +563,7 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
 | `#/day/:date` (home = today) | The timeline editor (§8.2) and review |
 | `#/week/:isoWeek` | Days × projects totals, day status chips, unresolved counts; click through to a day |
 | `#/live` | What is being tracked right now: open sessions, repo, branch, turn timer, last hook event, plugin version per session |
-| `#/projects` | Clients, projects and tasks catalog (with `external_refs` for later). Internal non-billable work (admin, learning) is ordinary projects with `billable=false` |
+| `#/projects` | Clients, projects and tasks catalog (with `external_refs` for later). Internal non-billable work (admin, learning) is ordinary projects with `billable=false`. Archive is reversible: "Show archived" lists archived items with an Unarchive action |
 | `#/rules` | Rule list, priority ordering, test a rule against a past day |
 | `#/sources` | Calendars (add ICS, file or CalDAV; test; sync now) and repos (discovered; ignore toggle) |
 | `#/integrations` | Claude plugin status and actions (§11.4), transcript retention, backfill coverage |
@@ -644,7 +644,7 @@ The API is code-first. `tally openapi > api/openapi.yaml` generates the spec, an
 | `POST /api/gaps` · `DELETE /api/gaps/{gap_id}` | Mark or unmark gaps |
 | `POST /api/undo` · `POST /api/redo` | Undo or redo by `correlation_id` |
 | `GET /api/weeks/{isoWeek}` | Week totals |
-| CRUD `/api/clients`, `/api/projects`, `/api/tasks`, `/api/rules` | Catalog and rules: list, create, get, `PATCH` (absent fields unchanged; a present `external_refs` replaces the map, `{}` clears), `DELETE` (archives; rules are deleted). `PATCH` takes an optional `expected_version` (body) or `If-Match` (409 on a mismatch); `GET` and `PATCH` return the version as `ETag`. `POST /api/rules/{id}/test?date=` |
+| CRUD `/api/clients`, `/api/projects`, `/api/tasks`, `/api/rules` | Catalog and rules: list, create, get, `PATCH` (absent fields unchanged; a present `external_refs` replaces the map, `{}` clears), `DELETE` (archives; rules are deleted); `POST /api/clients/{id}/unarchive` (and the same for projects and tasks) reverses an archive (204; a no-op when active; 409 when an active item took the code meanwhile; CCR MCP-2). `PATCH` takes an optional `expected_version` (body) or `If-Match` (409 on a mismatch); `GET` and `PATCH` return the version as `ETag`. `POST /api/rules/{id}/test?date=` |
 | `GET /api/live` | Open sessions and current turns |
 | `GET/PUT /api/settings` | Settings. `PUT` takes a **partial** document: only the keys present change, `null` resets a key to its default, work hours merge by weekday; unknown keys and invalid results are a 422 listing every problem |
 | `GET/POST /api/calendars`, `POST /api/calendars/{id}/sync`, `POST /api/calendars/test`, `PATCH`/`DELETE /api/calendars/{id}` | Calendar sources (PATCH renames or replaces `approved_hosts`; DELETE emits `calendar.source_removed`) |

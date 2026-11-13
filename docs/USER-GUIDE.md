@@ -146,7 +146,8 @@ Route `#/week/<ISO week>`, for example `#/week/2026-W45`. A table of hours per p
 Route `#/projects`. The catalog is a tree of clients, projects and tasks, each with a code and a name, and a "billable by default" flag. Internal non-billable work (admin, learning) is an ordinary project with billable off.
 
 - Codes are unique among active items (case-insensitive): per client for projects, per project for tasks. A duplicate is refused with the server's message.
-- Items are archived, not deleted, so old entries keep their project, and an archived client or project is not offered for new work. There is no way to unarchive in the UI yet.
+- Items are archived, not deleted, so old entries keep their project, and an archived client or project is not offered for new work. Archiving affects only that item: a client's projects and a project's tasks keep their own state, and rules keep pointing at an archived project (they still map time to it), but you cannot point a new or changed rule at it.
+- Archive is reversible. Turn on **Show archived** to list archived items, marked **Archived**, then press **Unarchive** on one to make it active again. Unarchive restores only that item, so a task you archived on its own stays archived when you unarchive its project. If another active item took the same code while it was archived, unarchive is refused with the server's message: change one of the codes first. The API is `POST /api/clients/{id}/unarchive` (and `…/projects/…`, `…/tasks/…`); unarchiving an active item does nothing.
 - **External ids** are `exporter=id` lines (for example `bizinta=123`), kept for future exporters. A more specific item overrides its parent when a key appears at several levels.
 - If someone else changed an item while your dialog was open, you get a conflict toast and the list reloads.
 
