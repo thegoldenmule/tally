@@ -10,9 +10,11 @@
 //     running binary to <data>/bin/tally (temp file, then rename);
 //  2. put the installed copy on PATH;
 //  3. register autostart and start the daemon (through the service manager
-//     when it is supervised, otherwise detached);
+//     when it is supervised, otherwise detached); with --no-mcp, turn
+//     Claude's MCP access off through it;
 //  4. render the Claude plugin;
-//  5. install it into Claude Code if the user agrees (or --claude/--no-claude);
+//  5. install it into Claude Code if the user agrees (or --claude/--no-claude),
+//     then print the one-line MCP notice;
 //  6. print the UI URL and open it.
 //
 // Uninstall reverses it, uninstalling the Claude plugin first so hooks never
@@ -75,6 +77,16 @@ type Installer struct {
 
 	Claude  ClaudeChoice
 	Confirm func(question string) (bool, error)
+
+	// MCPOff, when set, turns Claude's MCP access off (`--no-mcp`,
+	// docs/MCP-PLAN.md §3) once the daemon is up and before the plugin is
+	// rendered or installed, so no Claude session ever sees the server. A
+	// failure stops the install there.
+	MCPOff func(ctx context.Context) error
+	// MCPNotice, when set, returns the line printed after the plugin step;
+	// pluginInstalled says whether this run installed the plugin into
+	// Claude Code. "" prints nothing.
+	MCPNotice func(ctx context.Context, pluginInstalled bool) string
 
 	// RemoveLater deletes dir after this process exits (Windows cannot
 	// delete a running executable). Nil removes immediately.
@@ -147,6 +159,12 @@ func (in *Installer) Install(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if in.MCPOff != nil {
+		if err := in.MCPOff(ctx); err != nil {
+			return fmt.Errorf("turn off Claude's MCP access (--no-mcp): %w", err)
+		}
+		in.printf("Turned off Claude's MCP access (mcp.enabled = false)\n")
+	}
 
 	// 4. Render the plugin.
 	r, err := in.Plugin.Render(ctx)
@@ -157,6 +175,7 @@ func (in *Installer) Install(ctx context.Context) error {
 	}
 
 	// 5. Install it into Claude Code.
+	installed := false
 	if err == nil {
 		yes := in.Claude == ClaudeYes
 		if in.Claude == ClaudeAsk && in.Confirm != nil {
@@ -172,10 +191,16 @@ func (in *Installer) Install(ctx context.Context) error {
 			case err != nil:
 				in.printf("Warning: installing the Claude plugin failed: %v\nRun `tally claude repair` to retry.\n", err)
 			default:
+				installed = true
 				in.printf("Installed the Claude plugin %s\n", claudeplugin.PluginID)
 			}
 		} else {
 			in.printf("Skipped the Claude plugin. Install it later with `tally claude install`.\n")
+		}
+	}
+	if in.MCPNotice != nil {
+		if line := in.MCPNotice(ctx, installed); line != "" {
+			in.printf("%s\n", line)
 		}
 	}
 

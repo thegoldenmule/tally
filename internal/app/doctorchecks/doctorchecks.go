@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -85,6 +86,18 @@ func BinarySchemaVersion() int64 {
 		}
 	}
 	return v
+}
+
+// mcpMode reads mcp.enabled from the database (unknown without one).
+func mcpMode(ctx context.Context, d *store.DB) claudeplugin.MCPMode {
+	if d == nil {
+		return claudeplugin.MCPUnknown
+	}
+	s, err := settings.Load(ctx, d.ReadDB(), update.DefaultSource)
+	if err != nil {
+		return claudeplugin.MCPUnknown
+	}
+	return claudeplugin.MCPModeOf(s.MCP.Enabled)
 }
 
 func openRO(ctx context.Context, p runtime.Paths) (*store.DB, error) {
@@ -210,11 +223,23 @@ func checkClaudePlugin(ctx context.Context, env doctor.Env) doctor.Result {
 	if !st.ClaudeCLI.Found {
 		detail += "; claude CLI not found"
 	}
-	fix := strings.Join(st.Advice, "; ")
-	switch st.Health {
-	case claudeplugin.HealthOK:
+	// The MCP switch and whether the plugin declares the server
+	// (docs/MCP-PLAN.md §3): "mcp: on, rendered: yes".
+	mode, rendered := mcpMode(ctx, d), claudeplugin.MCPRendered(env.Paths.ClaudeMarketplace)
+	detail += "; " + claudeplugin.MCPSummary(mode, rendered)
+	advice := st.Advice
+	mcpAdvice := ""
+	if st.RenderedVersion != "" {
+		mcpAdvice = claudeplugin.MCPAdvice(mode, rendered)
+	}
+	if mcpAdvice != "" {
+		advice = append(slices.Clone(advice), mcpAdvice)
+	}
+	fix := strings.Join(advice, "; ")
+	switch {
+	case st.Health == claudeplugin.HealthOK && mcpAdvice == "":
 		return doctor.Result{Status: doctor.OK, Detail: detail}
-	case claudeplugin.HealthDegraded:
+	case st.Health == claudeplugin.HealthOK, st.Health == claudeplugin.HealthDegraded:
 		return doctor.Result{Status: doctor.Warn, Detail: detail, Fix: fix}
 	}
 	if fix == "" {
