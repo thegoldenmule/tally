@@ -64,6 +64,9 @@ func TestMain(m *testing.M) {
 		time.Sleep(2 * time.Minute)
 		os.Exit(0)
 	}
+	if os.Getenv(envChildArgs) != "" {
+		os.Exit(runChild())
+	}
 	os.Exit(m.Run())
 }
 
