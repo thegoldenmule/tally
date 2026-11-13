@@ -56,7 +56,8 @@ func init() {
 
 // TestPrivacyCanary stages a day whose hook records carry canary prompt,
 // command and assistant-message text, whose meetings have canary meeting
-// URLs and whose repo has a canary e-mail and remote. The canaries are
+// URLs and organizer addresses, whose repo has a canary e-mail and remote,
+// and whose identity.emails setting holds a canary address. The canaries are
 // checked to be in the database and the raw API where expected; then no
 // byte of any tool result may contain one.
 func TestPrivacyCanary(t *testing.T) {
@@ -64,7 +65,11 @@ func TestPrivacyCanary(t *testing.T) {
 	sc := loadScenario(t, "meeting-overlap")
 	for i := range sc.Inputs.Meetings {
 		sc.Inputs.Meetings[i].MeetingURL = "https://meet.example/x?pwd=" + canary
+		sc.Inputs.Meetings[i].Organizer = "organizer-" + canary + "@example.com"
 	}
+	// The user's own addresses (identity.emails) are in every DayModel's
+	// settings snapshot.
+	sc.Settings.Identity.Emails = append(sc.Settings.Identity.Emails, "me-"+canary+"@example.com")
 	for i := range sc.Inputs.Repos {
 		sc.Inputs.Repos[i].UserEmail = canary + "@example.com"
 		sc.Inputs.Repos[i].RemoteURL = "git@example.com:" + canary + ".git"
@@ -77,9 +82,16 @@ func TestPrivacyCanary(t *testing.T) {
 	if err := f.d.Wired.Store.WriteDB().QueryRowContext(ctx, `SELECT count(*) FROM blobs WHERE CAST(bytes AS TEXT) LIKE '%'||?||'%'`, canary).Scan(&n); err != nil || n == 0 {
 		t.Fatalf("no canary blob text stored (%d, %v)", n, err)
 	}
-	for _, path := range []string{"/api/days/2026-11-02", "/api/repos"} {
-		if b := rawGet(t, f, path); !bytes.Contains(b, []byte(canary)) {
-			t.Fatalf("GET %s has no canary: the test setup is broken", path)
+	for _, c := range []struct{ path, want string }{
+		{"/api/days/2026-11-02", "pwd=" + canary},
+		{"/api/days/2026-11-02", "me-" + canary},
+		{"/api/repos", canary + "@example.com"},
+		{"/api/repos", canary + ".git"},
+		{"/api/settings", "me-" + canary},
+		{"/api/events?limit=1000", "organizer-" + canary},
+	} {
+		if b := rawGet(t, f, c.path); !bytes.Contains(b, []byte(c.want)) {
+			t.Fatalf("GET %s has no %q: the test setup is broken", c.path, c.want)
 		}
 	}
 

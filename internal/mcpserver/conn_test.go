@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/thegoldenmule/tally/internal/app/compose/composetest"
 	"github.com/thegoldenmule/tally/internal/runtime"
 )
@@ -53,19 +55,56 @@ func TestDaemonDown(t *testing.T) {
 	t.Run("started", func(t *testing.T) {
 		t.Parallel()
 		p := runtime.NewPaths(t.TempDir(), "")
+		// EnsureDaemon runs on an SDK goroutine, so it only asks the test
+		// goroutine to start the daemon (where t.Fatal is allowed) and
+		// waits for it.
 		var calls atomic.Int32
+		startReq, started := make(chan struct{}), make(chan struct{})
 		s := New(Options{Paths: p, Version: composetest.Version, EnsureDaemon: func(ctx context.Context) error {
-			calls.Add(1)
+			if calls.Add(1) > 1 {
+				return errors.New("EnsureDaemon called again")
+			}
 			if _, ok := ctx.Deadline(); !ok {
 				return errors.New("no deadline")
 			}
-			composetest.Start(t, p, nil)
-			return nil
+			select {
+			case startReq <- struct{}{}:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			select {
+			case <-started:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 		}})
 		cs := session(t, s)
-		st := ok[statusOut](t, cs, "status", nil)
-		if st.TallyVersion != composetest.Version || !st.MCPEnabled {
-			t.Fatalf("status %+v", st)
+		type result struct {
+			res *mcp.CallToolResult
+			err error
+		}
+		done := make(chan result, 1)
+		go func() {
+			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "status", Arguments: map[string]any{}})
+			done <- result{res, err}
+		}()
+		select {
+		case <-startReq:
+		case r := <-done:
+			t.Fatalf("status returned without starting the daemon: %+v %v", r.res, r.err)
+		case <-time.After(20 * time.Second):
+			t.Fatal("EnsureDaemon not called")
+		}
+		composetest.Start(t, p, nil)
+		close(started)
+		r := <-done
+		if r.err != nil || r.res.IsError {
+			t.Fatalf("status after the start: %+v %v", r.res, r.err)
+		}
+		var st statusOut
+		if err := json.Unmarshal([]byte(text(t, r.res)), &st); err != nil || st.TallyVersion != composetest.Version || !st.MCPEnabled {
+			t.Fatalf("status %+v %v", st, err)
 		}
 		ok[projectsOut](t, cs, "list_projects", nil)
 		ok[rulesOut](t, cs, "list_rules", nil)
@@ -80,16 +119,21 @@ func TestDaemonDown(t *testing.T) {
 			calls.Add(1)
 			return errors.New("spawn failed: permission denied")
 		}})
+		now := time.Now()
+		s.clock = func() time.Time { return now }
 		cs := session(t, s)
+		want := "tally's daemon is not running and could not be started: spawn failed: permission denied. Run `tally start` or `tally doctor`."
 		for _, tool := range []string{"status", "get_day", "list_rules"} {
-			got := fails(t, cs, tool, nil)
-			want := "tally's daemon is not running and could not be started: spawn failed: permission denied. Run `tally start` or `tally doctor`."
-			if got != want {
+			if got := fails(t, cs, tool, nil); got != want {
 				t.Fatalf("%s: %q, want %q", tool, got, want)
 			}
 		}
-		if calls.Load() != 3 {
-			t.Fatalf("EnsureDaemon called %d times, want once per call", calls.Load())
+		if n := calls.Load(); n != 1 {
+			t.Fatalf("EnsureDaemon called %d times within downTTL, want 1", n)
+		}
+		now = now.Add(downTTL)
+		if got := fails(t, cs, "status", nil); got != want || calls.Load() != 2 {
+			t.Fatalf("after downTTL: %q, %d calls", got, calls.Load())
 		}
 	})
 	t.Run("no ensure", func(t *testing.T) {
@@ -131,7 +175,7 @@ func TestClientTTL(t *testing.T) {
 	p := runtime.NewPaths(t.TempDir(), "")
 	composetest.Start(t, p, nil)
 	now := time.Now()
-	m := &conn{paths: p, clock: func() time.Time { return now }}
+	m := newConn(p, nil, func() time.Time { return now })
 	ctx := context.Background()
 	c1, err := m.client(ctx)
 	if err != nil {

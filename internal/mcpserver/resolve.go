@@ -40,6 +40,35 @@ func (s *Server) catalog(ctx context.Context) (*catalog, error) {
 	return s.catalogCache.get(ctx, s.clock, s.loadCatalog)
 }
 
+// catalogCovering is [Server.catalog], reloaded once when the cached
+// catalog does not know one of ids (project, task or client ids an output
+// is about to name), so an item created within the cache window is named
+// rather than shown as a bare id. Empty ids are ignored.
+func (s *Server) catalogCovering(ctx context.Context, ids ...string) (*catalog, error) {
+	cat, err := s.catalog(ctx)
+	if err != nil || cat.knows(ids...) {
+		return cat, err
+	}
+	s.catalogCache.reset()
+	return s.catalog(ctx)
+}
+
+// knows reports whether every non-empty id is a client, project or task.
+func (c *catalog) knows(ids ...string) bool {
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		_, p := c.projects[id]
+		_, t := c.tasks[id]
+		_, k := c.clients[id]
+		if !p && !t && !k {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Server) loadCatalog(ctx context.Context) (*catalog, error) {
 	var c model.Catalog
 	if err := s.conn.get(ctx, "/api/clients?include_archived=true", &c.Clients); err != nil {

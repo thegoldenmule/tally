@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"strings"
 	"time"
 
 	"github.com/thegoldenmule/tally/internal/model"
@@ -15,7 +16,9 @@ import (
 //   - Repo.user_email and Repo.remote_url;
 //   - the DayModel settings snapshot;
 //   - evidence refs (session/prompt ids, occurrence keys, full SHAs) in
-//     summary mode, and conflict session ids and occurrence keys always;
+//     summary mode, and the prompt id an unattended_cap conflict's detail
+//     names (conflictDetail); conflict session ids, occurrence keys and
+//     candidate refs always;
 //   - ActivityLane.repo_root in day output (list_rules gives repo roots).
 // Prompt, command and other blob text never reaches the API at all.
 // privacy_test.go checks every read tool against canaries.
@@ -175,14 +178,29 @@ type conflictOut struct {
 	Candidates    []candidateOut `json:"candidates"`
 }
 
+// conflict shapes c in summary form (get_day full mode puts the engine's
+// detail back).
 func (sh shaper) conflict(c model.Conflict) conflictOut {
-	out := conflictOut{ID: c.ID, Kind: string(c.Kind), Start: sh.t(c.Start), End: sh.t(c.End), Detail: c.Detail,
+	out := conflictOut{ID: c.ID, Kind: string(c.Kind), Start: sh.t(c.Start), End: sh.t(c.End), Detail: conflictDetail(c),
 		EntryIDs: nonNil(c.EntryIDs), SuggestionIDs: nonNil(c.ProposalIDs), Candidates: []candidateOut{}}
 	for _, k := range c.Candidates {
 		out.Candidates = append(out.Candidates, candidateOut{Project: sh.cat.projectRef(k.Key.ProjectID), Task: sh.cat.taskRef(k.Key.TaskID),
 			Billable: k.Key.Billable, RuleID: k.RuleID, Label: k.Label, Minutes: minutesOf(k.Seconds), Source: string(k.Source)})
 	}
 	return out
+}
+
+// conflictDetail is c's detail without opaque ids: the engine's
+// unattended_cap detail starts "Turn <prompt id> ran ..."
+// (internal/engine/conflicts.go), which becomes "A turn ran ...".
+func conflictDetail(c model.Conflict) string {
+	d := c.Detail
+	if c.Kind == model.ConflictUnattendedCap && strings.HasPrefix(d, "Turn ") {
+		if i := strings.Index(d, " ran "); i > 0 {
+			return "A turn" + d[i:]
+		}
+	}
+	return d
 }
 
 // nonNil returns s, or an empty slice for nil (outputs carry [] not null).

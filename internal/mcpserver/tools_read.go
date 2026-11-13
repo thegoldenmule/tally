@@ -185,6 +185,18 @@ func (s *Server) today(ctx context.Context) (model.LocalDate, error) {
 	return todayIn(s.now(), loc), nil
 }
 
+// dayZone is the zone the daemon computes date in (the DayModel's
+// timezone), for formatting times that belong to that day.
+func (s *Server) dayZone(ctx context.Context, date model.LocalDate) (*time.Location, error) {
+	var dm struct {
+		Timezone string `json:"timezone"`
+	}
+	if err := s.conn.get(ctx, "/api/days/"+date.String(), &dm); err != nil {
+		return nil, err
+	}
+	return loadZone(dm.Timezone)
+}
+
 // dateOrToday parses an optional date input.
 func (s *Server) dateOrToday(ctx context.Context, field, in string) (model.LocalDate, error) {
 	if strings.TrimSpace(in) == "" {
@@ -210,7 +222,7 @@ func (s *Server) getDay(ctx context.Context, in getDayIn) (any, error) {
 	if err := s.conn.get(ctx, "/api/days/"+date.String(), &dm); err != nil {
 		return nil, err
 	}
-	cat, err := s.catalog(ctx)
+	cat, err := s.catalogCovering(ctx, dayIDs(dm)...)
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +259,11 @@ func shapeDay(dm model.DayModel, sh shaper, full bool) dayOut {
 		out.GapMarks = append(out.GapMarks, sh.gapMark(g))
 	}
 	for _, c := range dm.Conflicts {
-		out.Conflicts = append(out.Conflicts, sh.conflict(c))
+		co := sh.conflict(c)
+		if full {
+			co.Detail = c.Detail // full mode carries refs and ids
+		}
+		out.Conflicts = append(out.Conflicts, co)
 	}
 	if !full {
 		return out
@@ -290,6 +306,36 @@ func shapeDay(dm model.DayModel, sh shaper, full bool) dayOut {
 		out.Commits = append(out.Commits, commitOut{Repo: repo, SHA: c.SHA[:min(12, len(c.SHA))], Subject: c.Subject, At: sh.t(c.At)})
 	}
 	return out
+}
+
+// dayIDs lists the catalog ids a day's output names.
+func dayIDs(dm model.DayModel) []string {
+	var ids []string
+	key := func(k model.ProjectKey) { ids = append(ids, k.ProjectID, k.TaskID) }
+	for _, e := range dm.Entries {
+		ids = append(ids, e.ProjectID, e.TaskID)
+	}
+	for _, p := range dm.Proposals {
+		key(p.Key)
+	}
+	for _, c := range dm.Conflicts {
+		for _, k := range c.Candidates {
+			key(k.Key)
+		}
+	}
+	for _, m := range dm.Lanes.Calendar {
+		key(m.Key)
+	}
+	return append(ids, totalIDs(dm.Totals.ByProject)...)
+}
+
+// totalIDs lists the project ids of per-project totals.
+func totalIDs(ts []model.ProjectTotal) []string {
+	ids := make([]string, 0, len(ts))
+	for _, t := range ts {
+		ids = append(ids, t.ProjectID)
+	}
+	return ids
 }
 
 // claudeActivity summarises one Claude lane per branch (in order of first
@@ -390,7 +436,11 @@ func (s *Server) getWeek(ctx context.Context, in getWeekIn) (any, error) {
 	if err := s.conn.get(ctx, "/api/weeks/"+week.String(), &wm); err != nil {
 		return nil, err
 	}
-	cat, err := s.catalog(ctx)
+	ids := totalIDs(wm.Totals.ByProject)
+	for _, d := range wm.Days {
+		ids = append(ids, totalIDs(d.ByProject)...)
+	}
+	cat, err := s.catalogCovering(ctx, ids...)
 	if err != nil {
 		return nil, err
 	}
@@ -552,7 +602,11 @@ func (s *Server) listRules(ctx context.Context, _ listRulesIn) (any, error) {
 	if err := s.conn.get(ctx, "/api/repos", &repos); err != nil {
 		return nil, err
 	}
-	cat, err := s.catalog(ctx)
+	var ids []string
+	for _, r := range rules {
+		ids = append(ids, r.Then.ProjectID, r.Then.TaskID)
+	}
+	cat, err := s.catalogCovering(ctx, ids...)
 	if err != nil {
 		return nil, err
 	}
@@ -615,6 +669,7 @@ type ruleTestMatchOut struct {
 
 type ruleTestOut struct {
 	Date       string             `json:"date"`
+	Timezone   string             `json:"timezone,omitempty"`
 	Minutes    int64              `json:"minutes"`
 	Matches    []ruleTestMatchOut `json:"matches"`
 	ShadowedBy []string           `json:"shadowed_by"`
@@ -651,12 +706,16 @@ func (s *Server) testRule(ctx context.Context, in testRuleIn) (any, error) {
 	if _, err := s.conn.do(ctx, http.MethodPost, path, nil, nil, &doc); err != nil {
 		return nil, err
 	}
-	loc, err := s.zone(ctx)
+	out := ruleTestOut{Date: doc.Date.String(), Minutes: minutesOf(doc.Seconds), Matches: []ruleTestMatchOut{},
+		ShadowedBy: nonNil(doc.ShadowedBy), Ties: nonNil(doc.Ties)}
+	if len(doc.Matches) == 0 {
+		return out, nil
+	}
+	loc, err := s.dayZone(ctx, date)
 	if err != nil {
 		return nil, err
 	}
-	out := ruleTestOut{Date: doc.Date.String(), Minutes: minutesOf(doc.Seconds), Matches: []ruleTestMatchOut{},
-		ShadowedBy: nonNil(doc.ShadowedBy), Ties: nonNil(doc.Ties)}
+	out.Timezone = loc.String()
 	for _, m := range doc.Matches {
 		out.Matches = append(out.Matches, ruleTestMatchOut{Kind: m.Kind, Label: m.Label, Start: fmtTime(m.Start, loc), End: fmtTime(m.End, loc),
 			Minutes: minutesOf(m.Seconds)})
