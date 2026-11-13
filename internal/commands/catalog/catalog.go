@@ -525,6 +525,85 @@ func (s *Service) ArchiveTask(ctx context.Context, id string) error {
 	return err
 }
 
+// UnarchiveClient makes an archived client active again (CCR MCP-2).
+// Unarchiving an active client is a no-op. It is a conflict when an active
+// client now has the same code (codes are unique among active clients).
+// Archive does not cascade, so neither does unarchive: the client's projects
+// keep their own archived state.
+func (s *Service) UnarchiveClient(ctx context.Context, id string) error {
+	_, err := s.run(ctx, func(ctx context.Context, tx store.Tx) ([]events.Draft, error) {
+		cat, err := pcatalog.Load(ctx, tx.DB())
+		if err != nil {
+			return nil, err
+		}
+		cur, ok := findClient(cat, id)
+		if !ok {
+			return nil, notFound("client %s not found", id)
+		}
+		if !cur.Archived {
+			return nil, nil
+		}
+		for _, x := range cat.Clients {
+			if x.ID != id && !x.Archived && sameCode(x.Code, cur.Code) {
+				return nil, conflict("an active client with code %q already exists; change one of the codes first", x.Code)
+			}
+		}
+		d, err := s.draft(ctx, events.CatalogStream(id), events.ClientUnarchivedV1{}, events.ExpectAny, newID())
+		return []events.Draft{d}, err
+	})
+	return err
+}
+
+// UnarchiveProject makes an archived project active again (see
+// [Service.UnarchiveClient]). Its tasks keep their own archived state, and
+// it may belong to an archived client, as it may after the client's
+// archive.
+func (s *Service) UnarchiveProject(ctx context.Context, id string) error {
+	_, err := s.run(ctx, func(ctx context.Context, tx store.Tx) ([]events.Draft, error) {
+		cat, err := pcatalog.Load(ctx, tx.DB())
+		if err != nil {
+			return nil, err
+		}
+		cur, ok := findProject(cat, id)
+		if !ok {
+			return nil, notFound("project %s not found", id)
+		}
+		if !cur.Archived {
+			return nil, nil
+		}
+		if err := projectCodeFree(cat, id, cur.ClientID, cur.Code); err != nil {
+			return nil, err
+		}
+		d, err := s.draft(ctx, events.CatalogStream(id), events.ProjectUnarchivedV1{}, events.ExpectAny, newID())
+		return []events.Draft{d}, err
+	})
+	return err
+}
+
+// UnarchiveTask makes an archived task active again (see
+// [Service.UnarchiveClient]).
+func (s *Service) UnarchiveTask(ctx context.Context, id string) error {
+	_, err := s.run(ctx, func(ctx context.Context, tx store.Tx) ([]events.Draft, error) {
+		cat, err := pcatalog.Load(ctx, tx.DB())
+		if err != nil {
+			return nil, err
+		}
+		cur, ok := findTask(cat, id)
+		if !ok {
+			return nil, notFound("task %s not found", id)
+		}
+		if !cur.Archived {
+			return nil, nil
+		}
+		if err := taskCodeFree(cat, id, cur.ProjectID, cur.Code); err != nil {
+			return nil, err
+		}
+		d, err := s.draft(ctx, events.CatalogStream(id), events.TaskUnarchivedV1{}, events.ExpectAny, newID())
+		return []events.Draft{d}, err
+	})
+	return err
+}
+
 // Version returns the stream version of a client, project, task or rule
 // (kind "client", "project", "task" or "rule"): the value PATCH accepts as
 // expected_version or If-Match and the API returns as ETag.
