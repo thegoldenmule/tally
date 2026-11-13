@@ -24,7 +24,7 @@ This is MCP-PLAN.md §12.1 without unarchive (`wp/mcp-unarchive`) and without th
   - `internal/model/model_test.go` asserts the default.
 
 ## Acceptance
-- **Bearer with `X-Tally-Actor: mcp` gives `actor=mcp`:** `TestActorHeader` (compose) creates a project, an entry and a rule, approves the day and changes a setting. It asserts that every `project.created`, `entry.created`, `rule.created`, `day.approved` and `settings.changed` event, and every `source=user` event from those calls, has `actor=mcp`.
+- **Bearer with `X-Tally-Actor: mcp` gives `actor=mcp`:** `TestActorHeader` (compose) creates a project, an entry and a rule, approves the day, changes a setting, takes a manual backup and ignores a seeded repo (`PATCH /api/repos/{id}`), so every §8 call site is exercised. It asserts that every `project.created`, `entry.created`, `rule.created`, `day.approved`, `settings.changed`, `system.backup_created` and `repo.updated` event, and every `source=user` event from those calls, has `actor=mcp`. The daemon's own events (a daily backup, source `system`) are left out of the check.
 - **Cookie with the header gives `user`; `foo` gives 400:**
   - The same test sends a cookie POST with `X-Tally-Actor: mcp` and gets `entry.created` with actor `user`.
   - A cookie GET with `foo` returns 200.
@@ -41,7 +41,7 @@ This is MCP-PLAN.md §12.1 without unarchive (`wp/mcp-unarchive`) and without th
   - Only the settings block and `inputs_hash` changed. The hash is not persisted, so after an upgrade each day just misses the proposal cache once. Toggling `mcp.enabled` changes every day's hash, as any setting does.
 - **UI:**
   - `settingsSchema.test.ts` now counts 24 Appendix B keys, and asserts that `mcp.enabled` is not a Settings-form field: its switch belongs on the Integrations page (`wp/mcp-plugin`).
-  - No other UI change. The form clones the loaded settings, so a save keeps `mcp`.
+  - No other UI change. The form's save sends only the `FIELDS` keys the user changed (`draftPatch`, `ui/src/routes/settings/settingsSchema.ts:291`), so it never sends `mcp`, and a stale Settings tab cannot turn MCP back on.
 - **Header strictness:** the plan allows only `mcp` and `cli`, so `user` and `daemon` are refused too. An empty header value is also a 400. `SetHeader(k, "")` removes the header, so the client never sends one.
 - **`client.HeaderActor`:** it mirrors `server.HeaderActor` so `internal/mcpserver` does not have to import the server package. The CLI already mirrors the server's paths the same way.
 - **CLI actor (decision 8):** unchanged. The CLI does not send `X-Tally-Actor: cli`.
@@ -52,7 +52,7 @@ This is MCP-PLAN.md §12.1 without unarchive (`wp/mcp-unarchive`) and without th
 - `go list -m -versions github.com/modelcontextprotocol/go-sdk`: lists v1.8.0 (newest stable).
 - `go get github.com/modelcontextprotocol/go-sdk@v1.8.0`, then `go mod tidy`. No existing requirement changed version.
 - `go test ./internal/engine -update`, then `task gen`.
-- Mutation check: with `catalog.Service.meta` reverted to `ActorUser`, the compose `TestActorHeader` fails (6 "want mcp" errors). Restored afterwards.
+- Mutation check: each of the five §8 call sites was reverted to `events.ActorUser` in turn. Each time, the compose `TestActorHeader` failed: `sysinfo.go` (manual backup) 2 "want mcp" errors, `sources/handlers.go` (`patchRepo`) 2, `system/settings.go` 2, `catalog/service.go` 6, `day/day.go` 2. Each file was restored afterwards. (Review finding: the backup and repo sites had no coverage before this.)
 - `go test -count=3 -run 'TestActorHeader|TestMCPEnabledSetting' ./internal/app/compose`: pass.
 - `task check` after rebasing onto origin/main (2ae79ea): **exit 0**. It covers gen:check (clean), lint (vet, staticcheck, tsc, oxlint), 64 Go packages ok, lifecycle PASS and vitest 548 passed.
 - `GOOS=windows go vet ./...` and `GOOS=linux go vet ./...`: clean.
@@ -72,4 +72,4 @@ None remaining in this scope. The `requiresUserInteraction` check was handled ou
   - The settings key in `settings.changed` is `mcp.enabled`, which is what the re-render hook should match.
   - `tally install --no-mcp` and `tally claude mcp off` send `PUT /api/settings {"mcp":{"enabled":false}}`; `null` resets it to the default (`true`).
   - The Integrations switch should send the same partial `PUT /api/settings`.
-- **Merge note:** `api/openapi.yaml` and `ui/src/api/schema.d.ts` will conflict with `wp/mcp-unarchive`; regenerate with `task gen`. `internal/mcpserver/` is not mapped to a component in `.github/ghx.json` yet.
+- **Merge note:** `api/openapi.yaml` and `ui/src/api/schema.d.ts` will conflict with `wp/mcp-unarchive`; regenerate with `task gen`. `.github/ghx.json` now maps `internal/mcpserver/**` to the `mcp` component.
