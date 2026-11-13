@@ -234,23 +234,42 @@ func TestLifecycle(t *testing.T) {
 		t.FailNow()
 	}
 	t.Run("hook", func(t *testing.T) { s.hook(t) })
+	var mcpV1 []byte
+	t.Run("mcp", func(t *testing.T) {
+		s.mcp(t, v1)
+		mcpV1 = readFile(t, s.mcpFile())
+	})
 	releases := t.TempDir()
 	updatetest.Write(t, releases, updatetest.Release{Tag: "v" + v2, Binary: bin2, Key: &key})
 	t.Run("update", func(t *testing.T) { s.update(t, releases, bin1, bin2) })
 	if t.Failed() {
 		t.FailNow()
 	}
+	// The update replaced <data>/bin/tally by rename: .mcp.json is the same
+	// byte for byte, and its command now serves v2.
+	t.Run("mcp after update", func(t *testing.T) {
+		if got := s.mcpServer(t); !bytes.Equal(got, mcpV1) {
+			t.Errorf(".mcp.json changed across the update:\n%s\nwas\n%s", got, mcpV1)
+		}
+		s.mcp(t, v2)
+	})
 	t.Run("rollback", func(t *testing.T) { s.rollback(t, bin1) })
 	if t.Failed() {
 		t.FailNow()
 	}
+	t.Run("mcp off", func(t *testing.T) { s.mcpOff(t) })
 	t.Run("uninstall", func(t *testing.T) { s.uninstall(t, downloaded) })
 }
 
 func (s *sandbox) install(t *testing.T, bin1 []byte) {
 	downloaded := filepath.Join(s.download, "tally"+exeSuffix())
 	r := s.run(false, downloaded, "install", "--claude", "--no-open")
-	mustContain(t, "install output", r.out, "Installed "+s.paths.Bin, "Registered autostart", "Rendered the Claude plugin", "Installed the Claude plugin "+claudeplugin.PluginID, "tally is running at")
+	mustContain(t, "install output", r.out, "Installed "+s.paths.Bin, "Registered autostart", "Rendered the Claude plugin", "Installed the Claude plugin "+claudeplugin.PluginID, "tally is running at",
+		// MCP is on with the plugin: the one-line notice, after the plugin step.
+		"Claude can read and edit your timesheet through MCP; what you ask about is sent to your Claude model provider. Turn it off with `tally claude mcp off`.")
+	if strings.Index(r.out, "through MCP;") < strings.Index(r.out, "Installed the Claude plugin") {
+		t.Error("the MCP notice must follow the plugin step")
+	}
 
 	// Binary copied into <data>/bin.
 	if !bytes.Equal(readFile(t, s.paths.Bin), bin1) {
@@ -300,6 +319,8 @@ func (s *sandbox) install(t *testing.T, bin1 []byte) {
 	}
 	hooks := string(readFile(t, filepath.Join(s.paths.ClaudeMarketplace, "plugins", "tally", "hooks", "hooks.json")))
 	mustContain(t, "hooks.json", strings.ReplaceAll(hooks, `\\`, `\`), s.paths.Bin, s.data)
+	// A default install renders .mcp.json for the installed binary and data dir.
+	s.mcpServer(t)
 
 	// The daemon runs, is the installed binary's version, and keeps its secrets.
 	info := s.waitDaemon("the installed daemon", func(i runtime.DaemonInfo) bool { return i.Version == v1 })
