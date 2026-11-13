@@ -455,6 +455,9 @@
     },
     "backups": {
       "daily_keep": 7
+    },
+    "mcp": {
+      "enabled": true
     }
   }
 }

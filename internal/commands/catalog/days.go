@@ -61,7 +61,7 @@ func (s *Service) ApproveDay(ctx context.Context, date model.LocalDate, entriesH
 		for i, e := range es {
 			ids[i] = e.ID
 		}
-		d, err := s.draft(events.DayStream(date), events.DayApprovedV1{EntriesHash: cur, EntryIDs: ids}, events.ExpectAny, corr)
+		d, err := s.draft(ctx, events.DayStream(date), events.DayApprovedV1{EntriesHash: cur, EntryIDs: ids}, events.ExpectAny, corr)
 		out = DayStatus{Date: date, Status: model.DayApproved, EntriesHash: cur, CorrelationID: corr}
 		return []events.Draft{d}, err
 	})
@@ -90,7 +90,7 @@ func (s *Service) ReopenDay(ctx context.Context, date model.LocalDate) (DayStatu
 			return nil, err
 		}
 		cur := daymodel.EntriesHash(date, es)
-		d, err := s.draft(events.DayStream(date), events.DayReopenedV1{EntriesHash: cur}, events.ExpectAny, corr)
+		d, err := s.draft(ctx, events.DayStream(date), events.DayReopenedV1{EntriesHash: cur}, events.ExpectAny, corr)
 		out = DayStatus{Date: date, Status: model.DayOpen, EntriesHash: cur, CorrelationID: corr}
 		return []events.Draft{d}, err
 	})

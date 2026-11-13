@@ -91,19 +91,20 @@ func (s *Service) now() time.Time {
 
 func newID() string { return ulid.Make().String() }
 
-// meta is the envelope metadata of a user command.
-func (s *Service) meta(expected int64, correlation string) events.Meta {
+// meta is the envelope metadata of a user command; the actor is the
+// request's ([events.ActorFrom]: user unless the API set another).
+func (s *Service) meta(ctx context.Context, expected int64, correlation string) events.Meta {
 	return events.Meta{
 		ExpectedVersion: expected,
 		OccurredAt:      s.now().UTC(),
 		Source:          events.SourceUser,
-		Actor:           events.ActorUser,
+		Actor:           events.ActorFrom(ctx),
 		CorrelationID:   correlation,
 	}
 }
 
-func (s *Service) draft(stream string, data any, expected int64, correlation string) (events.Draft, error) {
-	return events.NewDraft(stream, data, s.meta(expected, correlation))
+func (s *Service) draft(ctx context.Context, stream string, data any, expected int64, correlation string) (events.Draft, error) {
+	return events.NewDraft(stream, data, s.meta(ctx, expected, correlation))
 }
 
 // run executes fn as one command.

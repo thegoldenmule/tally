@@ -111,6 +111,16 @@ type BackupSettings struct {
 	DailyKeep int `json:"daily_keep" minimum:"1" maximum:"60"`
 }
 
+// MCPSettings configures `tally mcp`, the MCP server the Claude plugin
+// declares (docs/MCP-PLAN.md §3, §6).
+type MCPSettings struct {
+	// Enabled lets the user's Claude read and edit the timesheet through
+	// MCP. On by default: installing the Claude plugin is the consent. When
+	// off, the plugin does not declare the server and the server refuses
+	// every tool except status.
+	Enabled bool `json:"enabled" doc:"Let Claude read and edit the timesheet through MCP (tally mcp)"`
+}
+
 // Settings holds every user setting in PLAN.md Appendix B. The JSON shape
 // nests dotted keys: "update.source" is {"update": {"source": …}}. The
 // settings.changed event uses the dotted key names listed in [SettingKeys].
@@ -136,6 +146,7 @@ type Settings struct {
 	Update              UpdateSettings      `json:"update"`
 	Server              ServerSettings      `json:"server"`
 	Backups             BackupSettings      `json:"backups"`
+	MCP                 MCPSettings         `json:"mcp"`
 }
 
 // DefaultWorkHours is Mon–Fri 08:00–18:00.
@@ -177,6 +188,7 @@ func DefaultSettings(updateSource string) Settings {
 		},
 		Server:  ServerSettings{PreferredPort: 47615},
 		Backups: BackupSettings{DailyKeep: 7},
+		MCP:     MCPSettings{Enabled: true},
 	}
 }
 
@@ -188,7 +200,7 @@ var SettingKeys = []string{
 	"work_hours", "timezone", "review_time", "ticket_regex", "identity.emails",
 	"description_template", "prompt_retention_days", "calendar_poll", "git_scan",
 	"update.source", "update.channel", "update.check_interval", "server.preferred_port",
-	"backups.daily_keep",
+	"backups.daily_keep", "mcp.enabled",
 }
 
 // Validate checks every setting against the ranges in Appendix B and returns
