@@ -116,3 +116,45 @@ test('project, rule, week, approve and export on the real daemon', async ({ page
   await expect(page.getByText(/Already exported/).first()).toBeVisible()
   expect(weekFiles()).toHaveLength(before.length + 1)
 })
+
+// CCR MCP-2: archive is reversible. Archive a project on the Projects screen, find it under
+// "Show archived" and unarchive it; it comes back active with its task.
+test('archive and unarchive a project on the real daemon', async ({ page }) => {
+  const token = readFileSync(path.join(process.env.E2E_DATA_DIR!, 'auth.token'), 'utf8').trim()
+  const res = await page.request.post('/auth/code', { headers: { Authorization: `Bearer ${token}` } })
+  expect(res.ok()).toBeTruthy()
+  const { path: signIn } = (await res.json()) as { path: string }
+  await page.goto(signIn)
+
+  const code = `ARC${RUN}`
+  const name = `Archived ${RUN}`
+  const created = await page.request.post('/api/projects', { data: { code, name } })
+  expect(created.ok(), await created.text()).toBeTruthy()
+  const { id } = (await created.json()) as { id: string }
+  const task = await page.request.post('/api/tasks', { data: { project_id: id, code: 'DEV', name: `Dev ${RUN}` } })
+  expect(task.ok(), await task.text()).toBeTruthy()
+  const archived = async () => ((await (await page.request.get(`/api/projects/${id}`)).json()) as { archived: boolean }).archived
+
+  await page.goto('/#/projects')
+  const row = page.getByTestId(`project-${code}`)
+  await expect(row).toBeVisible()
+  await page.getByRole('button', { name: `Archive project ${name}` }).click()
+  await page.getByRole('button', { name: 'Archive', exact: true }).click()
+  await expect(row).toHaveCount(0)
+  expect(await archived()).toBe(true)
+
+  await page.getByText('Show archived', { exact: true }).click()
+  await expect(page.getByRole('switch', { name: 'Show archived' })).toBeChecked()
+  await expect(row).toContainText('Archived')
+  await expect(row.getByTestId('task-DEV')).toBeVisible()
+  await page.getByRole('button', { name: `Unarchive project ${name}` }).click()
+  await expect(page.getByRole('button', { name: `Archive project ${name}` })).toBeVisible()
+  expect(await archived()).toBe(false)
+
+  // Active again: listed without "Show archived", with its task.
+  await page.getByText('Show archived', { exact: true }).click()
+  await expect(row).toBeVisible()
+  await expect(row.getByTestId('task-DEV')).toBeVisible()
+  const projects = (await (await page.request.get('/api/projects')).json()) as { id: string }[]
+  expect(projects.map((p) => p.id)).toContain(id)
+})

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -614,4 +615,261 @@ func TestRuleKeepsWorkingWhenItsProjectIsArchived(t *testing.T) {
 	q := e.project("P2")
 	_ = q
 	e.must(422, "PATCH", "/api/rules/"+r.ID, upd(70, false, "nope"), nil) // a changed target is still validated
+}
+
+// TestUnarchive covers CCR MCP-2: archive then unarchive restores a client,
+// a project and a task, with their tasks' visibility and their rules'
+// targets; unarchiving an active item is a no-op; a code taken while the
+// item was archived is a conflict.
+func TestUnarchive(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	var c model.Client
+	e.must(201, "POST", "/api/clients", map[string]any{"code": "ACME", "name": "Acme"}, &c)
+	var p model.Project
+	e.must(201, "POST", "/api/projects", map[string]any{"client_id": c.ID, "code": "WEB", "name": "Website"}, &p)
+	var dev, old model.Task
+	e.must(201, "POST", "/api/tasks", map[string]any{"project_id": p.ID, "code": "DEV", "name": "Development"}, &dev)
+	e.must(201, "POST", "/api/tasks", map[string]any{"project_id": p.ID, "code": "OLD", "name": "Old work"}, &old)
+	e.must(204, "DELETE", "/api/tasks/"+old.ID, nil, nil) // archived on its own, before the project
+	rule := func(prio int, dir, project, task string) map[string]any {
+		return map[string]any{"priority": prio, "enabled": true, "match": map[string]any{"kind": "dir", "value": dir},
+			"then": map[string]any{"project_id": project, "task_id": task}}
+	}
+	var r model.Rule
+	e.must(201, "POST", "/api/rules", rule(50, "/w", p.ID, dev.ID), &r)
+
+	ids := func(path string) map[string]bool {
+		var xs []struct {
+			ID string `json:"id"`
+		}
+		e.must(200, "GET", path, nil, &xs)
+		out := map[string]bool{}
+		for _, x := range xs {
+			out[x.ID] = true
+		}
+		return out
+	}
+	etag := func(path string) string { return e.api.Get(path).Header().Get("ETag") }
+	ruleTarget := func() model.RuleThen {
+		var got model.Rule
+		e.must(200, "GET", "/api/rules/"+r.ID, nil, &got)
+		return got.Then
+	}
+	lastType := func() string {
+		seq, err := e.st.MaxSeq(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		evs, err := e.st.ReadAfter(ctx, seq-1, 1)
+		if err != nil || len(evs) != 1 {
+			t.Fatalf("read last event: %v %v", evs, err)
+		}
+		if evs[0].CorrelationID == "" || evs[0].Actor != events.ActorUser || evs[0].Source != events.SourceUser {
+			t.Fatalf("last event meta %+v", evs[0])
+		}
+		return evs[0].Type
+	}
+
+	// Unarchiving an active item is a no-op: 204 and no event.
+	before, _ := e.st.MaxSeq(ctx)
+	e.must(204, "POST", "/api/clients/"+c.ID+"/unarchive", nil, nil)
+	e.must(204, "POST", "/api/projects/"+p.ID+"/unarchive", nil, nil)
+	e.must(204, "POST", "/api/tasks/"+dev.ID+"/unarchive", nil, nil)
+	if after, _ := e.st.MaxSeq(ctx); after != before {
+		t.Fatal("unarchiving an active item appended an event")
+	}
+	for _, path := range []string{"/api/clients/nope/unarchive", "/api/projects/nope/unarchive", "/api/tasks/nope/unarchive"} {
+		e.must(404, "POST", path, nil, nil)
+	}
+
+	t.Run("client", func(t *testing.T) {
+		v := etag("/api/clients/" + c.ID)
+		e.must(204, "DELETE", "/api/clients/"+c.ID, nil, nil)
+		if ids("/api/clients")[c.ID] {
+			t.Fatal("archived client listed")
+		}
+		if !ids("/api/projects")[p.ID] {
+			t.Fatal("archiving a client hid its project (archive does not cascade)")
+		}
+		e.must(422, "POST", "/api/projects", map[string]any{"client_id": c.ID, "code": "NEW", "name": "x"}, nil)
+
+		e.must(204, "POST", "/api/clients/"+c.ID+"/unarchive", nil, nil)
+		if got := lastType(); got != events.TypeClientUnarchived {
+			t.Fatalf("event %s", got)
+		}
+		var got model.Client
+		e.must(200, "GET", "/api/clients/"+c.ID, nil, &got)
+		if got.Archived || got.Code != "ACME" || !ids("/api/clients")[c.ID] {
+			t.Fatalf("after unarchive %+v", got)
+		}
+		if etag("/api/clients/"+c.ID) == v {
+			t.Fatal("unarchive did not move the version")
+		}
+		e.must(201, "POST", "/api/projects", map[string]any{"client_id": c.ID, "code": "NEW", "name": "x"}, nil)
+		before, _ := e.st.MaxSeq(ctx)
+		e.must(204, "POST", "/api/clients/"+c.ID+"/unarchive", nil, nil) // twice: no-op
+		if after, _ := e.st.MaxSeq(ctx); after != before {
+			t.Fatal("a second unarchive appended an event")
+		}
+	})
+
+	t.Run("project", func(t *testing.T) {
+		e.must(204, "DELETE", "/api/projects/"+p.ID, nil, nil)
+		if ids("/api/projects")[p.ID] {
+			t.Fatal("archived project listed")
+		}
+		// Rules keep their target, but a new or retargeted rule cannot point at it.
+		if th := ruleTarget(); th.ProjectID != p.ID || th.TaskID != dev.ID {
+			t.Fatalf("rule target changed by archive: %+v", th)
+		}
+		e.must(422, "POST", "/api/rules", rule(60, "/x", p.ID, ""), nil)
+		e.must(422, "POST", "/api/tasks", map[string]any{"project_id": p.ID, "code": "NEW", "name": "x"}, nil)
+
+		e.must(204, "POST", "/api/projects/"+p.ID+"/unarchive", nil, nil)
+		if got := lastType(); got != events.TypeProjectUnarchived {
+			t.Fatalf("event %s", got)
+		}
+		if !ids("/api/projects")[p.ID] {
+			t.Fatal("unarchived project not listed")
+		}
+		// Its tasks are back as they were: DEV active, OLD still archived.
+		tasks := ids("/api/tasks")
+		if !tasks[dev.ID] || tasks[old.ID] {
+			t.Fatalf("tasks after unarchive: %v", tasks)
+		}
+		if th := ruleTarget(); th.ProjectID != p.ID || th.TaskID != dev.ID {
+			t.Fatalf("rule target after unarchive: %+v", th)
+		}
+		e.must(201, "POST", "/api/rules", rule(60, "/x", p.ID, ""), nil)
+		e.must(201, "POST", "/api/tasks", map[string]any{"project_id": p.ID, "code": "NEW", "name": "x"}, nil)
+	})
+
+	t.Run("task", func(t *testing.T) {
+		e.must(204, "DELETE", "/api/tasks/"+dev.ID, nil, nil)
+		if ids("/api/tasks")[dev.ID] {
+			t.Fatal("archived task listed")
+		}
+		if th := ruleTarget(); th.TaskID != dev.ID {
+			t.Fatalf("rule target changed by archive: %+v", th)
+		}
+		e.must(422, "PATCH", "/api/rules/"+r.ID, rule(55, "/y", p.ID, dev.ID), nil) // a changed match re-validates the target
+
+		e.must(204, "POST", "/api/tasks/"+dev.ID+"/unarchive", nil, nil)
+		if got := lastType(); got != events.TypeTaskUnarchived {
+			t.Fatalf("event %s", got)
+		}
+		if !ids("/api/tasks")[dev.ID] {
+			t.Fatal("unarchived task not listed")
+		}
+		e.must(200, "PATCH", "/api/rules/"+r.ID, rule(55, "/y", p.ID, dev.ID), nil)
+	})
+
+	t.Run("code taken while archived", func(t *testing.T) {
+		e.must(204, "DELETE", "/api/clients/"+c.ID, nil, nil)
+		var c2 model.Client
+		e.must(201, "POST", "/api/clients", map[string]any{"code": "acme", "name": "Acme again"}, &c2)
+		e.must(409, "POST", "/api/clients/"+c.ID+"/unarchive", nil, nil)
+		e.must(200, "PATCH", "/api/clients/"+c2.ID, map[string]any{"code": "ACME2"}, nil)
+		e.must(204, "POST", "/api/clients/"+c.ID+"/unarchive", nil, nil)
+
+		e.must(204, "DELETE", "/api/projects/"+p.ID, nil, nil)
+		var p2 model.Project
+		e.must(201, "POST", "/api/projects", map[string]any{"client_id": c.ID, "code": "WEB", "name": "Website 2"}, &p2)
+		e.must(409, "POST", "/api/projects/"+p.ID+"/unarchive", nil, nil)
+		e.must(204, "DELETE", "/api/projects/"+p2.ID, nil, nil)
+		e.must(204, "POST", "/api/projects/"+p.ID+"/unarchive", nil, nil)
+
+		e.must(201, "POST", "/api/tasks", map[string]any{"project_id": p.ID, "code": "old", "name": "Old again"}, nil)
+		e.must(409, "POST", "/api/tasks/"+old.ID+"/unarchive", nil, nil)
+	})
+
+	t.Run("codes are scoped and archived parents are allowed", func(t *testing.T) {
+		// A project code is unique per client and a task code per project, so the
+		// same code elsewhere does not block an unarchive.
+		var q model.Project
+		e.must(201, "POST", "/api/projects", map[string]any{"client_id": c.ID, "code": "SCOPE", "name": "Scoped"}, &q)
+		e.must(204, "DELETE", "/api/projects/"+q.ID, nil, nil)
+		e.must(201, "POST", "/api/projects", map[string]any{"code": "SCOPE", "name": "Scoped, no client"}, nil)
+		e.must(204, "POST", "/api/projects/"+q.ID+"/unarchive", nil, nil)
+		var u model.Task
+		e.must(201, "POST", "/api/tasks", map[string]any{"project_id": p.ID, "code": "T1", "name": "T1"}, &u)
+		e.must(204, "DELETE", "/api/tasks/"+u.ID, nil, nil)
+		e.must(201, "POST", "/api/tasks", map[string]any{"project_id": q.ID, "code": "T1", "name": "T1 elsewhere"}, nil)
+		e.must(204, "POST", "/api/tasks/"+u.ID+"/unarchive", nil, nil)
+
+		// Archive leaves active children under archived parents, so unarchiving
+		// a child of an archived parent is allowed too.
+		var c3 model.Client
+		e.must(201, "POST", "/api/clients", map[string]any{"code": "PARENT", "name": "Parent"}, &c3)
+		var r3 model.Project
+		e.must(201, "POST", "/api/projects", map[string]any{"client_id": c3.ID, "code": "CHILD", "name": "Child"}, &r3)
+		var t3 model.Task
+		e.must(201, "POST", "/api/tasks", map[string]any{"project_id": r3.ID, "code": "LEAF", "name": "Leaf"}, &t3)
+		e.must(204, "DELETE", "/api/tasks/"+t3.ID, nil, nil)
+		e.must(204, "DELETE", "/api/projects/"+r3.ID, nil, nil)
+		e.must(204, "DELETE", "/api/clients/"+c3.ID, nil, nil)
+		e.must(204, "POST", "/api/tasks/"+t3.ID+"/unarchive", nil, nil) // its project is archived
+		e.must(204, "POST", "/api/projects/"+r3.ID+"/unarchive", nil, nil) // its client is archived
+		var gotT model.Task
+		var gotP model.Project
+		e.must(200, "GET", "/api/tasks/"+t3.ID, nil, &gotT)
+		e.must(200, "GET", "/api/projects/"+r3.ID, nil, &gotP)
+		if gotT.Archived || gotP.Archived {
+			t.Fatalf("not unarchived: task %+v project %+v", gotT, gotP)
+		}
+	})
+
+	// A rebuild replays archive and unarchive to the same catalog.
+	want := e.archivedByID()
+	if _, err := e.st.Rebuild(ctx, "catalog"); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.archivedByID(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("rebuild differs\n got %+v\nwant %+v", got, want)
+	}
+}
+
+// TestNoMoveIntoArchivedParent: a patch cannot move a project under an
+// archived client or a task into an archived project (as create cannot), but
+// an item already under an archived parent can still be patched in place.
+func TestNoMoveIntoArchivedParent(t *testing.T) {
+	e := newEnv(t)
+	var gone, live model.Client
+	e.must(201, "POST", "/api/clients", map[string]any{"code": "GONE", "name": "Gone"}, &gone)
+	e.must(201, "POST", "/api/clients", map[string]any{"code": "LIVE", "name": "Live"}, &live)
+	var under, free model.Project
+	e.must(201, "POST", "/api/projects", map[string]any{"client_id": gone.ID, "code": "UNDER", "name": "Under"}, &under)
+	e.must(201, "POST", "/api/projects", map[string]any{"client_id": live.ID, "code": "FREE", "name": "Free"}, &free)
+	var inUnder, inFree model.Task
+	e.must(201, "POST", "/api/tasks", map[string]any{"project_id": under.ID, "code": "A", "name": "A"}, &inUnder)
+	e.must(201, "POST", "/api/tasks", map[string]any{"project_id": free.ID, "code": "B", "name": "B"}, &inFree)
+	e.must(204, "DELETE", "/api/clients/"+gone.ID, nil, nil)
+	e.must(204, "DELETE", "/api/projects/"+under.ID, nil, nil)
+
+	e.must(422, "PATCH", "/api/projects/"+free.ID, map[string]any{"client_id": gone.ID}, nil)
+	e.must(422, "PATCH", "/api/tasks/"+inFree.ID, map[string]any{"project_id": under.ID}, nil)
+	// Unchanged parents (sent as the edit dialog sends them) are fine.
+	e.must(200, "PATCH", "/api/projects/"+under.ID, map[string]any{"client_id": gone.ID, "name": "Under, renamed"}, nil)
+	e.must(200, "PATCH", "/api/tasks/"+inUnder.ID, map[string]any{"project_id": under.ID, "name": "A, renamed"}, nil)
+	// Moving out of an archived client works, and so does moving to an active one.
+	e.must(200, "PATCH", "/api/projects/"+free.ID, map[string]any{"client_id": live.ID, "name": "Free, renamed"}, nil)
+	e.must(200, "PATCH", "/api/projects/"+under.ID, map[string]any{"client_id": live.ID}, nil)
+}
+
+// archivedByID maps every client, project and task id to its archived flag.
+func (e *env) archivedByID() map[string]bool {
+	e.t.Helper()
+	out := map[string]bool{}
+	for _, kind := range []string{"clients", "projects", "tasks"} {
+		var xs []struct {
+			ID       string `json:"id"`
+			Archived bool   `json:"archived"`
+		}
+		e.must(200, "GET", "/api/"+kind+"?include_archived=true", nil, &xs)
+		for _, x := range xs {
+			out[x.ID] = x.Archived
+		}
+	}
+	return out
 }

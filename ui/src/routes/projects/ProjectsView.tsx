@@ -1,8 +1,9 @@
 // `#/projects` (PLAN.md §8.1): the client → project → task catalog. Archiving hides an item from
-// pickers but old entries keep showing it.
+// pickers but old entries keep showing it; "Show archived" lists archived items with an Unarchive
+// action (CCR MCP-2).
 import { useQueryClient } from '@tanstack/react-query'
-import { PencilIcon, PlusIcon, ArchiveIcon } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { PencilIcon, PlusIcon, ArchiveIcon, ArchiveRestoreIcon } from 'lucide-react'
+import { useRef, useState, type FormEvent } from 'react'
 import { $api, api } from '@/api/client'
 import { isPathQuery } from '@/api/queryKeys'
 import type { Client, Project, Task } from '@/api/types'
@@ -10,6 +11,7 @@ import { FieldRow, NativeSelect, TextInput, problemText, useItemVersion } from '
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Switch } from '@/components/ui/switch'
 import { toast } from '@/lib/toast'
 import { buildTree, formatRefs, parseRefs } from './catalogModel'
 
@@ -20,26 +22,36 @@ type Target =
 
 const NO_CLIENT = ''
 
+type Kind = Target['kind']
+const ITEM_PATH = { client: '/api/clients/{id}', project: '/api/projects/{id}', task: '/api/tasks/{id}' } as const
+const UNARCHIVE_PATH = { client: '/api/clients/{id}/unarchive', project: '/api/projects/{id}/unarchive', task: '/api/tasks/{id}/unarchive' } as const
+
 /** The projects screen. */
 export function ProjectsView() {
   const qc = useQueryClient()
-  const clientsQ = $api.useQuery('get', '/api/clients')
-  const projectsQ = $api.useQuery('get', '/api/projects')
-  const tasksQ = $api.useQuery('get', '/api/tasks')
+  const [showArchived, setShowArchived] = useState(false)
+  const list = { params: { query: showArchived ? { include_archived: true } : {} } }
+  const clientsQ = $api.useQuery('get', '/api/clients', list)
+  const projectsQ = $api.useQuery('get', '/api/projects', list)
+  const tasksQ = $api.useQuery('get', '/api/tasks', list)
   const [target, setTarget] = useState<Target | null>(null)
-  const [archive, setArchive] = useState<{ kind: Target['kind']; id: string; label: string } | null>(null)
+  const [archive, setArchive] = useState<{ kind: Kind; id: string; label: string } | null>(null)
+  // The item being unarchived: its button is disabled, and a second press is ignored.
+  const [unarchiving, setUnarchiving] = useState<string | null>(null)
+  const unarchivingRef = useRef(false)
+  const sectionRef = useRef<HTMLElement>(null)
 
   const clients = clientsQ.data ?? []
   const projects = projectsQ.data ?? []
   const tasks = tasksQ.data ?? []
   const loading = clientsQ.isPending || projectsQ.isPending || tasksQ.isPending
   const tree = buildTree(clients, projects, tasks)
-  const refresh = () => void qc.invalidateQueries({ predicate: (q) => ['/api/clients', '/api/projects', '/api/tasks'].some((p) => isPathQuery(p)(q)) })
+  const refetch = () => qc.invalidateQueries({ predicate: (q) => ['/api/clients', '/api/projects', '/api/tasks'].some((p) => isPathQuery(p)(q)) })
+  const refresh = () => void refetch()
 
   async function doArchive() {
     if (!archive) return
-    const path = archive.kind === 'client' ? '/api/clients/{id}' : archive.kind === 'project' ? '/api/projects/{id}' : '/api/tasks/{id}'
-    const { response, error } = await api.DELETE(path, { params: { path: { id: archive.id } } })
+    const { response, error } = await api.DELETE(ITEM_PATH[archive.kind], { params: { path: { id: archive.id } } })
     setArchive(null)
     if (response.ok) {
       toast(`Archived ${archive.label}.`, 'success')
@@ -47,8 +59,31 @@ export function ProjectsView() {
     } else toast(problemText(error, `Could not archive (${response.status}).`), 'error')
   }
 
+  /**
+   * Unarchive needs no confirmation: it only brings an item back, and Archive undoes it. Once the
+   * lists reload, focus moves to the item's new Archive button (the Unarchive button is gone).
+   */
+  async function doUnarchive(kind: Kind, id: string, label: string) {
+    if (unarchivingRef.current) return
+    unarchivingRef.current = true
+    setUnarchiving(id)
+    try {
+      const { response, error } = await api.POST(UNARCHIVE_PATH[kind], { params: { path: { id } } })
+      if (!response.ok) {
+        toast(problemText(error, `Could not unarchive (${response.status}).`), 'error')
+        return
+      }
+      toast(`Unarchived ${label}.`, 'success')
+      await refetch()
+      requestAnimationFrame(() => sectionRef.current?.querySelector<HTMLElement>(`[data-archive-item="${kind}:${id}"]`)?.focus())
+    } finally {
+      unarchivingRef.current = false
+      setUnarchiving(null)
+    }
+  }
+
   return (
-    <section aria-labelledby="projects-title" className="mx-auto flex w-full max-w-4xl flex-col gap-4 p-6">
+    <section ref={sectionRef} aria-labelledby="projects-title" className="mx-auto flex w-full max-w-4xl flex-col gap-4 p-6">
       <div className="flex items-center gap-2">
         <h1 id="projects-title" className="font-heading text-xl font-semibold">
           Projects
@@ -64,11 +99,17 @@ export function ProjectsView() {
       <p className="text-sm text-muted-foreground">
         Clients, projects and tasks you can book time to. Rules map evidence to a project; external ids tell an exporter how to find each one on the other side.
       </p>
+      {/* The text is inside the switch (its label), so clicking it toggles; it sits beside the track. */}
+      <div className="h-5">
+        <Switch size="sm" isSelected={showArchived} onChange={setShowArchived}>
+          <span className="absolute left-full ml-2 text-sm whitespace-nowrap">Show archived</span>
+        </Switch>
+      </div>
 
       {loading && <p role="status">Loading…</p>}
       {!loading && tree.length === 0 && (
         <p className="rounded-lg border border-dashed p-6 text-center text-muted-foreground" data-testid="catalog-empty">
-          No projects yet. Add a client or a project to start booking time.
+          {showArchived ? 'No projects yet. Add a client or a project to start booking time.' : 'No active projects. Add a client or a project to start booking time, or turn on Show archived to see archived ones.'}
         </p>
       )}
 
@@ -78,10 +119,18 @@ export function ProjectsView() {
             <div className="flex items-center gap-2 border-b bg-muted/40 px-3 py-2">
               <h2 className="font-heading text-base font-medium">{c.client ? c.client.name : 'No client'}</h2>
               {c.client && <code className="text-xs text-muted-foreground">{c.client.code}</code>}
+              {c.client?.archived && <ArchivedBadge />}
               {c.client?.billable_default && <Badge variant="secondary">Billable</Badge>}
               <Refs refs={c.client?.external_refs} />
               <span className="flex-1" />
-              {c.client && (
+              {c.client?.archived && (
+                <UnarchiveButton
+                  label={`client ${c.client.name}`}
+                  pending={unarchiving === c.client.id}
+                  onPress={() => void doUnarchive('client', c.client!.id, `client ${c.client!.name}`)}
+                />
+              )}
+              {c.client && !c.client.archived && (
                 <>
                   <Button variant="ghost" size="sm" onPress={() => setTarget({ kind: 'project', clientId: c.client!.id })}>
                     <PlusIcon aria-hidden /> Project
@@ -93,6 +142,7 @@ export function ProjectsView() {
                     variant="ghost"
                     size="icon-sm"
                     aria-label={`Archive client ${c.client.name}`}
+                    data-archive-item={`client:${c.client.id}`}
                     onPress={() => setArchive({ kind: 'client', id: c.client!.id, label: `client ${c.client!.name}` })}
                   >
                     <ArchiveIcon aria-hidden />
@@ -109,23 +159,31 @@ export function ProjectsView() {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium">{p.name}</span>
                       <code className="text-xs text-muted-foreground">{p.code}</code>
+                      {p.archived && <ArchivedBadge />}
                       <Badge variant={p.billable_default ? 'secondary' : 'outline'}>{p.billable_default ? 'Billable' : 'Non-billable'}</Badge>
                       <Refs refs={p.external_refs} />
                       <span className="flex-1" />
-                      <Button variant="ghost" size="sm" onPress={() => setTarget({ kind: 'task', projectId: p.id })}>
-                        <PlusIcon aria-hidden /> Task
-                      </Button>
-                      <Button variant="ghost" size="icon-sm" aria-label={`Edit project ${p.name}`} onPress={() => setTarget({ kind: 'project', item: p })}>
-                        <PencilIcon aria-hidden />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={`Archive project ${p.name}`}
-                        onPress={() => setArchive({ kind: 'project', id: p.id, label: `project ${p.name}` })}
-                      >
-                        <ArchiveIcon aria-hidden />
-                      </Button>
+                      {p.archived ? (
+                        <UnarchiveButton label={`project ${p.name}`} pending={unarchiving === p.id} onPress={() => void doUnarchive('project', p.id, `project ${p.name}`)} />
+                      ) : (
+                        <>
+                          <Button variant="ghost" size="sm" onPress={() => setTarget({ kind: 'task', projectId: p.id })}>
+                            <PlusIcon aria-hidden /> Task
+                          </Button>
+                          <Button variant="ghost" size="icon-sm" aria-label={`Edit project ${p.name}`} onPress={() => setTarget({ kind: 'project', item: p })}>
+                            <PencilIcon aria-hidden />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={`Archive project ${p.name}`}
+                            data-archive-item={`project:${p.id}`}
+                            onPress={() => setArchive({ kind: 'project', id: p.id, label: `project ${p.name}` })}
+                          >
+                            <ArchiveIcon aria-hidden />
+                          </Button>
+                        </>
+                      )}
                     </div>
                     {ts.length > 0 && (
                       <ul className="mt-1 ml-4 flex flex-col gap-1 border-l pl-3">
@@ -133,20 +191,33 @@ export function ProjectsView() {
                           <li key={t.id} className="flex flex-wrap items-center gap-2 text-sm" data-testid={`task-${t.code}`}>
                             <span>{t.name}</span>
                             <code className="text-xs text-muted-foreground">{t.code}</code>
+                            {t.archived && <ArchivedBadge />}
                             <Badge variant={t.billable_default ? 'secondary' : 'outline'}>{t.billable_default ? 'Billable' : 'Non-billable'}</Badge>
                             <Refs refs={t.external_refs} />
                             <span className="flex-1" />
-                            <Button variant="ghost" size="icon-xs" aria-label={`Edit task ${t.name}`} onPress={() => setTarget({ kind: 'task', item: t, projectId: p.id })}>
-                              <PencilIcon aria-hidden />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="icon-xs"
-                              aria-label={`Archive task ${t.name}`}
-                              onPress={() => setArchive({ kind: 'task', id: t.id, label: `task ${t.name}` })}
-                            >
-                              <ArchiveIcon aria-hidden />
-                            </Button>
+                            {t.archived ? (
+                              <UnarchiveButton
+                                size="xs"
+                                label={`task ${t.name}`}
+                                pending={unarchiving === t.id}
+                                onPress={() => void doUnarchive('task', t.id, `task ${t.name}`)}
+                              />
+                            ) : (
+                              <>
+                                <Button variant="ghost" size="icon-xs" aria-label={`Edit task ${t.name}`} onPress={() => setTarget({ kind: 'task', item: t, projectId: p.id })}>
+                                  <PencilIcon aria-hidden />
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="icon-xs"
+                                  aria-label={`Archive task ${t.name}`}
+                                  data-archive-item={`task:${t.id}`}
+                                  onPress={() => setArchive({ kind: 'task', id: t.id, label: `task ${t.name}` })}
+                                >
+                                  <ArchiveIcon aria-hidden />
+                                </Button>
+                              </>
+                            )}
                           </li>
                         ))}
                       </ul>
@@ -173,7 +244,9 @@ export function ProjectsView() {
       <Dialog isOpen={archive !== null} onOpenChange={(o) => !o && setArchive(null)}>
         <DialogHeader>
           <DialogTitle>Archive {archive?.label}?</DialogTitle>
-          <DialogDescription>It disappears from pickers and rules. Entries that already use it keep showing it.</DialogDescription>
+          <DialogDescription>
+            It disappears from pickers and rules. Entries that already use it keep showing it. You can unarchive it later under Show archived.
+          </DialogDescription>
         </DialogHeader>
         <DialogFooter showCloseButton={false}>
           <Button variant="outline" onPress={() => setArchive(null)}>
@@ -185,6 +258,26 @@ export function ProjectsView() {
         </DialogFooter>
       </Dialog>
     </section>
+  )
+}
+
+function ArchivedBadge() {
+  return <Badge variant="outline">Archived</Badge>
+}
+
+interface UnarchiveButtonProps {
+  label: string
+  onPress: () => void
+  /** True while this item's unarchive runs: the button is disabled. */
+  pending: boolean
+  size?: 'sm' | 'xs'
+}
+
+function UnarchiveButton({ label, onPress, pending, size = 'sm' }: UnarchiveButtonProps) {
+  return (
+    <Button variant="ghost" size={size} aria-label={`Unarchive ${label}`} isDisabled={pending} onPress={onPress}>
+      <ArchiveRestoreIcon aria-hidden /> {pending ? 'Unarchiving…' : 'Unarchive'}
+    </Button>
   )
 }
 
@@ -222,6 +315,9 @@ function ItemDialog({ target, clients, onClose, onSaved }: DialogProps) {
   const [busy, setBusy] = useState(false)
   const editing = item !== undefined
   const version = useItemVersion(target.kind, item?.id)
+  // A project cannot move under an archived client (422); its current one stays selectable.
+  const currentClientId = target.kind === 'project' ? (target.item as Project | undefined)?.client_id : undefined
+  const pickable = clients.filter((c) => !c.archived || c.id === currentClientId)
   const noun = target.kind
 
   async function submit(e: FormEvent) {
@@ -281,7 +377,7 @@ function ItemDialog({ target, clients, onClose, onSaved }: DialogProps) {
           <FieldRow label="Client" htmlFor="item-client">
             <NativeSelect id="item-client" value={clientId} onChange={(e) => setClientId(e.target.value)}>
               <option value={NO_CLIENT}>No client</option>
-              {clients.map((c) => (
+              {pickable.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name} ({c.code})
                 </option>

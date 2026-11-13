@@ -88,7 +88,8 @@ func TestMissingUpcasterIsAnError(t *testing.T) {
 	}
 }
 
-// TestCatalogComplete checks that every event type of PLAN.md §5.3 is registered at v1.
+// TestCatalogComplete checks that every event type of PLAN.md §5.3 is registered at v1
+// (the *.unarchived types are from CCR MCP-2).
 func TestCatalogComplete(t *testing.T) {
 	want := []string{
 		"claude.hook", "claude.transcript_seen", "repo.discovered", "git.commit_seen",
@@ -99,6 +100,7 @@ func TestCatalogComplete(t *testing.T) {
 		"client.created", "client.updated", "client.archived",
 		"project.created", "project.updated", "project.archived",
 		"task.created", "task.updated", "task.archived",
+		"client.unarchived", "project.unarchived", "task.unarchived",
 		"rule.created", "rule.updated", "rule.deleted", "settings.changed",
 		"undo.applied", "redo.applied",
 		"entry.restored", "repo.updated", "proposal.dismissed", "proposal.undismissed",

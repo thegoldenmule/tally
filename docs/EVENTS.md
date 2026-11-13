@@ -212,6 +212,14 @@ A client was created.
 | `billable_default` | boolean |  |
 | `external_refs?` | map[string]string |  |
 
+### `client.unarchived` v1, latest
+
+Stream `catalog:<id>` · Go `events.ClientUnarchivedV1`
+
+An archived client was made active again (undoes client.archived).
+
+No fields.
+
 ### `client.updated` v1, latest
 
 Stream `catalog:<id>` · Go `events.ClientUpdatedV1`
@@ -408,6 +416,14 @@ A project was created.
 | `billable_default` | boolean |  |
 | `external_refs?` | map[string]string |  |
 
+### `project.unarchived` v1, latest
+
+Stream `catalog:<id>` · Go `events.ProjectUnarchivedV1`
+
+An archived project was made active again (undoes project.archived).
+
+No fields.
+
 ### `project.updated` v1, latest
 
 Stream `catalog:<id>` · Go `events.ProjectUpdatedV1`
@@ -544,6 +560,14 @@ A task was created.
 | `name` | string |  |
 | `billable_default` | boolean |  |
 | `external_refs?` | map[string]string |  |
+
+### `task.unarchived` v1, latest
+
+Stream `catalog:<id>` · Go `events.TaskUnarchivedV1`
+
+An archived task was made active again (undoes task.archived).
+
+No fields.
 
 ### `task.updated` v1, latest
 
