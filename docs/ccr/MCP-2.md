@@ -30,10 +30,11 @@ Clients, projects and tasks can be archived (`DELETE /api/{clients,projects,task
 3. **Commands** (`internal/commands/catalog`): `UnarchiveClient`, `UnarchiveProject`, `UnarchiveTask`, mirroring the archive commands (one command, one event, a fresh correlation id, `actor=user` until MCP-1's actor plumbing lands):
    - 404 for an unknown id.
    - **No-op** when the item is already active: nothing is appended (idempotent, like a second archive).
-   - **409** when an active item now has the same code in the same scope (any client; projects of the same client; tasks of the same project), because the item would break the active-code uniqueness. The message names the code; the user renames one of them first.
+   - **409** when an active item now has the same code in the same scope (any client; projects of the same client; tasks of the same project), because the item would break the active-code uniqueness. The message names the code. Archived items have no Edit button, so the user renames (or archives) the active item, then unarchives.
    - Unarchiving a project whose client is archived, or a task whose project is archived, is allowed. Archive leaves exactly that state behind for the children of an archived parent, so it is already a valid state.
+   - **Moving into an archived parent is refused** (found in review). With archived clients listed, the project dialog could move a project under an archived client, and `PatchProject` only checked that the client existed. `PatchProject` now answers 422 "client X is archived" (the create wording) when `client_id` changes to an archived client, and `PatchTask` does the same for a task moved into an archived project. Keeping the current parent, archived or not, still works.
 4. **API** (`internal/api/catalog`): `unarchiveClient`, `unarchiveProject`, `unarchiveTask` as `POST /api/{clients,projects,tasks}/{id}/unarchive`, tag `catalog`, `204 No Content`, errors 400/404/409 (huma adds 422). Same auth as every `/api` route (bearer or session cookie, through the existing security middleware). Like archive, no `If-Match`/`expected_version`: the operation is idempotent and depends only on the flag, so there is no lost update to guard. The item's version (its `ETag` on `GET`) moves when an event is appended.
-5. **UI**: the Projects page gets a **Show archived** switch (lists with `include_archived=true`). Archived items carry an **Archived** badge and an **Unarchive** button in place of add, edit and archive. Unarchive needs no confirmation; it toasts the result or the server's problem text.
+5. **UI**: the Projects page gets a **Show archived** switch (lists with `include_archived=true`). Archived items carry an **Archived** badge and an **Unarchive** button in place of add, edit and archive. Unarchive needs no confirmation; it toasts the result or the server's problem text. The project dialog's client picker leaves archived clients out, except the project's current one.
 6. `task gen`.
 
 ## Event design: new `*.unarchived` types, not a v2 of `*.archived`
@@ -46,10 +47,13 @@ PLAN.md §5.2 says a published payload shape is never changed: a new shape is `t
 
 ## Rollback
 
-After a rollback, the older binary's catalog projector skips `*.unarchived` (it counts the skip; `doctor` shows it). Items unarchived on the newer binary therefore show as archived again on the older one. That is the safe direction: nothing is lost, the item is only hidden from pickers, and old entries still show it.
+After a rollback, the older binary's catalog projector skips `*.unarchived` (it counts the skip; `doctor` shows it). Items unarchived on the newer binary therefore show as archived again on the older one. No event is lost, and old entries still show the item, but this is **not** free of side effects:
+
+- **Duplicate active codes.** On the older binary the item looks archived, so its code looks free. Example: unarchive client ACME on the newer binary, roll back, create client `acme` on the older binary (accepted), upgrade again. The rebuild re-applies the unarchive, and two active clients now share the code. The same applies to project codes per client and task codes per project. No code can prevent this: the older binary does not know the item is active. Uniqueness is only checked on create, patch and unarchive, so nothing fails, but pickers and exports show two items with one code. **Remedy:** rename or re-archive one of them (`PATCH` its `code`, or `DELETE` to archive it). The handoff repeats this.
+- Anything else done on the older binary that the archived look prevents (a new project under a client that looks archived, a rule pointing at a project that looks archived) is refused there with a 422; nothing is written.
 
 When the newer binary runs again, the projector's checkpoint is already past those events. Without help they would stay skipped. The catalog projector's `SchemaVersion` therefore goes from 1 to 2:
-- On the first start of this binary, the catalog rebuilds once (small: three tables).
+- On the first start of this binary, the catalog projection rebuilds once. A rebuild clears three small tables but replays the whole event log through the projector, so it costs time proportional to the log's size, once.
 - After a rollback, the older binary sees version 2, not its 1, and rebuilds with version 1.
 - On the next upgrade, the newer binary sees 1, rebuilds, and applies the unarchives.
 
