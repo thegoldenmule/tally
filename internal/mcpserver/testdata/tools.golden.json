@@ -1,6 +1,178 @@
 [
   {
     "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Archive or unarchive"
+    },
+    "description": "Archives a client, project or task (it disappears from pickers and new rules; existing entries and rules keep it), or with restore true makes an archived one active again. Confirm with the user before archiving. Archiving an archived item, or restoring an active one, changes nothing.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "item": {
+          "description": "The id or code of the item",
+          "type": "string"
+        },
+        "kind": {
+          "description": "client, project (default) or task",
+          "type": "string"
+        },
+        "project": {
+          "description": "task only: the project (id or code) to find the task code in",
+          "type": "string"
+        },
+        "restore": {
+          "description": "true unarchives (makes an archived item active again)",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "item"
+      ],
+      "type": "object"
+    },
+    "name": "archive_project",
+    "title": "Archive or unarchive"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Create a client, project or task"
+    },
+    "description": "Adds a client, a project (optionally under a client) or a task (under a project) to the catalog. Undo does not reverse this; archive_project hides an item again.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "billable_default": {
+          "description": "Whether time on it is billable by default (default: true for projects and tasks, false for clients)",
+          "type": [
+            "null",
+            "boolean"
+          ]
+        },
+        "client": {
+          "description": "project only: the client (id or code) it belongs to",
+          "type": "string"
+        },
+        "code": {
+          "description": "Short unique code, e.g. ACME-API",
+          "type": "string"
+        },
+        "external_refs": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Ids in other systems, by exporter name, e.g. {\"bizinta\": \"123\"}",
+          "type": "object"
+        },
+        "kind": {
+          "description": "client, project (default) or task",
+          "type": "string"
+        },
+        "name": {
+          "description": "Display name",
+          "type": "string"
+        },
+        "project": {
+          "description": "task only, required: the project (id or code) it belongs to",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "name"
+      ],
+      "type": "object"
+    },
+    "name": "create_project",
+    "title": "Create a client, project or task"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Create a rule"
+    },
+    "description": "Step 2 of \"Remember this\": saves an attribution rule (evidence → project) that the engine applies to every day. Create it only after the user confirmed it. To try a rule first, create it with enabled false and test_on a past date, show the user the matches, then enable it with update_rule. Undo does not reverse this; disable the rule with update_rule instead.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "billable": {
+          "description": "Override the project's billable default",
+          "type": [
+            "null",
+            "boolean"
+          ]
+        },
+        "description_template": {
+          "description": "Entry description template, e.g. {branch} or {top_paths}",
+          "type": "string"
+        },
+        "enabled": {
+          "description": "Default true; false saves a draft that test_on and test_rule can still test",
+          "type": [
+            "null",
+            "boolean"
+          ]
+        },
+        "match": {
+          "additionalProperties": false,
+          "description": "What the rule matches",
+          "properties": {
+            "kind": {
+              "description": "repo, dir, branch_regex, path_glob, calendar_title_regex or calendar_organizer",
+              "type": "string"
+            },
+            "repo": {
+              "description": "branch_regex and path_glob only: limit the rule to this repo (id or name)",
+              "type": "string"
+            },
+            "value": {
+              "description": "repo: a repo id or name (list_rules lists repos); dir: a directory, matching activity at or below it; branch_regex and calendar_title_regex: a Go regular expression; path_glob: a slash-separated glob of touched files; calendar_organizer: an organizer e-mail",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        "priority": {
+          "description": "Higher wins; 0 or left out: the kind's default (100 for activity, 110 for meetings)",
+          "type": "integer"
+        },
+        "project": {
+          "description": "Project id or code the matching time goes to",
+          "type": "string"
+        },
+        "task": {
+          "description": "Task id or code within that project",
+          "type": "string"
+        },
+        "test_on": {
+          "description": "A past local day, YYYY-MM-DD: also report what the rule maps on it, as test_rule does",
+          "type": "string"
+        }
+      },
+      "required": [
+        "match",
+        "project"
+      ],
+      "type": "object"
+    },
+    "name": "create_rule",
+    "title": "Create a rule"
+  },
+  {
+    "annotations": {
       "idempotentHint": false,
       "openWorldHint": false,
       "readOnlyHint": true,
@@ -86,6 +258,39 @@
     "title": "List rules"
   },
   {
+    "_meta": {
+      "anthropic/requiresUserInteraction": true
+    },
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Approve or reopen a day"
+    },
+    "description": "Approves a day (locks its timesheet as reviewed; export reads approved days only) or reopens an approved day. Call it only when the user explicitly asked for that action in this conversation, never on your own initiative. Approving uses the entries as they are now: a change since the user's review is refused.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "description": "Local day, YYYY-MM-DD",
+          "type": "string"
+        },
+        "status": {
+          "description": "approved (approve the day as it is now) or open (reopen an approved day)",
+          "type": "string"
+        }
+      },
+      "required": [
+        "date",
+        "status"
+      ],
+      "type": "object"
+    },
+    "name": "set_day_status",
+    "title": "Approve or reopen a day"
+  },
+  {
     "annotations": {
       "idempotentHint": false,
       "openWorldHint": false,
@@ -99,6 +304,46 @@
     },
     "name": "status",
     "title": "tally status"
+  },
+  {
+    "annotations": {
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true,
+      "title": "Suggest a rule (Remember this)"
+    },
+    "description": "Step 1 of \"Remember this\": drafts an attribution rule from the evidence under one entry or suggestion. The Claude activity that overlaps it most gives a repo rule (or a dir rule outside git); otherwise the counted meeting that overlaps it most gives a calendar title rule. The rule maps to the item's own project unless project is given. Nothing is saved: show the user the draft, and only after they confirm pass create_rule_args to create_rule. duplicate_of means an identical rule already exists.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "description": "Local day of the item, YYYY-MM-DD",
+          "type": "string"
+        },
+        "entry_id": {
+          "description": "An entry id from get_day (give this or suggestion_id)",
+          "type": "string"
+        },
+        "project": {
+          "description": "Project id or code the rule maps to (default: the item's own project)",
+          "type": "string"
+        },
+        "suggestion_id": {
+          "description": "A suggestion id from get_day (give this or entry_id)",
+          "type": "string"
+        },
+        "task": {
+          "description": "Task id or code within that project (default: the item's own task when project is left out)",
+          "type": "string"
+        }
+      },
+      "required": [
+        "date"
+      ],
+      "type": "object"
+    },
+    "name": "suggest_rule",
+    "title": "Suggest a rule (Remember this)"
   },
   {
     "annotations": {
@@ -128,5 +373,170 @@
     },
     "name": "test_rule",
     "title": "Test a rule"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Update a client, project or task"
+    },
+    "description": "Renames or recodes a client, project or task, changes its billable default or external refs, or moves a project to another client. Fields left out keep their value. Undo does not reverse this; make another update to change it back.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "billable_default": {
+          "description": "New billable default",
+          "type": [
+            "null",
+            "boolean"
+          ]
+        },
+        "client": {
+          "description": "project only: move it to this client (id or code); empty removes the client",
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "code": {
+          "description": "New code",
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "external_refs": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Replaces the whole map of ids in other systems; {} clears it",
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "item": {
+          "description": "The id or current code of the item to change",
+          "type": "string"
+        },
+        "kind": {
+          "description": "client, project (default) or task",
+          "type": "string"
+        },
+        "name": {
+          "description": "New name",
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "project": {
+          "description": "task only: the project (id or code) to find the task code in",
+          "type": "string"
+        }
+      },
+      "required": [
+        "item"
+      ],
+      "type": "object"
+    },
+    "name": "update_project",
+    "title": "Update a client, project or task"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Update a rule"
+    },
+    "description": "Changes one rule: enable or disable it, change its priority, its match or its target. Fields left out keep their value. Rules cannot be deleted here; disable one with enabled false. The result lists ties (enabled rules of the same priority).",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "billable": {
+          "description": "Override the project's billable default",
+          "type": [
+            "null",
+            "boolean"
+          ]
+        },
+        "description_template": {
+          "description": "New description template; empty clears it",
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "enabled": {
+          "description": "false disables the rule (the way to retire one), true enables it",
+          "type": [
+            "null",
+            "boolean"
+          ]
+        },
+        "match": {
+          "additionalProperties": false,
+          "description": "Replaces the whole match",
+          "properties": {
+            "kind": {
+              "description": "repo, dir, branch_regex, path_glob, calendar_title_regex or calendar_organizer",
+              "type": "string"
+            },
+            "repo": {
+              "description": "branch_regex and path_glob only: limit the rule to this repo (id or name)",
+              "type": "string"
+            },
+            "value": {
+              "description": "repo: a repo id or name (list_rules lists repos); dir: a directory, matching activity at or below it; branch_regex and calendar_title_regex: a Go regular expression; path_glob: a slash-separated glob of touched files; calendar_organizer: an organizer e-mail",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "priority": {
+          "description": "New priority (higher wins); 0: the kind's default",
+          "type": [
+            "null",
+            "integer"
+          ]
+        },
+        "project": {
+          "description": "New target project (id or code); its task is cleared unless task is given",
+          "type": "string"
+        },
+        "rule_id": {
+          "description": "Rule id from list_rules",
+          "type": "string"
+        },
+        "task": {
+          "description": "New task (id or code) within the target project; empty clears it",
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "test_on": {
+          "description": "A past local day, YYYY-MM-DD: also report what the rule maps on it, as test_rule does",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule_id"
+      ],
+      "type": "object"
+    },
+    "name": "update_rule",
+    "title": "Update a rule"
   }
 ]
