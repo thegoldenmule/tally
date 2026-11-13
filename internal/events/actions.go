@@ -41,6 +41,9 @@ const (
 	TypeProposalUndismissed = "proposal.undismissed"
 	TypeConflictIgnored     = "conflict.ignored"
 	TypeConflictUnignored   = "conflict.unignored"
+	TypeClientUnarchived    = "client.unarchived"
+	TypeProjectUnarchived   = "project.unarchived"
+	TypeTaskUnarchived      = "task.unarchived"
 )
 
 // EntryCreatedV1 creates an entry; the entry id is in the stream name.
@@ -189,6 +192,9 @@ type ClientUpdatedV1 struct {
 // ClientArchivedV1 archives a client (it stays referenced by old entries).
 type ClientArchivedV1 struct{}
 
+// ClientUnarchivedV1 makes an archived client active again (CCR MCP-2).
+type ClientUnarchivedV1 struct{}
+
 // ProjectCreatedV1 creates a project.
 type ProjectCreatedV1 struct {
 	ClientID        string            `json:"client_id,omitempty"`
@@ -210,6 +216,9 @@ type ProjectUpdatedV1 struct {
 // ProjectArchivedV1 archives a project.
 type ProjectArchivedV1 struct{}
 
+// ProjectUnarchivedV1 makes an archived project active again (CCR MCP-2).
+type ProjectUnarchivedV1 struct{}
+
 // TaskCreatedV1 creates a task in a project.
 type TaskCreatedV1 struct {
 	ProjectID       string            `json:"project_id"`
@@ -230,6 +239,9 @@ type TaskUpdatedV1 struct {
 
 // TaskArchivedV1 archives a task.
 type TaskArchivedV1 struct{}
+
+// TaskUnarchivedV1 makes an archived task active again (CCR MCP-2).
+type TaskUnarchivedV1 struct{}
 
 // RuleCreatedV1 creates a rule (PLAN.md §6.4); the JSON is the rule itself.
 type RuleCreatedV1 struct {
@@ -293,6 +305,9 @@ func init() {
 	Register[TaskCreatedV1](TypeTaskCreated, 1, ua, cat, WithDoc("A task was created."))
 	Register[TaskUpdatedV1](TypeTaskUpdated, 1, ua, cat, WithDoc("A task was patched."))
 	Register[TaskArchivedV1](TypeTaskArchived, 1, ua, cat, WithDoc("A task was archived."))
+	Register[ClientUnarchivedV1](TypeClientUnarchived, 1, ua, cat, WithDoc("An archived client was made active again (undoes client.archived)."))
+	Register[ProjectUnarchivedV1](TypeProjectUnarchived, 1, ua, cat, WithDoc("An archived project was made active again (undoes project.archived)."))
+	Register[TaskUnarchivedV1](TypeTaskUnarchived, 1, ua, cat, WithDoc("An archived task was made active again (undoes task.archived)."))
 	Register[RuleCreatedV1](TypeRuleCreated, 1, ua, rule, WithDoc("A mapping rule was created."))
 	Register[RuleUpdatedV1](TypeRuleUpdated, 1, ua, rule, WithDoc("A mapping rule was replaced."))
 	Register[RuleDeletedV1](TypeRuleDeleted, 1, ua, rule, WithDoc("A mapping rule was deleted."))
