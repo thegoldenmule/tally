@@ -143,7 +143,7 @@ test('archive and unarchive a project on the real daemon', async ({ page }) => {
   await expect(row).toHaveCount(0)
   expect(await archived()).toBe(true)
 
-  await page.getByTestId('show-archived').click()
+  await page.getByText('Show archived', { exact: true }).click()
   await expect(page.getByRole('switch', { name: 'Show archived' })).toBeChecked()
   await expect(row).toContainText('Archived')
   await expect(row.getByTestId('task-DEV')).toBeVisible()
@@ -152,7 +152,7 @@ test('archive and unarchive a project on the real daemon', async ({ page }) => {
   expect(await archived()).toBe(false)
 
   // Active again: listed without "Show archived", with its task.
-  await page.getByTestId('show-archived').click()
+  await page.getByText('Show archived', { exact: true }).click()
   await expect(row).toBeVisible()
   await expect(row.getByTestId('task-DEV')).toBeVisible()
   const projects = (await (await page.request.get('/api/projects')).json()) as { id: string }[]
