@@ -15,6 +15,7 @@ import (
 
 	"github.com/thegoldenmule/tally/internal/app"
 	"github.com/thegoldenmule/tally/internal/app/compose"
+	"github.com/thegoldenmule/tally/internal/app/compose/composetest"
 	"github.com/thegoldenmule/tally/internal/app/daymodel"
 	"github.com/thegoldenmule/tally/internal/app/scenario"
 	"github.com/thegoldenmule/tally/internal/claudeplugin/plugintest"
@@ -32,56 +33,14 @@ type daemon struct {
 	token  string
 	wired  *compose.Daemon
 	plugin *plugintest.Fake
-	done   chan error
-	cancel context.CancelFunc
 }
 
-// start runs the composed daemon in process on a temp data dir.
+// start runs the composed daemon in process on a temp data dir
+// (composetest.Start; it stops at the end of the test).
 func start(t *testing.T, p runtime.Paths, now func() time.Time) *daemon {
 	t.Helper()
-	d := &daemon{t: t, p: p, plugin: plugintest.NewFake(), done: make(chan error, 1)}
-	ctx, cancel := context.WithCancel(context.Background())
-	d.cancel = cancel
-	ready := make(chan struct{})
-	// IsolateClaude: the transcript backfill's fallback root is a scratch
-	// dir, never the developer's ~/.claude/projects.
-	opts := compose.Options{Plugin: d.plugin, Now: now, IsolateClaude: true, OnWired: func(w *compose.Daemon) { d.wired = w }}
-	go func() {
-		d.done <- app.RunDaemon(ctx, app.DaemonOptions{Paths: p, Version: "0.0.0-test", Port: 0,
-			Logger: slog.New(slog.DiscardHandler), Compose: opts.Wire,
-			Ready: func(runtime.DaemonInfo) { close(ready) }})
-	}()
-	select {
-	case <-ready:
-	case err := <-d.done:
-		t.Fatalf("daemon exited: %v", err)
-	case <-time.After(20 * time.Second):
-		t.Fatal("daemon not ready")
-	}
-	t.Cleanup(d.stop)
-	c, err := client.Connect(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	d.c = c
-	d.token, _ = runtime.ReadToken(p)
-	return d
-}
-
-func (d *daemon) stop() {
-	if d.cancel == nil {
-		return
-	}
-	d.cancel()
-	d.cancel = nil
-	select {
-	case err := <-d.done:
-		if err != nil {
-			d.t.Errorf("daemon: %v", err)
-		}
-	case <-time.After(app.ShutdownTimeout + 5*time.Second):
-		d.t.Error("daemon did not stop")
-	}
+	cd := composetest.Start(t, p, now)
+	return &daemon{t: t, p: p, c: cd.Client, token: cd.Token, wired: cd.Wired, plugin: cd.Plugin}
 }
 
 func (d *daemon) get(path string, out any) error {
