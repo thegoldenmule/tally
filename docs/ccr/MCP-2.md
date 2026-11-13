@@ -27,7 +27,7 @@ Clients, projects and tasks can be archived (`DELETE /api/{clients,projects,task
    - `project.unarchived` (`ProjectUnarchivedV1{}`)
    - `task.unarchived` (`TaskUnarchivedV1{}`)
 2. **Projector** (`internal/projections/catalog`): handles the three types by clearing the item's own `archived` flag and setting its version; an id that was never created is ignored, as for archive. No cascade, mirroring archive. `SchemaVersion` goes from 1 to 2 (see "Rollback" below). No migration: the `archived` column exists.
-3. **Commands** (`internal/commands/catalog`): `UnarchiveClient`, `UnarchiveProject`, `UnarchiveTask`, mirroring the archive commands (one command, one event, a fresh correlation id, `actor=user` until MCP-1's actor plumbing lands):
+3. **Commands** (`internal/commands/catalog`): `UnarchiveClient`, `UnarchiveProject`, `UnarchiveTask`, mirroring the archive commands (one command, one event, a fresh correlation id, and the actor from the request context via `Service.draft(ctx, …)`: `user` from the UI, `mcp` through the MCP server; `TestActorHeader` covers it):
    - 404 for an unknown id.
    - **No-op** when the item is already active: nothing is appended (idempotent, like a second archive).
    - **409** when an active item now has the same code in the same scope (any client; projects of the same client; tasks of the same project), because the item would break the active-code uniqueness. The message names the code. Archived items have no Edit button, so the user renames (or archives) the active item, then unarchives.
@@ -61,7 +61,7 @@ K-1 used the same mechanism, a schema-version bump that forces a rebuild, for th
 
 ## Impact on other WPs
 
-- **`wp/mcp-contracts` (parallel):** none in code. The generated `api/openapi.yaml`, `ui/src/api/schema.d.ts` and `docs/EVENTS.md` conflict at merge time and are regenerated with `task gen`. The new commands use `events.ActorUser` through `Service.meta`, the call site MCP-1's actor plumbing already replaces (`commands/catalog/service.go`), so unarchive picks up `actor=mcp` with no further change.
+- **`wp/mcp-contracts` (merged first, #40):** the new commands take the actor from the request context through `Service.draft(ctx, …)` (`commands/catalog/service.go`), so unarchive records `actor=mcp` through the MCP server; `TestActorHeader` covers it. The generated files were regenerated with `task gen` after rebasing.
 - **`wp/mcp-catalog`:** tool 25 (`archive_project` with `restore: true`) calls these operations. They return 204, so the tool reads the item back with `GET` for its result, as it would after an archive.
 - **Undo:** unchanged (decision 10). Archive and unarchive are each other's compensating edit.
 
