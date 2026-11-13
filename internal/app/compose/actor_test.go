@@ -37,12 +37,13 @@ func (d *daemon) allEvents() []events.Envelope {
 	}
 }
 
-// actorsOf maps each event type in envs (after seq) to the actors it was
-// appended with.
+// actorsOf maps each event type of source user in envs (after seq) to the
+// actors it was appended with. The daemon's own events (a daily backup,
+// source system) are left out.
 func actorsOf(envs []events.Envelope, after int64) map[string][]events.Actor {
 	m := map[string][]events.Actor{}
 	for _, e := range envs {
-		if e.Seq > after {
+		if e.Seq > after && e.Source == events.SourceUser {
 			m[e.Type] = append(m[e.Type], e.Actor)
 		}
 	}
@@ -79,7 +80,8 @@ func (d *daemon) cookie() *http.Cookie {
 
 // TestActorHeader is the MCP-PLAN.md §12.1 acceptance for the actor marker:
 // with the bearer token, X-Tally-Actor: mcp makes an entry create, a rule
-// create and an approve (and the project and settings writes) append events
+// create and an approve (and the project, settings, manual backup and repo
+// writes: every user-command call site of MCP-PLAN.md §8) append events
 // with actor mcp; the same header on a cookie request is ignored (actor
 // user); an unknown value is a 400 that appends nothing; without the header
 // the actor stays user.
@@ -91,6 +93,17 @@ func TestActorHeader(t *testing.T) {
 
 	// A fixed zone, so the days below are the same on every host.
 	if err := d.c.DoJSON(ctx, http.MethodPut, "/api/settings", map[string]any{"timezone": "America/Chicago"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	// A repository for patchRepo, as the scanner would discover it.
+	root := "/Users/me/src/acme-api"
+	repoID := model.RepoIDForRoot(root)
+	rd, err := events.NewDraft(events.RepoStream(repoID), events.RepoDiscoveredV1{Root: root, Name: "acme-api"},
+		events.Meta{OccurredAt: now, Source: events.SourceGit, Actor: events.ActorDaemon})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.wired.Store.Append(ctx, []events.Draft{rd}); err != nil {
 		t.Fatal(err)
 	}
 	base := lastSeq(d.allEvents())
@@ -124,9 +137,16 @@ func TestActorHeader(t *testing.T) {
 	if err := mc.DoJSON(ctx, http.MethodPut, "/api/settings", map[string]any{"grid_minutes": 30}, nil); err != nil {
 		t.Fatal(err)
 	}
+	if err := mc.DoJSON(ctx, http.MethodPost, "/api/system/backup", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := mc.DoJSON(ctx, http.MethodPatch, "/api/repos/"+repoID, map[string]any{"ignored": true}, nil); err != nil {
+		t.Fatal(err)
+	}
 	all := d.allEvents()
 	got := actorsOf(all, base)
-	for _, typ := range []string{events.TypeProjectCreated, events.TypeEntryCreated, events.TypeRuleCreated, events.TypeDayApproved, events.TypeSettingsChanged} {
+	for _, typ := range []string{events.TypeProjectCreated, events.TypeEntryCreated, events.TypeRuleCreated, events.TypeDayApproved,
+		events.TypeSettingsChanged, events.TypeSystemBackupCreated, events.TypeRepoUpdated} {
 		if len(got[typ]) == 0 {
 			t.Errorf("no %s event (have %v)", typ, got)
 		}
