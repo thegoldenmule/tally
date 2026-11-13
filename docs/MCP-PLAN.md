@@ -227,8 +227,10 @@ Policy and costs:
 ## 6. Safety: gating summary
 
 - **Rely on Claude Code's permission system as the baseline.** Every tool prompts on first use unless the user allows it. The user can allow or deny individual tools, for example deny `mcp__plugin_tally_tally__set_day_status`.
-- **`requiresUserInteraction` on approve and reopen only.** This is described as the strongest gate Claude Code offers, holding even in `acceptEdits` and `bypassPermissions`. Clients that do not support it still see `destructiveHint: true`, plus the instruction text.
-  - **Unverified.** The `_meta["anthropic/requiresUserInteraction"]` key comes from the planning research and has not been confirmed. `wp/mcp-contracts` must confirm it against the current Claude Code docs and a real session before 12.4 relies on it. If it does not exist, fall back to `destructiveHint: true`, the instruction text, and a documented `ask` permission rule for `mcp__plugin_tally_tally__set_day_status` that the user guide tells users to add.
+- **`requiresUserInteraction` on approve and reopen only.** This is the strongest gate Claude Code offers. Clients that do not support it still see `destructiveHint: true`, plus the instruction text.
+  - **Confirmed 2026-11-13** in [Claude Code's MCP docs](https://code.claude.com/docs/en/mcp#require-approval-for-a-specific-tool). The key is `_meta["anthropic/requiresUserInteraction"]` on the tool's `tools/list` entry, and the value must be the JSON Boolean `true`. Claude Code prompts on every call in default, `acceptEdits`, `auto` and `bypassPermissions` modes, offers no "don't ask again", and allow rules and PreToolUse `allow` hooks do not skip it. In `dontAsk` mode, and in `-p` runs using `--permission-prompt-tool`, the call is **denied**. The docs state no minimum version.
+  - **Second layer (user guide):** suggest `"ask": ["mcp__plugin_tally_tally__set_day_status"]` in the user's settings. Ask rules beat allow rules and still prompt in `bypassPermissions`. Plugins cannot ship permission rules.
+  - Annotations (`readOnlyHint`, `idempotentHint`) affect only parallelism and reconnect retries in Claude Code, not prompting. Set them correctly anyway, for other clients.
 - **Server-side switch:** `mcp.enabled` (on by default). The server rechecks it every 30 s and refuses every tool except `status` when it is off. That covers manually configured third-party clients, which tally does not render for.
 - **No separate "read-only mode" setting (decided, §13).** Claude Code's per-tool deny rules already provide one (`"deny": ["mcp__plugin_tally_tally__*"]` plus explicit allows for the read tools; the user guide gives the snippet).
 - **Approve stays in, gated, rather than out.** Approving is the natural end of a review conversation, and reopening reverses it. Export reads only approved days, so a wrong approval surfaces at export time, and export is idempotent and local.
@@ -365,7 +367,6 @@ Each WP follows §15.5 of PLAN.md: its own worktree on `wp/<name>`, `task check`
   - `client.SetHeader` and `DoJSONHeader`.
   - Setting `mcp.enabled`, default `true` (model `Settings`, validation, Appendix B; partial PUT already merges).
   - **Unarchive:** `unarchiveClient`, `unarchiveProject` and `unarchiveTask` (`POST …/{id}/unarchive`), with new catalog events (or a new event version; decide in the CCR) and projection handling; an **Unarchive** action on the Projects page next to the show-archived view; the user guide's "archive is one-way" text removed.
-  - **Confirm `requiresUserInteraction`** (§6): check the current Claude Code docs and a real session. Record the result in the handoff and pick the §6 fallback if the key does not exist.
   - `task gen`.
 - **Acceptance:**
   - `X-Tally-Actor: mcp` with the bearer token gives events with `actor=mcp` for an entry create, a rule create and an approve.
@@ -397,14 +398,14 @@ Each WP follows §15.5 of PLAN.md: its own worktree on `wp/<name>`, `task check`
 
 ### 12.4 `wp/mcp-catalog` (after 12.2; can run beside 12.3, with registration split per file: `tools_day.go` and `tools_catalog.go`)
 - **Changes:**
-  - Tools 7 and 20–25: `suggest_rule` (Go port of `ruleFrom` with the `dir:` fix), project and rule writes with ETag handling, `archive_project` (archive and unarchive) as a C-tier write, and `set_day_status` with `requiresUserInteraction` (or the §6 fallback).
+  - Tools 7 and 20–25: `suggest_rule` (Go port of `ruleFrom` with the `dir:` fix), project and rule writes with ETag handling, `archive_project` (archive and unarchive) as a C-tier write, and `set_day_status` with `requiresUserInteraction`.
   - The `review_day` prompt.
 - **Acceptance:**
   - `suggest_rule` vectors: repo lane, `dir:` lane, meeting, no evidence, duplicate detection.
   - `create_rule` passes the identical-rule 409 text through verbatim.
   - The disabled-draft, `test_on`, then enable flow works end to end.
   - `update_rule` with a stale ETag gives a 409.
-  - The golden shows `_meta["anthropic/requiresUserInteraction"]: true` on tool 24 only (if the key was confirmed).
+  - The golden shows `_meta["anthropic/requiresUserInteraction"]: true` on tool 24 only.
   - `archive_project` with `restore: true` unarchives; both directions carry `actor=mcp`.
   - Approve of a future date passes the 422 through.
 
@@ -431,7 +432,7 @@ Each WP follows §15.5 of PLAN.md: its own worktree on `wp/<name>`, `task check`
 | # | Question | Decision |
 |---|---|---|
 | 1 | Default for `mcp.enabled` | **On with the plugin.** No install question; one-line notice; `--no-mcp`, the Integrations switch and `tally claude mcp off` turn it off |
-| 2 | Approve and reopen | **Allowed, always prompt:** `set_day_status` with `requiresUserInteraction` (or the §6 fallback) |
+| 2 | Approve and reopen | **Allowed, always prompt:** `set_day_status` with `requiresUserInteraction` |
 | 3 | Read-only mode | **No tally setting.** Claude Code's per-tool deny list; the user guide gives the snippet |
 | 4 | Hide meeting titles or commit subjects | **No.** They are sent like the rest of the timesheet |
 | 5 | Timesheet work done in Claude | **Normal activity.** No engine change |
