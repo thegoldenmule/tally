@@ -159,7 +159,7 @@ func (h *handlers) createBackup(ctx context.Context, _ *struct{}) (*BackupOutput
 		return nil, huma.Error500InternalServerError("backup", err)
 	}
 	d, err := events.NewDraft(events.SystemStream, events.SystemBackupCreatedV1{Path: dest, Reason: "manual"},
-		events.Meta{OccurredAt: now.UTC(), Source: events.SourceUser, Actor: events.ActorUser})
+		events.Meta{OccurredAt: now.UTC(), Source: events.SourceUser, Actor: events.ActorFrom(ctx)})
 	if err == nil {
 		_, err = h.d.Store.Append(ctx, []events.Draft{d})
 	}

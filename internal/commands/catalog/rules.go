@@ -151,7 +151,7 @@ func (s *Service) CreateRule(ctx context.Context, in model.Rule) (model.Rule, er
 		if dup, ok := duplicateOf(all, in); ok {
 			return nil, conflict("rule %s already has this match at priority %d", dup.ID, dup.Priority)
 		}
-		d, err := s.draft(events.RuleStream(id), events.RuleCreatedV1{Rule: in}, events.ExpectNew, newID())
+		d, err := s.draft(ctx, events.RuleStream(id), events.RuleCreatedV1{Rule: in}, events.ExpectNew, newID())
 		return []events.Draft{d}, err
 	})
 	if err != nil {
@@ -209,7 +209,7 @@ func (s *Service) UpdateRule(ctx context.Context, id string, in model.Rule, expe
 				return nil, conflict("rule %s already has this match at priority %d", dup.ID, dup.Priority)
 			}
 		}
-		d, err := s.draft(events.RuleStream(id), events.RuleUpdatedV1{Rule: in}, events.ExpectAny, newID())
+		d, err := s.draft(ctx, events.RuleStream(id), events.RuleUpdatedV1{Rule: in}, events.ExpectAny, newID())
 		return []events.Draft{d}, err
 	})
 	if err != nil {
@@ -237,7 +237,7 @@ func (s *Service) DeleteRule(ctx context.Context, id string) error {
 		if _, ok := findRule(all, id); !ok {
 			return nil, notFound("rule %s not found", id)
 		}
-		d, err := s.draft(events.RuleStream(id), events.RuleDeletedV1{}, events.ExpectAny, newID())
+		d, err := s.draft(ctx, events.RuleStream(id), events.RuleDeletedV1{}, events.ExpectAny, newID())
 		return []events.Draft{d}, err
 	})
 	return err
