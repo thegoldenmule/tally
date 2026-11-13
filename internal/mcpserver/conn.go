@@ -172,8 +172,12 @@ func isTransport(err error) bool {
 // isDecode reports whether err is the decoding of a 2xx answer failing
 // (client.DoJSONHeader decodes only 2xx bodies). A request body that
 // could not be marshalled is not one, even when its MarshalJSON produced
-// invalid JSON.
+// invalid JSON. A transport error is never one, even when it wraps
+// io.ErrUnexpectedEOF (a connection dropped before the answer arrived).
 func isDecode(err error) bool {
+	if isTransport(err) {
+		return false
+	}
 	var me *json.MarshalerError
 	if errors.As(err, &me) {
 		return false
