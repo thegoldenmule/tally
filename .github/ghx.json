@@ -72,6 +72,12 @@
         "plugin"
       ]
     },
+    "mcp": {
+      "description": "MCP server (tally mcp)",
+      "paths": [
+        "internal/mcpserver/**"
+      ]
+    },
     "store": {
       "description": "WP B: SQLite event store, migrations, sqlc queries",
       "paths": [
