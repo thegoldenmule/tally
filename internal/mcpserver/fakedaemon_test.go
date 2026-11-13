@@ -26,6 +26,9 @@ type fakeDaemon struct {
 	p   runtime.Paths
 	srv *httptest.Server
 
+	// pid is what /control/health answers (default: this process).
+	pid atomic.Int64
+
 	mu   sync.Mutex
 	reqs []recordedRequest
 }
@@ -40,6 +43,7 @@ var fakeToken = strings.Repeat("ab", runtime.TokenBytes)
 func newFakeDaemon(t *testing.T, h http.HandlerFunc) *fakeDaemon {
 	t.Helper()
 	f := &fakeDaemon{p: runtime.NewPaths(t.TempDir(), "")}
+	f.pid.Store(int64(os.Getpid()))
 	if err := runtime.EnsureDirs(f.p); err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +55,7 @@ func newFakeDaemon(t *testing.T, h http.HandlerFunc) *fakeDaemon {
 		f.reqs = append(f.reqs, recordedRequest{r.Method, r.URL.Path, r.Header.Clone()})
 		f.mu.Unlock()
 		if r.URL.Path == "/control/health" {
-			_ = json.NewEncoder(w).Encode(client.Health{PID: os.Getpid(), Version: "fake", Port: f.port()})
+			_ = json.NewEncoder(w).Encode(client.Health{PID: int(f.pid.Load()), Version: "fake", Port: f.port()})
 			return
 		}
 		h(w, r)
@@ -148,6 +152,14 @@ func TestUndecodableAnswer(t *testing.T) {
 	if n := f.count(http.MethodPost, "/api/write"); n != 1 {
 		t.Fatalf("write sent %d times", n)
 	}
+	// A body that cannot be marshalled is never sent.
+	_, err = m.do(ctx, http.MethodPost, "/api/write", nil, map[string]any{"f": func() {}}, nil)
+	if err == nil || !contains(err.Error(), "could not send POST /api/write", "nothing was sent") || strings.Contains(err.Error(), "applied") {
+		t.Fatalf("unmarshallable body: %v", err)
+	}
+	if n := f.count(http.MethodPost, "/api/write"); n != 1 {
+		t.Fatalf("write sent %d times", n)
+	}
 	_, err = m.do(ctx, http.MethodGet, "/api/read", nil, nil, &struct{ X int }{})
 	if err == nil || !strings.Contains(err.Error(), "could not read tally's answer to GET /api/read") {
 		t.Fatalf("read: %v", err)
@@ -235,5 +247,55 @@ func TestConnectSingleFlight(t *testing.T) {
 	now.Add(int64(downTTL))
 	if _, err := m.client(context.Background()); err == nil || calls.Load() != 2 {
 		t.Fatalf("after downTTL: %v, %d starts", err, calls.Load())
+	}
+}
+
+// TestHealthPIDChange: after a restart or update on the same port, the
+// cached client's health check sees another pid than the one it was built
+// for; status drops it, re-reads daemon.json and succeeds.
+func TestHealthPIDChange(t *testing.T) {
+	t.Parallel()
+	f := newFakeDaemon(t, apiHandler(nil))
+	cs := session(t, New(Options{Paths: f.p}))
+	ok[statusOut](t, cs, "status", nil)
+	other := os.Getppid() // alive, and not this process
+	f.pid.Store(int64(other))
+	if err := runtime.WriteDaemonInfo(f.p, runtime.DaemonInfo{PID: other, Port: f.port(), Version: "fake", StartedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	before := f.count(http.MethodGet, "/control/health")
+	if st := ok[statusOut](t, cs, "status", nil); st.TallyVersion != "fake" {
+		t.Fatalf("status %+v", st)
+	}
+	// The stale check, the redial's check and the status call's check.
+	if n := f.count(http.MethodGet, "/control/health") - before; n != 3 {
+		t.Fatalf("%d health checks after the pid change, want 3", n)
+	}
+}
+
+// TestCachedLoadWaitHonoursContext: a caller waiting for another caller's
+// slow load gives up when its context ends.
+func TestCachedLoadWaitHonoursContext(t *testing.T) {
+	t.Parallel()
+	var c cached[int]
+	release := make(chan struct{})
+	started := make(chan struct{})
+	go func() {
+		_, _ = c.get(context.Background(), time.Now, func(context.Context) (int, error) {
+			close(started)
+			<-release
+			return 1, nil
+		})
+	}()
+	<-started
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	t0 := time.Now()
+	if _, err := c.get(ctx, time.Now, func(context.Context) (int, error) { return 2, nil }); !errors.Is(err, context.DeadlineExceeded) || time.Since(t0) > 2*time.Second {
+		t.Fatalf("waiting caller: %v after %s", err, time.Since(t0))
+	}
+	close(release)
+	if v, err := c.get(context.Background(), time.Now, func(context.Context) (int, error) { return 3, nil }); err != nil || v != 1 {
+		t.Fatalf("after the load: %d %v", v, err)
 	}
 }

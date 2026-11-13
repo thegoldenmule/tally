@@ -2,8 +2,10 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"sync"
@@ -167,6 +169,20 @@ func isTransport(err error) bool {
 	return errors.As(err, &ue)
 }
 
+// isDecode reports whether err is the decoding of a 2xx answer failing
+// (client.DoJSONHeader decodes only 2xx bodies). A request body that
+// could not be marshalled is not one, even when its MarshalJSON produced
+// invalid JSON.
+func isDecode(err error) bool {
+	var me *json.MarshalerError
+	if errors.As(err, &me) {
+		return false
+	}
+	var se *json.SyntaxError
+	var te *json.UnmarshalTypeError
+	return errors.As(err, &se) || errors.As(err, &te) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
 // do sends one request (see client.DoJSONHeader):
 //   - a daemon problem (*client.StatusError) is returned as is;
 //   - a transport error drops the cached client; a GET is then retried
@@ -174,7 +190,9 @@ func isTransport(err error) bool {
 //     needed); a write is not retried and becomes a tool error saying it
 //     may or may not have been applied;
 //   - a 2xx answer that cannot be decoded keeps the client and is never
-//     retried; for a write the error says it was applied.
+//     retried; for a write the error says it was applied;
+//   - anything else (a request body that cannot be marshalled) was never
+//     sent, and says so.
 func (m *conn) do(ctx context.Context, method, path string, hdr http.Header, in, out any) (http.Header, error) {
 	for attempt := 0; ; attempt++ {
 		c, err := m.client(ctx)
@@ -185,12 +203,14 @@ func (m *conn) do(ctx context.Context, method, path string, hdr http.Header, in,
 		switch {
 		case err == nil || statusOf(err) != 0 || ctx.Err() != nil:
 			return h, err
-		case !isTransport(err):
+		case isDecode(err):
 			if method == http.MethodGet {
 				return h, errorf(fmt.Sprintf("could not read tally's answer to GET %s: %v", path, err))
 			}
 			return h, errorf(fmt.Sprintf("tally applied %s %s, but its answer could not be read (%v). "+
 				"Do not repeat the call: call get_day to see the result.", method, path, err))
+		case !isTransport(err):
+			return h, errorf(fmt.Sprintf("could not send %s %s to tally's daemon (%v); nothing was sent or changed", method, path, err))
 		}
 		m.drop(c)
 		if method != http.MethodGet {
@@ -209,7 +229,10 @@ func (m *conn) get(ctx context.Context, path string, out any) error {
 	return err
 }
 
-// health is GET /control/health, retried like a GET.
+// health is GET /control/health. Any failure but a daemon problem drops
+// the client and redials once: besides transport errors, a health answer
+// from another pid than daemon.json names (after `tally restart` or a
+// self-update on the same port) means the cached client is stale.
 func (m *conn) health(ctx context.Context) (client.Health, error) {
 	for attempt := 0; ; attempt++ {
 		c, err := m.client(ctx)
@@ -217,35 +240,65 @@ func (m *conn) health(ctx context.Context) (client.Health, error) {
 			return client.Health{}, err
 		}
 		h, err := c.Health(ctx)
-		if err == nil || !isTransport(err) || ctx.Err() != nil || attempt > 0 {
+		if err == nil || statusOf(err) != 0 || ctx.Err() != nil {
 			return h, err
 		}
 		m.drop(c)
+		if attempt > 0 {
+			return h, err
+		}
 	}
 }
 
-// cached is a value loaded at most every [cacheTTL].
+// cached is a value loaded at most every [cacheTTL]. One caller loads
+// while the others wait, each only as long as its own context allows (a
+// load can take the 10 s of a daemon start). The zero value is ready.
 type cached[T any] struct {
-	mu sync.Mutex
+	once    sync.Once
+	loading chan struct{} // one-slot semaphore held during a load
+
+	mu sync.Mutex // guards v, at, ok
 	v  T
 	at time.Time
 	ok bool
 }
 
-// get returns the cached value, loading it when it is missing or older
-// than cacheTTL. Errors are not cached.
-func (c *cached[T]) get(ctx context.Context, clock func() time.Time, load func(context.Context) (T, error)) (T, error) {
+// fresh returns the value when it is cached and younger than cacheTTL.
+func (c *cached[T]) fresh(clock func() time.Time) (T, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.ok && clock().Sub(c.at) < cacheTTL {
-		return c.v, nil
+		return c.v, true
+	}
+	var zero T
+	return zero, false
+}
+
+// get returns the cached value, loading it when it is missing or older
+// than cacheTTL. Errors are not cached.
+func (c *cached[T]) get(ctx context.Context, clock func() time.Time, load func(context.Context) (T, error)) (T, error) {
+	if v, ok := c.fresh(clock); ok {
+		return v, nil
+	}
+	c.once.Do(func() { c.loading = make(chan struct{}, 1) })
+	select {
+	case c.loading <- struct{}{}:
+	case <-ctx.Done():
+		var zero T
+		return zero, ctx.Err()
+	}
+	defer func() { <-c.loading }()
+	if v, ok := c.fresh(clock); ok { // loaded while this call waited
+		return v, nil
 	}
 	v, err := load(ctx)
 	if err != nil {
 		var zero T
 		return zero, err
 	}
+	c.mu.Lock()
 	c.v, c.at, c.ok = v, clock(), true
+	c.mu.Unlock()
 	return v, nil
 }
 
