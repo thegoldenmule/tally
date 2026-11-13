@@ -12,6 +12,7 @@
 
 - An MCP library. PLAN.md §3 lists the approved dependencies and has none for MCP.
 - A way to tell its writes apart in the event log. Today every user command hard-codes `actor: user` (`commands/day/day.go`, `commands/catalog/service.go`, and the settings, backup and repo handlers).
+- A way for the server process to say who it is on each request, which the browser must not be able to copy: a request header honoured only with the bearer token, and client support for sending it (plus `If-Match` in and `ETag` out, for the catalog and rule writes).
 - A server-side switch. Installing the Claude plugin turns MCP on (§13 decision 1), so the user needs a setting to turn it off, and the plugin renderer and the server both read it.
 
 ## Change
@@ -27,7 +28,7 @@
 
 - **Every day's `inputs_hash` changes once.** The engine hashes the settings JSON (`engine/hash.go`), which now includes `mcp`. The hash is not stored anywhere (only the in-memory proposal cache and the accept check use it), so the effect is one cache miss per day after the upgrade. Like any other settings change, toggling `mcp.enabled` also changes every day's hash, so an accept racing the toggle gets the normal 409.
 - **C5 fixtures:** every `expected.json` (regenerated with `go test ./internal/engine -update`) and every `daymodel.sample.json` carry `"mcp": {"enabled": true}` in the settings snapshot. The three illustrative C5 samples were edited by hand (one block each), as `-update` does not write them.
-- **UI:** the generated `Settings` type gains a required `mcp`. The Settings form does not show the key (its switch goes on the Integrations page in `wp/mcp-plugin`); the form clones the loaded settings, so a save keeps the value. The "Appendix B has N keys" test now counts 24.
+- **UI:** the generated `Settings` type gains a required `mcp`. The Settings form does not show the key (its switch goes on the Integrations page in `wp/mcp-plugin`); the form's save sends only the `FIELDS` keys the user changed (`draftPatch`), so it never sends `mcp` and a stale Settings tab cannot turn MCP back on. The "Appendix B has N keys" test now counts 24.
 - **CLI:** unchanged. Decision 8 (the CLI keeps `actor=user`) stands, so the CLI does not send the header yet.
 
 ## Alternatives rejected
