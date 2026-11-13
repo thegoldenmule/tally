@@ -32,12 +32,16 @@ const MaxTranscriptLine = 4 << 20
 // this much.
 const HeartbeatEvery = 30 * time.Second
 
-// skippedLineTypes are the non-message line types (C0); they are skipped
-// without being decoded. Any type starting with "api-request" is skipped too.
+// skippedLineTypes are the known non-message line types (C0's survey plus
+// those seen since); they are skipped without being decoded, so the account
+// ids in session-owner and artifact-autoreact-ledger are never read. Any type
+// starting with "api-request" is skipped too.
 var skippedLineTypes = map[string]bool{
 	"attachment": true, "system": true, "cost-state": true, "session-owner": true, "last-prompt": true,
 	"tools-used": true, "atis-latch": true, "queue-operation": true, "mode": true, "permission-mode": true,
 	"file-history-snapshot": true, "ai-title": true, "summary": true,
+	"pr-link": true, "frame-link": true, "custom-title": true, "agent-name": true, "file-history-delta": true,
+	"artifact-autoreact-ledger": true, "artifact-comment-monitor": true,
 }
 
 // TranscriptStats counts what a parse saw.

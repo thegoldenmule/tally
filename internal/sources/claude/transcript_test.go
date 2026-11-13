@@ -51,9 +51,11 @@ func TestParseC0Transcripts(t *testing.T) {
 		// line (no promptSource): heartbeats. mode, permission-mode,
 		// session-owner, atis-latch, file-history-snapshot, attachment,
 		// api-request*, last-prompt, ai-title, tools-used, system x3,
-		// cost-state are skipped; Skipped also counts heartbeats thinned
-		// out within HeartbeatEvery.
-		{file: "interactive-compact-clear.jsonl", prompts: 1, heartbeats: 2, skipped: 17, attended: true},
+		// cost-state, and the synthetic pr-link, frame-link, custom-title,
+		// agent-name, file-history-delta, artifact-autoreact-ledger and
+		// artifact-comment-monitor lines are skipped; Skipped also counts
+		// heartbeats thinned out within HeartbeatEvery.
+		{file: "interactive-compact-clear.jsonl", prompts: 1, heartbeats: 2, skipped: 24, attended: true},
 		{file: "print-subagent-cwd.jsonl", prompts: 1, heartbeats: 1, skipped: 12},
 		{file: "print-subagent-cwd.subagent-Explore.jsonl", prompts: 0, heartbeats: 2, skipped: 4},
 	} {
@@ -85,6 +87,14 @@ func TestParseC0Transcripts(t *testing.T) {
 				}
 			}
 		})
+	}
+	// Line types C0 never ran into are skipped too, not counted unknown.
+	for _, typ := range []string{"pr-link", "frame-link", "custom-title", "agent-name", "file-history-delta",
+		"artifact-autoreact-ledger", "artifact-comment-monitor"} {
+		p := parse(t, []byte(fmt.Sprintf(`{"type":%q,"sessionId":"s1"}`+"\n", typ)))
+		if p.Stats.Skipped != 1 || p.Stats.Unknown != 0 {
+			t.Fatalf("%s: stats %+v", typ, p.Stats)
+		}
 	}
 }
 
