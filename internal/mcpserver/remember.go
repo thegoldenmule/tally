@@ -2,6 +2,8 @@ package mcpserver
 
 import (
 	"cmp"
+	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -150,4 +152,101 @@ func duplicateRule(rules []model.Rule, m model.RuleMatch, priority int) (model.R
 		}
 	}
 	return model.Rule{}, false
+}
+
+// A dir rule matches all activity whose cwd is at or below its directory,
+// repositories included (internal/engine/rules.go, MatchDir). Drafted from
+// a lane like dir:/Users/me (Claude run from ~), it would also match every
+// repo under ~: at the activity priority it ties with their repo rules,
+// leaving that time unmapped, and it takes over the repos without a rule.
+
+// maxReachRepos caps the repos a dir warning names.
+const maxReachRepos = 10
+
+// dirReach is what a dir rule on dir also matches.
+type dirReach struct {
+	dir string
+	// root and home: dir is a file system root, or the home directory or
+	// one of its ancestors.
+	root, home bool
+	// repos are the known repos whose root is at or below dir.
+	repos []repoDoc
+}
+
+// reachOf computes the reach of a dir rule on dir, given the known repos
+// and the user's home directory ("" when unknown). "~" and "~/…" stand
+// for home.
+func reachOf(dir string, repos []repoDoc, home string) dirReach {
+	r := dirReach{dir: dir}
+	home = slashClean(home)
+	d := strings.TrimSpace(dir)
+	tilde := d == "~"
+	if home != "" && (tilde || strings.HasPrefix(d, "~/")) {
+		d = home + strings.TrimPrefix(d, "~")
+	}
+	d = slashClean(d)
+	if d == "" {
+		return r
+	}
+	r.root = filepath.Dir(filepath.FromSlash(d)) == filepath.FromSlash(d)
+	r.home = tilde || (home != "" && underDir(home, d))
+	for _, repo := range repos {
+		if underDir(slashClean(repo.Root), d) {
+			r.repos = append(r.repos, repo)
+		}
+	}
+	return r
+}
+
+// broad reports whether a dir rule with this reach needs a test first.
+func (r dirReach) broad() bool { return r.root || r.home || len(r.repos) > 0 }
+
+// describe says what else the rule matches, for warnings and refusals.
+func (r dirReach) describe() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "a dir rule on %s matches all Claude activity at or below it, repositories included", r.dir)
+	switch {
+	case r.root:
+		b.WriteString(" (it is a file system root)")
+	case r.home:
+		b.WriteString(" (it covers the home directory)")
+	}
+	if len(r.repos) > 0 {
+		b.WriteString("; it would also match these repos:")
+		for i, repo := range r.repos {
+			if i == maxReachRepos {
+				fmt.Fprintf(&b, " and %d more", len(r.repos)-i)
+				break
+			}
+			sep := ","
+			if i == 0 {
+				sep = ""
+			}
+			fmt.Fprintf(&b, "%s %s (%s)", sep, repo.Name, repo.Root)
+		}
+	}
+	b.WriteString(". Enabled at the same priority as their repo rules it ties with them, which leaves that time unmapped, and it takes over repos that have no rule")
+	return b.String()
+}
+
+// slashClean is the engine's path form: cleaned, slash-separated.
+func slashClean(p string) string {
+	if strings.TrimSpace(p) == "" {
+		return ""
+	}
+	return filepath.ToSlash(filepath.Clean(p))
+}
+
+// underDir reports whether p is dir or inside it (the engine's atOrBelow).
+func underDir(p, dir string) bool {
+	if dir == "" || p == "" {
+		return false
+	}
+	if p == dir {
+		return true
+	}
+	if strings.HasSuffix(dir, "/") {
+		return strings.HasPrefix(p, dir)
+	}
+	return strings.HasPrefix(p, dir+"/")
 }

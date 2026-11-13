@@ -268,7 +268,7 @@
       "readOnlyHint": false,
       "title": "Approve or reopen a day"
     },
-    "description": "Approves a day (locks its timesheet as reviewed; export reads approved days only) or reopens an approved day. Call it only when the user explicitly asked for that action in this conversation, never on your own initiative. Approving uses the entries as they are now: a change since the user's review is refused.",
+    "description": "Approves a day (locks its timesheet as reviewed; export reads approved days only) or reopens an approved day. Call it only when the user explicitly asked for that action in this conversation, never on your own initiative. Approves the entries as they are at the time of the call: re-read the day with get_day and confirm with the user if anything changed since they reviewed it.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

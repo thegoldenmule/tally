@@ -1,6 +1,8 @@
 package mcpserver
 
 import (
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -135,4 +137,49 @@ func TestRuleFrom(t *testing.T) {
 			t.Fatalf("no duplicate at 110, got %+v", r)
 		}
 	})
+}
+
+// TestDirReach: which dir rules are broad (a file system root, the home
+// directory or above it, or at or above a known repo root).
+func TestDirReach(t *testing.T) {
+	t.Parallel()
+	repos := []repoDoc{
+		{ID: "a", Name: "acme-api", Root: "/Users/me/src/acme-api"},
+		{ID: "b", Name: "acme-web", Root: "/Users/me/src/acme-web/"},
+	}
+	const home = "/Users/me"
+	for _, c := range []struct {
+		dir         string
+		root, homeX bool
+		repos       []string
+	}{
+		{dir: "/", root: true, homeX: true, repos: []string{"acme-api", "acme-web"}},
+		{dir: "~", homeX: true, repos: []string{"acme-api", "acme-web"}},
+		{dir: "~/src", repos: []string{"acme-api", "acme-web"}},
+		{dir: "/Users", homeX: true, repos: []string{"acme-api", "acme-web"}},
+		{dir: "/Users/me/", homeX: true, repos: []string{"acme-api", "acme-web"}},
+		{dir: "/Users/me/src/acme-api", repos: []string{"acme-api"}},
+		{dir: "/Users/me/src/acme-api/docs"},
+		{dir: "/Users/me/src/acme"},
+		{dir: "/Users/me/notes"},
+		{dir: "/Users/meow"},
+	} {
+		r := reachOf(c.dir, repos, home)
+		var names []string
+		for _, x := range r.repos {
+			names = append(names, x.Name)
+		}
+		if r.root != c.root || r.home != c.homeX || !slices.Equal(names, c.repos) {
+			t.Errorf("%s: root %v home %v repos %v; want %v %v %v", c.dir, r.root, r.home, names, c.root, c.homeX, c.repos)
+		}
+		if broad := c.root || c.homeX || len(c.repos) > 0; r.broad() != broad {
+			t.Errorf("%s: broad %v", c.dir, r.broad())
+		}
+	}
+	if d := reachOf("/Users/me/src", repos, home).describe(); !contains(d, "a dir rule on /Users/me/src", "acme-api (/Users/me/src/acme-api), acme-web (/Users/me/src/acme-web/)", "ties with them") {
+		t.Fatalf("describe %q", d)
+	}
+	if d := reachOf("/", nil, "").describe(); !strings.Contains(d, "(it is a file system root)") {
+		t.Fatalf("describe / %q", d)
+	}
 }
