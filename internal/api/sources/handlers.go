@@ -244,7 +244,7 @@ func (h *handlers) patchRepo(ctx context.Context, in *RepoPatchInput) (*RepoOutp
 	}
 	if in.Body.Ignored != nil && *in.Body.Ignored != r.Ignored {
 		d, err := events.NewDraft(events.RepoStream(r.ID), events.RepoUpdatedV1{Ignored: *in.Body.Ignored},
-			events.Meta{OccurredAt: h.now().UTC(), Source: events.SourceUser, Actor: events.ActorUser})
+			events.Meta{OccurredAt: h.now().UTC(), Source: events.SourceUser, Actor: events.ActorFrom(ctx)})
 		if err != nil {
 			return nil, err
 		}

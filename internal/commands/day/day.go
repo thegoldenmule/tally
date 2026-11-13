@@ -398,7 +398,7 @@ func versionConflict(stale []VersionMismatch) error {
 }
 
 func (c *tx) meta(expected int64) events.Meta {
-	return events.Meta{ExpectedVersion: expected, OccurredAt: c.now, Source: events.SourceUser, Actor: events.ActorUser,
+	return events.Meta{ExpectedVersion: expected, OccurredAt: c.now, Source: events.SourceUser, Actor: events.ActorFrom(c.ctx),
 		CorrelationID: c.cid, CausationID: c.cause}
 }
 

@@ -4,7 +4,21 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/thegoldenmule/tally/internal/events"
 )
+
+// HeaderActor names the actor of a bearer-token request ("mcp" for
+// `tally mcp`, "cli" for the CLI). The events the request appends carry it
+// as their envelope actor (docs/MCP-PLAN.md §8). It is honoured only with
+// the bearer token: a cookie (browser) request is always the user.
+const HeaderActor = "X-Tally-Actor"
+
+// headerActors are the values HeaderActor may carry; any other is a 400.
+var headerActors = map[string]events.Actor{
+	string(events.ActorMCP): events.ActorMCP,
+	string(events.ActorCLI): events.ActorCLI,
+}
 
 // ContentSecurityPolicy is sent on every response. The UI loads nothing from
 // elsewhere (PLAN.md §1: no CDN), so 'self' is enough; data: images cover
@@ -70,6 +84,9 @@ func isUIPath(path string) bool {
 //   - /api/* needs the bearer token or the session cookie (401 problem);
 //   - the UI needs either, otherwise it gets the static "Run `tally open`"
 //     page with status 401.
+//
+// A request admitted by the bearer token may name its actor in
+// [HeaderActor] ([serveBearer]); one admitted by the cookie never can.
 func (s *Server) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
@@ -82,14 +99,17 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 				problem(w, http.StatusUnauthorized, "this endpoint needs the CLI bearer token")
 				return
 			}
-			next.ServeHTTP(w, r)
+			serveBearer(next, w, r)
 		case !isUIPath(p):
-			if !s.bearerOK(r) && !s.cookieSession(w, r) {
+			switch {
+			case s.bearerOK(r):
+				serveBearer(next, w, r)
+			case s.cookieSession(w, r):
+				next.ServeHTTP(w, r) // HeaderActor ignored: a browser is the user
+			default:
 				w.Header().Set("WWW-Authenticate", `Bearer realm="tally"`)
 				problem(w, http.StatusUnauthorized, "not signed in: run `tally open` to open the UI, or send the token from auth.token as a bearer token")
-				return
 			}
-			next.ServeHTTP(w, r)
 		default:
 			if !s.bearerOK(r) && !s.cookieSession(w, r) {
 				signInPage(w, http.StatusUnauthorized, "")
@@ -98,6 +118,24 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		}
 	})
+}
+
+// serveBearer serves a bearer-token request with the actor its
+// [HeaderActor] names stored in the context ([events.WithActor]); without
+// the header the actor stays the default, user. An unknown value is a 400,
+// so a typo cannot silently record the wrong actor.
+func serveBearer(next http.Handler, w http.ResponseWriter, r *http.Request) {
+	v, ok := r.Header[http.CanonicalHeaderKey(HeaderActor)]
+	if !ok {
+		next.ServeHTTP(w, r)
+		return
+	}
+	a, known := headerActors[strings.TrimSpace(strings.Join(v, ","))]
+	if !known {
+		problem(w, http.StatusBadRequest, HeaderActor+" must be mcp or cli")
+		return
+	}
+	next.ServeHTTP(w, r.WithContext(events.WithActor(r.Context(), a)))
 }
 
 // cookieSession reports whether r carries a valid session cookie and, if

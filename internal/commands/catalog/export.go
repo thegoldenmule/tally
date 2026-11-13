@@ -185,7 +185,7 @@ func (s *Service) Export(ctx context.Context, from, to model.LocalDate, format s
 			for i, e := range d.entries {
 				ids[i] = e.ID
 			}
-			dr, err := s.draft(events.DayStream(d.date), events.ExportCompletedV1{Exporter: exp.Name(), EntryIDs: ids, Artifact: name}, events.ExpectAny, corr)
+			dr, err := s.draft(ctx, events.DayStream(d.date), events.ExportCompletedV1{Exporter: exp.Name(), EntryIDs: ids, Artifact: name}, events.ExpectAny, corr)
 			if err != nil {
 				return nil, err
 			}

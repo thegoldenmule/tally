@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os/exec"
 	goruntime "runtime"
+	"slices"
 	"strconv"
 	"time"
 
@@ -29,11 +30,19 @@ const (
 	pathStop       = "/control/stop"
 )
 
+// HeaderActor is the request header that names a bearer-token request's
+// actor (mirrors server.HeaderActor): "mcp" for `tally mcp`, "cli" for the
+// CLI. Set it with [Client.SetHeader]; the daemon answers 400 to any other
+// value and ignores it on cookie requests.
+const HeaderActor = "X-Tally-Actor"
+
 // Client talks to one running daemon.
 type Client struct {
 	Info  runtime.DaemonInfo
 	token string
 	http  *http.Client
+	// header is sent with every request ([Client.SetHeader]).
+	header http.Header
 }
 
 // Connect returns a client for the daemon of p. It fails with
@@ -78,6 +87,21 @@ func (e *StatusError) Error() string {
 // rebuild can take longer. Zero means no timeout beyond the context's.
 func (c *Client) SetTimeout(d time.Duration) { c.http.Timeout = d }
 
+// SetHeader sends header k: v with every later request of c, for example
+// X-Tally-Actor: mcp (docs/MCP-PLAN.md §8). An empty v removes it.
+// Authorization and Content-Type are always set by the client itself.
+// SetHeader is not safe to call while requests are in flight.
+func (c *Client) SetHeader(k, v string) {
+	if c.header == nil {
+		c.header = http.Header{}
+	}
+	if v == "" {
+		c.header.Del(k)
+		return
+	}
+	c.header.Set(k, v)
+}
+
 // Do sends an authenticated request without a body and decodes a JSON
 // response into out (when non-nil). A non-2xx status is a [*StatusError].
 func (c *Client) Do(ctx context.Context, method, path string, out any) error {
@@ -86,17 +110,32 @@ func (c *Client) Do(ctx context.Context, method, path string, out any) error {
 
 // DoJSON is [Client.Do] with a JSON request body (when in is non-nil).
 func (c *Client) DoJSON(ctx context.Context, method, path string, in, out any) error {
+	_, err := c.DoJSONHeader(ctx, method, path, nil, in, out)
+	return err
+}
+
+// DoJSONHeader is [Client.DoJSON] with extra request headers (reqHeader,
+// may be nil; for example If-Match) that also returns the response headers
+// (for example the ETag of a GET). On a non-2xx status it returns the
+// response headers with the [*StatusError]; on a transport error, nil.
+func (c *Client) DoJSONHeader(ctx context.Context, method, path string, reqHeader http.Header, in, out any) (http.Header, error) {
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		body = bytes.NewReader(b)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL()+path, body)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	for k, vs := range c.header {
+		req.Header[k] = slices.Clone(vs)
+	}
+	for k, vs := range reqHeader {
+		req.Header[http.CanonicalHeaderKey(k)] = slices.Clone(vs)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	if in != nil {
@@ -104,7 +143,7 @@ func (c *Client) DoJSON(ctx context.Context, method, path string, in, out any) e
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
@@ -121,12 +160,12 @@ func (c *Client) DoJSON(ctx context.Context, method, path string, in, out any) e
 		for _, e := range p.Errors {
 			se.Messages = append(se.Messages, e.Message)
 		}
-		return se
+		return resp.Header, se
 	}
 	if out != nil {
-		return json.Unmarshal(data, out)
+		return resp.Header, json.Unmarshal(data, out)
 	}
-	return nil
+	return resp.Header, nil
 }
 
 // Health is GET /control/health.
