@@ -755,10 +755,10 @@ type itemDoc struct {
 	Archived        bool              `json:"archived"`
 }
 
-// shapeItem names d's parent from a freshly loaded catalog.
+// shapeItem names d's parent. Callers reset the catalog cache after their
+// write; catalogCovering reloads it once more if the parent is unknown.
 func (s *Server) shapeItem(ctx context.Context, k itemKind, d itemDoc) (itemOut, error) {
-	s.catalogCache.reset()
-	cat, err := s.catalog(ctx)
+	cat, err := s.catalogCovering(ctx, d.ClientID, d.ProjectID)
 	if err != nil {
 		return itemOut{}, err
 	}
@@ -996,7 +996,7 @@ func (s *Server) setDayStatus(ctx context.Context, in setDayStatusIn) (any, erro
 	}
 	out := dayStatusOut{Date: doc.Date.String(), Status: doc.Status, CorrelationID: doc.CorrelationID}
 	if doc.ApprovedAt != nil {
-		loc, err := s.zone(ctx)
+		loc, err := s.dayZone(ctx, date)
 		if err != nil {
 			return nil, err
 		}
