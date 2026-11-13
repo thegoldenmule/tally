@@ -63,7 +63,7 @@ func TranscriptsResult(dg compose.Diagnostics) doctor.Result {
 		return doctor.Result{Status: doctor.Warn, Detail: detail + "; last error: " + b.LastError, Fix: "check logs/daemon.log"}
 	case b.Unknown > 0 || b.Oversized > 0:
 		return doctor.Result{Status: doctor.Warn, Detail: detail,
-			Fix: "a Claude Code update may have changed the transcript format; backfill skips lines it does not understand"}
+			Fix: "a Claude Code update may have changed the transcript format or added a line type tally does not list yet; backfill skips lines it does not understand"}
 	}
 	return doctor.Result{Status: doctor.OK, Detail: detail}
 }
