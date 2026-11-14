@@ -238,24 +238,99 @@ func TestBroadDirRule(t *testing.T) {
 		t.Fatalf("draft %+v (%s)", draft.Rule, draft.TestError)
 	}
 
-	// Enabled without test_on: refused, for a covered repo and for "/".
+	// Enabled, with or without test_on: refused, for covered repos, a repo
+	// root and "/".
+	create := func(value string, extra map[string]any) map[string]any {
+		args := map[string]any{"match": map[string]any{"kind": "dir", "value": value}, "project": "INT-MTG"}
+		for k, v := range extra {
+			args[k] = v
+		}
+		return args
+	}
 	for _, value := range []string{"/Users/me/notes", "/Users/me", "/Users/me/notes/site", "/"} {
-		txt := fails(t, cs, "create_rule", map[string]any{"match": map[string]any{"kind": "dir", "value": value}, "project": "INT-MTG", "priority": 130})
-		if !contains(txt, "a dir rule on "+value, "Create it with enabled false and test_on", "update_rule enabled:true") {
-			t.Errorf("%s: %s", value, txt)
+		for _, extra := range []map[string]any{{"priority": 130}, {"priority": 130, "enabled": true, "test_on": "2026-11-03"}} {
+			txt := fails(t, cs, "create_rule", create(value, extra))
+			if !contains(txt, "a dir rule on "+value, "only as a disabled draft", "enabled false", "update_rule enabled:true") {
+				t.Errorf("%s %v: %s", value, extra, txt)
+			}
 		}
 	}
-	if txt := fails(t, cs, "create_rule", map[string]any{"match": map[string]any{"kind": "dir", "value": "/Users/me"}, "project": "INT-MTG"}); !strings.Contains(txt, "notes-site") {
+	if txt := fails(t, cs, "create_rule", create("/Users/me", nil)); !strings.Contains(txt, "notes-site") {
 		t.Errorf("covered repos not named: %s", txt)
 	}
-	// Disabled, or with test_on, it is created; a dir beside the repos is not broad.
-	ok[ruleWriteOut](t, cs, "create_rule", map[string]any{"match": map[string]any{"kind": "dir", "value": "/Users/me"}, "project": "INT-MTG", "priority": 131, "enabled": false})
-	tested := ok[ruleWriteOut](t, cs, "create_rule", map[string]any{"match": map[string]any{"kind": "dir", "value": "/Users/me"}, "project": "INT-MTG",
-		"priority": 132, "test_on": "2026-11-03"})
-	if !tested.Rule.Enabled || tested.Test == nil {
-		t.Fatalf("tested %+v", tested)
+
+	// Disabled, it is created (and tested); enabling it is the last step,
+	// allowed with a warning.
+	home := ok[ruleWriteOut](t, cs, "create_rule", create("/Users/me", map[string]any{"priority": 131, "enabled": false, "test_on": "2026-11-03"}))
+	if home.Rule.Enabled || home.Test == nil || home.Warning != "" {
+		t.Fatalf("broad draft %+v", home)
 	}
-	ok[ruleWriteOut](t, cs, "create_rule", map[string]any{"match": map[string]any{"kind": "dir", "value": "/Users/me/notes-other"}, "project": "INT-MTG", "priority": 133})
+	on := ok[ruleWriteOut](t, cs, "update_rule", map[string]any{"rule_id": home.Rule.ID, "enabled": true})
+	if !on.Rule.Enabled || !contains(on.Warning, "a dir rule on /Users/me", "notes-site", "now enabled") {
+		t.Fatalf("enable broad %+v, warning %q", on.Rule, on.Warning)
+	}
+	// Already enabled, match unchanged: no refusal, no warning.
+	if again := ok[ruleWriteOut](t, cs, "update_rule", map[string]any{"rule_id": home.Rule.ID, "priority": 134}); again.Warning != "" || !again.Rule.Enabled {
+		t.Fatalf("priority change %+v", again)
+	}
+
+	// A narrow dir rule is created enabled; changing an enabled rule's
+	// match to a broad dir is refused unless the same call disables it.
+	narrow := ok[ruleWriteOut](t, cs, "create_rule", create("/Users/me/notes-other", map[string]any{"priority": 133}))
+	if !narrow.Rule.Enabled || narrow.Warning != "" {
+		t.Fatalf("narrow %+v", narrow)
+	}
+	broadMatch := map[string]any{"kind": "dir", "value": "/Users/me/notes"}
+	if txt := fails(t, cs, "update_rule", map[string]any{"rule_id": narrow.Rule.ID, "match": broadMatch}); !contains(txt, "a dir rule on /Users/me/notes", "notes-site", "does not change an enabled rule's match") {
+		t.Fatalf("retarget narrow: %s", txt)
+	}
+	const repoRuleAcmeWeb = "01M3VNBWG0VJS015VQ89PA6QME" // rules-config: repo acme-web, enabled
+	if txt := fails(t, cs, "update_rule", map[string]any{"rule_id": repoRuleAcmeWeb, "match": map[string]any{"kind": "dir", "value": "/"}}); !strings.Contains(txt, "a dir rule on /") {
+		t.Fatalf("retarget repo rule: %s", txt)
+	}
+	// Disabled at once it is allowed, and then enabled with a warning.
+	off := ok[ruleWriteOut](t, cs, "update_rule", map[string]any{"rule_id": narrow.Rule.ID, "match": broadMatch, "enabled": false, "test_on": "2026-11-03"})
+	if off.Rule.Enabled || off.Rule.Match.Value != "/Users/me/notes" || off.Test == nil {
+		t.Fatalf("retarget disabled %+v", off)
+	}
+	if on := ok[ruleWriteOut](t, cs, "update_rule", map[string]any{"rule_id": narrow.Rule.ID, "enabled": true}); !on.Rule.Enabled || on.Warning == "" {
+		t.Fatalf("enable retargeted %+v", on)
+	}
+	// Enabling and changing the match in one call is refused.
+	if txt := fails(t, cs, "update_rule", map[string]any{"rule_id": home.Rule.ID, "enabled": true, "match": map[string]any{"kind": "dir", "value": "/Users"}}); !strings.Contains(txt, "does not change an enabled rule's match") {
+		t.Fatalf("change and enable: %s", txt)
+	}
+}
+
+// TestDirValue: dir rule values are stored absolute, with ~ expanded.
+func TestDirValue(t *testing.T) {
+	t.Parallel()
+	f := serveScenario(t, loadScenario(t, "rules-config"), nil)
+	cs := session(t, f.server(composetest.Version))
+	home := userHome()
+	if home == "" {
+		t.Skip("no home directory")
+	}
+	r := ok[ruleWriteOut](t, cs, "create_rule", map[string]any{"match": map[string]any{"kind": "dir", "value": "~/tally-dir-value-test/"},
+		"project": "INT-MTG", "enabled": false})
+	if want := slashClean(home) + "/tally-dir-value-test"; r.Rule.Match.Value != want {
+		t.Fatalf("stored %q, want %q", r.Rule.Match.Value, want)
+	}
+	// "~" alone is the home directory: broad, so refused enabled.
+	if txt := fails(t, cs, "create_rule", map[string]any{"match": map[string]any{"kind": "dir", "value": "~"}, "project": "INT-MTG"}); !contains(txt, "a dir rule on "+slashClean(home), "covers the home directory") {
+		t.Fatalf("~: %s", txt)
+	}
+	for _, v := range []string{"notes", "./notes", "~bob/notes"} {
+		txt := fails(t, cs, "create_rule", map[string]any{"match": map[string]any{"kind": "dir", "value": v}, "project": "INT-MTG", "enabled": false})
+		if !strings.Contains(txt, "is not an absolute directory") {
+			t.Errorf("%s: %s", v, txt)
+		}
+	}
+	// update_rule stores the expanded value too.
+	u := ok[ruleWriteOut](t, cs, "update_rule", map[string]any{"rule_id": r.Rule.ID, "match": map[string]any{"kind": "dir", "value": "~/tally-dir-value-other"}})
+	if want := slashClean(home) + "/tally-dir-value-other"; u.Rule.Match.Value != want {
+		t.Fatalf("updated %q, want %q", u.Rule.Match.Value, want)
+	}
 }
 
 // TestRuleWrites covers create_rule and update_rule: problem texts passed

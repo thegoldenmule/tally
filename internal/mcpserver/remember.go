@@ -181,8 +181,8 @@ func reachOf(dir string, repos []repoDoc, home string) dirReach {
 	home = slashClean(home)
 	d := strings.TrimSpace(dir)
 	tilde := d == "~"
-	if home != "" && (tilde || strings.HasPrefix(d, "~/")) {
-		d = home + strings.TrimPrefix(d, "~")
+	if x, ok := expandHome(d, home); ok {
+		d = x
 	}
 	d = slashClean(d)
 	if d == "" {
@@ -237,10 +237,40 @@ func slashClean(p string) string {
 	return filepath.ToSlash(filepath.Clean(p))
 }
 
-// underDir reports whether p is dir or inside it (the engine's atOrBelow).
+// expandHome expands a leading "~" or "~/" in dir to home; ok is false
+// when dir has no such prefix or home is unknown.
+func expandHome(dir, home string) (string, bool) {
+	if home == "" || (dir != "~" && !strings.HasPrefix(dir, "~/")) {
+		return dir, false
+	}
+	return slashClean(home + strings.TrimPrefix(dir, "~")), true
+}
+
+// driveOf returns the drive letter prefix of a slash path ("C:"), or "".
+// Windows drive letters are case-insensitive, so [underDir] compares them
+// with EqualFold (on every OS: elsewhere such a path is relative and never
+// a dir rule's value, see dirValue).
+func driveOf(p string) string {
+	if len(p) >= 2 && p[1] == ':' && ('a' <= p[0] && p[0] <= 'z' || 'A' <= p[0] && p[0] <= 'Z') {
+		return p[:2]
+	}
+	return ""
+}
+
+// underDir reports whether p is dir or inside it (the engine's atOrBelow,
+// with drive letters compared case-insensitively).
 func underDir(p, dir string) bool {
 	if dir == "" || p == "" {
 		return false
+	}
+	if vp, vd := driveOf(p), driveOf(dir); vp != "" || vd != "" {
+		if !strings.EqualFold(vp, vd) {
+			return false
+		}
+		p, dir = p[len(vp):], dir[len(vd):]
+		if dir == "" || p == "" {
+			return dir == p
+		}
 	}
 	if p == dir {
 		return true
