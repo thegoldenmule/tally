@@ -7,6 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gofrs/flock"
+
+	"github.com/thegoldenmule/tally/internal/api/system"
 	"github.com/thegoldenmule/tally/internal/events"
 )
 
@@ -60,10 +63,33 @@ func (r *mcpRerender) Run(ctx context.Context, log *slog.Logger, render func(con
 			return
 		case <-r.wake:
 		}
-		rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		if err := render(rctx); err != nil {
+		if err := render(ctx); err != nil {
 			log.Warn("re-render claude plugin after an MCP setting change", "err", err)
 		}
-		cancel()
 	}
+}
+
+// mcpLockWait bounds how long a re-render waits for claude-plugin.lock
+// (a UI action or a CLI plugin command holds it while the claude CLI runs).
+var mcpLockWait = 2 * time.Minute
+
+// lockPlugin takes <data>/claude-plugin.lock, the lock the CLI's plugin
+// commands and the daemon's UI actions hold around a plugin action (each
+// renders), so a concurrent `tally claude repair` cannot write back a
+// .mcp.json the setting no longer wants: the re-render runs after it. The
+// re-render holds no other lock while it waits, so it cannot deadlock with
+// them. When the lock does not come within mcpLockWait it renders anyway:
+// a lost setting change is worse than a race.
+func lockPlugin(ctx context.Context, dataDir string, log *slog.Logger) (unlock func()) {
+	fl := flock.New(system.PluginLockPath(dataDir))
+	lctx, cancel := context.WithTimeout(ctx, mcpLockWait)
+	defer cancel()
+	if ok, err := fl.TryLockContext(lctx, 100*time.Millisecond); err != nil || !ok {
+		if ctx.Err() != nil {
+			return func() {}
+		}
+		log.Warn("re-render claude plugin without claude-plugin.lock", "err", err)
+		return func() {}
+	}
+	return func() { _ = fl.Unlock() }
 }

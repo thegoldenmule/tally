@@ -11,6 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gofrs/flock"
+
+	"github.com/thegoldenmule/tally/internal/api/system"
 	"github.com/thegoldenmule/tally/internal/app"
 	"github.com/thegoldenmule/tally/internal/app/compose"
 	"github.com/thegoldenmule/tally/internal/claudeplugin"
@@ -103,6 +106,25 @@ func TestMCPSettingRendersPlugin(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	wait(false)
 	put(`{"mcp":{"enabled":null}}`)
+	wait(true)
+
+	// While a plugin action holds claude-plugin.lock (a CLI `tally claude
+	// repair`, a UI action), the re-render waits for it, then runs.
+	fl := flock.New(system.PluginLockPath(p.DataDir))
+	if ok, err := fl.TryLock(); err != nil || !ok {
+		t.Fatalf("lock: %v %v", ok, err)
+	}
+	put(`{"mcp":{"enabled":false}}`)
+	time.Sleep(500 * time.Millisecond)
+	if !claudeplugin.MCPRendered(mkt) {
+		_ = fl.Unlock()
+		t.Fatal("the re-render ran while claude-plugin.lock was held")
+	}
+	if err := fl.Unlock(); err != nil {
+		t.Fatal(err)
+	}
+	wait(false)
+	put(`{"mcp":{"enabled":true}}`)
 	wait(true)
 	// The rest of the plugin is untouched by the switch.
 	if _, err := os.Stat(filepath.Join(mkt, filepath.FromSlash(claudeplugin.HooksFile))); err != nil {

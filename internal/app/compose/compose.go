@@ -244,7 +244,13 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 		if pm == nil {
 			return nil
 		}
-		res, err := (*pm).Render(ctx)
+		defer lockPlugin(ctx, p.DataDir, log)()
+		if ctx.Err() != nil {
+			return nil // shutting down while waiting for the lock
+		}
+		rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		res, err := (*pm).Render(rctx)
 		if err == nil {
 			log.Info("claude plugin re-rendered after an MCP setting change", "changed", res.Changed)
 		}
