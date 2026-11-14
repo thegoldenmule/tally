@@ -458,6 +458,38 @@ func TestInstallMCP(t *testing.T) {
 	}
 }
 
+// The plugin render and install run under the plugin lock, taken after
+// --no-mcp and after the install question; a lock that does not come skips
+// both with a warning, and the install still finishes.
+func TestInstallPluginLock(t *testing.T) {
+	s := newSetup(t, "supervised")
+	s.in.MCPOff = func(context.Context) error { s.w.add("mcp.off"); return nil }
+	s.in.LockPlugin = func(context.Context) (func(), error) {
+		s.w.add("lock")
+		return func() { s.w.add("unlock") }, nil
+	}
+	if err := s.in.Install(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	before(t, s.w, "mcp.off", "confirm")
+	before(t, s.w, "confirm", "lock")
+	before(t, s.w, "lock", "plugin.render")
+	before(t, s.w, "plugin.install", "unlock")
+	before(t, s.w, "unlock", "open")
+
+	s = newSetup(t, "supervised")
+	s.in.LockPlugin = func(context.Context) (func(), error) { return nil, errors.New("another plugin action is running") }
+	if err := s.in.Install(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if s.w.index("plugin.render") >= 0 || s.w.index("plugin.install") >= 0 || !s.w.opened {
+		t.Fatalf("busy lock: %v", s.w.log)
+	}
+	if !strings.Contains(s.out.String(), "another plugin action is running") || !strings.Contains(s.out.String(), "tally claude repair") {
+		t.Errorf("output:\n%s", s.out)
+	}
+}
+
 func TestUninstallStopsWhenPluginUninstallFails(t *testing.T) {
 	s := newSetup(t, "supervised")
 	ctx := context.Background()
