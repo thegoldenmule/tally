@@ -1,7 +1,7 @@
 // Vitest browser mode: the MCP switch on its own, and on the integrations screen against an
 // in-memory API (MSW service worker) that records the settings PUT.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { delay, http, HttpResponse } from 'msw'
+import { http, HttpResponse } from 'msw'
 import { setupWorker } from 'msw/browser'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -30,16 +30,17 @@ const status: ClaudeIntegration = {
 }
 
 let mcpEnabled = true
-let settingsDelay = 0
+let settingsGets = 0
+let settingsGate: Promise<void> | undefined
 let puts: unknown[] = []
 let failPut = false
 
 const worker = setupWorker(
   http.get('/api/integrations/claude', () => HttpResponse.json(status)),
   http.get('/api/settings', async () => {
-    const body = { timezone: 'UTC', resolved_timezone: 'UTC', mcp: { enabled: mcpEnabled } }
-    if (settingsDelay) await delay(settingsDelay)
-    return HttpResponse.json(body)
+    settingsGets++
+    if (settingsGate) await settingsGate
+    return HttpResponse.json({ timezone: 'UTC', resolved_timezone: 'UTC', mcp: { enabled: mcpEnabled } })
   }),
   http.put('/api/settings', async ({ request }) => {
     const body = (await request.json()) as { mcp?: { enabled?: boolean } }
@@ -60,7 +61,8 @@ afterAll(() => worker.stop())
 
 beforeEach(() => {
   mcpEnabled = true
-  settingsDelay = 0
+  settingsGets = 0
+  settingsGate = undefined
   puts = []
   failPut = false
   host = document.createElement('div')
@@ -125,15 +127,19 @@ describe('IntegrationsView MCP switch', () => {
     const label = page.getByText(LABEL, { exact: true })
     await expect.element(sw).toBeChecked()
     await expect.element(sw).toBeEnabled()
-    settingsDelay = 400
+    // Hold the settings refetch until the test lets it go.
+    let release = () => {}
+    settingsGate = new Promise<void>((r) => (release = r))
+    const gets = settingsGets
     await label.click()
     await expect.poll(() => puts).toEqual([{ mcp: { enabled: false } }])
-    // The PUT has answered and the refetch is on its way: still busy, never enabled on the old value.
-    await new Promise((r) => setTimeout(r, 150))
+    // The PUT has answered and the refetch is in flight: still busy, never enabled on the old value.
+    await expect.poll(() => settingsGets).toBeGreaterThan(gets)
     await expect.element(sw).toBeDisabled()
+    release()
+    settingsGate = undefined
     await expect.element(sw).toBeEnabled()
     await expect.element(sw).not.toBeChecked()
-    settingsDelay = 0
     await label.click()
     await expect.poll(() => puts.length).toBe(2)
     expect(puts[1]).toEqual({ mcp: { enabled: true } })

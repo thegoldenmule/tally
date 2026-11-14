@@ -110,8 +110,13 @@ func TestMCPSettingRendersPlugin(t *testing.T) {
 
 	// While a plugin action holds claude-plugin.lock (a CLI `tally claude
 	// repair`, a UI action), the re-render waits for it, then runs.
+	// The file appearing does not mean the re-render that wrote it has
+	// released the lock yet, so wait for it (bounded) rather than try once.
 	fl := flock.New(system.PluginLockPath(p.DataDir))
-	if ok, err := fl.TryLock(); err != nil || !ok {
+	lctx, lcancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ok, err := fl.TryLockContext(lctx, 10*time.Millisecond)
+	lcancel()
+	if err != nil || !ok {
 		t.Fatalf("lock: %v %v", ok, err)
 	}
 	put(`{"mcp":{"enabled":false}}`)
