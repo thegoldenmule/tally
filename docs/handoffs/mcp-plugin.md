@@ -124,3 +124,18 @@ Commands after the fixes:
 - `task check`: exit 0 (65 Go packages, `TestLifecycle`, vitest 558).
 - `task lifecycle`: pass, with every subtest passing.
 - `GOOS=windows` and `GOOS=linux` `go vet ./...`: clean.
+
+## 9. Review round 2
+
+- **Flaky lock test** (`267fc9c`): `TestMCPSettingRendersPlugin` tried `claude-plugin.lock` once, right after `.mcp.json` appeared. The re-render that wrote the file could still hold the lock. It now waits up to 5 s. The Vitest busy-state case holds the settings refetch on a gate instead of a delay.
+- **Plugin actions wait briefly for the lock.** `system.PluginLockWait` (2 s) applies to `claudeLocked` (the `tally claude install|repair|uninstall` commands, through the new `lockPluginFile`) and to the UI handlers' `lockPlugin`. An action started right after an MCP toggle therefore no longer fails with "another plugin action is running". A second click in the same daemon is still refused at once (`pluginMu.TryLock`).
+  - Tests: `TestClaudeCommandWaitsOutAShortHold` (CLI) and an extra case in `TestPluginLockAndProfileAdvice` (UI). Each holds the lock for 300 ms, and the action goes through. A lock that stays held is still refused, now after 2 s.
+- **`tally install` takes the lock for steps 4 and 5** (`Installer.LockPlugin`): the plugin render and install. It takes the lock after `--no-mcp`, which waits for the daemon's re-render, and after the install question, so the lock is never held while the user answers.
+  - If the lock does not come, both steps are skipped with a warning, and the install finishes with "run `tally claude repair`".
+  - No deadlock is possible. While holding the lock, the install only GETs `/api/settings` from the daemon, and no handler for that takes the lock. The daemon's re-render waits for the lock without holding anything else.
+  - Test: `TestInstallPluginLock`. The lifecycle test passes with the lock in place.
+- Commands:
+  - `go test -race -count=10 -run 'TestMCPSettingRendersPlugin|TestOnlyMCPSettingRerenders' ./internal/app/compose`: pass.
+  - `task lifecycle`: pass.
+  - `task check`: exit 0 (65 Go packages, vitest 558).
+  - `GOOS=windows` and `GOOS=linux` vet: clean.
