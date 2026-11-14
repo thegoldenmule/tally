@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Branch | `wp/mcp-edit`, rebased onto `origin/main` at `f763c37` (PR #42, wp/mcp-read) |
+| Branch | `wp/mcp-edit`, on `origin/main` at `52e18c8` (PR #43, wp/mcp-catalog; PR #42, wp/mcp-read, before it). Rebuilt as two commits on that base (see §4, "History") |
 | Date | 2026-11-13 |
 | Local OS | macOS (Darwin 27.2.0 arm64), Go 1.27 |
 | Plan | docs/MCP-PLAN.md §12.3 |
@@ -30,13 +30,12 @@
 | File | What |
 |---|---|
 | `internal/mcpserver/tools_day.go` | Tools 8–19, their input and output types, the write plumbing (`commandDoc`, `writeOut`, `writeErr`, `Server.command/write/writeResult/loadDay`), the accept retry (`changedProposals`), id checks for dismiss and ignore, and candidate matching for `resolve_conflict` |
-| `internal/mcpserver/server.go` | **Shared, allowed by the coordinator:** the `testHook func(point string)` field and the `hook(point)` helper, identical in names, signatures and comment to wp/mcp-catalog's (that branch defines `hook` in `tools_catalog.go`; whichever merges second deletes its copy) |
 | `internal/mcpserver/tools_day_test.go` | `TestDayTools`, `TestUndoAfterApprove`, `TestWriteResultNeverFails`, `TestWriteResultNamesNewProjects`, `TestWriteErr`, `TestCreateEntryDST`, `TestCommandDocsMatchAPI`, `TestInputNames`, `TestExportPrivacy`, and the write tools' `privacyProbe` |
-| `internal/mcpserver/accept_test.go` | `TestAcceptRace` (§10), `TestChangedProposals`, and `setHook` (identical to wp/mcp-catalog's; the second to merge deletes its copy) |
-| `internal/mcpserver/testdata/tools.golden.json` | Regenerated with `-update` after the rebase: 12 tools added |
+| `internal/mcpserver/accept_test.go` | `TestAcceptRace` (§10) and `TestChangedProposals`. It uses wp/mcp-catalog's `setHook` |
+| `internal/mcpserver/testdata/tools.golden.json` | Regenerated with `-update` on `52e18c8`: 12 tools added, 25 in all |
 | `docs/handoffs/mcp-edit.md` | This file |
 
-No other shared helper, server `instructions`, contract, API, `go.mod` or UI change.
+No shared file changes: the `testHook` field (`server.go`), `hook` (`tools_catalog.go`), `setHook`, `fixture.eventsSince` and `fixture.lastSeq` (`tools_catalog_test.go`) are wp/mcp-catalog's, now on main. No server `instructions`, contract, API, `go.mod` or UI change.
 
 ## 3. Tests and commands (local macOS)
 
@@ -60,7 +59,7 @@ No other shared helper, server `instructions`, contract, API, `go.mod` or UI cha
 | `TestInputNames`: no input property of any tool is `file_path`, `path`, `notebook_path`, `command`, `pattern`, `glob` or `url` | pass |
 | Mutation checks, each failing as expected: disabling the retry; skipping the missing-id check; dropping the 409 hint; retrying with the old hash; **retrying with `{all: true}`** (fails "all never takes a suggestion that appeared"); dropping the description and confidence comparison; failing `writeResult` on a catalog error; `s.catalog` instead of `catalogCovering` | as expected |
 | `go test -race ./internal/mcpserver/...` | ok |
-| `task check` | Go, lint, gen and lifecycle pass; vitest passed on rerun after a load flake (§8) |
+| `task check` | exit 0 (§8) |
 | `GOOS=windows go vet ./...`, `GOOS=linux go vet ./...` | clean |
 
 **Manual smoke** (first round; a `go build` binary in the session scratchpad, a temp data dir and a scratch `HOME`, see mcp-read §6). A Python driver held stdin open and piped `initialize`, `notifications/initialized`, `tools/list`, `status`, `create_entry` (today 09:00–09:30), `update_entry` (end 10:00, new description), `undo` of the update, `get_day`, `undo` of the create, then `get_day`:
@@ -79,7 +78,12 @@ No other shared helper, server `instructions`, contract, API, `go.mod` or UI cha
   - "Unchanged" for the retry means the id is still current (the id hashes date, span and project key) and its description and confidence are the same as at the first read.
   - With `all`, the retry sends the ids from the first read, so it never accepts suggestions that appeared after the read.
 - **Accept race test:** the inputs change through a user entry created (or a suggestion restored) through the API, not an appended `claude.hook` event. It goes through the same code path (any input change alters `inputs_hash`), and it is deterministic, with no wait for spool ingestion.
-- **Test seam:** the `testHook` field and `hook` helper are shared with wp/mcp-catalog (coordinator's decision), and the point is `accept_suggestions.before_write`. The test counts attempts itself.
+- **Test seam:** wp/mcp-catalog's `testHook` and `hook` (coordinator's decision), with the point `accept_suggestions.before_write`. The test counts attempts itself.
+- **History:** a plain `git rebase` onto `52e18c8` would have left every replayed commit unbuildable. wp/mcp-catalog declares `dayStatusOut`, `span`, `setHook`, `fixture.lastSeq` and `suggestionAt` too, and each later commit edits those same lines. So the branch was rebuilt on main from the final reviewed files (old head `5e4de87`), with the clashes resolved once, as two commits: code, then this handoff.
+  - `dayStatusOut` became `writeDayOut` (catalog's has a different shape).
+  - `span` became `parseSpan` (catalog's is a type in `remember.go`).
+  - `suggestionAt` became `suggestionStarting` (catalog's takes an exact RFC 3339 start).
+  - The duplicate `setHook`, `fixture.events` and `fixture.lastSeq` were deleted in favour of catalog's `setHook`, `eventsSince` and `lastSeq`.
 - **`dismiss_suggestions`, `resolve_conflict` `ignore`/`unignore`:** these read the day first (one extra GET) to check the ids, because the API records any id.
 - **`update_entry`:** changing the project clears the old task unless `task` is given; otherwise the API would refuse a task from another project. A `task` without `project` resolves within the entry's current project.
 - **`resolve_conflict` `give`:** the `candidate` fields act as filters (`project_id` and `task_id` also accept codes, and `billable` and `rule_id` are optional). The tool reads the day and sends the one matching candidate's exact key and rule id. No match, or several, is an error that lists the candidates. An unknown conflict on that path is the tool's own "not a current conflict … call get_day again". On `split_even` it is the API's 409 or 422.
@@ -103,10 +107,10 @@ None open. Read-back of statuses, the 409 reason detail (`errors[0].message`, `i
 
 ## 7. Suggested follow-ups
 
-- **After wp/mcp-catalog merges:**
-  - Add an export probe that approves with `set_day_status`, exports and reopens, so `TestPrivacyCanary` covers every write tool. `TestExportPrivacy` can then go.
-  - Whichever branch merges second deletes its duplicate `hook` (server.go here, tools_catalog.go there) and `setHook` (accept_test.go here, tools_catalog_test.go there).
+- Now that `set_day_status` is on main, add an export probe that approves with it, exports and reopens, so `TestPrivacyCanary` covers every write tool. `TestExportPrivacy` can then go. (Not done in this round: not in the review's scope.)
 
 ## 8. `task check`
 
-On the final tree, gen:check, lint, all 65 Go packages and `TestLifecycle` passed. That run's vitest step failed on this machine while it was overloaded (load about 14, Jamf at about 66 % CPU): three timing tests in `ui/src/timeline/commands.test.ts`, and on a lone rerun, vitest workers that failed to start plus a pure-function test hitting the 5 s timeout. No file under `ui/` differs from main. A further `task test:ui` once the load dropped: **26 files, 553 tests passed, exit 0**. An earlier full `task check` on the rebased branch (before the seam change, which touched only Go) was exit 0 including vitest. `go test -race ./internal/mcpserver/...` ok; `GOOS=windows` and `GOOS=linux` `go vet ./...` clean.
+**exit 0** in one run on the rebuilt head (`cdea77a`, on `52e18c8`): gen:check, lint, 65 Go packages ok, `TestLifecycle` pass, vitest 26 files and 553 tests passed. `go test -race ./internal/mcpserver/...` ok; `GOOS=windows` and `GOOS=linux` `go vet ./...` clean.
+
+Earlier rounds on this machine saw vitest time out while it was overloaded (load about 14, Jamf at about 66 % CPU): timing tests in `ui/src/timeline/commands.test.ts`, and once vitest workers that failed to start. The first lone `task test:ui` rerun also failed that way; a later one, with less load, passed. No file under `ui/` differs from main.
