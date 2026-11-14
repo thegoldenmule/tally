@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Name** | `tally`: binary `tally` (`tally.exe` on Windows), data directory `tally`, Claude plugin `tally@tally-local` |
-| **Updated** | 2026-11-04 (Phase 5 final catch-up, before v0.1.0) |
-| **Status** | Phases 0 to 5 merged; v0.1.0 is ready to be tagged by the owner (§12.5, `docs/RELEASING.md`). See the status notes in §15.3 |
+| **Updated** | 2026-11-13 (MCP catch-up, `docs/MCP-PLAN.md` §11) |
+| **Status** | Phases 0 to 5 merged; v0.1.0 is ready to be tagged by the owner (§12.5, `docs/RELEASING.md`). See the status notes in §15.3. The MCP server (`tally mcp`) has its own plan, `docs/MCP-PLAN.md`; its status is in §15.3 |
 | **Scope** | Everything except the Bizinta integration, which gets a seam (§18) and nothing more |
 | **Audience** | Implementing agents and their orchestrator |
 
@@ -36,6 +36,7 @@
 - No cloud or web Claude sessions. User-level hooks cannot see them.
 - No OAuth calendar providers or macOS EventKit. These are Phase 6.
 - No LLM-written descriptions. `claude -p` would send work summaries to Anthropic, which breaks the local-only rule. Descriptions come from deterministic templates (§6.5); opt-in summaries are a Phase 6 item.
+  - **MCP is not this.** `tally mcp` (MCP-PLAN.md) lets the user's own Claude client read and edit the timesheet when the user asks it to. tally still calls no LLM: Claude Code sends the tool results to the user's model provider, as part of a conversation the user started. It is on with the Claude plugin and has an off switch (`mcp.enabled`, Appendix B).
 - No code-signing certificates (Apple Developer ID, Windows Azure Artifact Signing). Binaries are unsigned in v1 (§12.4). EventKit in Phase 6 will need Apple signing.
 
 ### Hard constraints
@@ -43,6 +44,7 @@
   - fetching calendar data from the user's own calendar provider;
   - fetching update artifacts from the configured update source.
   Both are enforced in code by an egress allowlist (§10.6).
+  - **MCP:** `tally mcp` adds no egress of its own (it talks only to the loopback API). What its tools return enters the user's Claude conversation, so Claude Code sends it to the user's model provider (MCP-PLAN.md §7). Blob text never does.
 - **No telemetry.** The UI loads nothing from a CDN.
 - **The hook never blocks or alters Claude.**
   - It is async on every event except `SessionStart` and `SessionEnd`. Those two are sync, and the hook must finish in well under 1.5 s (C0: async is allowed there, but an async hook still running when the process exits can be killed).
@@ -89,6 +91,7 @@ flowchart LR
 | `tally hook` | Claude Code, on every hook event | Opens no DB and no network. Writes one spool file. Budget: p95 under 30 ms on macOS/Linux, under 60 ms on Windows |
 | `tally daemon` | Service manager or lazy spawn | Long-running and the single writer to SQLite. Serves the UI and API |
 | `tally <cmd>` | User | Calls the daemon API when it is running. A few offline commands (`rebuild`, `doctor`) take the lock instead |
+| `tally mcp` | Claude Code, one per session, from the plugin's `.mcp.json` | MCP over stdio. A bearer-token client of the daemon API (it starts the daemon lazily), with no listener of its own. MCP-PLAN.md |
 
 The spool directory is the only interface between hook and daemon. This means:
 - The hook works when the daemon is down.
@@ -322,6 +325,7 @@ CREATE TABLE projection_checkpoints (name TEXT PRIMARY KEY, last_seq INTEGER NOT
   - `Draft.ExpectedVersion`: `0` = no check (`events.ExpectAny`, the zero value), `-1` = the stream must be new (`events.ExpectNew`), `n > 0` = the stream must be at exactly `n`. It is checked against the stream version at the moment the draft is appended, including earlier drafts of the same batch. A draft whose id already exists is skipped and the stored envelope returned (idempotent ingest); its expected version is not checked.
   - Commands run through `store.Commander.Command(ctx, fn)`: `fn` reads projections (`Tx.DB()`) and events inside one IMMEDIATE transaction, stages blobs (`Tx.PutBlob`) and returns drafts, which are appended and projected before commit. So the 423 day-lock check and approve's `entries_hash` check stay atomic. If `fn` returns an error, nothing is written.
   - Commands that touch entries on an **approved** day are rejected with HTTP 423 (Locked). The UI offers "Reopen day", which emits `day.reopened`, and then retries.
+- **Actor:** `user`, `daemon`, `cli` or `mcp`. User commands take it from the request context (`events.ActorFrom`, default `user`); the API sets `mcp` or `cli` from the `X-Tally-Actor` header on bearer-token requests only (§9, §10.5; CCR MCP-1). No projector reads it, so a new value needs no migration or upcaster.
 - **Forward compatibility:** the store accepts any event type. Projectors **skip types and versions they don't know** and count them. This is what lets an older binary keep events a newer binary wrote after a rollback (§12.3).
 
 ### 5.3 Event catalog (v1)
@@ -669,6 +673,8 @@ The API is code-first. `tally openapi > api/openapi.yaml` generates the spec, an
 - **K (sources).** Calendar test fetches through `egress` with exactly the source's rules and reports only the first refused redirect hop in `hosts_needing_approval`; nothing is sent to an unapproved host. `allow_private` (add, test, `PATCH`; §10.6) is per source.
 - **L (conflicts).** `POST /api/days/{date}/conflicts/{id}/resolve` runs in one `store.Command`: the day lock, the conflict lookup in the in-transaction DayModel and every event, so a resolution is one undo step. An overlap gives A (B is trimmed, cut in two, or deleted) or splits evenly; a conflict with candidates (multitasking, fragmented, rule ties) turns the time no entry or gap mark covers into entries with the candidate's key. Parties are named by value (`entry_id`, or the candidate `key` plus `rule_id`), never by position.
 
+**MCP (CCR MCP-1, MCP-2; MCP-PLAN.md).** `tally mcp` is a client of this API, not a new surface: its 25 tools wrap existing operations (and the `unarchive*` operations MCP-2 added). Header `X-Tally-Actor` (`mcp` or `cli`; anything else is a 400) sets the event actor, and is honoured only with the bearer token; a cookie request is always `user`. The setting `mcp.enabled` is read by the server before each tool call. The MCP layer wraps none of `listEvents`, `stream`, `exportEvents`, `runDoctor`, settings, calendars, integrations, updates, purge, rebuild, backup or rule delete.
+
 **Endpoints outside the OpenAPI spec** (WP D; plain mux handlers, CLI-facing): `GET /auth?code=` (one-time code → session cookie), `POST /auth/code` and `POST /auth/sign-out-all` (bearer only; the latter rotates `session.key`), `GET /control/health`, `POST /control/stop` and `GET /control/diagnostics` (bearer only; the last serves the daemon's ingester totals and projector skip counters to `tally doctor`).
 
 **Rules for the API:**
@@ -741,6 +747,7 @@ What `tally install` does:
   - Browser: `tally open` gets a one-time code from the daemon (valid 60 seconds) and opens `GET /auth?code=…`. The daemon sets an `HttpOnly; SameSite=Strict` cookie, an HMAC keyed by a separate, rotatable `session.key` (0600; `tally open --sign-out-all` rotates it), valid 7 days, and redirects to `/`. **Implemented as:** the cookie slides: each authenticated use extends it, and a session unused for 7 days expires.
   - Because the cookie survives restarts, updates and bookmarks (on the preferred port), users rarely need `tally open` again.
   - Any unauthenticated UI request gets a small static page that says "Run `tally open`" and explains why.
+- **`X-Tally-Actor`** (MCP-1): honoured only after the bearer token is accepted; ignored on cookie requests, so a browser cannot claim another actor.
 - No CORS headers. Strict CSP. `X-Frame-Options: DENY`.
 
 ### 10.6 Egress allowlist
@@ -775,9 +782,12 @@ The template is embedded in the binary (`internal/claudeplugin/template/`, Go `t
                                               "description":"Local time-tracking capture (generated; do not edit)",
                                               "author":{"name":"tally"}}
   plugins/tally/hooks/hooks.json             (§4.1, absolute binary path + --data-dir + --plugin-version)
+  plugins/tally/.mcp.json                    only while mcp.enabled is on: {"mcpServers":{"tally":{"command":"<data>/bin/tally",
+                                              "args":["mcp","--data-dir","<data>"]}}} (MCP-PLAN.md §3)
   plugins/tally/README.md
 ```
 - `claude plugin init` makes a skills-directory plugin, **not** a marketplace plugin, so it is not used.
+- **`.mcp.json` (MCP-PLAN.md §3):** `MCPCommand(dataDir, exe)` beside `HookCommand` gives `<data>/bin/tally[.exe]`, or the absolute invoked exe before install, and never `tally-hook`. `RenderConfig.MCP` is tri-state: on renders the file, off leaves it out (`removeStale` deletes an old one), unknown keeps what is on disk (a CLI render with no running daemon cannot read the setting). The daemon re-renders when `settings.changed` touches `mcp.enabled`. `.mcp.json` is swapped in before `plugin.json`. Claude Code registers the server as `plugin:tally:tally`, with tools named `mcp__plugin_tally_tally__<tool>`.
 - The rendered output is validated with `claude plugin validate <dir> --strict` in tests. That test is skipped when the `claude` CLI is absent.
 - C0 (2.1.317): relative-path plugins in a directory marketplace **load in place**. Install copies the plugin into `~/.claude/plugins/cache/<mkt>/<plugin>/<version>/`, but sessions load the folder (`CLAUDE_PLUGIN_ROOT` = folder). A re-render, including a version bump, takes effect at the next session start with no CLI call. There is no fallback: if the folder is missing at session start, the plugin fails with `cache-miss` and no hooks run, so render without ever removing the live folder.
 - Optionally run `claude plugin update tally@tally-local -s user -y --json` after a version bump, only so that `plugin list` shows the new `version`.
@@ -896,7 +906,7 @@ claude plugin marketplace remove tally-local --scope user
 ```
 tally/
   main.go                       (cobra-cli)          owner: P0
-  cmd/                          (cobra-cli add …)    one file per command; owner = WP that implements it
+  cmd/                          (cobra-cli add …)    one file per command; owner = WP that implements it (cmd/mcp.go: tally mcp; cmd/claudeMcp.go: tally claude mcp)
   internal/
     model/                      C6   shared types: DayModel, Proposal, Entry, Settings, Inputs, LocalDate (no logic)
     app/                        C6 interface, D skeleton, Phase 3 wiring   Service{Start,Stop} registry + RunDaemon lifecycle
@@ -906,6 +916,7 @@ tally/
     app/doctorchecks/           P3   doctor checks that need the store, plugin or calendar
     app/scenario/               P3   C5 scenarios → events + spool (E2E test support; stagecmd for Playwright)
     hook/                       A    fast path (no heavy imports)
+    mcpserver/                  MCP  the tally mcp server: tools by tier, connection manager, privacy shaping, mcp.enabled gate (component `mcp`; MCP-PLAN.md)
     spool/                      C1→A,B  record type (contract), writer (A), reader (B)
     claudeplugin/               C6 interface → A  template + renderer + CLI wrapper + status (Manager interface used by D's install)
     events/                     C2→B catalog, envelope, registry, upcasters
@@ -1213,6 +1224,19 @@ Status (Phase 5, done):
 | P5-release | merged (#27) | The signed release pipeline and `docs/RELEASING.md` (§12.4, §12.5) |
 | P5-final | this change | Module rename to `github.com/thegoldenmule/tally`, docs catch-up before v0.1.0 |
 
+#### MCP server (separate plan: docs/MCP-PLAN.md)
+
+| WP | Status | Notes |
+|---|---|---|
+| mcp-plan | merged (#39) | `docs/MCP-PLAN.md`: stdio subcommand, 25 tools in four tiers, privacy, decisions |
+| mcp-contracts | merged (#40) | go-sdk v1.8.0 (CCR MCP-1), actor `mcp` and the `X-Tally-Actor` header, setting `mcp.enabled` |
+| mcp-unarchive | merged (#41) | Unarchive for clients, projects and tasks (CCR MCP-2); the Projects page's Show archived and Unarchive |
+| mcp-read | merged (#42) | `tally mcp`, `internal/mcpserver`, read tools 1–6, the privacy canary and the tools golden |
+| mcp-edit | in review | Timesheet write tools 8–19, the accept retry |
+| mcp-catalog | in review | `suggest_rule`, catalog and rule writes, `archive_project`, `set_day_status` (`requiresUserInteraction`), the `review_day` prompt |
+| mcp-plugin | in review | `.mcp.json` rendering, `tally install --no-mcp`, `tally claude mcp on\|off\|status`, the Integrations switch, doctor and status lines |
+| mcp-docs | this change | User guide, operations, README, this catch-up, the VM checklist |
+
 #### Phase 6: Later (separate plans)
 - Google Calendar API (user-supplied Desktop OAuth client, loopback + PKCE, "In production" status to avoid 7-day tokens).
 - Microsoft Graph (public client, loopback + PKCE; admin consent is often needed in work tenants).
@@ -1272,6 +1296,7 @@ After each phase, launch the verifier agent with: "Review main at <sha> against 
 | API | huma contract tests; 409 path; security middleware |
 | UI | Vitest for the interval mirror (same vectors) and reducers; Vitest browser mode for pointer logic; Playwright E2E for drag/resize/create/drop, keyboard editing, DST via `timezoneId` and `page.clock`; accessibility checks (labels, focus order) |
 | System | Install/update/rollback/uninstall per OS in CI; egress allowlist test; `doctor` snapshot |
+| MCP (MCP-PLAN.md §10) | Each tool against an in-process composed daemon over in-memory transports (refusals passed through verbatim, `HH:MM` and DST); the accept race; the privacy canary over every tool's output; the `tools/list` golden (`internal/mcpserver/testdata/tools.golden.json`) with tiers, annotations and `requiresUserInteraction` on `set_day_status` only; `actor=mcp` on writes; daemon down and the off switch; stdio cleanliness of the real binary; `.mcp.json` render modes and `claude plugin validate --strict`; the lifecycle `mcp` subtests (real stdio, after update, `--no-mcp`) |
 | Capture (real `claude`) | Hooks fire without an Anthropic login, so the A track runs a real-`claude` integration test in CI with `CLAUDE_CONFIG_DIR=$(mktemp -d)` and `claude --plugin-dir <rendered> -p x`. It expects `SessionStart`, `UserPromptSubmit`, `StopFailure` (`authentication_failed`) and `SessionEnd` (`other`). The marketplace install/load-in-place test also needs no login |
 
 **Global DoD for every WP:**
