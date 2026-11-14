@@ -10,9 +10,13 @@
 **As built.** The code follows this plan in substance. Each WP's handoff in `docs/handoffs/` lists its deviations and why: `mcp-contracts.md`, `mcp-unarchive.md`, `mcp-read.md`, `mcp-edit.md`, `mcp-catalog.md`, `mcp-plugin.md`. The ones a reader is most likely to trip over:
 - Output field names differ in places (for example `get_day` totals are `entry_minutes` and friends, and `task` is left out rather than `null`); the tools golden, `internal/mcpserver/testdata/tools.golden.json`, is the contract.
 - `update_project` and `archive_project` select the item with `item` (an id or code), not `id`/`code`; `suggest_rule` also returns `create_rule_args`; `update_rule` takes `test_on` too.
-- CLI renders ask a running daemon for `mcp.enabled` and are `unknown` only without one (§3 had them always `unknown`); `tally install --no-mcp` turns the setting off before the plugin step.
+- CLI renders ask a running daemon for `mcp.enabled` and are `unknown` only without one (§3 had them always `unknown`); `tally install --no-mcp` turns the setting off before the plugin step, and warns rather than aborts when the daemon's re-render is slow. Renders take `claude-plugin.lock`.
+- Broad `dir` rules (`/`, home or above, or at or above a known repo root) are only created disabled and tested first: `suggest_rule` drafts them disabled with `test_on` and a `warning`, `create_rule` refuses them enabled, and `update_rule` will not turn an enabled rule into one (`mcp-catalog.md`).
+- `set_day_status` approves the entries as they are at call time (it reads `entries_hash` itself); the description tells the model to re-read and confirm with the user if anything changed.
+- The accept retry treats a changed description or confidence as a changed suggestion; dismiss, restore, ignore and unignore check their ids first; writes are never retried, and a result never fails once its write was applied (`mcp-edit.md`).
+- `engine.inputsHash` leaves `mcp` out, so toggling MCP does not make in-flight accepts and approves stale (`mcp-plugin.md` §8).
 - §6's read-only snippet (deny `mcp__plugin_tally_tally__*`, allow the read tools) does not work, because deny rules beat allow rules. The user guide denies each write tool by name instead.
-- The hook budget acceptance in §12.2 was waived; linking the SDK costs about 2–3 ms at p95 per hook exec, and a hook-only `tally-hook` binary is the follow-up (OPERATIONS.md, known limitations).
+- The hook budget acceptance in §12.2 was waived; linking the SDK costs about 2–3.5 ms at p95 per hook exec, and a hook-only `tally-hook` binary is the follow-up (OPERATIONS.md, known limitations).
 
 ## 0. Summary of decisions
 

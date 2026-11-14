@@ -34,7 +34,7 @@ Override it with `--data-dir <dir>` or `TALLY_DATA_DIR` (the flag wins). Use a s
   exports/                 CSV and JSON exports
   logs/daemon.log          the daemon's log (size-rotated)
   logs/hook-errors.log     the hook's error log (size-capped)
-  claude-plugin.lock       lock held during a plugin install, repair or uninstall
+  claude-plugin.lock       lock held during a plugin install, repair or uninstall, and while the daemon re-renders the plugin for mcp.enabled
   purge-state.json         time of the last purge (shown as last_purge in GET /api/system)
   secrets.json             only on headless Linux without a Secret Service (calendar secrets)
 ```
@@ -198,7 +198,7 @@ tally is a local service for a single user. The design assumes other programs on
 - **Unsigned binaries** (see [Self-update](#self-update)): integrity comes from the minisign signature checked by the updater, not from the operating system.
 - **A running `tally mcp` keeps the old binary until its Claude session ends.** Each Claude session starts its own `tally mcp`. After a self-update, that process keeps running the binary it started from (on macOS and Linux the old file stays open after the rename). It still works, because the API contract is additive, and its `status` tool reports `version_skew`; a new session gets the new server.
 - **On Windows, a running `tally mcp` holds `bin\tally.exe` open.** Windows does not delete a running executable. While a Claude session has `tally mcp` running, the deferred delete of `tally uninstall --purge-data` (and of `bin\` without it) cannot remove that file, so the directory is left behind until you delete it by hand. After an update, the session's server runs the old binary, now `bin\tally.prev`, and the prune of that file fails; the daemon logs a warning and tries again at its next update check. Close Claude sessions before you uninstall.
-- **Linking the MCP SDK costs every hook exec a little.** `tally hook` runs the full `tally` binary, which now includes the MCP SDK: about +2 to +3 ms at p95 per hook exec on macOS (measured in `docs/handoffs/mcp-read.md`; SDK package init is about 0.1 to 0.7 ms of it, the rest is the larger binary). A separate hook-only `tally-hook` binary, which the plugin renderer already prefers when it exists, is the planned fix.
+- **Linking the MCP SDK costs every hook exec a little.** `tally hook` runs the full `tally` binary, which now includes the MCP SDK: about 2 to 3.5 ms more at p95 per hook exec on macOS (measured in `docs/handoffs/mcp-read.md`; SDK package init is about 0.1 to 0.7 ms of it, and the rest is most likely the 1.9 MB larger binary under the exec scanner). A separate hook-only `tally-hook` binary, which the plugin renderer already prefers when it exists, is a follow-up.
 - **`--data-dir` and a registered service.** When a launchd (or other supervised) registration exists, starting the daemon on demand (`tally mcp`, `tally open`, `tally start`, `tally claude mcp on|off`) asks the service manager, which starts the installed data directory's daemon, even if `--data-dir` names another one; the command then times out. The plugin always passes the installed data directory, so it is not affected. Test with another data directory under a scratch `HOME`.
 
 ## Repository setup
