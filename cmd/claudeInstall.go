@@ -44,6 +44,11 @@ var claudeInstallCmd = &cobra.Command{
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "Installed %s (scope %s) from %s.\nNew Claude Code sessions record activity; running sessions pick it up when they restart.\n",
 			claudeplugin.PluginID, claudeplugin.Scope, m.MarketplaceDir())
+		if p, err := claudePaths(); err == nil {
+			if line := installMCPNotice(contextOf(cmd), p, true); line != "" {
+				fmt.Fprintln(cmd.OutOrStdout(), line)
+			}
+		}
 		return nil
 	},
 }

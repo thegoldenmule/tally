@@ -7,5 +7,9 @@ The plugin registers command hooks that run `{{.Command}}` on Claude Code
 events. The hook writes one redacted record per event to the tally spool in
 `{{.DataDir}}`. It never prints, never blocks a tool and always exits 0.
 
+While tally's MCP setting is on (`tally claude mcp status`), `.mcp.json`
+declares the `tally mcp` server, so Claude can read and edit the timesheet.
+Turn it off with `tally claude mcp off` or on the Integrations page.
+
 Manage it with `tally claude status`, `tally claude repair` and
 `tally claude uninstall`.

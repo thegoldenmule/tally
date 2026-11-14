@@ -2,7 +2,7 @@
 // screen shows the data directory, takes a backup, lists events and runs the doctor, and the
 // integrations screen reports the Claude plugin. The daemon's Claude config is a scratch dir, and
 // nothing here clicks Install, Repair or Uninstall, so no claude CLI ever runs.
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 
@@ -113,6 +113,48 @@ test('integrations: status of the Claude plugin, with the CLI present or absent'
   }
   // Nothing was changed in Claude's config by looking.
   await expect(page.getByRole('button', { name: 'Confirm uninstall' })).toHaveCount(0)
+})
+
+// The MCP switch (docs/MCP-PLAN.md §3): mcp.enabled through the settings API, and the daemon's
+// re-render adds or removes the plugin's .mcp.json. It ends where it started (on), so the specs
+// after it see the default. (The switch is not part of any day's inputs hash.)
+test('integrations: the MCP switch renders and removes .mcp.json', async ({ page }) => {
+  const mcpFile = path.join(process.env.E2E_DATA_DIR!, 'claude-marketplace', 'plugins', 'tally', '.mcp.json')
+  const enabled = async () => ((await (await page.request.get('/api/settings')).json()) as { mcp: { enabled: boolean } }).mcp.enabled
+  await signIn(page)
+  expect(await enabled()).toBe(true)
+  await expect.poll(() => existsSync(mcpFile)).toBe(true)
+  const server = (JSON.parse(readFileSync(mcpFile, 'utf8')) as { mcpServers: Record<string, { command: string; args: string[] }> }).mcpServers.tally
+  expect(server.args).toEqual(['mcp', '--data-dir', process.env.E2E_DATA_DIR!])
+  expect(path.isAbsolute(server.command)).toBe(true)
+
+  await page.goto('/#/integrations')
+  const label = 'Claude can read and edit your timesheet (MCP)'
+  const sw = page.getByRole('switch', { name: label })
+  await expect(sw).toBeChecked()
+  await expect(page.getByText('sent to your Claude model provider')).toBeVisible()
+
+  // A day's inputs hash before the switch: an open review tab's accept must not turn stale.
+  const day = new Date().toISOString().slice(0, 10)
+  const inputsHash = async () => ((await (await page.request.get(`/api/days/${day}`)).json()) as { inputs_hash: string }).inputs_hash
+  const hashBefore = await inputsHash()
+
+  await page.getByText(label, { exact: true }).click() // the label text toggles it
+  await expect(sw).not.toBeChecked()
+  await expect.poll(enabled).toBe(false)
+  expect(await inputsHash()).toBe(hashBefore)
+  await expect.poll(() => existsSync(mcpFile)).toBe(false)
+  // The rest of the plugin stays.
+  expect(existsSync(path.join(path.dirname(mcpFile), 'hooks', 'hooks.json'))).toBe(true)
+
+  await page.getByText(label, { exact: true }).click()
+  await expect(sw).toBeChecked()
+  await expect.poll(enabled).toBe(true)
+  await expect.poll(() => existsSync(mcpFile)).toBe(true)
+
+  const log = await page.request.get('/api/events?limit=1000')
+  const events = ((await log.json()) as { events: { type: string; actor?: string; data: { key?: string } }[] }).events
+  expect(events.filter((e) => e.type === 'settings.changed' && e.data.key === 'mcp.enabled' && e.actor === 'user').length).toBeGreaterThanOrEqual(2)
 })
 
 test('live: the screen loads with its empty state', async ({ page }) => {
