@@ -105,7 +105,7 @@ var installCmd = &cobra.Command{
 			in.Open = nil
 		}
 		if installNoMCP {
-			in.MCPOff = func(ctx context.Context) error { return installMCPOff(ctx, p) }
+			in.MCPOff = func(ctx context.Context) error { return installMCPOff(ctx, cmd.OutOrStdout(), p) }
 		}
 		in.MCPNotice = func(ctx context.Context, installed bool) string { return installMCPNotice(ctx, p, installed) }
 		return in.Install(contextOf(cmd))
@@ -160,9 +160,11 @@ func newInstaller(cmd *cobra.Command, p runtime.Paths) (*install.Installer, erro
 }
 
 // installMCPOff is --no-mcp: the daemon is up at this step, so set
-// mcp.enabled to false through it and wait for its re-render to remove
-// .mcp.json (the install's own render then reads the same setting).
-func installMCPOff(ctx context.Context, p runtime.Paths) error {
+// mcp.enabled to false through it and give its re-render a moment to remove
+// .mcp.json. Only a refused PUT is an error. A slow or failed re-render is a
+// warning: the setting is off, the install's own render (step 4) reads it
+// and removes the file, and installMCPNotice checks the result afterwards.
+func installMCPOff(ctx context.Context, w io.Writer, p runtime.Paths) error {
 	c := daemonFor(ctx, p)
 	if c == nil {
 		return errNoDaemon
@@ -171,22 +173,35 @@ func installMCPOff(ctx context.Context, p runtime.Paths) error {
 		return err
 	}
 	if waitMCPRendered(p.ClaudeMarketplace, false, mcpRenderWait) {
-		return fmt.Errorf("the daemon did not remove %s", filepath.Join(p.ClaudeMarketplace, filepath.FromSlash(claudeplugin.MCPFile)))
+		fmt.Fprintf(w, "Warning: the daemon has not removed %s yet; the plugin render below removes it.\n",
+			filepath.Join(p.ClaudeMarketplace, filepath.FromSlash(claudeplugin.MCPFile)))
 	}
 	return nil
 }
 
-// installMCPNotice is the line after the plugin step: the MCP notice while
-// MCP is on, how to turn it on while it is off (an earlier off is kept on
-// reinstall), nothing when the plugin was not installed.
+// installMCPNotice is what follows the plugin step (and `tally claude
+// install`). With the plugin installed: the MCP notice while .mcp.json is
+// rendered; how to turn MCP on while it is off (an earlier off is kept on
+// reinstall); with the setting unknown and nothing rendered (no daemon),
+// that it takes effect once the daemon renders the plugin. In every case a
+// warning with advice when the setting and the rendered file disagree.
 func installMCPNotice(ctx context.Context, p runtime.Paths, pluginInstalled bool) string {
-	if !pluginInstalled {
-		return ""
+	mode, rendered := mcpModeOf(ctx, p), claudeplugin.MCPRendered(p.ClaudeMarketplace)
+	var lines []string
+	if pluginInstalled {
+		switch {
+		case mode == claudeplugin.MCPOff:
+			lines = append(lines, mcpOffNotice)
+		case rendered:
+			lines = append(lines, mcpNotice)
+		case mode == claudeplugin.MCPUnknown:
+			lines = append(lines, mcpPendingNotice)
+		}
 	}
-	if mcpModeOf(ctx, p) == claudeplugin.MCPOff {
-		return "Claude's MCP access to your timesheet is off; turn it on with `tally claude mcp on`."
+	if a := claudeplugin.MCPAdvice(mode, rendered); a != "" {
+		lines = append(lines, "Warning: "+a)
 	}
-	return mcpNotice
+	return strings.Join(lines, "\n")
 }
 
 // expandWindowsEnv expands %VAR% references the way the Windows shell does.
