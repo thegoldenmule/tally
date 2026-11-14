@@ -2,10 +2,21 @@
 
 | | |
 |---|---|
-| **Status** | Decisions agreed 2026-11-13 (§13); no code yet. Next: `wp/mcp-contracts` |
+| **Status** | Implemented (2026-11-13): every WP in §12 is built; see "As built" below and PLAN.md §15.3 for what is merged |
 | **Date** | 2026-11-13 |
 | **Builds on** | `docs/PLAN.md` §4.1, §5.1–5.3, §9, §10.5, §11, §15, §16; `docs/OPERATIONS.md` "Security model" |
 | **Branches** | `wp/mcp-contracts`, `wp/mcp-read`, `wp/mcp-edit`, `wp/mcp-catalog`, `wp/mcp-plugin`, `wp/mcp-docs` |
+
+**As built.** The code follows this plan in substance. Each WP's handoff in `docs/handoffs/` lists its deviations and why: `mcp-contracts.md`, `mcp-unarchive.md`, `mcp-read.md`, `mcp-edit.md`, `mcp-catalog.md`, `mcp-plugin.md`. The ones a reader is most likely to trip over:
+- Output field names differ in places (for example `get_day` totals are `entry_minutes` and friends, and `task` is left out rather than `null`); the tools golden, `internal/mcpserver/testdata/tools.golden.json`, is the contract.
+- `update_project` and `archive_project` select the item with `item` (an id or code), not `id`/`code`; `suggest_rule` also returns `create_rule_args`; `update_rule` takes `test_on` too.
+- CLI renders ask a running daemon for `mcp.enabled` and are `unknown` only without one (§3 had them always `unknown`); `tally install --no-mcp` turns the setting off before the plugin step, and warns rather than aborts when the daemon's re-render is slow. Renders take `claude-plugin.lock`.
+- Broad `dir` rules (`/`, home or above, or at or above a known repo root) are only created disabled and tested first: `suggest_rule` drafts them disabled with `test_on` and a `warning`, `create_rule` refuses them enabled, and `update_rule` will not turn an enabled rule into one (`mcp-catalog.md`).
+- `set_day_status` approves the entries as they are at call time (it reads `entries_hash` itself); the description tells the model to re-read and confirm with the user if anything changed.
+- The accept retry treats a changed description or confidence as a changed suggestion; dismiss, restore, ignore and unignore check their ids first; a write that may have been applied is never repeated (the accept retry resends only after a 409 `inputs_hash` refusal), and a result never fails once its write was applied (`mcp-edit.md`).
+- `engine.inputsHash` leaves `mcp` out, so toggling MCP does not make in-flight accepts and approves stale (`mcp-plugin.md` §8).
+- §6's read-only snippet (deny `mcp__plugin_tally_tally__*`, allow the read tools) does not work, because deny rules beat allow rules. The user guide denies each write tool by name instead.
+- The hook budget acceptance in §12.2 was waived; linking the SDK costs about 2–3.5 ms at p95 per hook exec, and a hook-only `tally-hook` binary is the follow-up (OPERATIONS.md, known limitations).
 
 ## 0. Summary of decisions
 
@@ -45,7 +56,7 @@
 | Rules: an identical rule (same match and priority) is a 409; `updateRule` needs the full body (`priority, enabled, match, then`) plus an optional `expected_version` or `If-Match`; the version comes from the `ETag` of `GET /api/rules/{id}`; rule delete is a hard `rule.deleted` | `internal/commands/catalog/rules.go:133-152`, `:176-209`; `api/openapi.yaml:1821-1842`; `ui/src/routes/rules/RulesView.tsx:42-80` |
 | `testRule` tests a stored rule as if it were enabled, so a disabled draft can be tested | `internal/commands/catalog/rules.go` (TestRule sets `rule.Enabled = true`, around `:282-288`) |
 | "Remember this" exists **only in the UI**: `ruleFrom` uses the longest overlapping Claude lane to make a `repo` rule (priority 100), or else the meeting title to make an anchored `calendar_title_regex` rule (110), then a confirm dialog POSTs `/api/rules` | `ui/src/timeline/SelectionPanel.tsx:226-239`; `ui/src/timeline/RememberThisDialog.tsx` |
-| Archive is one-way: projects, clients and tasks have no unarchive (the patch bodies have no `archived` field, and the user guide says so) | `api/openapi.yaml:1427-1447`; `docs/USER-GUIDE.md` "Projects" |
+| ~~Archive is one-way~~ (true when this plan was written). **Now reversible:** `POST /api/{clients,projects,tasks}/{id}/unarchive` and the `*.unarchived` events (CCR MCP-2, `wp/mcp-unarchive`), and the Projects page's Unarchive | `docs/ccr/MCP-2.md`; `docs/handoffs/mcp-unarchive.md`; `docs/USER-GUIDE.md` "Projects" |
 | Undo and redo cover entry and day events only, not catalog or rules | `PLAN.md` §9, "Phase 4 H" |
 | Hook capture keeps these `tool_input` keys: `file_path, path, notebook_path, pattern, glob, command, description (≤512 B), url, query, subagent_type, skill`. `tool_response` is reduced to its size | `PLAN.md` §4.3 step 3 |
 | In-process test daemon pattern: `compose.Options{Plugin: plugintest.NewFake(), IsolateClaude: true}`, `app.RunDaemon` on port 0, then `client.Connect` | `internal/app/compose/compose_test.go:40-69` |

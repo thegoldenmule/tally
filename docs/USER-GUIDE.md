@@ -2,7 +2,7 @@
 
 This guide covers every screen of the web UI, how tally decides what to suggest, how it handles time zones, the command line, and what to do when something is wrong. For installation and a short tour, see the [README](../README.md). For the data directory, backups, updates and the security model, see [OPERATIONS.md](OPERATIONS.md).
 
-Contents: [Opening the UI](#opening-the-ui) · [Day](#day) · [Week](#week) · [Projects](#projects) · [Rules](#rules) · [Sources](#sources) · [Integrations](#integrations) · [Live](#live) · [System](#system) · [Settings](#settings) · [How inference works](#how-inference-works) · [Time zones and DST](#time-zones-and-dst) · [Command reference](#command-reference) · [Troubleshooting](#troubleshooting)
+Contents: [Opening the UI](#opening-the-ui) · [Day](#day) · [Week](#week) · [Projects](#projects) · [Rules](#rules) · [Sources](#sources) · [Integrations](#integrations) · [Claude (MCP)](#claude-mcp) · [Live](#live) · [System](#system) · [Settings](#settings) · [How inference works](#how-inference-works) · [Time zones and DST](#time-zones-and-dst) · [Command reference](#command-reference) · [Troubleshooting](#troubleshooting)
 
 ## Opening the UI
 
@@ -208,8 +208,206 @@ Route `#/integrations`. The state of the Claude Code plugin:
 - policy blockers (managed settings such as `allowManagedHooksOnly`, `disableAllHooks`, or `tally@tally-local` disabled) and plugin errors,
 - **Install**, **Repair** and **Uninstall** (uninstall asks to confirm). If the `claude` CLI cannot be found, an action shows the exact commands to run by hand,
 - **Transcript retention**: Claude Code deletes transcripts after `cleanupPeriodDays` (30 by default). The page shows the current value and offers a one-click raise to 365. It backs up `~/.claude/settings.json`, edits only that key and needs explicit confirmation; it only raises the value.
+- **Claude MCP access**: the switch **Claude can read and edit your timesheet (MCP)**, which sets `mcp.enabled`, with a line saying whether it is on. See [Claude (MCP)](#claude-mcp).
 
 A daemon follows one Claude profile for life: the `CLAUDE_CONFIG_DIR` of whatever started it. If you use several profiles, the advice on this page names the one tally tracks.
+
+## Claude (MCP)
+
+The Claude plugin also gives Claude Code an MCP server, `tally mcp`, so you can work on your timesheet in a Claude conversation: "what is still open on Tuesday?", "book 14:00 to 15:30 yesterday to ACME-API", "remember that this repo is ACME". Claude calls tally's tools, and the tools call the same local API as the web UI. So the same rules apply: an approved day is locked, an edit based on an old view is refused, and every change is an ordinary event that an open Day screen shows at once.
+
+### On with the plugin
+
+The server is on whenever the Claude plugin is installed. The plugin declares it in `<data>/claude-marketplace/plugins/tally/.mcp.json`, and Claude Code starts it at the start of each session. `/mcp` lists it as `plugin:tally:tally`, and its tools are named `mcp__plugin_tally_tally__<tool>`. Once the plugin declares the server, `tally install` says so in one line after the plugin step.
+
+The setting behind it is `mcp.enabled` (on by default). To turn it off, use any of these:
+
+- `tally install --no-mcp`. It turns the setting off before the plugin is rendered, and a later reinstall without the flag keeps it off. If the daemon is slow to update the plugin, the install warns and carries on; its own plugin render then leaves the server out.
+- The **Claude can read and edit your timesheet (MCP)** switch on [Integrations](#integrations).
+- `tally claude mcp off`. `tally claude mcp on` turns it back on, and `tally claude mcp status` shows the state.
+
+Off removes `.mcp.json` from the plugin. The change applies to new Claude sessions, or to a running session after `/reload-plugins`. A server that is already running refuses every tool except `status` within 30 seconds, and tells Claude that only you can turn it back on.
+
+### What Claude can do
+
+There are 25 tools in four tiers. As with any MCP tool, Claude Code asks for your permission before it runs one, unless you have allowed it ([below](#a-read-only-setup) is a snippet that allows the read tools and denies the rest).
+
+**Read.** These change nothing.
+
+| Tool | In plain words |
+|---|---|
+| `status` | tally's version and the server's, the time zone, today, the ISO week, the snap grid, and whether MCP is on. It works while MCP is off |
+| `get_day` | One day: entries, suggestions, gaps, gap marks, conflicts, totals, the status and the count of unresolved items. With `detail: full` it also lists meetings, Claude activity per repo and branch, and commits |
+| `get_week` | One ISO week: each day's status, minutes, unresolved count and time per project |
+| `list_projects` | Clients, projects and tasks with their codes (archived ones on request) |
+| `list_rules` | Rules in priority order, ties, and the repos tally knows |
+| `test_rule` | What a rule would map on a day, as if it were enabled, and which rules shadow it or tie with it |
+| `suggest_rule` | Drafts a rule from the evidence under an entry or a suggestion: step 1 of [Remember this](#remember-this-in-chat). It saves nothing |
+
+**Timesheet writes.** Each one except `export` returns a `correlation_id`, and `undo` reverses it ([below](#writes-and-undo)). `export` only writes a file, so there is nothing to undo.
+
+| Tool | In plain words |
+|---|---|
+| `accept_suggestions` | Turn suggestions into entries, by id or all of the day's |
+| `dismiss_suggestions` | Hide suggestions, or show dismissed ones again. Ids must be the day's current (or dismissed) suggestions; one already in the asked-for state is left alone with a note |
+| `create_entry` | Add an entry. `HH:MM` times are on the given day, in its time zone; for an entry that crosses midnight, Claude gives the end as a full date and time, and the entry becomes two, one per day |
+| `update_entry` | Move or resize an entry, assign, change or clear its project and task, or change its description or billable flag |
+| `split_entry` | Cut an entry in two |
+| `merge_entries` | Merge entries into the earliest one; the others are deleted |
+| `delete_entries` | Delete entries |
+| `fill_gap` | Book part of a gap to a project, or mark it as break, personal, non-billable or unknown |
+| `unmark_gap` | Remove a gap mark |
+| `resolve_conflict` | Give a conflict's time to one party, split it evenly, ignore it or show it again, as the [conflicts drawer](#conflicts-drawer) does. Ignore and show again check the conflict id the same way dismiss does |
+| `undo` | Undo one write by its `correlation_id`, or redo it |
+| `export` | Export approved days to a CSV or JSON file in `<data>/exports/`. Claude gets the file's path and counts, not its content |
+
+**Catalog and rule writes.** `undo` does not cover these (it covers entries and days, as in the UI). Reverse one with another edit: archive what you created, disable a rule, rename back.
+
+| Tool | In plain words |
+|---|---|
+| `create_project` | Add a client, a project or a task |
+| `update_project` | Rename or recode a client, project or task, change its billable default or external ids, or move a project to another client. An archived item is refused: unarchive it first |
+| `archive_project` | Archive a client, project or task, or unarchive it with `restore`. Archive is reversible, as on [Projects](#projects); Claude is told to confirm with you before archiving |
+| `create_rule` | Save a rule: step 2 of Remember this. It can be saved disabled and tested on a past day first; a broad directory rule can only be saved that way ([below](#broad-directory-rules)) |
+| `update_rule` | Enable, disable, reprioritise, rematch or retarget a rule. Rules cannot be deleted through MCP; disable one instead, or delete it on [Rules](#rules). It will not turn an enabled rule into a broad directory rule |
+
+**Gated.**
+
+| Tool | In plain words |
+|---|---|
+| `set_day_status` | Approve a day, or reopen an approved one. It always asks you first (below) |
+
+There is also one prompt, `review_day`, which asks Claude to walk you through a day's gaps, conflicts, suggestions that need a project and low-confidence suggestions, propose the tool calls, and wait for your go-ahead. Claude Code offers MCP prompts as slash commands.
+
+Some things are deliberately out of reach: settings, calendars, the Claude plugin itself, updates, backups, purge, rebuild, the event log, and deleting rules. Use the UI or the command line for those.
+
+### Approve and reopen always ask
+
+`set_day_status` carries Claude Code's `requiresUserInteraction` flag, so Claude Code asks you on every call, in every permission mode (including `bypassPermissions`), with no "don't ask again"; allow rules do not skip it. Where no one can answer the question (`dontAsk` mode, and headless `claude -p` runs), the call is denied. Claude is also told never to approve or reopen a day unless you asked for it in the conversation.
+
+Approving approves the entries as they are when the call runs, not as they were when you reviewed them. Claude is told to read the day again just before, and to check with you if anything changed since your review. (The UI's Approve day is stricter: it is refused if the day changed since the screen loaded.)
+
+To be asked even if the flag ever stops working, add an `ask` rule to your Claude Code settings (`~/.claude/settings.json`). Ask rules beat allow rules and also prompt in `bypassPermissions` mode:
+
+```json
+{
+  "permissions": {
+    "ask": ["mcp__plugin_tally_tally__set_day_status"]
+  }
+}
+```
+
+### Writes and undo
+
+Every timesheet write except `export` returns a `correlation_id` (unless it changed nothing). Ask Claude to undo it ("undo that"), and it calls `undo` with that id; `redo` puts it back. As in the UI, undo is refused when the change was already undone, when a later change touched the same fields, or when the day has been approved since (reopen it first). Undo does not cover the catalog and rule writes; see above.
+
+tally never repeats a write that may have been applied. If the connection to the daemon breaks during a write, Claude is told the change may or may not have been applied, and to read the day before trying again. The one write tally sends a second time is the [accept retry](#accepting-suggestions-on-today), and only after the daemon refused the first one (so it was not applied). Once a write has been applied, the tool reports it, with its `correlation_id`, even if reading the day back afterwards fails; the note then tells Claude not to repeat the call.
+
+Dismissing, restoring, ignoring and showing again check the ids against the day first. A made-up id, or one from another day, is refused with the valid ids listed, and nothing is written. Repeating one of these (dismissing an already dismissed suggestion, say) does nothing and says so.
+
+### Remember this in chat
+
+The chat version of [Remember this](#remember-this) takes two steps, and you confirm in between:
+
+1. Claude calls `suggest_rule` on an entry or a suggestion. tally drafts the rule from the evidence under it: the Claude activity that overlaps it most gives a repository rule, or a directory rule for work outside git; otherwise the counted meeting that overlaps it most gives a meeting-title rule. The draft maps to the item's project unless you name another one, and it says whether an identical rule already exists.
+2. Claude shows you the draft. Once you agree, it calls `create_rule` with it.
+
+Any rule can be tried before it changes anything: Claude creates it **disabled** with a past day to test on (`create_rule` with `enabled: false` and `test_on`), shows you what it would map, then enables it (`update_rule enabled: true`).
+
+#### Broad directory rules
+
+A directory rule matches all Claude activity at or below its folder, repos included. A rule on your home directory would tie with every repo rule under it (leaving that time unmapped) and take over repos that have no rule. So tally treats a directory rule as **broad** when it is `/` (or a drive root), your home directory or a folder above it, or a known repo's root or a folder above one, and it insists on the test-first flow:
+
+- `suggest_rule` drafts a broad directory rule disabled, with a day to test it on, and a `warning` that names the repos it would also match.
+- `create_rule` refuses to create a broad directory rule enabled, even with `test_on`; create it disabled, look at the matches, then enable it.
+- `update_rule` refuses to change an enabled rule's match into a broad directory, unless the same call disables it. Enabling a broad rule whose match did not change is allowed (that is the last step of the flow), and the result carries a `warning` saying what else it matches.
+
+Directory values are stored absolute: `~` and `~/…` are expanded to your home directory when the rule is saved, and a relative value is refused.
+
+### Accepting suggestions on today
+
+On today's date, Claude's own tool calls are recorded as Claude activity while you talk to it (below), so today's suggestions can change between Claude reading the day and accepting. `accept_suggestions` handles that: if the day changed, it reads it again once, and retries if every suggestion you asked for is still there with the same description and confidence. If one is gone or changed, nothing is accepted and Claude gets the current suggestions to choose from. With "accept all", the retry accepts only the suggestions of the first read, never one that appeared since.
+
+### Timesheet work in Claude shows up as activity
+
+The plugin's hooks record MCP calls like any other Claude tool call, so time spent on your timesheet in Claude is tracked as Claude activity, in the repo you started Claude in (or the directory, outside git). That is real time. If you always do your timesheet from the same directory, a [directory rule](#rules) on it maps that time to an admin project (if that directory is your home directory or holds repos, it is [broad](#broad-directory-rules), so test it first). Editing a past day adds activity to today, not to the day you edited.
+
+For these calls the hooks keep the tool's name, a `description` argument cut to 512 bytes (in the redacted hook payload, which retention purges), and the size of the result, never the result itself. It all stays on your machine.
+
+### What is sent to your model provider
+
+What a tool returns goes into the conversation, so Claude Code sends it to your Claude model provider, as it does with any tool result. `tally mcp` itself talks only to the local daemon.
+
+- **Sent when Claude calls a tool (it is the timesheet):** project, client and task names, codes and external ids; entry descriptions, times and minutes; meeting titles, times, status and your RSVP; repo names and root paths, directory paths and branch names; commit subjects and short hashes; rules with their match values (including an organizer address you typed into a rule); totals and day statuses.
+- **Never sent:**
+  - Checked by a test, which plants marker values and checks that no tool's output contains them: the text of your prompts and commands and Claude's last messages; meeting links (they can carry passcodes) and meeting organizers; your repos' git email and remote URL; your identity emails.
+  - Never read by the MCP server at all: errors, compaction summaries and other stored text (no API endpoint serves stored text); calendar URLs and passwords and attendee addresses (the server never calls the calendar API, and its meeting output has no link, organizer or attendee field); the event log; the settings snapshot (`status` gives only the time zone, today, the grid and whether MCP is on).
+
+There is no setting that exposes more. To send nothing, turn MCP off.
+
+### A read-only setup
+
+There is no read-only mode in tally; Claude Code's permission rules do it. Deny rules beat allow rules, so deny each write tool by name. In `~/.claude/settings.json`:
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "mcp__plugin_tally_tally__status",
+      "mcp__plugin_tally_tally__get_day",
+      "mcp__plugin_tally_tally__get_week",
+      "mcp__plugin_tally_tally__list_projects",
+      "mcp__plugin_tally_tally__list_rules",
+      "mcp__plugin_tally_tally__test_rule",
+      "mcp__plugin_tally_tally__suggest_rule"
+    ],
+    "deny": [
+      "mcp__plugin_tally_tally__accept_suggestions",
+      "mcp__plugin_tally_tally__dismiss_suggestions",
+      "mcp__plugin_tally_tally__create_entry",
+      "mcp__plugin_tally_tally__update_entry",
+      "mcp__plugin_tally_tally__split_entry",
+      "mcp__plugin_tally_tally__merge_entries",
+      "mcp__plugin_tally_tally__delete_entries",
+      "mcp__plugin_tally_tally__fill_gap",
+      "mcp__plugin_tally_tally__unmark_gap",
+      "mcp__plugin_tally_tally__resolve_conflict",
+      "mcp__plugin_tally_tally__undo",
+      "mcp__plugin_tally_tally__export",
+      "mcp__plugin_tally_tally__create_project",
+      "mcp__plugin_tally_tally__update_project",
+      "mcp__plugin_tally_tally__archive_project",
+      "mcp__plugin_tally_tally__create_rule",
+      "mcp__plugin_tally_tally__update_rule",
+      "mcp__plugin_tally_tally__set_day_status"
+    ]
+  }
+}
+```
+
+The `allow` list only saves you the questions for the read tools; leave it out to be asked for those too. Do not deny `mcp__plugin_tally_tally__*` and allow the read tools: the deny would win.
+
+### Other MCP clients (works, unsupported)
+
+`tally mcp` is a plain stdio MCP server, so other MCP clients (Claude Desktop, other agents) can run it. tally does not configure them for you, and only the Claude Code plugin is tested. Point the client at the installed binary:
+
+```json
+{
+  "mcpServers": {
+    "tally": {
+      "command": "/Users/me/Library/Application Support/tally/bin/tally",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Use `<data>/bin/tally` (`tally.exe` on Windows, with backslashes escaped in JSON) and add `"--data-dir", "<data>"` to `args` if you use a data directory other than the default. In such a client:
+
+- `mcp.enabled` still applies: with it off, every tool but `status` refuses.
+- Turning MCP off does not remove the server from that client's config; remove it yourself.
+- `requiresUserInteraction` is a Claude Code feature. Other clients see `set_day_status` marked as destructive, plus the server's instructions, but may not ask you. Check what yours does before you allow it.
+- What the client sends to its model is up to that client.
 
 ## Live
 
@@ -255,6 +453,8 @@ Route `#/settings`. Change fields, then **Save settings** (or **Discard changes*
 | Server and backups | Preferred port (`server.preferred_port`) | 47615 | 1024 to 65535 (next start) |
 | | Daily backups to keep (`backups.daily_keep`) | 7 | 1 to 60 |
 
+One setting is not on this page: `mcp.enabled` (on by default) decides whether Claude can read and edit your timesheet through MCP. Its switch is on [Integrations](#integrations), and `tally claude mcp on|off` sets it too; see [Claude (MCP)](#claude-mcp).
+
 Durations are written like `90s`, `10m`, `1h30m` or `7d`. Setting the retention to 0 means new prompts and commands are not stored at all; lowering it purges older text within hours.
 
 ## How inference works
@@ -297,7 +497,7 @@ The commands below are the user-facing ones; `tally <command> --help` shows ever
 
 | Command | What it does | Key flags |
 |---|---|---|
-| `tally install` | Copy the binary to `<data>/bin`, put it on PATH, register autostart, start the daemon, render (and optionally install) the Claude plugin, open the UI | `--claude`, `--no-claude`, `--no-open` |
+| `tally install` | Copy the binary to `<data>/bin`, put it on PATH, register autostart, start the daemon, render (and optionally install) the Claude plugin, open the UI | `--claude`, `--no-claude`, `--no-open`, `--no-mcp` (turn off [Claude's MCP access](#claude-mcp) before the plugin is rendered; a later reinstall keeps it off) |
 | `tally uninstall` | Reverse install: Claude plugin first, then autostart, daemon, PATH and `<data>/bin` | `--purge-data` (also delete the data directory), `-y` (do not ask) |
 | `tally start`, `stop`, `restart` | Start, stop or restart the daemon. `stop` exits cleanly, so launchd and systemd leave it stopped until the next login, `tally start` or Claude session | |
 | `tally status` | Daemon status | `--json` |
@@ -313,8 +513,11 @@ The commands below are the user-facing ones; `tally <command> --help` shows ever
 | `tally claude install` | Register the local marketplace and install `tally@tally-local` at user scope | |
 | `tally claude repair` | Re-render the plugin, re-add the marketplace, reinstall and enable | |
 | `tally claude uninstall` | Uninstall the plugin and remove the marketplace | |
+| `tally claude mcp on`, `off` | Turn [Claude's MCP access](#claude-mcp) on or off (the `mcp.enabled` setting). Starts the daemon if needed, waits up to 10 s for it to re-render the plugin, and says whether it did. Applies to new Claude sessions, or after `/reload-plugins` | |
+| `tally claude mcp status` | `mcp: on\|off\|unknown, rendered: yes\|no`, the `.mcp.json` path when the file is rendered, and advice when the two disagree | |
+| `tally mcp` | The MCP server itself, over stdin and stdout. The plugin runs it; you only run it by hand for [another MCP client](#other-mcp-clients-works-unsupported). It starts the daemon when it is down | `--data-dir` |
 
-These run in your shell's environment (your PATH and `CLAUDE_CONFIG_DIR`).
+These run in your shell's environment (your PATH and `CLAUDE_CONFIG_DIR`). `tally claude status` also prints the MCP line, in its text output only: `--json` (and the Integrations page model) has no MCP fields yet, a known gap; use `tally claude mcp status`.
 
 **Updates**
 
@@ -352,6 +555,26 @@ Start with `tally doctor`. Each check shows ok, warn, fail or skip, with a fix. 
 - *A policy blocks it*: managed settings with `allowManagedHooksOnly`, `disableAllHooks` or similar. The page names the setting. tally still reads transcripts, so you get suggestions, but without live capture.
 - *The CLI cannot be found*: see [below](#the-claude-cli-is-not-found-by-the-daemon).
 - After an install or update, **sessions that were already open keep the old hooks**; they pick up the new plugin when they next start.
+- *"Another plugin action is running"*: plugin install, repair, uninstall and the daemon's re-render after an MCP switch share one lock (`<data>/claude-plugin.lock`). Commands and the Integrations buttons wait up to 2 seconds for it; if another action holds it longer, try again when that one finishes.
+
+### Claude does not have the tally tools
+
+`/mcp` in Claude Code should list `plugin:tally:tally`. If it does not:
+
+1. `tally claude mcp status`. `mcp: off` means the setting is off: `tally claude mcp on`, or the switch on Integrations. `mcp: on, rendered: no` means the plugin has not caught up: `tally restart` re-renders it.
+2. Start a new Claude session, or run `/reload-plugins` in the open one. Claude Code reads the plugin's servers when a session starts.
+3. `tally claude status` (or Integrations): the plugin must be installed and enabled. If it is not, see [the plugin is broken](#the-claude-plugin-is-broken).
+4. `tally doctor`: the `claude_plugin` check ends with `mcp: on, rendered: yes` and warns, with `tally restart` as the fix, when the setting and the plugin disagree.
+
+If the tools are listed but every one except `status` answers "tally's MCP access is turned off", the setting is off; only you can turn it back on.
+
+### A tally tool says the daemon is not running
+
+The message reads "tally's daemon is not running and could not be started: … Run `tally start` or `tally doctor`." `tally mcp` starts the daemon by itself when it is down, so this means the start failed. Run `tally start` and read its error, or `tally doctor`, then ask Claude again. After a failed start, the server waits about 5 seconds before it tries again.
+
+### Claude's tally tools are behind after an update
+
+A running Claude session keeps the `tally mcp` it started with, so after `tally update` it still runs the old version. That keeps working, because the daemon's API only ever adds things, but the session does not see new tools or fixes. The `status` tool reports `version_skew: true` in that case. Start a new Claude session to get the new server.
 
 ### No events are arriving
 

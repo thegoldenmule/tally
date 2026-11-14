@@ -2,7 +2,7 @@
 
 A local time tracker for people who work with Claude Code. It watches what you do (Claude Code activity, calendar meetings, git commits, sleep), drafts a timesheet for each day, and lets you fix it in a web UI before you approve and export it.
 
-Everything stays on your machine. tally is one Go binary: a small daemon on `127.0.0.1`, an embedded web UI, and a Claude Code plugin that records hook events. Nothing leaves the machine except calendar fetches from the providers you add, and update checks if you turn them on (they are off by default). Both go through an allowlist in code. There is no telemetry, the UI loads nothing from a CDN, and the `claude` CLI calls the daemon makes run with Claude Code's non-essential traffic disabled, so tally never causes Anthropic traffic of its own.
+tally keeps your data on your machine. It is one Go binary: a small daemon on `127.0.0.1`, an embedded web UI, and a Claude Code plugin that records hook events. tally itself sends nothing off the machine except calendar fetches from the providers you add, and update checks if you turn them on (they are off by default). Both go through an allowlist in code. There is no telemetry, the UI loads nothing from a CDN, and the `claude` CLI calls the daemon makes run with Claude Code's non-essential traffic disabled, so tally never causes Anthropic traffic of its own. The one way your timesheet can leave the machine is through Claude itself: the plugin also lets Claude read and edit your timesheet through MCP (on by default), and what Claude reads there while you ask it about your timesheet (project names, entry descriptions, meeting titles, commit subjects, never your prompts or commands) is sent by Claude Code to your Claude model provider. `tally claude mcp off` turns it off.
 
 - **Capture.** A user-level Claude Code plugin records every session in every repo. The hook never blocks or changes Claude.
 - **Infer.** Turns, calendar meetings, commits and sleep become suggested time blocks, with evidence and a confidence level. Rules map repos, branches, paths and meetings to projects.
@@ -27,7 +27,7 @@ On macOS, a binary downloaded with a browser carries the quarantine attribute. C
 | Binary | Copies itself to `<data>/bin/tally`. This copy is the one that self-updates, so run it from there. |
 | PATH | Windows: adds `<data>\bin` to your user `Path`. macOS and Linux: links `~/.local/bin/tally` to the installed copy if that directory is on your PATH, otherwise prints the line to add. It never edits shell profiles. |
 | Autostart | macOS: a launchd agent in `~/Library/LaunchAgents`. Linux: a `systemd --user` unit, or `~/.config/autostart/tally.desktop` without systemd. Windows: a value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. Then it starts the daemon. |
-| Claude plugin | Renders a local plugin marketplace in `<data>/claude-marketplace`, and (after asking, or with `--claude`) installs `tally@tally-local` at user scope through the `claude` CLI. Use `--no-claude` to skip. |
+| Claude plugin | Renders a local plugin marketplace in `<data>/claude-marketplace`, and (after asking, or with `--claude`) installs `tally@tally-local` at user scope through the `claude` CLI. Use `--no-claude` to skip. The plugin also declares tally's MCP server (see [Privacy](#privacy)); `--no-mcp` turns that off. |
 | UI | Opens the web UI, unless you pass `--no-open`. |
 
 `<data>` is `~/Library/Application Support/tally` on macOS, `~/.local/share/tally` on Linux and `%LOCALAPPDATA%\tally` on Windows. Override it with `--data-dir` or `TALLY_DATA_DIR`.
@@ -49,6 +49,7 @@ The screens and their shortcuts are described in the [user guide](docs/USER-GUID
 - **Retention:** prompt and command text is purged after 90 days by default (setting `prompt_retention_days`; `0` stores none, `-1` keeps everything). Events stay, so the timesheet is unaffected.
 - **Purge now:** `tally purge --kind text --before 2026-10-01` deletes stored text older than a date.
 - **Backups** are full copies of the database, so they keep purged text until they are pruned (7 daily backups by default). Rollback backups and failed-update backups are pruned along with text retention and removed by `tally purge`, and `hook_payload` blobs are purged with text retention. After a purge the database is checkpointed and its freed pages are zeroed (`secure_delete`). Database files are mode `0600`.
+- **Claude (MCP):** while the Claude plugin is installed, Claude can read and edit your timesheet through tally's MCP server. When you ask it to, the timesheet data it reads (projects, entries and their descriptions, meeting titles, repo and branch names and root paths, directory paths, which can contain your user name, commit subjects, and rule values such as an organizer address you typed into a rule) goes into the conversation and so to your Claude model provider; prompt and command text, meeting links and calendar secrets never do. Turn it off with `tally claude mcp off`, `tally install --no-mcp` or the switch on the Integrations page. Details are in the [user guide](docs/USER-GUIDE.md#claude-mcp).
 - **Calendar secrets** (ICS URLs, CalDAV passwords) live in the OS keychain. Headless Linux without a Secret Service falls back to a `0600` file, and `tally doctor` warns about it.
 - Details, including the security model, are in [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
@@ -77,7 +78,7 @@ task dev       # daemon in dev mode plus the Vite dev server
 
 ## Documentation
 
-- [User guide](docs/USER-GUIDE.md): every screen, how inference works, time zones, the command reference, troubleshooting.
+- [User guide](docs/USER-GUIDE.md): every screen, Claude (MCP), how inference works, time zones, the command reference, troubleshooting.
 - [Operations](docs/OPERATIONS.md): data directory, backups, retention, rebuild, logs, self-update, security model, release and repo setup.
 - [Releasing](docs/RELEASING.md): how a signed release is built, published and verified, and how to turn updates on.
 - [VM checklist](docs/VM-CHECKLIST.md): the manual checks CI cannot do.
