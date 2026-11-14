@@ -41,8 +41,9 @@ export function IntegrationsView() {
       if (error) toast(actionFailure(error, 'Could not change Claude MCP access.').message, 'error')
       else toast(on ? 'Claude MCP access is on' : 'Claude MCP access is off', 'success')
     } finally {
-      setMcpBusy(false)
+      // Busy until the refetch settles, so the switch never shows the old value while enabled.
       await qc.invalidateQueries({ predicate: isPathQuery('/api/settings') })
+      setMcpBusy(false)
     }
   }
 

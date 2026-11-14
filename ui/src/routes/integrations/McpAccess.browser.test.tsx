@@ -1,7 +1,7 @@
 // Vitest browser mode: the MCP switch on its own, and on the integrations screen against an
 // in-memory API (MSW service worker) that records the settings PUT.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { http, HttpResponse } from 'msw'
+import { delay, http, HttpResponse } from 'msw'
 import { setupWorker } from 'msw/browser'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -12,6 +12,8 @@ import type { ClaudeIntegration } from './IntegrationsPanel'
 import { IntegrationsView } from './IntegrationsView'
 import { McpAccess, type McpAccessProps } from './McpAccess'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const LABEL = 'Claude can read and edit your timesheet (MCP)'
 
 const status: ClaudeIntegration = {
   claude_cli: { found: true, path: '/usr/local/bin/claude', version: '2.1.325' },
@@ -28,12 +30,17 @@ const status: ClaudeIntegration = {
 }
 
 let mcpEnabled = true
+let settingsDelay = 0
 let puts: unknown[] = []
 let failPut = false
 
 const worker = setupWorker(
   http.get('/api/integrations/claude', () => HttpResponse.json(status)),
-  http.get('/api/settings', () => HttpResponse.json({ timezone: 'UTC', resolved_timezone: 'UTC', mcp: { enabled: mcpEnabled } })),
+  http.get('/api/settings', async () => {
+    const body = { timezone: 'UTC', resolved_timezone: 'UTC', mcp: { enabled: mcpEnabled } }
+    if (settingsDelay) await delay(settingsDelay)
+    return HttpResponse.json(body)
+  }),
   http.put('/api/settings', async ({ request }) => {
     const body = (await request.json()) as { mcp?: { enabled?: boolean } }
     puts.push(body)
@@ -53,6 +60,7 @@ afterAll(() => worker.stop())
 
 beforeEach(() => {
   mcpEnabled = true
+  settingsDelay = 0
   puts = []
   failPut = false
   host = document.createElement('div')
@@ -73,18 +81,19 @@ function mount(over: Partial<McpAccessProps> = {}) {
 describe('McpAccess', () => {
   it('shows the switch on, the privacy line and when a change takes effect', async () => {
     mount()
-    const sw = page.getByRole('switch', { name: 'Claude can read and edit your timesheet (MCP)' })
+    const sw = page.getByRole('switch', { name: LABEL })
     await expect.element(sw).toBeChecked()
     expect(page.getByTestId('mcp-privacy').element().textContent).toContain('sent to your Claude model provider')
     expect(host.textContent).toContain('/reload-plugins')
   })
 
-  it('reports a change', async () => {
+  it('toggles from its label text, and is described by the privacy line', async () => {
     const onChange = mount()
-    // The switch role is react-aria's hidden input; its visible track (a label) covers it and
-    // takes the click, so the actionability check is skipped.
-    await page.getByRole('switch').click({ force: true })
+    await page.getByText(LABEL, { exact: true }).click()
     expect(onChange).toHaveBeenCalledWith(false)
+    const input = page.getByRole('switch', { name: LABEL }).element()
+    expect(input.getAttribute('aria-describedby')).toBe('mcp-privacy')
+    expect(document.getElementById('mcp-privacy')?.textContent).toContain('sent to your Claude model provider')
   })
 
   it('shows off, and is disabled while loading or saving', async () => {
@@ -110,16 +119,22 @@ describe('IntegrationsView MCP switch', () => {
     )
   }
 
-  it('turns MCP off and on with a partial settings PUT', async () => {
+  it('turns MCP off and on with a partial settings PUT, busy until the refetch settles', async () => {
     mountView()
-    const sw = page.getByRole('switch', { name: 'Claude can read and edit your timesheet (MCP)' })
+    const sw = page.getByRole('switch', { name: LABEL })
+    const label = page.getByText(LABEL, { exact: true })
     await expect.element(sw).toBeChecked()
     await expect.element(sw).toBeEnabled()
-    await sw.click({ force: true })
+    settingsDelay = 400
+    await label.click()
     await expect.poll(() => puts).toEqual([{ mcp: { enabled: false } }])
-    await expect.element(sw).not.toBeChecked()
+    // The PUT has answered and the refetch is on its way: still busy, never enabled on the old value.
+    await new Promise((r) => setTimeout(r, 150))
+    await expect.element(sw).toBeDisabled()
     await expect.element(sw).toBeEnabled()
-    await sw.click({ force: true })
+    await expect.element(sw).not.toBeChecked()
+    settingsDelay = 0
+    await label.click()
     await expect.poll(() => puts.length).toBe(2)
     expect(puts[1]).toEqual({ mcp: { enabled: true } })
     await expect.element(sw).toBeChecked()
@@ -128,9 +143,9 @@ describe('IntegrationsView MCP switch', () => {
   it('keeps the stored value when the daemon refuses the change', async () => {
     failPut = true
     mountView()
-    const sw = page.getByRole('switch', { name: 'Claude can read and edit your timesheet (MCP)' })
+    const sw = page.getByRole('switch', { name: LABEL })
     await expect.element(sw).toBeEnabled()
-    await sw.click({ force: true })
+    await page.getByText(LABEL, { exact: true }).click()
     await expect.poll(() => puts.length).toBe(1)
     await expect.element(sw).toBeEnabled()
     await expect.element(sw).toBeChecked()

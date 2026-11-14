@@ -129,18 +129,19 @@ test('integrations: the MCP switch renders and removes .mcp.json', async ({ page
   expect(path.isAbsolute(server.command)).toBe(true)
 
   await page.goto('/#/integrations')
-  const sw = page.getByRole('switch', { name: 'Claude can read and edit your timesheet (MCP)' })
+  const label = 'Claude can read and edit your timesheet (MCP)'
+  const sw = page.getByRole('switch', { name: label })
   await expect(sw).toBeChecked()
   await expect(page.getByText('sent to your Claude model provider')).toBeVisible()
 
-  await sw.click({ force: true }) // the visible track covers react-aria's hidden input
+  await page.getByText(label, { exact: true }).click() // the label text toggles it
   await expect(sw).not.toBeChecked()
   await expect.poll(enabled).toBe(false)
   await expect.poll(() => existsSync(mcpFile)).toBe(false)
   // The rest of the plugin stays.
   expect(existsSync(path.join(path.dirname(mcpFile), 'hooks', 'hooks.json'))).toBe(true)
 
-  await sw.click({ force: true })
+  await page.getByText(label, { exact: true }).click()
   await expect(sw).toBeChecked()
   await expect.poll(enabled).toBe(true)
   await expect.poll(() => existsSync(mcpFile)).toBe(true)
