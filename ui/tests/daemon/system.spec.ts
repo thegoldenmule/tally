@@ -116,8 +116,8 @@ test('integrations: status of the Claude plugin, with the CLI present or absent'
 })
 
 // The MCP switch (docs/MCP-PLAN.md §3): mcp.enabled through the settings API, and the daemon's
-// re-render adds or removes the plugin's .mcp.json. It ends where it started (on), because the
-// setting is part of every day's inputs hash.
+// re-render adds or removes the plugin's .mcp.json. It ends where it started (on), so the specs
+// after it see the default. (The switch is not part of any day's inputs hash.)
 test('integrations: the MCP switch renders and removes .mcp.json', async ({ page }) => {
   const mcpFile = path.join(process.env.E2E_DATA_DIR!, 'claude-marketplace', 'plugins', 'tally', '.mcp.json')
   const enabled = async () => ((await (await page.request.get('/api/settings')).json()) as { mcp: { enabled: boolean } }).mcp.enabled
@@ -134,9 +134,15 @@ test('integrations: the MCP switch renders and removes .mcp.json', async ({ page
   await expect(sw).toBeChecked()
   await expect(page.getByText('sent to your Claude model provider')).toBeVisible()
 
+  // A day's inputs hash before the switch: an open review tab's accept must not turn stale.
+  const day = new Date().toISOString().slice(0, 10)
+  const inputsHash = async () => ((await (await page.request.get(`/api/days/${day}`)).json()) as { inputs_hash: string }).inputs_hash
+  const hashBefore = await inputsHash()
+
   await page.getByText(label, { exact: true }).click() // the label text toggles it
   await expect(sw).not.toBeChecked()
   await expect.poll(enabled).toBe(false)
+  expect(await inputsHash()).toBe(hashBefore)
   await expect.poll(() => existsSync(mcpFile)).toBe(false)
   // The rest of the plugin stays.
   expect(existsSync(path.join(path.dirname(mcpFile), 'hooks', 'hooks.json'))).toBe(true)

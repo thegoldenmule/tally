@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -125,5 +127,38 @@ func TestHasherCoversInputs(t *testing.T) {
 	}
 	if dm := Propose(day, time.UTC, in, s); dm.InputsHash != base {
 		t.Errorf("DayModel.InputsHash %s != InputsHash %s", dm.InputsHash, base)
+	}
+}
+
+// TestInputsHashIgnoresMCP: flipping the MCP switch leaves every day's
+// inputs_hash alone (an open review tab's accept or approve must not turn
+// stale), while any other setting still changes it.
+func TestInputsHashIgnoresMCP(t *testing.T) {
+	day := model.MustParseLocalDate("2026-11-03")
+	var in model.Inputs
+	fill(reflect.ValueOf(&in).Elem(), new(int))
+	on := model.DefaultSettings(model.UpdateSourceOff)
+	if !on.MCP.Enabled {
+		t.Fatal("default mcp.enabled is not true")
+	}
+	off := on
+	off.MCP.Enabled = false
+	if a, b := InputsHash(day, time.UTC, in, on), InputsHash(day, time.UTC, in, off); a != b {
+		t.Errorf("mcp.enabled changed the inputs hash: %s vs %s", a, b)
+	}
+	other := on
+	other.GridMinutes = 6
+	if InputsHash(day, time.UTC, in, on) == InputsHash(day, time.UTC, in, other) {
+		t.Error("grid_minutes no longer changes the inputs hash")
+	}
+	// The hashed JSON is the settings document without "mcp", in field order.
+	got, err := json.Marshal(hashedSettings{Settings: on})
+	if err != nil {
+		t.Fatal(err)
+	}
+	full, _ := json.Marshal(on)
+	want := strings.Replace(string(full), `,"mcp":{"enabled":true}`, "", 1)
+	if string(got) != want || strings.Contains(string(got), `"mcp"`) {
+		t.Errorf("hashed settings\n%s\nwant\n%s", got, want)
 	}
 }
