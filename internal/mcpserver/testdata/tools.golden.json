@@ -2,6 +2,42 @@
   {
     "annotations": {
       "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Accept suggestions"
+    },
+    "description": "Turn suggestions (from get_day) into timesheet entries, by id or all of the day's current suggestions. If the day's inputs change between reading and accepting (live activity today), the tool re-reads the day once and retries when every requested suggestion is still there; otherwise it lists the current suggestions.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "all": {
+          "description": "Accept every current suggestion of the day instead of suggestion_ids",
+          "type": "boolean"
+        },
+        "date": {
+          "description": "Local day, YYYY-MM-DD (default: today)",
+          "type": "string"
+        },
+        "suggestion_ids": {
+          "description": "Ids of the suggestions to accept (from get_day)",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "accept_suggestions",
+    "title": "Accept suggestions"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,
       "readOnlyHint": false,
@@ -35,6 +71,60 @@
     },
     "name": "archive_project",
     "title": "Archive or unarchive"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Create an entry"
+    },
+    "description": "Add a timesheet entry. An entry crossing local midnight comes back as two entries, one per day; to cross midnight, give end in RFC 3339 (the next day). billable defaults to the project's billable default.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "billable": {
+          "description": "Billable (default: the project's billable default)",
+          "type": [
+            "null",
+            "boolean"
+          ]
+        },
+        "date": {
+          "description": "Local day the times are on, YYYY-MM-DD",
+          "type": "string"
+        },
+        "description": {
+          "description": "What the time was spent on",
+          "type": "string"
+        },
+        "end": {
+          "description": "End: HH:MM on date (local; 24:00 is midnight), or RFC 3339",
+          "type": "string"
+        },
+        "project": {
+          "description": "Project id or code (list_projects); leave out for an entry that still needs a project",
+          "type": "string"
+        },
+        "start": {
+          "description": "Start: HH:MM on date (local), or RFC 3339",
+          "type": "string"
+        },
+        "task": {
+          "description": "Task id or code within the project",
+          "type": "string"
+        }
+      },
+      "required": [
+        "date",
+        "start",
+        "end"
+      ],
+      "type": "object"
+    },
+    "name": "create_entry",
+    "title": "Create an entry"
   },
   {
     "annotations": {
@@ -173,6 +263,168 @@
   },
   {
     "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Delete entries"
+    },
+    "description": "Delete entries of one day in one step (undo restores them).",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "description": "Local day of the entries, YYYY-MM-DD",
+          "type": "string"
+        },
+        "entry_ids": {
+          "description": "Entry ids (from get_day)",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "date",
+        "entry_ids"
+      ],
+      "type": "object"
+    },
+    "name": "delete_entries",
+    "title": "Delete entries"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Dismiss suggestions"
+    },
+    "description": "Hide suggestions of a day, or show dismissed ones again with restore (get_day lists dismissed_suggestion_ids).",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "description": "Local day, YYYY-MM-DD (default: today)",
+          "type": "string"
+        },
+        "restore": {
+          "description": "Show the dismissed suggestions again instead of dismissing",
+          "type": "boolean"
+        },
+        "suggestion_ids": {
+          "description": "Ids of the suggestions to dismiss (from get_day), or to restore (dismissed_suggestion_ids)",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "suggestion_ids"
+      ],
+      "type": "object"
+    },
+    "name": "dismiss_suggestions",
+    "title": "Dismiss suggestions"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Export approved days"
+    },
+    "description": "Write approved entries from..to (inclusive) to a local csv or json file under tally's exports folder and return its path. Only approved days are exported; days already exported unchanged reuse the earlier file.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "description": "csv or json",
+          "type": "string"
+        },
+        "from": {
+          "description": "First local day, YYYY-MM-DD",
+          "type": "string"
+        },
+        "to": {
+          "description": "Last local day (inclusive), YYYY-MM-DD",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "format"
+      ],
+      "type": "object"
+    },
+    "name": "export",
+    "title": "Export approved days"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Fill a gap"
+    },
+    "description": "Account for a stretch of a gap: as project books it as an entry (project required); as break, personal, non_billable or unknown marks it (unknown acknowledges unaccounted time). A mark's gap_id is what unmark_gap takes.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "as": {
+          "description": "project (book it as an entry), break, personal, non_billable or unknown (acknowledge it as unaccounted)",
+          "type": "string"
+        },
+        "date": {
+          "description": "Local day of the gap, YYYY-MM-DD",
+          "type": "string"
+        },
+        "description": {
+          "description": "as project only: the entry's description",
+          "type": "string"
+        },
+        "end": {
+          "description": "End: HH:MM on date (local; 24:00 is midnight), or RFC 3339",
+          "type": "string"
+        },
+        "project": {
+          "description": "as project only: project id or code",
+          "type": "string"
+        },
+        "start": {
+          "description": "Start: HH:MM on date (local), or RFC 3339",
+          "type": "string"
+        },
+        "task": {
+          "description": "as project only: task id or code within the project",
+          "type": "string"
+        }
+      },
+      "required": [
+        "date",
+        "start",
+        "end",
+        "as"
+      ],
+      "type": "object"
+    },
+    "name": "fill_gap",
+    "title": "Fill a gap"
+  },
+  {
+    "annotations": {
       "idempotentHint": false,
       "openWorldHint": false,
       "readOnlyHint": true,
@@ -258,6 +510,110 @@
     "title": "List rules"
   },
   {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Merge entries"
+    },
+    "description": "Merge two or more entries of one day into the earliest-starting one, which then spans from the earliest start to the latest end; the others are deleted (undo restores them).",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "description": "Local day of the entries, YYYY-MM-DD",
+          "type": "string"
+        },
+        "entry_ids": {
+          "description": "Entry ids (from get_day)",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "date",
+        "entry_ids"
+      ],
+      "type": "object"
+    },
+    "name": "merge_entries",
+    "title": "Merge entries"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Resolve a conflict"
+    },
+    "description": "Settle a conflict from get_day. give: its time goes to one party, entry_id for an overlap conflict, otherwise candidate (project_id, and task_id, billable or rule_id when needed to pick one, copied from the conflict's candidates). split_even: the time is divided evenly among the parties. ignore hides the conflict; unignore shows it again (get_day lists ignored_conflict_ids).",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "give, split_even, ignore or unignore",
+          "type": "string"
+        },
+        "candidate": {
+          "additionalProperties": false,
+          "description": "give, other conflicts: the candidate that gets the time, copied from the conflict's candidates",
+          "properties": {
+            "billable": {
+              "description": "The candidate's billable flag",
+              "type": [
+                "null",
+                "boolean"
+              ]
+            },
+            "project_id": {
+              "description": "The candidate's project id (or code)",
+              "type": "string"
+            },
+            "rule_id": {
+              "description": "The candidate's rule_id (tells candidates of equal project apart)",
+              "type": "string"
+            },
+            "task_id": {
+              "description": "The candidate's task id (or code)",
+              "type": "string"
+            }
+          },
+          "type": [
+            "null",
+            "object"
+          ]
+        },
+        "conflict_id": {
+          "description": "Conflict id (from get_day)",
+          "type": "string"
+        },
+        "date": {
+          "description": "Local day of the conflict, YYYY-MM-DD",
+          "type": "string"
+        },
+        "entry_id": {
+          "description": "give, overlap conflict: the entry that keeps the overlapping time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "date",
+        "conflict_id",
+        "action"
+      ],
+      "type": "object"
+    },
+    "name": "resolve_conflict",
+    "title": "Resolve a conflict"
+  },
+  {
     "_meta": {
       "anthropic/requiresUserInteraction": true
     },
@@ -289,6 +645,48 @@
     },
     "name": "set_day_status",
     "title": "Approve or reopen a day"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Split an entry"
+    },
+    "description": "Cut an entry in two at a time strictly inside it; both halves keep its project, task and description.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "description": "Where to cut, strictly inside the entry: HH:MM on date (local), or RFC 3339",
+          "type": "string"
+        },
+        "date": {
+          "description": "Local day of the entry, YYYY-MM-DD",
+          "type": "string"
+        },
+        "entry_id": {
+          "description": "Entry id (from get_day)",
+          "type": "string"
+        },
+        "expected_version": {
+          "description": "The entry version you last saw (get_day); default: the current version",
+          "type": [
+            "null",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "date",
+        "entry_id",
+        "at"
+      ],
+      "type": "object"
+    },
+    "name": "split_entry",
+    "title": "Split an entry"
   },
   {
     "annotations": {
@@ -373,6 +771,139 @@
     },
     "name": "test_rule",
     "title": "Test a rule"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Undo"
+    },
+    "description": "Undo the write with this correlation_id (every write tool returns one), or redo an undone one with redo. Refused when it is already undone or a later change superseded it.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "correlation_id": {
+          "description": "The correlation_id a write tool returned",
+          "type": "string"
+        },
+        "redo": {
+          "description": "Redo the undone write instead of undoing it",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "correlation_id"
+      ],
+      "type": "object"
+    },
+    "name": "undo",
+    "title": "Undo"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Unmark a gap"
+    },
+    "description": "Remove a gap mark (get_day lists gap_marks with their gap_id).",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "gap_id": {
+          "description": "The gap mark's gap_id (get_day gap_marks, or fill_gap's result)",
+          "type": "string"
+        }
+      },
+      "required": [
+        "gap_id"
+      ],
+      "type": "object"
+    },
+    "name": "unmark_gap",
+    "title": "Unmark a gap"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false,
+      "title": "Update an entry"
+    },
+    "description": "Edit an entry: move or resize it (start, end), assign or change its project and task (\"\" clears), or change its description or billable flag. Changing the project clears the task unless task is given, and applies the new project's billable default unless billable is given. expected_version defaults to the entry's current version (last writer wins).",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "billable": {
+          "description": "New billable flag",
+          "type": [
+            "null",
+            "boolean"
+          ]
+        },
+        "date": {
+          "description": "Local day of the entry, YYYY-MM-DD",
+          "type": "string"
+        },
+        "description": {
+          "description": "New description",
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "end": {
+          "description": "New end: HH:MM on date (local; 24:00 is midnight), or RFC 3339",
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "entry_id": {
+          "description": "Entry id (from get_day)",
+          "type": "string"
+        },
+        "expected_version": {
+          "description": "The entry version you last saw (get_day); default: the current version",
+          "type": [
+            "null",
+            "integer"
+          ]
+        },
+        "project": {
+          "description": "Project id or code to assign; \"\" clears the project",
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "start": {
+          "description": "New start: HH:MM on date (local), or RFC 3339",
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "task": {
+          "description": "Task id or code within the (new) project; \"\" clears the task",
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "date",
+        "entry_id"
+      ],
+      "type": "object"
+    },
+    "name": "update_entry",
+    "title": "Update an entry"
   },
   {
     "annotations": {
