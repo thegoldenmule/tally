@@ -100,7 +100,7 @@
       "readOnlyHint": false,
       "title": "Create a rule"
     },
-    "description": "Step 2 of \"Remember this\": saves an attribution rule (evidence → project) that the engine applies to every day. Create it only after the user confirmed it. To try a rule first, create it with enabled false and test_on a past date, show the user the matches, then enable it with update_rule. Undo does not reverse this; disable the rule with update_rule instead.",
+    "description": "Step 2 of \"Remember this\": saves an attribution rule (evidence → project) that the engine applies to every day. Create it only after the user confirmed it. To try a rule first, create it with enabled false and test_on a past date, show the user the matches, then enable it with update_rule. A dir rule that also covers known repos, the home directory or / can only be created disabled. Undo does not reverse this; disable the rule with update_rule instead.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -135,7 +135,7 @@
               "type": "string"
             },
             "value": {
-              "description": "repo: a repo id or name (list_rules lists repos); dir: a directory, matching activity at or below it; branch_regex and calendar_title_regex: a Go regular expression; path_glob: a slash-separated glob of touched files; calendar_organizer: an organizer e-mail",
+              "description": "repo: a repo id or name (list_rules lists repos); dir: an absolute directory (a leading ~/ is expanded), matching all activity at or below it, repos included; branch_regex and calendar_title_regex: a Go regular expression; path_glob: a slash-separated glob of touched files; calendar_organizer: an organizer e-mail",
               "type": "string"
             }
           },
@@ -491,7 +491,7 @@
               "type": "string"
             },
             "value": {
-              "description": "repo: a repo id or name (list_rules lists repos); dir: a directory, matching activity at or below it; branch_regex and calendar_title_regex: a Go regular expression; path_glob: a slash-separated glob of touched files; calendar_organizer: an organizer e-mail",
+              "description": "repo: a repo id or name (list_rules lists repos); dir: an absolute directory (a leading ~/ is expanded), matching all activity at or below it, repos included; branch_regex and calendar_title_regex: a Go regular expression; path_glob: a slash-separated glob of touched files; calendar_organizer: an organizer e-mail",
               "type": "string"
             }
           },

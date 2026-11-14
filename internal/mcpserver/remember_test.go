@@ -179,6 +179,26 @@ func TestDirReach(t *testing.T) {
 	if d := reachOf("/Users/me/src", repos, home).describe(); !contains(d, "a dir rule on /Users/me/src", "acme-api (/Users/me/src/acme-api), acme-web (/Users/me/src/acme-web/)", "ties with them") {
 		t.Fatalf("describe %q", d)
 	}
+	// Windows drive letters compare case-insensitively.
+	for _, c := range []struct {
+		p, dir string
+		want   bool
+	}{
+		{"c:/Users/me/src/x", "C:/Users/me", true},
+		{"C:/Users/me", "c:/Users/me", true},
+		{"C:/Users", "c:/", true},
+		{"D:/Users", "C:/", false},
+		{"/Users", "C:/", false},
+		{"C:/Users", "/", false},
+		{"c:/users/me", "C:/Users", false}, // only the drive letter folds
+	} {
+		if got := underDir(c.p, c.dir); got != c.want {
+			t.Errorf("underDir(%q, %q) = %v", c.p, c.dir, got)
+		}
+	}
+	if r := reachOf("C:/Users", []repoDoc{{Name: "x", Root: "c:/Users/me/x"}}, "c:/Users/me"); !r.home || len(r.repos) != 1 {
+		t.Errorf("drive letter case: %+v", r)
+	}
 	if d := reachOf("/", nil, "").describe(); !strings.Contains(d, "(it is a file system root)") {
 		t.Fatalf("describe / %q", d)
 	}

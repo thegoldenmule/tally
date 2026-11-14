@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -38,7 +40,8 @@ func (s *Server) registerCatalogTools(srv *mcp.Server) {
 	addTool(s, srv, toolSpec{name: "create_rule", title: "Create a rule", tier: tierC,
 		description: "Step 2 of \"Remember this\": saves an attribution rule (evidence → project) that the engine applies to every day. " +
 			"Create it only after the user confirmed it. To try a rule first, create it with enabled false and test_on a past date, show the user the matches, " +
-			"then enable it with update_rule. Undo does not reverse this; disable the rule with update_rule instead."},
+			"then enable it with update_rule. A dir rule that also covers known repos, the home directory or / can only be created disabled. " +
+			"Undo does not reverse this; disable the rule with update_rule instead."},
 		s.createRule)
 	addTool(s, srv, toolSpec{name: "update_rule", title: "Update a rule", tier: tierC, idempotent: true,
 		description: "Changes one rule: enable or disable it, change its priority, its match or its target. Fields left out keep their value. " +
@@ -157,7 +160,7 @@ func (s *Server) resolveRepo(ctx context.Context, field, in string) (string, err
 // matchIn is a rule's match as tools take it.
 type matchIn struct {
 	Kind  string `json:"kind" jsonschema:"repo, dir, branch_regex, path_glob, calendar_title_regex or calendar_organizer"`
-	Value string `json:"value" jsonschema:"repo: a repo id or name (list_rules lists repos); dir: a directory, matching activity at or below it; branch_regex and calendar_title_regex: a Go regular expression; path_glob: a slash-separated glob of touched files; calendar_organizer: an organizer e-mail"`
+	Value string `json:"value" jsonschema:"repo: a repo id or name (list_rules lists repos); dir: an absolute directory (a leading ~/ is expanded), matching all activity at or below it, repos included; branch_regex and calendar_title_regex: a Go regular expression; path_glob: a slash-separated glob of touched files; calendar_organizer: an organizer e-mail"`
 	Repo  string `json:"repo,omitempty" jsonschema:"branch_regex and path_glob only: limit the rule to this repo (id or name)"`
 }
 
@@ -170,12 +173,45 @@ func (s *Server) ruleMatch(ctx context.Context, m matchIn) (model.RuleMatch, err
 			return out, err
 		}
 	}
+	if out.Kind == model.MatchDir {
+		if out.Value, err = dirValue(m.Value); err != nil {
+			return out, err
+		}
+	}
 	if strings.TrimSpace(m.Repo) != "" {
 		if out.RepoID, err = s.resolveRepo(ctx, "match.repo", m.Repo); err != nil {
 			return out, err
 		}
 	}
 	return out, nil
+}
+
+// dirValue is the value a dir rule is stored with: "~" and "~/…" expanded
+// to the home directory (the engine never expands them, so a literal ~
+// would match nothing), then cleaned and slash-separated like the
+// engine's dir: keys. A relative value is refused. So the stored value is
+// the one the broad-rule guard judged.
+func dirValue(v string) (string, error) {
+	d := strings.TrimSpace(v)
+	if d == "" {
+		return v, nil // the API refuses an empty value with its own text
+	}
+	if x, ok := expandHome(d, userHome()); ok {
+		d = x
+	} else if d == "~" || strings.HasPrefix(d, "~/") {
+		return "", errorf(fmt.Sprintf("match.value %q starts with ~ but the home directory is unknown; give an absolute path", v))
+	}
+	if !filepath.IsAbs(d) && !path.IsAbs(filepath.ToSlash(d)) {
+		return "", errorf(fmt.Sprintf("match.value %q is not an absolute directory; give a full path such as /Users/me/notes (a leading ~/ is expanded)", v))
+	}
+	return slashClean(d), nil
+}
+
+// broadDirRefusal is the refusal of a change that would leave a broad dir
+// rule enabled before anyone saw what it matches.
+func broadDirRefusal(reach dirReach, what string) error {
+	return errorf(reach.describe() + ". " + what + " Create or change it with enabled false (test_on shows what it matches), " +
+		"check the matches with the user, then enable it with update_rule enabled:true.")
 }
 
 // target resolves a rule's project and optional task.
@@ -360,6 +396,8 @@ type createRuleIn struct {
 
 type ruleWriteOut struct {
 	Rule ruleOut `json:"rule"`
+	// Warning says what else an enabled broad dir rule matches.
+	Warning string `json:"warning,omitempty"`
 	// Test is test_rule's result when test_on was given.
 	Test any `json:"test,omitempty"`
 	// TestError is why the test failed (the rule was saved anyway).
@@ -380,15 +418,15 @@ func (s *Server) createRule(ctx context.Context, in createRuleIn) (any, error) {
 		return nil, err
 	}
 	enabled := in.Enabled == nil || *in.Enabled
-	if m.Kind == model.MatchDir && enabled && testOn.IsZero() {
-		// A broad dir rule is created only as a tested draft (see dirReach).
-		var repos []repoDoc
-		if err := s.conn.get(ctx, "/api/repos", &repos); err != nil {
+	if m.Kind == model.MatchDir && enabled {
+		// A broad dir rule is only ever created disabled (see dirReach); a
+		// test_on alongside would show its matches after it went live.
+		reach, err := s.dirReach(ctx, m.Value)
+		if err != nil {
 			return nil, err
 		}
-		if reach := reachOf(m.Value, repos, userHome()); reach.broad() {
-			return nil, errorf(reach.describe() + ". Create it with enabled false and test_on (a past date), check the matches with the user, " +
-				"then enable it with update_rule enabled:true.")
+		if reach.broad() {
+			return nil, broadDirRefusal(reach, "So create_rule makes it only as a disabled draft.")
 		}
 	}
 	p, taskID, err := s.target(ctx, in.Project, in.Task)
@@ -401,15 +439,19 @@ func (s *Server) createRule(ctx context.Context, in createRuleIn) (any, error) {
 	if _, err := s.conn.do(ctx, http.MethodPost, "/api/rules", nil, body, &created); err != nil {
 		return nil, err
 	}
-	return s.ruleResult(ctx, created.ID, testOn)
+	out, err := s.ruleResult(ctx, created.ID, testOn)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // ruleResult is the output of a rule write: the rule as list_rules shows it
 // and, when date is set, its test on that day.
-func (s *Server) ruleResult(ctx context.Context, id string, date model.LocalDate) (any, error) {
+func (s *Server) ruleResult(ctx context.Context, id string, date model.LocalDate) (ruleWriteOut, error) {
 	r, err := s.shapedRule(ctx, id)
 	if err != nil {
-		return nil, err
+		return ruleWriteOut{}, err
 	}
 	out := ruleWriteOut{Rule: r}
 	if !date.IsZero() {
@@ -505,6 +547,23 @@ func (s *Server) updateRule(ctx context.Context, in updateRuleIn) (any, error) {
 	if in.DescriptionTemplate != nil {
 		body.Then.DescriptionTemplate = *in.DescriptionTemplate
 	}
+	// Broad dir rules (see dirReach): a changed match may not go live in
+	// the same call; enabling a disabled one (the last step of the tested
+	// draft flow) goes through with a warning.
+	warning := ""
+	if body.Match.Kind == model.MatchDir && body.Enabled {
+		reach, err := s.dirReach(ctx, body.Match.Value)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case !reach.broad():
+		case body.Match != cur.Match:
+			return nil, broadDirRefusal(reach, "So update_rule does not change an enabled rule's match to it.")
+		case !cur.Enabled:
+			warning = reach.describe() + ". The rule is now enabled; disable it with update_rule enabled:false if the day's mapping looks wrong."
+		}
+	}
 	s.hook("update_rule.before_write")
 	if _, err := s.conn.do(ctx, http.MethodPatch, "/api/rules/"+pathEscape(id), ifMatch(hdr.Get("ETag")), body, nil); err != nil {
 		if statusOf(err) == http.StatusConflict && strings.Contains(toolError(err).Error(), "changed since you loaded it") {
@@ -512,7 +571,21 @@ func (s *Server) updateRule(ctx context.Context, in updateRuleIn) (any, error) {
 		}
 		return nil, err
 	}
-	return s.ruleResult(ctx, id, testOn)
+	out, err := s.ruleResult(ctx, id, testOn)
+	if err != nil {
+		return nil, err
+	}
+	out.Warning = warning
+	return out, nil
+}
+
+// dirReach is the reach of a dir rule on dir among the known repos.
+func (s *Server) dirReach(ctx context.Context, dir string) (dirReach, error) {
+	var repos []repoDoc
+	if err := s.conn.get(ctx, "/api/repos", &repos); err != nil {
+		return dirReach{}, err
+	}
+	return reachOf(dir, repos, userHome()), nil
 }
 
 // --- catalog items ------------------------------------------------------------
