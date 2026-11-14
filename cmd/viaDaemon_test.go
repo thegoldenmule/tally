@@ -166,6 +166,23 @@ func TestClaudeCommandRefusesWhileAnActionRuns(t *testing.T) {
 	}
 }
 
+// A short hold (the daemon's re-render after an MCP toggle) is waited out:
+// the command runs, and here fails only for want of a claude CLI.
+func TestClaudeCommandWaitsOutAShortHold(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	data := t.TempDir()
+	fl := flock.New(system.PluginLockPath(data))
+	if ok, err := fl.TryLock(); err != nil || !ok {
+		t.Fatal(err)
+	}
+	time.AfterFunc(300*time.Millisecond, func() { _ = fl.Unlock() })
+	_, err := runCLI(t, "claude", "repair", "--data-dir", data)
+	if !errors.Is(err, claudeplugin.ErrCLINotFound) {
+		t.Fatalf("err %v, want the missing CLI (the lock was released in time)", err)
+	}
+}
+
 func TestUpdateCommandsGoThroughTheDaemon(t *testing.T) {
 	data, _, up, _ := startTestDaemon(t)
 	out, err := runCLI(t, "update", "check", "--data-dir", data)

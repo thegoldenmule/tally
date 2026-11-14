@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	goruntime "runtime"
 	"strings"
 
@@ -48,6 +49,7 @@ var (
 	installClaude   bool
 	installNoClaude bool
 	installNoOpen   bool
+	installNoMCP    bool
 )
 
 // newPluginManager returns the Claude plugin manager for a data directory:
@@ -55,7 +57,8 @@ var (
 // daemon's own manager re-renders and records status when it starts. The
 // hooks run <data>/bin/tally once install has copied it there.
 var newPluginManager = func(p runtime.Paths) claudeplugin.Manager {
-	m, err := claudeplugin.New(claudeplugin.Config{DataDir: p.DataDir, Version: rootCmd.Version, Exe: compose.InvokedExe(), Actor: events.ActorCLI})
+	m, err := claudeplugin.New(claudeplugin.Config{DataDir: p.DataDir, Version: rootCmd.Version, Exe: compose.InvokedExe(), Actor: events.ActorCLI,
+		MCPEnabled: cliMCPEnabled(p)})
 	if err != nil {
 		return install.UnavailablePlugin{}
 	}
@@ -72,7 +75,10 @@ var installCmd = &cobra.Command{
 		"     (Windows: user Path; macOS/Linux: ~/.local/bin symlink, or the line to add)\n" +
 		"  2. register autostart (launchd agent / systemd user unit / Run key) and start the daemon\n" +
 		"  3. render the Claude Code plugin and, if you agree, install it (--claude / --no-claude)\n" +
-		"  4. open the UI",
+		"  4. open the UI\n" +
+		"The plugin also lets Claude read and edit your timesheet through MCP (tally mcp); what you ask\n" +
+		"about is sent to your Claude model provider. --no-mcp turns that off; `tally claude mcp on|off`\n" +
+		"and the Integrations page change it later. A reinstall keeps an earlier off.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if installClaude && installNoClaude {
@@ -98,6 +104,10 @@ var installCmd = &cobra.Command{
 		if installNoOpen {
 			in.Open = nil
 		}
+		if installNoMCP {
+			in.MCPOff = func(ctx context.Context) error { return installMCPOff(ctx, cmd.OutOrStdout(), p) }
+		}
+		in.MCPNotice = func(ctx context.Context, installed bool) string { return installMCPNotice(ctx, p, installed) }
 		return in.Install(contextOf(cmd))
 	},
 }
@@ -145,8 +155,54 @@ func newInstaller(cmd *cobra.Command, p runtime.Paths) (*install.Installer, erro
 		Open:         func(ctx context.Context) error { return openUI(ctx, out, p, false, false, 0) },
 		Confirm:      func(q string) (bool, error) { return confirm(cmd.InOrStdin(), out, q) },
 		RemoveLater:  install.RemoveLater,
+		LockPlugin:   func(ctx context.Context) (func(), error) { return lockPluginFile(ctx, p.DataDir) },
 	}
 	return in, nil
+}
+
+// installMCPOff is --no-mcp: the daemon is up at this step, so set
+// mcp.enabled to false through it and give its re-render a moment to remove
+// .mcp.json. Only a refused PUT is an error. A slow or failed re-render is a
+// warning: the setting is off, the install's own render (step 4) reads it
+// and removes the file, and installMCPNotice checks the result afterwards.
+func installMCPOff(ctx context.Context, w io.Writer, p runtime.Paths) error {
+	c := daemonFor(ctx, p)
+	if c == nil {
+		return errNoDaemon
+	}
+	if err := setMCPEnabled(ctx, c, false); err != nil {
+		return err
+	}
+	if waitMCPRendered(p.ClaudeMarketplace, false, mcpRenderWait) {
+		fmt.Fprintf(w, "Warning: the daemon has not removed %s yet; the plugin render below removes it.\n",
+			filepath.Join(p.ClaudeMarketplace, filepath.FromSlash(claudeplugin.MCPFile)))
+	}
+	return nil
+}
+
+// installMCPNotice is what follows the plugin step (and `tally claude
+// install`). With the plugin installed: the MCP notice while .mcp.json is
+// rendered; how to turn MCP on while it is off (an earlier off is kept on
+// reinstall); with the setting unknown and nothing rendered (no daemon),
+// that it takes effect once the daemon renders the plugin. In every case a
+// warning with advice when the setting and the rendered file disagree.
+func installMCPNotice(ctx context.Context, p runtime.Paths, pluginInstalled bool) string {
+	mode, rendered := mcpModeOf(ctx, p), claudeplugin.MCPRendered(p.ClaudeMarketplace)
+	var lines []string
+	if pluginInstalled {
+		switch {
+		case mode == claudeplugin.MCPOff:
+			lines = append(lines, mcpOffNotice)
+		case rendered:
+			lines = append(lines, mcpNotice)
+		case mode == claudeplugin.MCPUnknown:
+			lines = append(lines, mcpPendingNotice)
+		}
+	}
+	if a := claudeplugin.MCPAdvice(mode, rendered); a != "" {
+		lines = append(lines, "Warning: "+a)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // expandWindowsEnv expands %VAR% references the way the Windows shell does.
@@ -196,4 +252,5 @@ func init() {
 	installCmd.Flags().BoolVar(&installClaude, "claude", false, "install the Claude Code plugin without asking")
 	installCmd.Flags().BoolVar(&installNoClaude, "no-claude", false, "do not install the Claude Code plugin (it is still rendered)")
 	installCmd.Flags().BoolVar(&installNoOpen, "no-open", false, "do not open the UI at the end")
+	installCmd.Flags().BoolVar(&installNoMCP, "no-mcp", false, "turn off Claude's MCP access to your timesheet (sets mcp.enabled to false)")
 }

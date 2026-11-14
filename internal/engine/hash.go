@@ -24,6 +24,19 @@ func InputsHash(day model.LocalDate, tz *time.Location, in model.Inputs, s model
 	return inputsHash(day, tz.String(), canonical(in), s)
 }
 
+// hashedSettings is model.Settings as the inputs hash sees it: without
+// mcp. mcp.enabled only says whether Claude may reach the timesheet through
+// MCP (docs/MCP-PLAN.md §3); nothing the engine computes depends on it. If
+// it were hashed, flipping the switch would make every day's inputs_hash
+// stale, so an accept or approve in an open review tab would get a 409.
+// The outer MCP field hides the embedded one by its JSON name and is always
+// nil, so "mcp" is omitted and the rest encodes as it did before the
+// setting existed.
+type hashedSettings struct {
+	model.Settings
+	MCP *struct{} `json:"mcp,omitempty"`
+}
+
 // inputsHash is SHA-256 over a length-prefixed encoding of the engine
 // version, day, zone, settings (as JSON) and every field of the canonical
 // inputs, as 32 lowercase hex characters. TestHasherCoversInputs fails when
@@ -34,7 +47,7 @@ func inputsHash(day model.LocalDate, tz string, in model.Inputs, s model.Setting
 	w.int(Version)
 	w.str(day.String())
 	w.str(tz)
-	settings, _ := json.Marshal(s) // a few hundred bytes; cannot fail
+	settings, _ := json.Marshal(hashedSettings{Settings: s}) // a few hundred bytes; cannot fail
 	w.str(string(settings))
 
 	w.int(len(in.Turns))

@@ -62,21 +62,41 @@ func claudeLocked(cmd *cobra.Command, fn func() error) error {
 	if err := os.MkdirAll(p.DataDir, 0o700); err != nil {
 		return err
 	}
-	fl := flock.New(system.PluginLockPath(p.DataDir))
-	ok, err := fl.TryLock()
+	unlock, err := lockPluginFile(contextOf(cmd), p.DataDir)
 	if err != nil {
-		return fmt.Errorf("lock %s: %w", fl.Path(), err)
+		return err
 	}
-	if !ok {
-		return errors.New("another plugin action is running (in the UI or another command); try again when it finishes")
-	}
-	defer func() { _ = fl.Unlock() }()
+	defer unlock()
 	err = fn()
 	if c := daemonFor(contextOf(cmd), p); c != nil {
 		// A plain authenticated GET: the daemon re-reads the plugin state and emits its status event.
 		_ = c.Do(contextOf(cmd), http.MethodGet, "/api/integrations/claude", nil)
 	}
 	return err
+}
+
+// errPluginBusy is lockPluginFile's answer when another plugin action keeps
+// the lock.
+var errPluginBusy = errors.New("another plugin action is running (in the UI or another command); try again when it finishes")
+
+// lockPluginFile takes <data>/claude-plugin.lock, waiting briefly
+// (system.PluginLockWait): the daemon's re-render after an MCP switch
+// change holds it for one render.
+func lockPluginFile(ctx context.Context, dataDir string) (unlock func(), err error) {
+	fl := flock.New(system.PluginLockPath(dataDir))
+	lctx, cancel := context.WithTimeout(ctx, system.PluginLockWait)
+	defer cancel()
+	ok, err := fl.TryLockContext(lctx, 20*time.Millisecond)
+	if errors.Is(err, context.DeadlineExceeded) {
+		ok, err = false, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("lock %s: %w", fl.Path(), err)
+	}
+	if !ok {
+		return nil, errPluginBusy
+	}
+	return func() { _ = fl.Unlock() }, nil
 }
 
 // longClient lifts the default request timeout: an update download or a
