@@ -1233,7 +1233,7 @@ Status (Phase 5, done):
 | mcp-unarchive | merged (#41) | Unarchive for clients, projects and tasks (CCR MCP-2); the Projects page's Show archived and Unarchive |
 | mcp-read | merged (#42) | `tally mcp`, `internal/mcpserver`, read tools 1–6, the privacy canary and the tools golden |
 | mcp-catalog | merged (#43) | `suggest_rule`, catalog and rule writes, `archive_project`, `set_day_status` (`requiresUserInteraction`), the `review_day` prompt; broad `dir` rules only disabled and tested first |
-| mcp-edit | merged (#44) | Timesheet write tools 8–19, the accept retry; writes never retried, a result never fails after its write succeeded |
+| mcp-edit | merged (#44) | Timesheet write tools 8–19, the accept retry (a second POST only after a 409 `inputs_hash`); a write that may have been applied is never repeated, and a result never fails after its write succeeded |
 | mcp-plugin | merged (#45) | `.mcp.json` rendering under `claude-plugin.lock`, `tally install --no-mcp`, `tally claude mcp on\|off\|status`, the Integrations switch, doctor and status lines; `engine.inputsHash` leaves `mcp` out |
 | mcp-docs | this change | User guide, operations, README, this catch-up, the VM checklist. The manual real-Claude run (§12.6) is still to do (`docs/handoffs/mcp-docs.md`) |
 

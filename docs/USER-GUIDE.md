@@ -244,7 +244,7 @@ There are 25 tools in four tiers. As with any MCP tool, Claude Code asks for you
 | `test_rule` | What a rule would map on a day, as if it were enabled, and which rules shadow it or tie with it |
 | `suggest_rule` | Drafts a rule from the evidence under an entry or a suggestion: step 1 of [Remember this](#remember-this-in-chat). It saves nothing |
 
-**Timesheet writes.** Each one returns a `correlation_id`, and `undo` reverses it ([below](#writes-and-undo)).
+**Timesheet writes.** Each one except `export` returns a `correlation_id`, and `undo` reverses it ([below](#writes-and-undo)). `export` only writes a file, so there is nothing to undo.
 
 | Tool | In plain words |
 |---|---|
@@ -299,9 +299,9 @@ To be asked even if the flag ever stops working, add an `ask` rule to your Claud
 
 ### Writes and undo
 
-Every timesheet write returns a `correlation_id`. Ask Claude to undo it ("undo that"), and it calls `undo` with that id; `redo` puts it back. As in the UI, undo is refused when the change was already undone, when a later change touched the same fields, or when the day has been approved since (reopen it first). Undo does not cover the catalog and rule writes; see above.
+Every timesheet write except `export` returns a `correlation_id` (unless it changed nothing). Ask Claude to undo it ("undo that"), and it calls `undo` with that id; `redo` puts it back. As in the UI, undo is refused when the change was already undone, when a later change touched the same fields, or when the day has been approved since (reopen it first). Undo does not cover the catalog and rule writes; see above.
 
-tally never sends a write twice. If the connection to the daemon breaks during a write, Claude is told the change may or may not have been applied, and to read the day before trying again. Once a write has been applied, the tool reports it, with its `correlation_id`, even if reading the day back afterwards fails; the note then tells Claude not to repeat the call.
+tally never repeats a write that may have been applied. If the connection to the daemon breaks during a write, Claude is told the change may or may not have been applied, and to read the day before trying again. The one write tally sends a second time is the [accept retry](#accepting-suggestions-on-today), and only after the daemon refused the first one (so it was not applied). Once a write has been applied, the tool reports it, with its `correlation_id`, even if reading the day back afterwards fails; the note then tells Claude not to repeat the call.
 
 Dismissing, restoring, ignoring and showing again check the ids against the day first. A made-up id, or one from another day, is refused with the valid ids listed, and nothing is written. Repeating one of these (dismissing an already dismissed suggestion, say) does nothing and says so.
 
@@ -339,7 +339,9 @@ For these calls the hooks keep the tool's name, a `description` argument cut to 
 What a tool returns goes into the conversation, so Claude Code sends it to your Claude model provider, as it does with any tool result. `tally mcp` itself talks only to the local daemon.
 
 - **Sent when Claude calls a tool (it is the timesheet):** project, client and task names, codes and external ids; entry descriptions, times and minutes; meeting titles, times, status and your RSVP; repo names and root paths, directory paths and branch names; commit subjects and short hashes; rules with their match values (including an organizer address you typed into a rule); totals and day statuses.
-- **Never sent:** the text of your prompts and commands, Claude's messages, errors and compaction summaries (no tool can read them; the API serves none of them); meeting links (they can carry passcodes); calendar URLs and passwords; attendee and organizer addresses from your calendars; your repos' git email and remote URL; your identity emails and other settings; the event log. A test plants marker values in all of these and checks that no tool returns them.
+- **Never sent:**
+  - Checked by a test, which plants marker values and checks that no tool's output contains them: the text of your prompts and commands and Claude's last messages; meeting links (they can carry passcodes) and meeting organizers; your repos' git email and remote URL; your identity emails.
+  - Never read by the MCP server at all: errors, compaction summaries and other stored text (no API endpoint serves stored text); calendar URLs and passwords and attendee addresses (the server never calls the calendar API, and its meeting output has no link, organizer or attendee field); the event log; the settings snapshot (`status` gives only the time zone, today, the grid and whether MCP is on).
 
 There is no setting that exposes more. To send nothing, turn MCP off.
 
@@ -512,10 +514,10 @@ The commands below are the user-facing ones; `tally <command> --help` shows ever
 | `tally claude repair` | Re-render the plugin, re-add the marketplace, reinstall and enable | |
 | `tally claude uninstall` | Uninstall the plugin and remove the marketplace | |
 | `tally claude mcp on`, `off` | Turn [Claude's MCP access](#claude-mcp) on or off (the `mcp.enabled` setting). Starts the daemon if needed, waits up to 10 s for it to re-render the plugin, and says whether it did. Applies to new Claude sessions, or after `/reload-plugins` | |
-| `tally claude mcp status` | `mcp: on\|off\|unknown, rendered: yes\|no`, the `.mcp.json` path, and advice when the two disagree | |
+| `tally claude mcp status` | `mcp: on\|off\|unknown, rendered: yes\|no`, the `.mcp.json` path when the file is rendered, and advice when the two disagree | |
 | `tally mcp` | The MCP server itself, over stdin and stdout. The plugin runs it; you only run it by hand for [another MCP client](#other-mcp-clients-works-unsupported). It starts the daemon when it is down | `--data-dir` |
 
-These run in your shell's environment (your PATH and `CLAUDE_CONFIG_DIR`). `tally claude status` also prints the MCP line.
+These run in your shell's environment (your PATH and `CLAUDE_CONFIG_DIR`). `tally claude status` also prints the MCP line, in its text output only: `--json` (and the Integrations page model) has no MCP fields yet, a known gap; use `tally claude mcp status`.
 
 **Updates**
 

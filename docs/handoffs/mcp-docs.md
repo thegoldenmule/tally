@@ -13,7 +13,7 @@
   - on with the plugin, and the three off switches (`tally install --no-mcp`, the Integrations switch, `tally claude mcp off`), applied in new sessions or after `/reload-plugins`;
   - the 25 tools by tier in plain words, plus the `review_day` prompt, and what has no tool;
   - approve and reopen always prompt (`requiresUserInteraction`; denied in `dontAsk` and headless `-p` runs), approval at call time, and the optional `ask` rule;
-  - writes and undo: never retried, never failing after they were applied, id checks on dismiss and ignore;
+  - writes and undo: a write that may have been applied is never repeated (the accept retry resends only after a refusal), a result never fails once its write was applied, id checks on dismiss and ignore, and `export` as the one write with no `correlation_id`;
   - "Remember this" in chat, including the broad `dir` rule guard;
   - the accept retry on today, and activity attribution with the `dir` rule tip;
   - what is sent to the model provider and what never is;
@@ -48,7 +48,7 @@
   - Broad `dir` rules: the draft-time advice was replaced with the real guard (`suggest_rule` drafts disabled with `test_on` and a `warning`; `create_rule` refuses enabled; `update_rule` match rule; `~` expansion; relative values refused).
   - `set_day_status` approves at call time, and Claude is told to re-read and confirm.
   - `update_project` refuses archived items.
-  - Writes are never retried, and a result never fails once its write was applied.
+  - A write that may have been applied is never repeated (the accept retry resends only after a 409 `inputs_hash`), and a result never fails once its write was applied.
   - Dismiss, restore, ignore and unignore validate ids; repeats are no-ops with a note.
   - The accept retry compares description and confidence.
   - `create_entry` and `fill_gap` resolve `HH:MM` in the day's zone, and crossing midnight needs an RFC 3339 `end`.
@@ -96,3 +96,16 @@ The same items, plus the Windows ones (install path with a space; `--purge-data`
 
 - After the manual run, name the `review_day` slash command in the user guide.
 - A hook-only `tally-hook` binary (already filed; `mcp-read.md` §3).
+- MCP fields (`mcp: {enabled, rendered}`) in `tally claude status --json` and the Integrations model (`mcp-plugin.md` §7); the user guide lists their absence as a known gap.
+
+## Review round 1 (PR #46)
+
+1. **Never-sent overclaim.** The user guide said a test plants markers in every never-sent item. The canaries (`privacy_test.go`, `TestExportPrivacy`) cover prompt, command and last-message text, the meeting link and organizer, repo `user_email` and `remote_url`, and `identity.emails`. The list is now split: those are "checked by a test"; the rest (other stored text, calendar secrets and attendees, the event log, the settings snapshot) are "never read by the MCP server at all", with the reason for each. OPERATIONS.md's canary sentence names the planted items too. README makes no test claim.
+2. **`export`** is named as the timesheet write with no `correlation_id` and nothing to undo; no-op calls return none either.
+3. **"Never retried"** is now "never repeats a write that may have been applied", with the accept retry (a second POST only after a 409 `inputs_hash`) named, in the user guide, MCP-PLAN.md "As built", PLAN.md §15.3 and this handoff.
+4. **Settings:** "your identity emails and the settings snapshot", since `status` returns the time zone, grid and `mcp_enabled`.
+5. `tally claude mcp status` prints the `.mcp.json` path only when the file is rendered.
+6. `tally claude status` prints the MCP line in text output only; the missing `--json` fields are noted as a known gap.
+7. README's "sent" list now matches the user guide's: repo root paths, directory paths (which can contain the user name) and rule values such as a typed organizer address.
+
+`task gen:check` and `task lint`: clean.
