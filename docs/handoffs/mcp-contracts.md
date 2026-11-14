@@ -38,7 +38,7 @@ This is MCP-PLAN.md §12.1 without unarchive (`wp/mcp-unarchive`) and without th
 - **C5 fixtures changed (component `engine`/testdata):**
   - Every DayModel carries a settings snapshot, and `engine.inputsHash` hashes the settings JSON. So every `expected.json` was regenerated with `go test ./internal/engine -update`, which also rewrites the generated `daymodel.sample.json` files.
   - The three illustrative C5 samples (`meeting-overlap`, `single-repo`, `two-parallel-repos`) got the `mcp` block by hand.
-  - Only the settings block and `inputs_hash` changed. The hash is not persisted, so after an upgrade each day just misses the proposal cache once. Toggling `mcp.enabled` changes every day's hash, as any setting does.
+  - Only the settings block and `inputs_hash` changed. The hash is not persisted, so after an upgrade each day just misses the proposal cache once. (Superseded by `wp/mcp-plugin`, review round 1: `engine.inputsHash` now leaves `mcp` out, so toggling `mcp.enabled` changes no day's hash, and the fixtures' hashes are back to their values before the setting existed.)
 - **UI:**
   - `settingsSchema.test.ts` now counts 24 Appendix B keys, and asserts that `mcp.enabled` is not a Settings-form field: its switch belongs on the Integrations page (`wp/mcp-plugin`).
   - No other UI change. The form's save sends only the `FIELDS` keys the user changed (`draftPatch`, `ui/src/routes/settings/settingsSchema.ts:291`), so it never sends `mcp`, and a stale Settings tab cannot turn MCP back on.

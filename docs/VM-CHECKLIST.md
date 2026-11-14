@@ -110,6 +110,7 @@ Never run this on a machine whose tally you care about. Use a clean user.
 - [ ] `tally claude mcp off`: `tally claude mcp status` says `off, rendered: no`; the open session's tools refuse (except `status`) within 30 s; after `/reload-plugins` (or a new session) `/mcp` no longer lists the server. `tally claude mcp on` brings it back.
 - [ ] `tally stop`, then ask Claude about the day: the server starts the daemon by itself and answers.
 - [ ] Windows: install under a profile whose path has a space (`C:\Users\First Last\…`). `.mcp.json` escapes it correctly and `/mcp` shows the server connected.
+- [ ] Broad directory rules: ask Claude to "remember" an entry from a session run in your home directory (outside git). The draft comes back disabled with a test day and a warning naming the repos under it; asking Claude to create it enabled is refused. On Windows, also: with a repo at `C:\Users\First Last\src\x`, a `dir` rule for `c:\Users\First Last` (lower-case drive) is refused as broad, and a `~\notes` value is refused as not absolute with a readable message (only `~/` is expanded).
 - [ ] Windows: with a Claude session holding `tally mcp` open, run `tally uninstall --purge-data`. Record what is left of `%LOCALAPPDATA%\tally` after the deferred delete (expected: the running `bin\tally.exe` cannot be deleted until the session closes; OPERATIONS.md, known limitations) and whether the output says so. Close the session and check that deleting the rest by hand works.
 
 ## 5. Upgrade from the previous release
