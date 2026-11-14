@@ -102,6 +102,16 @@ Never run this on a machine whose tally you care about. Use a clean user.
 - [ ] `tally uninstall`: the plugin is uninstalled **before** the binary goes (run a Claude session right after: no hook error about a missing binary). Settings keep empty `{}` keys and the cache directory `~/.claude/plugins/cache/tally-local` stays; the output says so.
 - [ ] `tally claude repair` after hand-deleting the marketplace folder re-renders and reinstalls.
 
+### 4.1 MCP server (real `claude`)
+- [ ] After `tally install --claude`, a **new** session's `/mcp` lists `plugin:tally:tally`, connected; `<data>/claude-marketplace/plugins/tally/.mcp.json` names `<data>/bin/tally` and `--data-dir <data>`.
+- [ ] Ask Claude for today's timesheet: `get_day` runs (after the permission prompt) and the answer matches the Day screen. A Claude edit (create an entry) shows up live in an open Day screen; `undo` takes it back.
+- [ ] Ask Claude to approve the day: Claude Code asks every time, also under `--permission-mode acceptEdits` and `bypassPermissions`, with no "don't ask again". Record the dialog.
+- [ ] `review_day` is offered as a slash command; record its name.
+- [ ] `tally claude mcp off`: `tally claude mcp status` says `off, rendered: no`; the open session's tools refuse (except `status`) within 30 s; after `/reload-plugins` (or a new session) `/mcp` no longer lists the server. `tally claude mcp on` brings it back.
+- [ ] `tally stop`, then ask Claude about the day: the server starts the daemon by itself and answers.
+- [ ] Windows: install under a profile whose path has a space (`C:\Users\First Last\…`). `.mcp.json` escapes it correctly and `/mcp` shows the server connected.
+- [ ] Windows: with a Claude session holding `tally mcp` open, run `tally uninstall --purge-data`. Record what is left of `%LOCALAPPDATA%\tally` after the deferred delete (expected: the running `bin\tally.exe` cannot be deleted until the session closes; OPERATIONS.md, known limitations) and whether the output says so. Close the session and check that deleting the rest by hand works.
+
 ## 5. Upgrade from the previous release
 
 - [ ] Install the previous release, use it for a day (or import real data), note `tally status` and the event count.
