@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Branch | `wp/mcp-plugin`, from `origin/wp/mcp-read` at `050ba3a` (not merged yet) |
+| Branch | `wp/mcp-plugin`, from `origin/wp/mcp-read` at `050ba3a`, rebased onto `main` at `f763c37` (#42); review round 1 in §8 |
 | Date | 2026-11-13 |
 | Local OS | macOS (Darwin 27.2.0 arm64), Go 1.27, Claude Code at `~/.local/bin/claude` |
 | Plan | docs/MCP-PLAN.md §12.5 (with §3, §6, §7 item 5, §10) |
@@ -14,16 +14,17 @@
   - `MCPCommand(dataDir, exe)` sits beside `HookCommand`. It never returns `tally-hook`, and `RenderFiles` refuses a relative or hook-only MCP command.
   - `.mcp.json` is in `swapOrder` before `plugin.json`, so the version that announces it is swapped last.
   - `Config.MCPEnabled` (manager): nil, or an error, means `MCPUnknown`.
-- **Daemon** (`internal/app/compose`): the manager's `MCPEnabled` reads `mcp.enabled` from the settings projection. `mcprender.go` watches the store's OnAppend path for a `settings.changed` whose key is `mcp.enabled` (or `mcp`/`mcp.*`) and re-renders on its own goroutine. Requests that arrive during a render collapse into one more render. Shutdown waits for that goroutine.
+- **Daemon** (`internal/app/compose`): the manager's `MCPEnabled` reads `mcp.enabled` from the settings projection. `mcprender.go` watches the store's OnAppend path for a `settings.changed` whose key is `mcp.enabled` (or `mcp`/`mcp.*`) and re-renders on its own goroutine, under `claude-plugin.lock` (§8). Requests that arrive during a render collapse into one more render. Shutdown waits for that goroutine.
 - **CLI**:
-  - `tally install --no-mcp` sends `PUT /api/settings {"mcp":{"enabled":false}}` once the daemon is up and **before** the plugin is rendered or installed. It then waits for the daemon's re-render to remove `.mcp.json`; if the PUT fails, the install stops there.
-  - After the plugin step, `tally install` prints the §3 notice while MCP is on. While it is off (an explicit `false` is kept on reinstall), it prints "…is off; turn it on with `tally claude mcp on`." It prints nothing when the plugin was not installed. `tally claude install` prints the same line.
+  - `tally install --no-mcp` sends `PUT /api/settings {"mcp":{"enabled":false}}` once the daemon is up and **before** the plugin is rendered or installed. It then gives the daemon's re-render up to 10 s to remove `.mcp.json`; a slow re-render is a warning, and the install's own render (which reads `off`) removes the file. Only a failed PUT stops the install.
+  - After the plugin step, `tally install` prints the §3 notice while `.mcp.json` is rendered. While MCP is off (an explicit `false` is kept on reinstall), it prints "…is off; turn it on with `tally claude mcp on`." When no daemon could give the setting and nothing is rendered, it says MCP takes effect once the daemon renders the plugin. It prints nothing about MCP when the plugin was not installed. In every case it adds a warning with `tally restart` advice when the setting and the file disagree. `tally claude install` prints the same lines.
   - `tally claude mcp on|off|status` (`cmd/claudeMcp.go`, from `cobra-cli add`): `on` and `off` start the daemon lazily (`startDaemon`), PUT the setting, wait up to 10 s for the re-render and say whether it happened. They also say that the change takes effect in new sessions or after `/reload-plugins`. `status` prints `mcp: on|off|unknown, rendered: yes|no`, the file, and advice when the two disagree.
   - CLI renders (`tally claude install|repair`, the install's own render) read the setting from a **running** daemon and never start one. With no daemon the render is `MCPUnknown` and leaves `.mcp.json` alone.
 - **Reporting:**
   - `tally claude status` adds the line `mcp: on, rendered: yes`.
   - Doctor's `claude_plugin` detail adds `; mcp: on, rendered: yes`. It warns, with "run `tally restart`", when the setting and the file disagree on a rendered plugin. The daemon renders on start, so a restart fixes it.
-- **UI** (`ui/src/routes/integrations`): a "Claude MCP access" card under the plugin card. It has the switch "Claude can read and edit your timesheet (MCP)", one privacy line and an on/off status line. It sends the same partial `PUT /api/settings` and then refetches the settings.
+- **UI** (`ui/src/routes/integrations`): a "Claude MCP access" card under the plugin card. It has the switch "Claude can read and edit your timesheet (MCP)" (the label text toggles it), one privacy line that describes the switch (`aria-describedby`) and an on/off status line. It sends the same partial `PUT /api/settings` and stays busy until the settings refetch settles.
+- **Engine** (§8): the inputs hash leaves `mcp` out, so flipping the switch no longer makes every day's `inputs_hash` stale.
 
 ## 2. Files
 
@@ -78,7 +79,7 @@ Manual testing used only temp dirs. Every real `claude` call ran against a rende
 ## 4. Deviations from the plan, and why
 
 - **CLI renders read the setting from a running daemon.** The plan has CLI renders always `unknown`. Here `tally claude install|repair` and `tally install`'s own render ask a running daemon (`GET /api/settings`), and are `unknown` only without one. Both renderers then read the same value, so nothing flaps, and `repair` can fix a missing `.mcp.json`. The acceptance case (a CLI render with no DB leaves the state alone) holds: without a daemon nothing reads the setting, so the file is kept. `TestManagerRenderMCP` and `TestClaudeMCPWithoutDaemon` cover it.
-- **`--no-mcp` runs before the plugin step, not after.** The plan prints the notice after the plugin step, and it still does. The setting, though, is turned off as soon as the daemon is up, and the CLI waits for the re-render before rendering or installing the plugin. A Claude session that starts during the install can then never load the server.
+- **`--no-mcp` runs before the plugin step, not after.** The plan prints the notice after the plugin step, and it still does. The setting, though, is turned off as soon as the daemon is up, and the CLI gives the re-render a moment before rendering or installing the plugin; its own render reads `off` either way. A Claude session that starts during the install can then never load the server.
 - **`install.Installer` gained two hooks** (`MCPOff`, `MCPNotice`) in `internal/runtime/install`, which is outside the listed files. The install steps and their printing live there. The change is additive, and `TestInstallMCP` covers it.
 - **No contract change for status.** `Status` / `ClaudeIntegration` (`tally claude status --json`, `GET /api/integrations/claude`) has no MCP field. The text outputs and doctor compute the state from the setting and the file. Adding `mcp: {enabled, rendered}` to the integration model is a C2 change (spec plus TS types); it is a follow-up if the UI should show "rendered".
 - **No user-guide link on the Integrations page.** The repo is private, and the UI links nowhere else. The privacy line names the user-guide section ("Claude (MCP)", written in `wp/mcp-docs`) instead.
@@ -102,3 +103,24 @@ Manual testing used only temp dirs. Every real `claude` call ran against a rende
 - Add `mcp: {enabled, rendered}` to `ClaudeIntegration` (a CCR), so the Integrations page and `tally claude status --json` can show "rendered" and the mismatch advice.
 - `startDaemon` ignores `--data-dir` when a launchd registration exists (known, from `wp/mcp-read`). `tally claude mcp on|off --data-dir <other>` inherits it.
 - `wp/mcp-docs`: document `tally install --no-mcp`, `tally claude mcp on|off|status`, the Integrations card, `tally restart` as the fix for a mismatch, and the `/reload-plugins` note.
+- `docs/handoffs/mcp-contracts.md` still says toggling `mcp.enabled` changes every day's hash. That stopped being true with §8 item 7.
+
+## 8. Review round 1 (after the rebase onto `main` at `f763c37`)
+
+| # | Finding | Fix | Test |
+|---|---|---|---|
+| 1 | `--no-mcp` aborted the install when the daemon did not remove `.mcp.json` within 10 s. The setting was already off, so a re-run re-PUT the same value and nothing re-rendered | `installMCPOff` now prints a warning and returns nil on a slow re-render; only a failed PUT is an error. Step 4's render reads `off` from the daemon and removes the file. The line after the plugin step (`installMCPNotice`) re-checks and warns with `tally restart` advice if the file is still there | `TestInstallNoMCPSlowRerender` (cmd). Against a test daemon that never re-renders, with a stale `.mcp.json`: the warning, the setting off, the notice's mismatch warning, then the CLI manager's render removes the file and the notice is clean. A refused PUT (no daemon) is still an error |
+| 2 | The switch was enabled on the old value while the settings refetched | `setMcpBusy(false)` runs after `await invalidateQueries` | Vitest: with the settings GET delayed 400 ms, the switch is disabled after the PUT answers, then enabled and unchecked. Mutation check: the old order fails it |
+| 3 | The label text was not clickable, and the privacy line did not describe the switch | The label is the Switch's child, absolutely positioned beside the 32px track. It is `w-[calc(100vw-9rem)] max-w-md`, so it wraps to two lines on a phone, with a `min-h-10 sm:min-h-5` wrapper. `aria-describedby="mcp-privacy"`. Checked in screenshots at 375 px and 1024 px | Vitest clicks the label text and checks `aria-describedby`. The Playwright spec clicks the label text (no more `force`) |
+| 4 | `tally claude install` with no daemon claimed MCP access when nothing was rendered | The on-notice prints only while `.mcp.json` is rendered. With the setting unknown and nothing rendered, the line says MCP takes effect once the daemon renders the plugin | `TestClaudeMCPWithoutDaemon` |
+| 5 | The daemon's MCP re-render did not take `claude-plugin.lock`, so a concurrent `tally claude repair` could write back a stale `.mcp.json` | The re-render takes the lock (`lockPlugin` in `mcprender.go`: `TryLockContext`, polling every 100 ms, for up to 2 min), then renders with a 30 s timeout. While it waits it holds no other lock: the UI handler holds the flock and then the manager mutex, and the CLI holds the flock and only GETs `/api/settings` from the daemon. So there is no cycle. On a lock timeout it renders anyway (a lost change is worse than the race); at shutdown it gives up quietly | `TestMCPSettingRendersPlugin`: with the lock held, the file stays for 500 ms after the PUT, then goes once the lock is released. Mutation check: without the lock the test fails |
+| 6 | `tally claude status --json` MCP fields | Left as a follow-up (§7) | — |
+| 7 | `engine.inputsHash` hashed `mcp.enabled`, so flipping the switch sent in-flight accepts and approves to a 409 | `hashedSettings` embeds `model.Settings` and shadows `mcp` with a nil `*struct{}` tagged `omitempty`, with a comment explaining why. The hashed JSON is the settings document without `mcp`, in field order. Fixtures regenerated with `go test ./internal/engine -update`: every `inputs_hash` in `testdata/fixtures/days` is back to its value before `mcp.enabled` existed (`git diff 5f48f59^ -- testdata/fixtures/days` shows only the `mcp` blocks in the settings snapshots). The three hand-made samples needed nothing, because their hashes were never changed. Separate commit, scope `engine` | `TestInputsHashIgnoresMCP`: toggling `MCP.Enabled` keeps the hash, changing `grid_minutes` still changes it, and the hashed JSON has no `mcp`. The Playwright spec now checks that a day's `inputs_hash` survives the toggle; its comment no longer relies on the old behaviour |
+
+Commands after the fixes:
+- `go test` for `cmd`, `compose` (also `-race`), `install`, `doctorchecks` and `engine`: all pass.
+- Vitest `src/routes/integrations`: 13 passed.
+- `task e2e -- tests/daemon/system.spec.ts`: 6 passed.
+- `task check`: exit 0 (65 Go packages, `TestLifecycle`, vitest 558).
+- `task lifecycle`: pass, with every subtest passing.
+- `GOOS=windows` and `GOOS=linux` `go vet ./...`: clean.
