@@ -155,6 +155,7 @@ func newInstaller(cmd *cobra.Command, p runtime.Paths) (*install.Installer, erro
 		Open:         func(ctx context.Context) error { return openUI(ctx, out, p, false, false, 0) },
 		Confirm:      func(q string) (bool, error) { return confirm(cmd.InOrStdin(), out, q) },
 		RemoveLater:  install.RemoveLater,
+		LockPlugin:   func(ctx context.Context) (func(), error) { return lockPluginFile(ctx, p.DataDir) },
 	}
 	return in, nil
 }
