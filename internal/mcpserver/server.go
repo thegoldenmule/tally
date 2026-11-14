@@ -41,6 +41,11 @@ type Server struct {
 
 	settingsCache cached[settingsDoc]
 	catalogCache  cached[*catalog]
+
+	// testHook, nil in production, lets a test run code at a named point
+	// of a tool (for example "update_rule.before_write", between an ETag
+	// read and the conditional write). Tools call it through s.hook.
+	testHook func(point string)
 }
 
 // New returns a server for opts. It does not connect: the daemon is
