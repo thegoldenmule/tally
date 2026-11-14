@@ -19,13 +19,14 @@ export function McpAccess({ enabled, busy, onChange }: McpAccessProps) {
       <h2 id="mcp-title" className="font-heading text-base font-semibold">
         Claude MCP access
       </h2>
-      <div className="mt-3 flex items-center gap-3">
-        <Switch aria-labelledby="mcp-label" isSelected={enabled ?? false} isDisabled={enabled === undefined || busy} onChange={onChange} />
-        <span id="mcp-label" className="text-sm">
-          Claude can read and edit your timesheet (MCP)
-        </span>
+      {/* The text is the switch's label (inside it), so clicking it toggles. The track is 32px wide,
+          so the text is positioned beside it, and wraps to two lines on a phone (hence min-h-10). */}
+      <div className="mt-3 min-h-10 sm:min-h-5">
+        <Switch isSelected={enabled ?? false} isDisabled={enabled === undefined || busy} onChange={onChange} aria-describedby="mcp-privacy">
+          <span className="absolute top-0 left-full ml-3 w-[calc(100vw-9rem)] max-w-md text-sm leading-[18px]">Claude can read and edit your timesheet (MCP)</span>
+        </Switch>
       </div>
-      <p className="mt-2 text-sm text-muted-foreground" data-testid="mcp-privacy">
+      <p id="mcp-privacy" className="mt-2 text-sm text-muted-foreground" data-testid="mcp-privacy">
         What you ask Claude about your timesheet is sent to your Claude model provider; captured prompts and commands never are (user guide, &ldquo;Claude
         (MCP)&rdquo;).
       </p>
