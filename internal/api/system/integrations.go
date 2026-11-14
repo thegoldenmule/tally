@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/gofrs/flock"
@@ -72,7 +73,7 @@ func (h *handlers) pluginAction(ctx context.Context, name string, run func(conte
 	if h.d.Plugin == nil {
 		return nil, apitypes.NotImplemented(name)
 	}
-	unlock, ok := h.lockPlugin()
+	unlock, ok := h.lockPlugin(ctx)
 	if !ok {
 		return nil, huma.Error409Conflict("another plugin action is running")
 	}
@@ -127,7 +128,7 @@ func (h *handlers) setTranscriptRetention(ctx context.Context, in *RetentionInpu
 			"cleanup_period_days can only be raised: Claude keeps transcripts for %d days now, and %d is not more",
 			cur.Transcripts.CleanupPeriodDays, in.Body.CleanupPeriodDays))
 	}
-	unlock, ok := h.lockPlugin()
+	unlock, ok := h.lockPlugin(ctx)
 	if !ok {
 		return nil, huma.Error409Conflict("another plugin action is running")
 	}
@@ -164,8 +165,17 @@ func newCodedError(status int, code, msg string, errs ...error) *CodedError {
 // action, so a CLI install and a UI click never run the claude CLI at once.
 func PluginLockPath(dataDir string) string { return filepath.Join(dataDir, "claude-plugin.lock") }
 
-// lockPlugin serialises plugin actions within the daemon and against the CLI.
-func (h *handlers) lockPlugin() (unlock func(), ok bool) {
+// PluginLockWait is how long a plugin action waits for claude-plugin.lock
+// before reporting "another plugin action is running". The daemon's
+// re-render after an MCP switch change holds the lock for one render (a few
+// milliseconds), so an action started right after a toggle must not fail.
+const PluginLockWait = 2 * time.Second
+
+// lockPlugin serialises plugin actions within the daemon and against the
+// CLI. A second click in this daemon is refused at once; the file lock,
+// which the CLI and the daemon's MCP re-render take, is waited for briefly
+// ([PluginLockWait]).
+func (h *handlers) lockPlugin(ctx context.Context) (unlock func(), ok bool) {
 	if !h.pluginMu.TryLock() {
 		return nil, false
 	}
@@ -173,7 +183,9 @@ func (h *handlers) lockPlugin() (unlock func(), ok bool) {
 		return h.pluginMu.Unlock, true
 	}
 	fl := flock.New(PluginLockPath(h.d.Paths.DataDir))
-	if got, err := fl.TryLock(); err != nil || !got {
+	lctx, cancel := context.WithTimeout(ctx, PluginLockWait)
+	defer cancel()
+	if got, err := fl.TryLockContext(lctx, 20*time.Millisecond); err != nil || !got {
 		h.pluginMu.Unlock()
 		return nil, false
 	}

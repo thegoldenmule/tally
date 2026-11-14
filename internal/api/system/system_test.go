@@ -534,6 +534,15 @@ func TestPluginLockAndProfileAdvice(t *testing.T) {
 	if resp := e.api.Post("/api/integrations/claude/install"); resp.Code != 200 {
 		t.Fatalf("install after unlock: %d", resp.Code)
 	}
+	// A short hold (the daemon's re-render after an MCP toggle) is waited
+	// out, not refused.
+	if ok, err := fl.TryLock(); err != nil || !ok {
+		t.Fatalf("lock: %v %v", ok, err)
+	}
+	time.AfterFunc(300*time.Millisecond, func() { _ = fl.Unlock() })
+	if resp := e.api.Post("/api/integrations/claude/repair"); resp.Code != 200 {
+		t.Fatalf("repair during a short hold: %d %s", resp.Code, resp.Body)
+	}
 	t.Setenv("CLAUDE_CONFIG_DIR", "/profiles/work")
 	if body := e.api.Get("/api/integrations/claude").Body.String(); !strings.Contains(body, "one Claude profile") || !strings.Contains(body, "/profiles/work") {
 		t.Fatalf("advice lacks the profile note: %s", body)
