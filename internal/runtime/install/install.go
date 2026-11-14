@@ -80,8 +80,10 @@ type Installer struct {
 
 	// MCPOff, when set, turns Claude's MCP access off (`--no-mcp`,
 	// docs/MCP-PLAN.md §3) once the daemon is up and before the plugin is
-	// rendered or installed, so no Claude session ever sees the server. A
-	// failure stops the install there.
+	// rendered or installed, so no Claude session ever sees the server. It
+	// fails only when the setting could not be changed, and that stops the
+	// install there; a slow daemon re-render is the hook's warning to print,
+	// since the plugin render below reads the setting and removes the file.
 	MCPOff func(ctx context.Context) error
 	// MCPNotice, when set, returns the line printed after the plugin step;
 	// pluginInstalled says whether this run installed the plugin into

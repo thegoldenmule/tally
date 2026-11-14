@@ -45,6 +45,14 @@ import (
 // MCP is on (docs/MCP-PLAN.md §3, §7 item 5).
 const mcpNotice = "Claude can read and edit your timesheet through MCP; what you ask about is sent to your Claude model provider. Turn it off with `tally claude mcp off`."
 
+// mcpOffNotice replaces it while MCP is off (an earlier off is kept on
+// reinstall).
+const mcpOffNotice = "Claude's MCP access to your timesheet is off; turn it on with `tally claude mcp on`."
+
+// mcpPendingNotice replaces it when no daemon could say whether MCP is on
+// and nothing is rendered yet.
+const mcpPendingNotice = "Claude's MCP access to your timesheet (on by default) takes effect once the tally daemon renders the plugin (`tally start`); what you ask about is then sent to your Claude model provider. Turn it off with `tally claude mcp off`."
+
 // mcpReloadNote says when a changed .mcp.json takes effect.
 const mcpReloadNote = "New Claude sessions pick this up; in a running session, run /reload-plugins."
 
