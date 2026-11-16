@@ -259,7 +259,9 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
     const commits: TLBlock[] = dedupe(g.commits).map((c) => {
       const at = t(c.at)
       return {
-        id: `commit:${c.repo_id}:${c.sha}`,
+        // Lane and sha only: which repo's copy survives the dedupe can change when the repo
+        // list arrives, and the id must not.
+        id: `commit:${id}:${c.sha}`,
         laneId: id,
         sourceKey: c.repo_id,
         kind: 'commit' as const,
