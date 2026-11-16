@@ -1,6 +1,7 @@
 // The timeline view model: lanes and blocks derived from a DayModel (PLAN.md §8.2 layout).
 import type {
   ActivityBlock,
+  ActivityLane,
   CommitMarker,
   Conflict,
   DayModel,
@@ -15,9 +16,10 @@ import type {
 } from '@/api/types'
 import { overlaps, parseInstant, type Instant } from '@/lib/intervals'
 import { formatClock, formatDuration, formatRange } from '@/lib/time'
+import { baseName, commitProjectName, dirOfKey, isWorktree, laneProjectName, laneRoot, type RepoRef } from './projectLanes'
 
-/** Lane kinds, top to bottom. */
-export type LaneKind = 'calendar' | 'claude' | 'commits' | 'suggested' | 'timesheet'
+/** Lane kinds, top to bottom. A project lane holds one project's Claude turns and commits. */
+export type LaneKind = 'calendar' | 'project' | 'suggested' | 'timesheet'
 
 /** What a block stands for. */
 export type BlockKind = 'meeting' | 'turn' | 'commit' | 'proposal' | 'entry' | 'gap' | 'gapmark'
@@ -27,6 +29,11 @@ export interface TLBlock {
   /** Unique within the timeline, e.g. `entry:01J…`. */
   id: string
   laneId: string
+  /**
+   * The daemon's attribution key behind a turn (`ActivityLane.key`: a repo id or `dir:<path>`),
+   * or a commit's repo id. A project lane merges several keys, so its id is not one.
+   */
+  sourceKey?: string
   kind: BlockKind
   start: Instant
   /** Equal to `start` for point markers (commits). */
@@ -47,7 +54,7 @@ export interface TLBlock {
   muted?: boolean
   /** The underlying API object. */
   ref: Entry | Proposal | MeetingBlock | ActivityBlock | CommitMarker | Gap | GapMark
-  /** Colour slot for repo lanes (0-based). */
+  /** Colour slot for project lanes (0-based). */
   colour?: number
 }
 
@@ -62,7 +69,14 @@ export interface TLUnderlay {
 export interface TLLane {
   id: string
   kind: LaneKind
+  /** Visible header text (a project lane's project name). */
   label: string
+  /** The lane's accessible name when it differs from `label`, e.g. "Claude activity in acme-api". */
+  a11yLabel?: string
+  /** A project lane's header glyph: Claude activity, or commits only. */
+  badge?: 'claude' | 'commits'
+  /** Header tooltip: the folders behind a project lane, one per line. */
+  detail?: string
   /** Focusable blocks in time order. */
   blocks: TLBlock[]
   underlays: TLUnderlay[]
@@ -75,6 +89,8 @@ export interface TLLane {
 export interface Catalog {
   projects: Project[]
   tasks: Task[]
+  /** Known repos (GET /api/repos), to put a commit in its project's lane; optional. */
+  repos?: RepoRef[]
 }
 
 /** The project/task label of a key, e.g. "Acme API · Development", or "No project". */
@@ -142,24 +158,38 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
       .sort(byStart),
   })
 
-  // 2. Claude activity, one lane per repo
-  day.lanes.claude.forEach((lane, i) => {
-    const id = `claude:${lane.key}`
-    lanes.push({
-      id,
-      kind: 'claude',
-      label: `Claude: ${lane.label}`,
-      colour: i % 6,
-      chips: [],
-      underlays: lane.blocks.filter((b) => b.kind === 'attention').map((b) => ({ start: t(b.start), end: t(b.end), colour: i % 6 })),
-      blocks: lane.blocks
+  // 2. One lane per project: its Claude activity (merged across the attribution keys that share
+  // a project name, e.g. a folder and its worktrees) and its commits.
+  type Group = { name: string; claude: ActivityLane[]; commits: CommitMarker[]; repoRoots: string[] }
+  const groups = new Map<string, Group>()
+  const group = (name: string) => {
+    let g = groups.get(name)
+    if (!g) groups.set(name, (g = { name, claude: [], commits: [], repoRoots: [] }))
+    return g
+  }
+  for (const lane of day.lanes.claude) group(laneProjectName(lane)).claude.push(lane)
+  const repos = cat.repos ?? []
+  for (const c of day.lanes.commits) {
+    const g = group(commitProjectName(c, day.lanes.claude, repos))
+    g.commits.push(c)
+    const root = repos.find((r) => r.id === c.repo_id)?.root
+    if (root && !g.claude.some((l) => l.key === c.repo_id) && !g.repoRoots.includes(root)) g.repoRoots.push(root)
+  }
+  ;[...groups.values()].forEach((g, i) => {
+    const id = `project:${g.name}`
+    const colour = i % 6
+    const hasClaude = g.claude.length > 0
+    const turns: TLBlock[] = g.claude.flatMap((lane) => {
+      const worktree = lane.repo_root ?? dirOfKey(lane.key)
+      const where = worktree && isWorktree(worktree) ? `${g.name} (worktree ${baseName(worktree)})` : g.name
+      return lane.blocks
         .filter((b) => b.kind === 'turn')
         .map((b, n) => {
           const start = t(b.start)
           const end = t(b.end)
           const conflictIds = conflictsFor((c) => c.session_ids.includes(b.session_id) && overlaps(iv(c), { start, end }))
           const label = [
-            `Claude turn in ${lane.label}${b.branch ? ` on ${b.branch}` : ''}`,
+            `Claude turn in ${where}${b.branch ? ` on ${b.branch}` : ''}`,
             formatRange(start, end, tz),
             b.capped ? 'capped at the unattended limit' : '',
             `maps to ${keyLabel(b.key, cat)}`,
@@ -170,51 +200,55 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
           return {
             id: `turn:${lane.key}:${b.session_id}:${b.prompt_id ?? n}`,
             laneId: id,
+            sourceKey: lane.key,
             kind: 'turn' as const,
             start,
             end,
-            title: b.branch ?? lane.label,
+            title: b.branch ?? g.name,
             label,
             roleDescription: 'Claude turn',
             key: b.key,
             conflictIds,
             variant: b.capped ? 'capped' : undefined,
             ref: b,
-            colour: i % 6,
+            colour,
           }
         })
-        .sort(byStart),
+    })
+    const commits: TLBlock[] = g.commits.map((c) => {
+      const at = t(c.at)
+      return {
+        id: `commit:${c.sha}`,
+        laneId: id,
+        sourceKey: c.repo_id,
+        kind: 'commit' as const,
+        start: at,
+        end: at,
+        title: c.subject,
+        label: `Commit ${c.sha.slice(0, 7)} in ${g.name}: ${c.subject}, ${formatClock(at, tz)}`,
+        roleDescription: 'commit',
+        conflictIds: [],
+        ref: c,
+      }
+    })
+    const paths = [...new Set([...g.claude.map((l) => laneRoot(l) ?? l.label), ...g.repoRoots])]
+    lanes.push({
+      id,
+      kind: 'project',
+      label: g.name,
+      a11yLabel: `${hasClaude ? 'Claude activity' : 'Commits'} in ${g.name}`,
+      badge: hasClaude ? 'claude' : 'commits',
+      detail: paths.join('\n'),
+      colour,
+      chips: [],
+      underlays: g.claude.flatMap((lane) =>
+        lane.blocks.filter((b) => b.kind === 'attention').map((b) => ({ start: t(b.start), end: t(b.end), colour })),
+      ),
+      blocks: [...turns, ...commits].sort(byStart),
     })
   })
 
-  // 3. Git commits
-  lanes.push({
-    id: 'commits',
-    kind: 'commits',
-    label: 'Commits',
-    chips: [],
-    underlays: [],
-    blocks: day.lanes.commits
-      .map((c) => {
-        const at = t(c.at)
-        const repo = day.lanes.claude.find((l) => l.key === c.repo_id)?.label ?? c.repo_id
-        return {
-          id: `commit:${c.sha}`,
-          laneId: 'commits',
-          kind: 'commit' as const,
-          start: at,
-          end: at,
-          title: c.subject,
-          label: `Commit ${c.sha.slice(0, 7)} in ${repo}: ${c.subject}, ${formatClock(at, tz)}`,
-          roleDescription: 'commit',
-          conflictIds: [],
-          ref: c,
-        }
-      })
-      .sort(byStart),
-  })
-
-  // 4. Suggested
+  // 3. Suggested
   lanes.push({
     id: 'suggested',
     kind: 'suggested',
@@ -254,7 +288,7 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
       .sort(byStart),
   })
 
-  // 5. Timesheet: entries, gap marks and gaps share one lane and one keyboard order.
+  // 4. Timesheet: entries, gap marks and gaps share one lane and one keyboard order.
   const counted = meetings.filter((m) => m.counted && !m.all_day)
   const entryBlocks: TLBlock[] = entries.map((e) => {
     const start = t(e.start)

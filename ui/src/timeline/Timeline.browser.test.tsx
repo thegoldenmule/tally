@@ -166,3 +166,27 @@ describe('Timeline pointer machine in a real browser', () => {
     expect(new Date(range.start).toISOString()).toBe('2026-11-02T19:15:00.000Z')
   })
 })
+
+describe('project lanes', () => {
+  const LANE = 'project:acme-api'
+
+  it('shows the project name with a Claude badge, names the lane as Claude activity and lists its folder', () => {
+    const header = host.querySelector<HTMLElement>(`[data-testid="lane-header-${LANE}"]`)!
+    expect(header.textContent).toBe('acme-api')
+    expect(header.querySelector('[data-badge="claude"]')).not.toBeNull()
+    expect(header.title).toBe('/Users/me/src/acme-api')
+    const group = host.querySelector<HTMLElement>(`[role=group][data-lane-id="${LANE}"]`)!
+    expect(group.getAttribute('aria-label')).toBe('Claude activity in acme-api')
+    expect(host.querySelector('[role=group][data-lane-id="commits"]')).toBeNull()
+    expect(host.textContent).not.toContain('Claude:')
+  })
+
+  it('draws commits in the project lane, focusable and selectable like before', async () => {
+    const commit = host.querySelector<HTMLElement>(`[role=group][data-lane-id="${LANE}"] [data-kind="commit"]`)!
+    expect(commit.getAttribute('aria-roledescription')).toBe('commit')
+    expect(commit.getAttribute('aria-label')).toMatch(/^Commit [0-9a-f]{7} in acme-api: /)
+    act(() => commit.focus())
+    await userEvent.keyboard(' ')
+    expect(selection.selected).toEqual([commit.dataset.blockId])
+  })
+})

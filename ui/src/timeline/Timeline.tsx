@@ -1,7 +1,7 @@
 // The custom day timeline (PLAN.md §8.2, Appendix A.3): lanes of evidence above the editable
 // timesheet lane, one pointer state machine with setPointerCapture, and a full keyboard model.
 import { announce } from '@react-aria/live-announcer'
-import { CheckIcon, TimerOffIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
+import { CheckIcon, GitCommitHorizontalIcon, SquareTerminalIcon, TimerOffIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useKeyboard } from 'react-aria'
 import { Button as AriaButton, Dialog as AriaDialog, Menu, Popover } from 'react-aria-components'
@@ -43,7 +43,13 @@ export interface TimelineProps {
   onEntryCreated?: (entryId: string) => void
 }
 
-const LANE_HEIGHT: Record<TLLane['kind'], number> = { calendar: 44, claude: 34, commits: 26, suggested: 44, timesheet: 60 }
+// A project lane holds turns (packed into rows when they overlap) with commit markers over them.
+const LANE_HEIGHT: Record<TLLane['kind'], number> = { calendar: 44, project: 38, suggested: 44, timesheet: 60 }
+
+/** The DOM id of a lane's header label (lane ids can hold any project name). */
+function laneLabelId(lane: TLLane): string {
+  return `lane-label-${encodeURIComponent(lane.id)}`
+}
 
 const KEYS = {
   entry: 'Enter S M D G Delete Space Shift+F10',
@@ -725,11 +731,17 @@ export function Timeline(props: TimelineProps) {
           {lanes.map((lane) => (
             <div
               key={lane.id}
-              className="flex flex-col justify-center truncate border-b pr-2 text-xs font-medium text-muted-foreground"
+              className={cn(
+                'flex flex-col justify-center truncate border-b pr-2 text-xs font-medium text-muted-foreground',
+                lane.colour !== undefined && `tl-repo-${lane.colour}`,
+              )}
               style={{ height: LANE_HEIGHT[lane.kind] }}
+              title={lane.detail}
+              data-testid={`lane-header-${lane.id}`}
             >
-              <span id={`lane-label-${lane.id}`} className="truncate">
-                {lane.label}
+              <span id={laneLabelId(lane)} className="flex min-w-0 items-center gap-1">
+                {lane.badge && <LaneBadge kind={lane.badge} />}
+                <span className="truncate">{lane.label}</span>
               </span>
               {lane.chips.length > 0 && <span className="truncate font-normal">All day: {lane.chips.join(', ')}</span>}
             </div>
@@ -926,7 +938,8 @@ function LaneTrack(p: LaneTrackProps) {
     <div
       ref={p.setLaneEl}
       role="group"
-      aria-labelledby={`lane-label-${lane.id}`}
+      aria-labelledby={lane.a11yLabel ? undefined : laneLabelId(lane)}
+      aria-label={lane.a11yLabel}
       aria-describedby="tl-instructions"
       aria-roledescription="lane"
       data-lane-id={lane.id}
@@ -968,6 +981,20 @@ function LaneTrack(p: LaneTrackProps) {
       {p.createPreview && <Ghost range={p.createPreview} view={view} testId="create-preview" tz={p.tz} />}
       {p.dropPreview && <Ghost range={p.dropPreview} view={view} testId="drop-preview" tz={p.tz} />}
     </div>
+  )
+}
+
+/** A project lane's header glyph, tinted with the lane colour: Claude activity, or commits only. */
+function LaneBadge({ kind }: { kind: 'claude' | 'commits' }) {
+  const Icon = kind === 'claude' ? SquareTerminalIcon : GitCommitHorizontalIcon
+  return (
+    <span
+      aria-hidden
+      data-badge={kind}
+      className="flex size-4 shrink-0 items-center justify-center rounded-sm bg-[color-mix(in_oklch,var(--repo)_22%,transparent)] text-[var(--repo)]"
+    >
+      <Icon className="size-3" strokeWidth={2.25} />
+    </span>
   )
 }
 
@@ -1033,7 +1060,7 @@ function BlockView(p: BlockViewProps) {
     return (
       <div
         {...common}
-        className={cn('absolute inset-y-1 z-10 flex w-3 -translate-x-1/2 cursor-default justify-center', ring)}
+        className={cn('absolute inset-y-1 z-20 flex w-3 -translate-x-1/2 cursor-default justify-center', ring)}
         style={{ left: `${left}%` }}
         title={b.label}
       >
