@@ -65,8 +65,13 @@ export interface TLBlock {
   label: string
   /** Hover text (the block's `title` attribute), one fact per line. */
   hover: string
-  /** A span's turns, in start order. */
+  /** A span's turns: every turn that overlaps it, whatever its mapping, in start order. */
   turns?: TLBlock[]
+  /**
+   * The span's own turns: those with the mapping it shows (all of them when none has it). "Remember
+   * this" uses the longest.
+   */
+  owners?: TLBlock[]
   /** A span that continues another span with a different project mapping, before or after it. */
   joined?: { before: boolean; after: boolean }
   /** `aria-roledescription`. */
@@ -239,6 +244,9 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
     const turns: TLBlock[] = g.claude.flatMap((lane) => {
       const worktree = lane.repo_root ?? dirOfKey(lane.key)
       const where = worktree && isWorktree(worktree) ? `${name} (worktree ${baseName(worktree)})` : name
+      // A turn cut at a cwd change can leave two blocks of one prompt in a lane: the later ones
+      // take their start into the id.
+      const seen = new Set<string>()
       return lane.blocks
         .filter((b) => b.kind === 'turn')
         .map((b, n) => {
@@ -254,8 +262,11 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
           ]
             .filter(Boolean)
             .join(', ')
+          let tid = `turn:${lane.key}:${b.session_id}:${b.prompt_id ?? n}`
+          if (seen.has(tid)) tid += `@${b.start}`
+          seen.add(tid)
           return {
-            id: `turn:${lane.key}:${b.session_id}:${b.prompt_id ?? n}`,
+            id: tid,
             laneId: id,
             sourceKey: lane.key,
             kind: 'turn' as const,
@@ -273,7 +284,8 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
           }
         })
     })
-    const spans = spanBlocks(turns, name, id, colour, day.conflicts, cat, tz)
+    const attention = g.claude.flatMap((lane) => lane.blocks.filter((b) => b.kind === 'attention'))
+    const spans = spanBlocks(turns, attention, name, id, colour, day.conflicts, cat, tz)
     const commits: TLBlock[] = dedupe(g.commits).map((c) => {
       const at = t(c.at)
       return {
@@ -304,7 +316,7 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
       colour,
       chips: [],
       // One band per stretch of attention, however many worktrees it came from.
-      underlays: union(g.claude.flatMap((lane) => lane.blocks.filter((b) => b.kind === 'attention').map(iv))).map((u) => ({ ...u, colour })),
+      underlays: union(attention.map(iv)).map((u) => ({ ...u, colour })),
       blocks: [...spans, ...commits].sort(byStart),
     })
   })
@@ -434,33 +446,88 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
   return lanes
 }
 
+/** The group of a stretch that several mappings share (split_even): `mixed:` and their mappings. */
+const MIXED = 'mixed:'
+
 /**
  * A project lane's spans: its turns merged where they overlap or touch, so each run of activity
- * is one full-height bar, split where the project mapping changes (see mergeSpans). A span's id is
- * its first turn's, so it holds while the run grows; a run that resumes after a piece with another
- * mapping gets a numbered suffix.
+ * is one full-height bar, split into flush pieces where the mapping of the time changes.
+ *
+ * The mapping of a stretch is the engine's: the lane's attention blocks are the time the engine's
+ * sweep gave each session (PLAN.md §6.1 step 2, under `parallel_attribution`) with the winner's
+ * key. Where several mappings share the time (`split_even`) the piece is mixed and has no default
+ * project. Turn time no attention block in the lane covers (another folder's session won it, or it
+ * was suspended) goes to the most recently started turn, ties to the lower session id as the
+ * engine breaks them.
+ *
+ * A piece lists every turn that overlaps it, whatever its mapping, and takes those turns'
+ * conflicts that reach it. Its id is its first owning turn's (a shared piece: its last); a piece
+ * that continues a run after another piece is named after that piece's owner too, so a change of
+ * mapping in the middle of a run drops the ids it affects instead of moving them to other pieces.
  */
-function spanBlocks(turns: TLBlock[], name: string, laneId: string, colour: number, conflicts: Conflict[], cat: Catalog, tz: string): TLBlock[] {
-  const pieces = mergeSpans(turns, (b) => mappingOf(b.key))
-  const used = new Map<string, number>()
+function spanBlocks(
+  turns: TLBlock[],
+  attention: ActivityBlock[],
+  name: string,
+  laneId: string,
+  colour: number,
+  conflicts: Conflict[],
+  cat: Catalog,
+  tz: string,
+): TLBlock[] {
+  const keys = new Map<string, ProjectKey>()
+  const mapping = (k: ProjectKey) => {
+    const m = mappingOf(k)
+    if (!keys.has(m)) keys.set(m, k)
+    return m
+  }
+  const att = attention.map((a) => ({ ...iv(a), mapping: mapping(a.key) })).filter((a) => a.end > a.start)
+  const sessionOf = (b: TLBlock) => (b.ref as ActivityBlock).session_id
+  const groupAt = (at: { start: Instant; end: Instant }, active: readonly TLBlock[]) => {
+    const won = [...new Set(att.filter((a) => a.start <= at.start && a.end >= at.end).map((a) => a.mapping))].sort()
+    if (won.length === 1) return won[0]
+    if (won.length > 1) return MIXED + JSON.stringify(won)
+    const latest = active.reduce((x, y) => (y.start > x.start || (y.start === x.start && sessionOf(y) < sessionOf(x)) ? y : x))
+    return mapping(latest.key!)
+  }
+  const pieces = mergeSpans(turns, groupAt, att.flatMap((a) => [a.start, a.end]))
+  const byId = new Map(conflicts.map((c) => [c.id, c]))
+  const used = new Set<string>()
+  const ownerOf = (s: (typeof pieces)[number]) => {
+    const maps = s.group.startsWith(MIXED) ? (JSON.parse(s.group.slice(MIXED.length)) as string[]) : [s.group]
+    const own = s.items.filter((b) => maps.includes(mappingOf(b.key)))
+    const owners = own.length ? own : s.items
+    // The turn a piece is named after: its first owner, or for a shared piece the one that joined last.
+    return { maps, owners, name: (maps.length > 1 ? owners[owners.length - 1] : owners[0]).id }
+  }
   return pieces.map((s, i) => {
-    const first = s.items[0]
-    const n = (used.get(first.id) ?? 0) + 1
-    used.set(first.id, n)
-    const longest = s.items.reduce((a, b) => (b.end - b.start > a.end - a.start ? b : a))
-    // The turns' conflicts that reach this piece (a long turn can run past it).
-    const own = new Set(s.items.flatMap((b) => b.conflictIds))
-    const conflictIds = conflicts.filter((c) => own.has(c.id) && overlaps(iv(c), s)).map((c) => c.id)
+    const { maps, owners, name: owner } = ownerOf(s)
+    const before = pieces[i - 1]?.end === s.start
+    let id = `span:${owner}${before ? `:after:${ownerOf(pieces[i - 1]).name}` : ''}`
+    for (let n = 2; used.has(id); n++) id = `${id.replace(/#\d+$/, '')}#${n}`
+    used.add(id)
+    const key = maps.length === 1 ? keys.get(maps[0]) : undefined
+    const longest = owners.reduce((a, b) => (b.end - b.start > a.end - a.start ? b : a))
+    // Each turn's conflicts that reach the part of it inside this piece.
+    const conflictIds = [
+      ...new Set(
+        s.items.flatMap((b) => {
+          const part = { start: Math.max(b.start, s.start), end: Math.min(b.end, s.end) }
+          return b.conflictIds.filter((c) => byId.has(c) && overlaps(iv(byId.get(c)!), part))
+        }),
+      ),
+    ]
     const branches = [...new Set(s.items.map((b) => (b.ref as ActivityBlock).branch).filter((x): x is string => !!x))]
     const capped = s.items.filter((b) => b.variant === 'capped').length
     const count = `${s.items.length} ${s.items.length === 1 ? 'turn' : 'turns'}`
     const range = formatRange(s.start, s.end, tz)
+    const mapsText = key ? `maps to ${keyLabel(key, cat)}` : `split between ${listText(maps.map((m) => keyLabel(keys.get(m), cat)))}`
     const label = [
       `Claude activity in ${name}${branches.length ? ` on ${listText(branches)}` : ''}`,
       range,
       count,
       capped ? `${capped} capped at the unattended limit` : '',
-      `maps to ${keyLabel(first.key, cat)}`,
+      mapsText,
       conflictText(conflictIds.length),
     ]
       .filter(Boolean)
@@ -469,10 +536,10 @@ function spanBlocks(turns: TLBlock[], name: string, laneId: string, colour: numb
       name,
       branches.length ? `${branches.length === 1 ? 'Branch' : 'Branches'}: ${branches.join(', ')}` : '',
       `${range} · ${count}`,
-      `Maps to ${keyLabel(first.key, cat)}`,
+      mapsText[0].toUpperCase() + mapsText.slice(1),
     ]
     return {
-      id: `span:${first.id}${n > 1 ? `:${n}` : ''}`,
+      id,
       laneId,
       sourceKey: longest.sourceKey,
       kind: 'span' as const,
@@ -482,18 +549,19 @@ function spanBlocks(turns: TLBlock[], name: string, laneId: string, colour: numb
       label,
       hover: hover.filter(Boolean).join('\n'),
       roleDescription: 'Claude activity',
-      key: first.key,
+      key,
       conflictIds,
       variant: capped ? 'capped' : undefined,
       ref: longest.ref,
       colour,
       turns: s.items,
-      joined: { before: pieces[i - 1]?.end === s.start, after: pieces[i + 1]?.start === s.end },
+      owners,
+      joined: { before, after: pieces[i + 1]?.start === s.end },
     }
   })
 }
 
-/** A project mapping as one comparable string: turns with different ones never share a span. */
+/** A project mapping as one comparable string: time with different ones never shares a span. */
 function mappingOf(k: ProjectKey | undefined): string {
   return JSON.stringify([k?.project_id ?? '', k?.task_id ?? '', !!k?.billable])
 }

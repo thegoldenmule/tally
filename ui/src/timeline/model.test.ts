@@ -7,7 +7,7 @@ import { parseInstant } from '@/lib/intervals'
 import { scenarios } from '@/mocks/fixtures'
 import { buildLanes, type Catalog, type TLBlock } from './model'
 import type { RepoRef } from './projectLanes'
-import { ruleFrom } from './SelectionPanel'
+import { ruleFrom, withTurns } from './SelectionPanel'
 
 const TREX = '/Users/x/projects/oci/trex-pilot'
 const WT4 = `${TREX}/.claude/worktrees/lmt-4`
@@ -231,6 +231,12 @@ describe('spans in a project lane', () => {
     occurrence_keys: [],
     candidates: [],
   })
+  const att = (start: string, end: string, session: string, key: ProjectKey, weight = 1): ActivityBlock => ({
+    ...turn(start, end, session, key),
+    kind: 'attention',
+    prompt_id: undefined,
+    weight,
+  })
   const laneOf = (blocks: ActivityBlock[], wt: ActivityBlock[] = [], conflicts: Conflict[] = []) => {
     const day = { ...withLanes([dirLane(TREX, blocks), dirLane(WT4, wt)], []), conflicts }
     return projectLanes(day)[0]
@@ -258,18 +264,123 @@ describe('spans in a project lane', () => {
     expect(lane.blocks[1].label).toMatch(/, 1 turn, /)
   })
 
-  it('splits a run where the mapping changes, into adjacent pieces with unique ids', () => {
+  const T1 = `turn:dir:${TREX}:s1:s1-p`
+  const T2 = `turn:dir:${WT4}:s2:s2-p`
+  const piecesOf = (lane: { blocks: TLBlock[] }) =>
+    lane.blocks.map((b) => [new Date(b.start).toISOString().slice(11, 16), new Date(b.end).toISOString().slice(11, 16), b.key?.project_id])
+
+  it('without attention, gives overlapping time to the latest-started turn, in flush pieces named after their neighbours', () => {
     const lane = laneOf([turn(at('15:00'), at('16:00'), 's1', P1)], [turn(at('15:20'), at('15:40'), 's2', P2)])
     expect(lane.blocks.map((b) => [b.id, b.key?.project_id, b.joined])).toEqual([
-      [`span:turn:dir:${TREX}:s1:s1-p`, 'p1', { before: false, after: true }],
-      [`span:turn:dir:${WT4}:s2:s2-p`, 'p2', { before: true, after: true }],
-      [`span:turn:dir:${TREX}:s1:s1-p:2`, 'p1', { before: true, after: false }],
+      [`span:${T1}`, 'p1', { before: false, after: true }],
+      [`span:${T2}:after:${T1}`, 'p2', { before: true, after: true }],
+      [`span:${T1}:after:${T2}`, 'p1', { before: true, after: false }],
     ])
-    expect(lane.blocks.map((b) => [b.start, b.end])).toEqual([
-      [parseInstant(at('15:00')), parseInstant(at('15:20'))],
-      [parseInstant(at('15:20')), parseInstant(at('15:40'))],
-      [parseInstant(at('15:40')), parseInstant(at('16:00'))],
+    expect(piecesOf(lane)).toEqual([
+      ['15:00', '15:20', 'p1'],
+      ['15:20', '15:40', 'p2'],
+      ['15:40', '16:00', 'p1'],
     ])
+    // The middle piece lists the long turn too; its own turn is the short one.
+    expect(lane.blocks[1].turns!.map((b) => b.id)).toEqual([T1, T2])
+    expect(lane.blocks[1].owners!.map((b) => b.id)).toEqual([T2])
+    // A turn through several pieces is evidence once.
+    expect(withTurns(lane.blocks).map((b) => b.id)).toEqual([T1, T2])
+  })
+
+  it('drops the ids a change of mapping in the middle of a run affects, instead of moving them', () => {
+    const ids = (k2: ProjectKey) => laneOf([turn(at('15:00'), at('16:00'), 's1', P1)], [turn(at('15:20'), at('15:40'), 's2', k2)]).blocks.map((b) => b.id)
+    const split = ids(P2)
+    const one = ids(P1)
+    expect(one).toEqual([`span:${T1}`])
+    expect(split.filter((id) => one.includes(id))).toEqual([`span:${T1}`])
+  })
+
+  it('takes the mapping of the time from the engine’s attention, bridges included', () => {
+    // S1 (X) runs 15:00–16:00; S2 (Y) prompts at 15:10 and 15:40, bridged, so the engine gives
+    // it 15:10–15:50, the bridge 15:20–15:40 included, where only S1's turn runs.
+    const day = withLanes(
+      [
+        {
+          key: 'r-trex',
+          label: 'trex-pilot',
+          repo_root: TREX,
+          blocks: [turn(at('15:00'), at('16:00'), 's1', P1), att(at('15:00'), at('15:10'), 's1', P1), att(at('15:50'), at('16:00'), 's1', P1)],
+        },
+        dirLane(WT4, [turn(at('15:10'), at('15:20'), 's2', P2), turn(at('15:40'), at('15:50'), 's2', P2), att(at('15:10'), at('15:50'), 's2', P2)]),
+      ],
+      [],
+    )
+    const [lane] = projectLanes(day)
+    expect(piecesOf(lane)).toEqual([
+      ['15:00', '15:10', 'p1'],
+      ['15:10', '15:50', 'p2'],
+      ['15:50', '16:00', 'p1'],
+    ])
+    const middle = lane.blocks[1]
+    expect(middle.label).toMatch(/, 3 turns, maps to p2/)
+    expect(middle.owners!.map((b) => b.sourceKey)).toEqual([`dir:${WT4}`, `dir:${WT4}`])
+    // "Remember this" on it uses its own (worktree) turns, not the longer turn of the other mapping.
+    expect(ruleFrom([middle], 'prj')?.match).toEqual({ kind: 'dir', value: TREX })
+    expect(ruleFrom([lane.blocks[0]], 'prj')?.match).toEqual({ kind: 'repo', value: 'r-trex' })
+  })
+
+  it('under split_even, makes shared time a piece with no default project', () => {
+    const lane = laneOf(
+      [
+        turn(at('15:00'), at('16:00'), 's1', P1),
+        att(at('15:00'), at('15:20'), 's1', P1),
+        att(at('15:20'), at('15:40'), 's1', P1, 0.5),
+        att(at('15:40'), at('16:00'), 's1', P1),
+      ],
+      [turn(at('15:20'), at('15:40'), 's2', P2), att(at('15:20'), at('15:40'), 's2', P2, 0.5)],
+    )
+    expect(piecesOf(lane)).toEqual([
+      ['15:00', '15:20', 'p1'],
+      ['15:20', '15:40', undefined],
+      ['15:40', '16:00', 'p1'],
+    ])
+    expect(lane.blocks[1].label).toMatch(/, split between p1 and p2/)
+    expect(lane.blocks[1].hover).toMatch(/\nSplit between p1 and p2$/)
+    expect(lane.blocks.map((b) => b.id)).toEqual([`span:${T1}`, `span:${T2}:after:${T1}`, `span:${T1}:after:${T2}`])
+  })
+
+  it('splits where a turn changes folder or mapping at a cwd change, with unique turn ids', () => {
+    const cut = (start: string, end: string, key: ProjectKey, branch: string) => ({ ...turn(at(start), at(end), 's9', key, branch) })
+    const lane = laneOf(
+      [cut('15:00', '15:30', P1, 'main'), cut('16:00', '16:30', P1, 'main'), cut('16:30', '17:00', P1, 'fix')],
+      [cut('15:30', '16:00', P2, 'main')],
+    )
+    expect(piecesOf(lane)).toEqual([
+      ['15:00', '15:30', 'p1'],
+      ['15:30', '16:00', 'p2'],
+      ['16:00', '17:00', 'p1'],
+    ])
+    const ids = lane.blocks.flatMap((b) => b.turns!.map((x) => x.id))
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(lane.blocks[2].turns!.map((b) => b.id)).toEqual([`turn:dir:${TREX}:s9:s9-p@${at('16:00')}`, `turn:dir:${TREX}:s9:s9-p@${at('16:30')}`])
+  })
+
+  it('keeps a turn that owns no time, as evidence of the piece it lies in', () => {
+    // Same start: the lower session id wins, as in the engine, and s2 never owns any time.
+    const lane = laneOf([turn(at('15:00'), at('15:30'), 's1', P1)], [turn(at('15:00'), at('15:10'), 's2', P2)])
+    expect(piecesOf(lane)).toEqual([['15:00', '15:30', 'p1']])
+    expect(lane.blocks[0].turns!.map((b) => b.id)).toEqual([T1, T2])
+    expect(lane.blocks[0].owners!.map((b) => b.id)).toEqual([T1])
+  })
+
+  it('flags a piece with the conflicts of every turn in it, whatever its mapping', () => {
+    const lane = laneOf([turn(at('15:00'), at('16:00'), 's1', P1)], [turn(at('14:30'), at('15:45'), 's2', P2)], [conflict('c9', 's2', '15:15', '15:30')])
+    expect(piecesOf(lane)).toEqual([
+      ['14:30', '15:00', 'p2'],
+      ['15:00', '16:00', 'p1'],
+    ])
+    expect(lane.blocks.map((b) => b.conflictIds)).toEqual([[], ['c9']])
+  })
+
+  it('flags only the piece a long turn’s conflict reaches', () => {
+    const lane = laneOf([turn(at('15:00'), at('18:00'), 's1', P1)], [turn(at('16:00'), at('16:30'), 's2', P2)], [conflict('cA', 's1', '17:00', '17:10')])
+    expect(lane.blocks.map((b) => b.conflictIds)).toEqual([[], [], ['cA']])
   })
 
   it('flags a span with the union of its turns’ conflicts that reach it', () => {

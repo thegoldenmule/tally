@@ -183,9 +183,14 @@ function DescriptionField({ value, disabled, onCommit }: { value: string; disabl
   )
 }
 
-/** Blocks with each span replaced by its turns: the evidence a span stands for. */
-export function withTurns(blocks: readonly TLBlock[]): TLBlock[] {
-  return blocks.flatMap((b) => (b.kind === 'span' ? (b.turns ?? []) : [b]))
+/**
+ * Blocks with each span replaced by its turns (`owners`: only the turns with the mapping it shows),
+ * each block once: a turn that runs through several spans is listed once.
+ */
+export function withTurns(blocks: readonly TLBlock[], which: 'turns' | 'owners' = 'turns'): TLBlock[] {
+  const out = new Map<string, TLBlock>()
+  for (const b of blocks) for (const x of b.kind === 'span' ? (b[which] ?? b.turns ?? []) : [b]) out.set(x.id, x)
+  return [...out.values()]
 }
 
 /**
@@ -212,8 +217,13 @@ function EvidenceList({ items }: { items: { key: string; text: string; detail?: 
   )
 }
 
-function evidenceItems(blocks: TLBlock[]) {
-  return blocks.map((b) => ({ key: b.id, text: b.label }))
+function evidenceItems(blocks: TLBlock[], within?: Interval) {
+  return blocks.map((b) => ({
+    key: b.id,
+    text: b.label,
+    // A span's turn can run past it: say how much of it falls inside.
+    detail: within ? `${formatDuration(Math.max(0, Math.min(b.end, within.end) - Math.max(b.start, within.start)))} in this bar` : undefined,
+  }))
 }
 
 function proposalEvidence(p: Proposal) {
@@ -238,7 +248,7 @@ function evidenceKind(k: Evidence['kind']) {
  * disabled, to be tested first.
  */
 export function ruleFrom(evidence: TLBlock[], projectId: string, taskId?: string, repos: readonly RepoRef[] = []): RuleBody | undefined {
-  const turns = withTurns(evidence).filter((b) => b.kind === 'turn' && b.sourceKey)
+  const turns = withTurns(evidence, 'owners').filter((b) => b.kind === 'turn' && b.sourceKey)
   const longest = (bs: TLBlock[]) => bs.reduce((a, b) => (b.end - b.start > a.end - a.start ? b : a))
   const then = { project_id: projectId, task_id: taskId }
   if (turns.length) {
@@ -490,7 +500,7 @@ function EvidencePanel(p: SelectionPanelProps & { block: TLBlock; onRemember: On
           <h3 id="evidence-h" className="text-xs font-semibold">
             Turns
           </h3>
-          <EvidenceList items={evidenceItems(evidence)} />
+          <EvidenceList items={evidenceItems(evidence, b)} />
         </section>
       )}
       {b.kind === 'gap' && (
@@ -515,7 +525,7 @@ function EvidencePanel(p: SelectionPanelProps & { block: TLBlock; onRemember: On
             }}
           />
           <RememberThis
-            evidence={evidence}
+            evidence={b.kind === 'span' ? [b] : evidence}
             projectId={projectId}
             taskId={taskId}
             repos={p.catalog.repos}

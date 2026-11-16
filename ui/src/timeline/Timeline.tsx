@@ -262,9 +262,12 @@ export function Timeline(props: TimelineProps) {
         billable: b.key?.billable,
         description: b.kind === 'meeting' ? b.title : undefined,
       })
-      if (id) onSelection({ type: 'set', ids: [`entry:${id}`] })
+      if (!id) return
+      onSelection({ type: 'set', ids: [`entry:${id}`] })
+      // A span whose time several projects shared (split_even) has no default: the user picks.
+      if (b.kind === 'span' && !b.key) props.onEntryCreated?.(id)
     },
-    [commands, ctx, onSelection, readOnly],
+    [commands, ctx, onSelection, readOnly, props],
   )
 
   const runOutcome = useCallback(
