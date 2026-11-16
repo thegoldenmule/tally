@@ -40,10 +40,9 @@ Route `#/day/<date>`. The home page is today.
 From top to bottom:
 
 1. **Calendar**: meetings from your calendar sources.
-2. **Claude: `<repo>`**: one lane per repo (or directory, for work outside git), showing turns and the attention bridged between them.
-3. **Commits**: git commits as point markers.
-4. **Suggested**: what tally proposes, as ghost blocks. Each has an accept (check mark) and a dismiss (cross) button. The border style shows confidence.
-5. **Timesheet**: your entries, as solid editable blocks. Hatched regions inside work hours are **gaps**.
+2. **One lane per project**, headed by the project's name and a small coloured badge: a terminal glyph for Claude activity, or a commit glyph for a project that only has commits that day. The lane shows the project's Claude turns, the attention bridged between them, and its git commits as point markers. A project is a repo, or a directory for work outside git, named after its folder; a Claude Code worktree (`<project>/.claude/worktrees/<name>`) counts as its project, so the main folder and its worktrees share one lane. Hover the header to see the folders behind it. Screen readers announce the lane as "Claude activity in `<project>`" (or "Commits in `<project>`").
+3. **Suggested**: what tally proposes, as ghost blocks. Each has an accept (check mark) and a dismiss (cross) button. The border style shows confidence.
+4. **Timesheet**: your entries, as solid editable blocks. Hatched regions inside work hours are **gaps**.
 
 A conflict is drawn with a red outline, a hatch pattern and an icon, never by colour alone. The line for the current time moves live on today's view, and the day refreshes when new activity arrives.
 
@@ -135,7 +134,7 @@ The **Review** toggle (header) shows only unresolved blocks and a review bar. "U
 
 ### Remember this
 
-Assigning a project to a block offers **Remember this**, which creates a rule. A dialog shows the rule (match kind, value, target, priority), lets you change the kind and value, and shows the rules API's problem text if the rule is refused (for example an identical rule). The default priority is 100 for activity and 110 for meetings.
+Assigning a project to a block offers **Remember this**, which creates a rule. A dialog shows the rule (match kind, value, target, priority), lets you change the kind and value, and shows the rules API's problem text if the rule is refused (for example an identical rule). It uses the longest Claude turn under the block: a turn in a repo gives a repo rule, a turn outside git gives a directory rule for that turn's own folder (a worktree's folder, if it ran in one). Without Claude activity it uses the longest meeting's title. The default priority is 100 for activity and 110 for meetings.
 
 ## Week
 
