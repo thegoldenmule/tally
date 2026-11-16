@@ -34,13 +34,16 @@ test('lanes are labelled groups', async ({ page }) => {
 })
 
 test('Suggested and Timesheet are set apart from the evidence lanes, and Suggested offers Accept all', async ({ page }) => {
-  await expect(page.getByTestId('output-section-label')).toHaveText('Your timesheet')
+  await expect(page.getByTestId('output-section-label')).toHaveText('Your day')
   for (const id of ['calendar', 'project:/Users/me/src/acme-api']) await expect(page.getByTestId(`lane-header-${id}`)).toHaveAttribute('data-section', 'evidence')
   for (const id of ['suggested', 'timesheet']) await expect(page.getByTestId(`lane-header-${id}`)).toHaveAttribute('data-section', 'output')
   // The lane is still named by its label alone, and the button is named out of context.
   await expect(page.getByRole('group', { name: 'Suggested', exact: true })).toBeVisible()
   const header = page.getByTestId('lane-header-suggested')
-  await expect(header.getByRole('button', { name: 'Accept all suggestions' })).toBeEnabled()
+  const acceptAll = header.getByRole('button', { name: 'Accept all suggestions' })
+  await expect(acceptAll).toBeEnabled()
+  // Not a tab stop: the toolbar's Accept all suggestions covers keyboard users.
+  await expect(acceptAll).toHaveAttribute('tabindex', '-1')
   await expect(header).toContainText('Suggested')
   // Each lane header is as tall as its track and starts at the same y, so the gap above Suggested lines up.
   for (const id of ['calendar', 'suggested', 'timesheet']) {
@@ -73,7 +76,7 @@ test('every button and link has an accessible name', async ({ page }) => {
   expect(unnamed).toEqual([])
 })
 
-test('focus order: navigation, header controls, the lane headers\' Accept all, then the timeline lanes, then the panel', async ({ page }) => {
+test('focus order: navigation, header controls, then the timeline lanes, then the panel', async ({ page }) => {
   await page.goto('/?scenario=sample:meeting-overlap#/day/2026-11-02')
   await expect(page.getByTestId('timeline')).toBeVisible()
   const order: string[] = []
@@ -94,10 +97,8 @@ test('focus order: navigation, header controls, the lane headers\' Accept all, t
   const firstLane = order.indexOf('lane:calendar')
   expect(order.indexOf('nav')).toBeLessThan(order.indexOf('header'))
   expect(order.indexOf('header')).toBeLessThan(firstLane)
-  // The lane header column comes before the tracks: its one control sits between the toolbar and the lanes.
-  const acceptAll = order.indexOf('lane-header:Accept all suggestions')
-  expect(order.lastIndexOf('header', firstLane)).toBeLessThan(acceptAll)
-  expect(acceptAll).toBe(firstLane - 1)
+  // The Suggested header's Accept all is not a tab stop (the toolbar has the same button).
+  expect(order.filter((o) => o.startsWith('lane-header:'))).toEqual([])
   const lanes = order.filter((o) => o.startsWith('lane:'))
   expect(lanes.slice(0, 4)).toEqual(['lane:calendar', 'lane:project:/Users/me/src/acme-api', 'lane:suggested', 'lane:timesheet'])
 })

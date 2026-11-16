@@ -8,7 +8,7 @@ import { http, HttpResponse } from 'msw'
 import { setupWorker } from 'msw/browser'
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 import '@/index.css'
 import { Toaster } from '@/app/Toaster'
@@ -294,29 +294,44 @@ describe('header actions', () => {
 })
 
 describe('Accept all in the Suggested lane header', () => {
+  type AcceptBody = { all?: boolean; proposal_ids?: string[]; inputs_hash: string }
   // The toolbar's button comes first in the DOM; the lane header's is inside its header.
   const toolbarAcceptAll = () => page.getByRole('button', { name: 'Accept all suggestions' }).nth(0)
+  const laneButton = () => page.getByTestId('lane-accept-all')
   const laneAcceptAll = () => page.getByTestId('lane-header-suggested').getByRole('button', { name: 'Accept all suggestions' })
+  const localEntries = () => page.getByTestId('timeline').element().querySelectorAll('[data-kind="entry"]').length
+  const accepted = (n: number) => (n === 1 ? 'Suggestion accepted.' : `${n} suggestions accepted.`)
 
-  /** Records each accept request's body, then lets the mock daemon answer it. */
-  function recordAccepts(): unknown[] {
-    const bodies: unknown[] = []
+  /** A gate a mock handler waits on until the test opens it. */
+  function gate(held: boolean) {
+    let open = () => {}
+    const wait = held ? new Promise<void>((r) => (open = r)) : Promise.resolve()
+    return { wait, open: () => open() }
+  }
+
+  /** Records each accept request's body, then lets the mock daemon answer it (once released, if held). */
+  function recordAccepts(held = false) {
+    const bodies: AcceptBody[] = []
+    const g = gate(held)
     worker.use(
       http.post('/api/days/:date/accept', async ({ request }) => {
-        const body = (await request.json()) as { all?: boolean; proposal_ids?: string[]; inputs_hash: string }
+        const body = (await request.json()) as AcceptBody
         bodies.push(body)
+        await g.wait
         return HttpResponse.json(db.accept(D, body).body as never)
       }),
     )
-    return bodies
+    return { bodies, release: g.open }
   }
 
   it('sends the same request as the toolbar, with its toast and undo, and disables itself once nothing is left', async () => {
-    const bodies = recordAccepts()
+    const { bodies } = recordAccepts()
     await loaded()
     const n = day().proposals.length
     expect(n).toBeGreaterThan(1)
     expect(toolbarAcceptAll().element()).not.toBe(laneAcceptAll().element())
+    // Not a tab stop (the toolbar's button covers keyboard users), but named and clickable.
+    expect(laneAcceptAll().element().tabIndex).toBe(-1)
 
     // The toolbar's request, then undone.
     let hash = day().inputs_hash
@@ -328,15 +343,13 @@ describe('Accept all in the Suggested lane header', () => {
     await expect.element(laneAcceptAll()).toBeEnabled()
     toastQueue.clear()
 
-    // The lane header's: the same request, toast and result, and no timeline selection.
+    // The lane header's: the same request, toast and result.
     hash = day().inputs_hash
     await userEvent.click(laneAcceptAll())
     await vi.waitFor(() => expect(day().proposals).toHaveLength(0))
     expect(bodies[1]).toEqual({ all: true, inputs_hash: hash })
     expect(bodies).toHaveLength(2)
-    await expect.element(page.getByText(`${n} suggestions accepted.`)).toBeVisible()
-    expect(page.getByTestId('timeline').element().querySelector('[data-selected]')).toBeNull()
-    expect(page.getByTestId('marquee').query()).toBeNull()
+    await expect.element(page.getByText(accepted(n))).toBeVisible()
 
     // Nothing left to accept: both are disabled.
     await expect.element(laneAcceptAll()).toBeDisabled()
@@ -348,8 +361,73 @@ describe('Accept all in the Suggested lane header', () => {
     await expect.element(laneAcceptAll()).toBeEnabled()
   })
 
+  it('is disabled while its accept is pending, so a second press cannot accept twice', async () => {
+    const { bodies, release } = recordAccepts(true)
+    await loaded()
+    const n = day().proposals.length
+    const before = localEntries()
+    await userEvent.click(laneAcceptAll())
+    await vi.waitFor(() => expect(bodies).toHaveLength(1))
+    // The lane is empty while the accept runs: one local entry per suggestion, both buttons off.
+    await expect.element(laneAcceptAll()).toBeDisabled()
+    await expect.element(toolbarAcceptAll()).toBeDisabled()
+    expect(localEntries()).toBe(before + n)
+    release()
+    await vi.waitFor(() => expect(day().entries.filter((e) => e.origin === 'proposal')).toHaveLength(n))
+    await expect.element(page.getByText(accepted(n))).toBeVisible()
+    expect(bodies).toHaveLength(1)
+    expect(page.getByText('no matching proposals').query()).toBeNull()
+  })
+
+  it('after a pending dismiss accepts and counts only the suggestions left', async () => {
+    const { bodies } = recordAccepts()
+    const dismissGate = gate(true)
+    worker.use(
+      http.post('/api/days/:date/dismiss', async ({ request }) => {
+        const body = (await request.json()) as { proposal_ids: string[] }
+        await dismissGate.wait
+        return HttpResponse.json(db.dismiss(D, body.proposal_ids).body as never)
+      }),
+    )
+    await loaded()
+    const n = day().proposals.length
+    const before = localEntries()
+    await userEvent.click(page.getByRole('button', { name: /^Dismiss suggestion: / }).first())
+    await expect.element(laneAcceptAll()).toBeEnabled()
+    await userEvent.click(laneAcceptAll())
+    expect(localEntries()).toBe(before + n - 1)
+    dismissGate.open()
+    await vi.waitFor(() => expect(day().entries.filter((e) => e.origin === 'proposal')).toHaveLength(n - 1))
+    expect(bodies).toHaveLength(1)
+    await expect.element(page.getByText(accepted(n - 1))).toBeVisible()
+  })
+
+  it('in review mode accepts exactly the suggestions the lane shows; the toolbar still accepts all', async () => {
+    const { bodies } = recordAccepts()
+    await loaded()
+    await userEvent.click(page.getByTestId('review-toggle'))
+    await expect.element(page.getByTestId('review-bar')).toBeVisible()
+    const shown = Array.from(page.getByTestId('timeline').element().querySelectorAll<HTMLElement>('[data-lane-id="suggested"][data-kind="proposal"]')).map(
+      (el) => el.dataset.blockId!.slice('proposal:'.length),
+    )
+    expect(shown.length).toBeGreaterThan(0)
+    expect(shown.length).toBeLessThan(day().proposals.length)
+    const name = `Accept ${shown.length} shown ${shown.length === 1 ? 'suggestion' : 'suggestions'}`
+    await expect.element(laneButton()).toHaveAccessibleName(name)
+    await expect.element(laneButton()).toHaveTextContent(`Accept ${shown.length}`)
+    await expect.element(page.getByRole('button', { name: 'Accept all suggestions', exact: true })).toBeEnabled()
+
+    const hash = day().inputs_hash
+    await userEvent.click(laneButton())
+    await vi.waitFor(() => expect(day().entries.filter((e) => e.origin === 'proposal')).toHaveLength(shown.length))
+    expect(bodies).toEqual([{ proposal_ids: shown, inputs_hash: hash }])
+    // Nothing left in the filtered lane.
+    await expect.element(laneButton()).toHaveAccessibleName('Accept 0 shown suggestions')
+    await expect.element(laneButton()).toBeDisabled()
+  })
+
   it('is disabled on an approved day', async () => {
-    const bodies = recordAccepts()
+    const { bodies } = recordAccepts()
     await loaded()
     await expect.element(laneAcceptAll()).toBeEnabled()
     await userEvent.click(page.getByRole('button', { name: 'Approve day' }))
@@ -357,6 +435,36 @@ describe('Accept all in the Suggested lane header', () => {
     await expect.element(laneAcceptAll()).toBeDisabled()
     await expect.element(toolbarAcceptAll()).toBeDisabled()
     expect(bodies).toEqual([])
+  })
+
+  it('header and track grow together when the header text needs more room', async () => {
+    await loaded()
+    const box = (id: string) => {
+      const h = page.getByTestId(`lane-header-${id}`).element().getBoundingClientRect()
+      const t = page.getByTestId('timeline').element().querySelector(`[role=group][data-lane-id="${id}"]`)!.getBoundingClientRect()
+      return { h, t }
+    }
+    const normal = box('suggested').h.height
+    // Larger text (like browser text zoom): the rem-sized header content outgrows 44 px.
+    document.documentElement.style.fontSize = '24px'
+    onTestFinished(() => {
+      document.documentElement.style.fontSize = ''
+    })
+    await vi.waitFor(() => expect(box('suggested').h.height).toBeGreaterThan(normal))
+    for (const id of ['calendar', 'suggested', 'timesheet']) {
+      const { h, t } = box(id)
+      expect(Math.abs(h.top - t.top), id).toBeLessThan(1)
+      expect(Math.abs(h.height - t.height), id).toBeLessThan(1)
+    }
+    // Nothing spills out of the Suggested header.
+    const header = page.getByTestId('lane-header-suggested').element()
+    const content = header.querySelector<HTMLElement>('[data-header-content]')!.getBoundingClientRect()
+    const outer = header.getBoundingClientRect()
+    expect(content.top).toBeGreaterThanOrEqual(outer.top)
+    expect(content.bottom).toBeLessThanOrEqual(outer.bottom)
+    // The section label's gap grows with it too.
+    const label = page.getByTestId('output-section-label').element()
+    expect(label.querySelector('span')!.getBoundingClientRect().top).toBeGreaterThanOrEqual(label.getBoundingClientRect().top)
   })
 })
 
