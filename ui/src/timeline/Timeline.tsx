@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu'
 import type { DayModel, Entry, Gap, GridMinutes, Proposal } from '@/api/types'
 import { overlaps, parseInstant, type Instant, type Interval } from '@/lib/intervals'
-import { formatAxisHour, formatClock, formatDuration, formatRange, zoneAbbrev } from '@/lib/time'
+import { formatClock, formatDuration, formatRange } from '@/lib/time'
 import { canAcceptAll, type BaseVersions, type DayCommands } from './commands'
 import { entryInterval, snapRange, splitPoint, stepMove, stepResize, nextEntry, type SnapContext } from './entryOps'
 import { axisLines, packRows, pct, timeAt, viewWindow, type Zoom } from './geometry'
@@ -18,6 +18,7 @@ import { buildLanes, entryIdOf, findBlock, proposalIdOf, type BlockFilter, type 
 import { beginPress, endPress, updatePress, type Outcome, type Press, type Preview } from './pointer'
 import { resolveId } from './overlay'
 import { selectedOf, type SelectionAction, type SelectionState } from './selection'
+import { TimeAxis } from './TimeAxis'
 import { toast } from '@/lib/toast'
 
 /** Props of {@link Timeline}. */
@@ -767,8 +768,6 @@ export function Timeline(props: TimelineProps) {
   const laneHeightOf = (lane: TLLane) => Math.max(layout.get(lane.id)!.height, headerMin[lane.id] ?? 0)
   const sectionGap = Math.max(SECTION_GAP_PX, headerMin[SECTION_LABEL] ?? 0)
 
-  const hourLabels = axis.hours.map((h) => formatAxisHour(h, tz))
-  const dupes = new Set(hourLabels.filter((l, i) => hourLabels.indexOf(l) !== i))
   const nowPct = pct(now, view)
   const menuBlock = menu ? findBlock(lanes, menu.blockId) : undefined
 
@@ -781,18 +780,7 @@ export function Timeline(props: TimelineProps) {
       </p>
       <div className="grid grid-cols-[9rem_minmax(0,1fr)]">
         <div aria-hidden className="h-6" />
-        <div aria-hidden className="relative h-6 border-b text-[11px] text-muted-foreground tabular-nums">
-          {axis.hours.map((h, i) => {
-            const left = pct(h, view)
-            if (left < 0 || left > 100) return null
-            return (
-              <span key={h} className="absolute -translate-x-1/2 whitespace-nowrap" style={{ left: `${left}%` }} data-hour={hourLabels[i]}>
-                {hourLabels[i]}
-                {dupes.has(hourLabels[i]) ? ` ${zoneAbbrev(h, tz)}` : ''}
-              </span>
-            )
-          })}
-        </div>
+        <TimeAxis hours={axis.hours} view={view} tz={tz} />
       </div>
       <div className="grid grid-cols-[9rem_minmax(0,1fr)]" style={{ '--tl-section-gap': `${sectionGap}px` } as React.CSSProperties}>
         <div ref={headerColRef} className="flex flex-col">
