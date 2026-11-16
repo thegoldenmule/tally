@@ -63,6 +63,9 @@ describe('12-hour clock', () => {
     expect(formatRange(t('2026-11-02T06:00:00Z'), t('2026-11-02T17:59:00Z'), CHI)).toBe('12:00–11:59 am')
     expect(formatRange(t('2026-11-02T18:00:00Z'), t('2026-11-03T05:59:00Z'), CHI)).toBe('12:00–11:59 pm')
     expect(formatRange(t('2026-11-02T06:00:00Z'), t('2026-11-02T06:00:00Z'), CHI)).toBe('12:00–12:00 am')
+    // The 25-hour fall-back day: midnight CDT to 11:30 am CST is 12½ hours on one date, both am.
+    expect(formatRange(t('2026-11-01T05:00:00Z'), t('2026-11-01T17:30:00Z'), CHI)).toBe('12:00 am–11:30 am')
+    expect(formatRange(t('2026-11-01T05:00:00Z'), t('2026-11-01T16:30:00Z'), CHI)).toBe('12:00–10:30 am')
   })
 
   it('labels the time axis compactly', () => {
