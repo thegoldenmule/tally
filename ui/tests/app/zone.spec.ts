@@ -16,7 +16,8 @@ test.describe('browser in Pacific/Kiritimati (UTC+14), settings in America/Chica
     await expect(page.getByTestId('timeline')).toBeVisible({ timeout: FIRST_LOAD_TIMEOUT })
     await expect(page.getByTestId('day-today')).toHaveAttribute('href', /#\/day\/2026-11-02$/)
 
-    // Axis: the 24-hour view starts at 12 am Chicago time.
+    // Axis: the 24-hour view starts at 12 am Chicago time (wide enough to label every hour).
+    await page.setViewportSize({ width: 1600, height: 900 })
     await page.getByRole('radio', { name: '24 h' }).click()
     const labels = await page.locator('[data-hour]').allTextContents()
     expect(labels).toHaveLength(24)

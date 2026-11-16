@@ -7,6 +7,8 @@ test.describe('browser in Asia/Tokyo, day in America/Chicago', () => {
   test.use({ timezoneId: 'Asia/Tokyo' })
 
   test('fall back: a 25-hour day shows 1 am twice and creates across the repeated hour', async ({ page }) => {
+    // Wide enough for both zoned labels (axis.spec.ts covers the narrow axis).
+    await page.setViewportSize({ width: 2200, height: 900 })
     await openDay(page, '2026-11-01')
     await page.getByRole('radio', { name: '24 h' }).click()
     const labels = await page.locator('[data-hour]').allTextContents()
@@ -25,6 +27,7 @@ test.describe('browser in Asia/Tokyo, day in America/Chicago', () => {
   })
 
   test('spring forward: a 23-hour day has no 2 am line', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 900 })
     await openDay(page, '2026-03-08')
     await page.getByRole('radio', { name: '24 h' }).click()
     const labels = await page.locator('[data-hour]').allTextContents()
