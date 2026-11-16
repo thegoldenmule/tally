@@ -40,12 +40,56 @@ export function formatAxisHour(t: Instant, tz: string): string {
 }
 
 /**
- * `HH:mm` (24-hour, zero-padded) in `tz`: the value format of `<input type="time">` and of typed
- * time fields. A machine format, independent of the 12-hour display of `formatClock`.
+ * `HH:mm` (24-hour, zero-padded) in `tz`: the machine value behind typed time fields (what
+ * `wallClockCandidates` and the API take). Independent of the 12-hour display of `formatClock`.
  */
 export function formatInputTime(t: Instant, tz: string): string {
   const { h, m } = wallHM(t, tz)
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
+  return clockValue(h * 60 + m)
+}
+
+const CLOCK_12 = /^(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s*(?:m\.?)?$/i
+const CLOCK_24 = /^(\d{1,2}):(\d{2})$/
+
+/**
+ * Minutes since midnight of a typed clock time, or null. Accepts the 12-hour form, any case, with
+ * or without a space or minutes (`9am`, `9:30 pm`, `9:30p`, `12 am`, `12:15 PM`), and the 24-hour
+ * form `H:MM`/`HH:MM` (`13:30`, `09:05`). `24:00` is 1440, the end of the day; whether a field
+ * allows it is the caller's call. A bare number (`9`) is ambiguous and rejected.
+ */
+export function parseClockText(text: string): number | null {
+  const s = text.trim()
+  const m12 = CLOCK_12.exec(s)
+  if (m12) {
+    const h = Number(m12[1])
+    const min = m12[2] === undefined ? 0 : Number(m12[2])
+    if (h < 1 || h > 12 || min > 59) return null
+    return (h % 12) * 60 + min + (m12[3].toLowerCase() === 'p' ? 720 : 0)
+  }
+  const m24 = CLOCK_24.exec(s)
+  if (!m24) return null
+  const h = Number(m24[1])
+  const min = Number(m24[2])
+  if (min > 59 || h > 24 || (h === 24 && min !== 0)) return null
+  return h * 60 + min
+}
+
+/** `HH:MM` (24-hour, zero-padded; 1440 is `24:00`) for minutes since midnight: the machine form. */
+export function clockValue(minutes: number): string {
+  return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
+}
+
+/** `9:00 am` for minutes since midnight; 1440 (the end of the day) is `12:00 am`. */
+export function clockText(minutes: number): string {
+  const h = Math.floor(minutes / 60) % 24
+  return `${hour12(h)}:${String(minutes % 60).padStart(2, '0')} ${meridiem(h)}`
+}
+
+/** A machine `HH:MM` value (`24:00` allowed) as `9:00 am`; text that is not one is returned as it is. */
+export function clockValueText(value: string): string {
+  const m = CLOCK_24.exec(value)
+  const min = m ? parseClockText(value) : null
+  return min === null ? value : clockText(min)
 }
 
 /** Whether the wall-clock minute at `t` occurs twice on its local date (a fall-back hour). */

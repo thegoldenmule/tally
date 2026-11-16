@@ -1,7 +1,20 @@
 // Wall-clock helpers for typed times and labels on DST days.
 import { describe, expect, it } from 'vitest'
 import { formatInstant as f, parseInstant as t } from './intervals'
-import { formatAxisHour, formatClock, formatClockAt, formatDateTime, formatInputTime, formatRange, fromWallClock, wallClockCandidates } from './time'
+import {
+  clockText,
+  clockValue,
+  clockValueText,
+  formatAxisHour,
+  formatClock,
+  formatClockAt,
+  formatDateTime,
+  formatInputTime,
+  formatRange,
+  fromWallClock,
+  parseClockText,
+  wallClockCandidates,
+} from './time'
 
 const CHI = 'America/Chicago'
 
@@ -58,6 +71,48 @@ describe('12-hour clock', () => {
     expect(formatDateTime('2026-11-02T22:45:00Z', CHI)).toBe('2026-11-02 4:45 pm CST')
     expect(formatDateTime('2026-11-03T12:00:00Z', 'Asia/Kathmandu')).toBe('2026-11-03 5:45 pm GMT+5:45')
     expect(formatDateTime('not a time', CHI)).toBe('not a time')
+  })
+})
+
+describe('typed clock times', () => {
+  it('parses 12-hour times in any case, with or without a space or minutes', () => {
+    const cases: [string, number][] = [
+      ['9am', 540],
+      ['9 AM', 540],
+      ['9:30 pm', 1290],
+      ['9:30p', 1290],
+      ['9:30PM', 1290],
+      ['9:30 p.m.', 1290],
+      ['12 am', 0],
+      ['12:15 am', 15],
+      ['12 pm', 720],
+      ['12:15 pm', 735],
+      ['  11:59 pm ', 1439],
+    ]
+    for (const [text, min] of cases) expect(parseClockText(text), text).toBe(min)
+  })
+
+  it('still parses 24-hour HH:MM, including 24:00', () => {
+    expect(parseClockText('13:30')).toBe(810)
+    expect(parseClockText('09:05')).toBe(545)
+    expect(parseClockText('9:05')).toBe(545)
+    expect(parseClockText('00:00')).toBe(0)
+    expect(parseClockText('24:00')).toBe(1440)
+  })
+
+  it('rejects ambiguous and impossible times', () => {
+    for (const text of ['', '9', '13 pm', '0 am', '9:60 am', '24:30', '25:00', '9:5 am', 'noon', '9:30 x']) expect(parseClockText(text), text).toBeNull()
+  })
+
+  it('converts between minutes, HH:MM and the 12-hour form', () => {
+    expect(clockValue(545)).toBe('09:05')
+    expect(clockValue(1440)).toBe('24:00')
+    expect(clockText(0)).toBe('12:00 am')
+    expect(clockText(735)).toBe('12:15 pm')
+    expect(clockText(1440)).toBe('12:00 am')
+    expect(clockValueText('17:30')).toBe('5:30 pm')
+    expect(clockValueText('24:00')).toBe('12:00 am')
+    expect(clockValueText('garbage')).toBe('garbage')
   })
 })
 
