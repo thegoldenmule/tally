@@ -87,9 +87,9 @@ Every action works from the keyboard. Each lane is one tab stop. The Suggested l
 | Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z | Undo, redo |
 | ? | Shortcut list |
 
-The side panel's start and end fields are the non-drag alternative for changing times. Results are announced in a polite live region for screen readers, and each block has a full label such as "acme-api, 9:00 to 10:15 am, overlaps Standup".
+The side panel's start and end fields are the non-drag alternative for changing times. Results are announced in a polite live region for screen readers, and each block has a full label such as "acme-api, 9:00–10:15 am, overlaps Standup".
 
-The web UI shows clock times on a 12-hour clock with am/pm: `9:05 am`, `12:00 pm`, and a range as `9:00–10:15 am` (the first am/pm is left out when both ends share it) or `11:30 am–1:00 pm`. In the hour that repeats when the clocks go back, a time also carries its zone, as in `1:30 am CST`. Typed times (the side panel's start and end, and the time settings) show the same 12-hour form and accept it loosely, in any case, with or without a space or minutes (`9am`, `9:30 pm`, `9:30p`, `12 am`); 24-hour `13:30` also works. In an end field, `12 am` (or `24:00`) is the end of the day. When the clocks go back, a time in the repeated hour gets a CDT/CST-style choice beside the field.
+The web UI shows clock times on a 12-hour clock with am/pm: `9:05 am`, `12:00 pm`, and a range as `9:00–10:15 am` (the first am/pm is left out when both ends share it, less than 12 hours apart on the same day) or `11:30 am–1:00 pm`. In the hour that repeats when the clocks go back, a time also carries its zone, as in `1:30 am CST`. Typed times (the side panel's start and end, and the time settings) show the same 12-hour form and accept it loosely, in any case, with or without a space or minutes (`9am`, `9:30 pm`, `9:30p`, `12 am`); 24-hour `13:30` and `09:30` also work. A time such as `2:30` could be either, so the side panel keeps the am or pm of the time already in the field (`2:30` over `1:00 pm` is 2:30 pm), and the settings ask you to add am or pm. In an end field, `12 am` (or `24:00`) is the end of the day. When the clocks go back, a time in the repeated hour gets a CDT/CST-style choice beside the field.
 
 ### Side panel
 
@@ -113,7 +113,7 @@ Each choice fills exactly the gap and is one undoable step. Break, Personal and 
 
 ### Conflicts drawer
 
-One card per conflict, with the parties and the actions **Give to A**, **Give to B**, **Split evenly** and **Ignore**. Button names say what they do, such as "Give 9:30 to 10:00 am to Team standup". The kinds are:
+One card per conflict, with the parties and the actions **Give to A**, **Give to B**, **Split evenly** and **Ignore**. Button names say what they do, such as "Give 9:30–10:00 am to Team standup". The kinds are:
 
 | Kind (as shown) | Meaning |
 |---|---|
@@ -217,7 +217,7 @@ A daemon follows one Claude profile for life: the `CLAUDE_CONFIG_DIR` of whateve
 
 ## Claude (MCP)
 
-The Claude plugin also gives Claude Code an MCP server, `tally mcp`, so you can work on your timesheet in a Claude conversation: "what is still open on Tuesday?", "book 14:00 to 15:30 yesterday to ACME-API", "remember that this repo is ACME". Claude calls tally's tools, and the tools call the same local API as the web UI. So the same rules apply: an approved day is locked, an edit based on an old view is refused, and every change is an ordinary event that an open Day screen shows at once.
+The Claude plugin also gives Claude Code an MCP server, `tally mcp`, so you can work on your timesheet in a Claude conversation: "what is still open on Tuesday?", "book 2 to 3:30 pm yesterday to ACME-API", "remember that this repo is ACME". Claude calls tally's tools, and the tools call the same local API as the web UI. So the same rules apply: an approved day is locked, an edit based on an old view is refused, and every change is an ordinary event that an open Day screen shows at once.
 
 ### On with the plugin
 
