@@ -580,10 +580,9 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
 - **Header:** date navigation, zoom (work hours or 24 h), grid selector (5/6/10/15/30/60, matching Appendix B), day total and per-project totals, day status, buttons "Accept all suggestions", "Approve day"/"Reopen day" and "Export".
 - **Lanes, top to bottom:**
   1. Calendar.
-  2. Claude activity, one sub-lane per repo, coloured, showing turns and the bridged attention.
-  3. Git commits, as point markers.
-  4. Suggested: engine proposals as ghost blocks, with ✓ accept and ✕ dismiss. Confidence shows as border style.
-  5. Timesheet: solid, editable entries. Gap regions are hatched within work hours.
+  2. One lane per repo or folder (worktrees folded in), coloured: its Claude turns, the bridged attention, and its git commits as point markers. The header shows the folder's name (no path) with a Claude badge, or a commit badge when the repo only has commits that day; it grows with the deepest overlap of concurrent turns. The UI groups the engine's attribution keys (repo id or `dir:<path>`) by folder with any `/.claude/worktrees/<name>` suffix removed; groups that share a name are labelled with their parent folder (`api (acme)`). A commit goes to the lane with its repo id, else the lane of its repo's folder (worktree suffix removed), else a lane of its own; one sha shows once per lane, preferring the copy from outside a worktree. While `/api/repos` loads, commits it would place wait; if it fails they share an "Other commits" lane. Presentation only: attribution still runs per key, each block keeps its key, and the API's lanes are unchanged. "Remember this" targets the turn's folder or repo with the worktree suffix removed, and creates a broad directory rule (a root, home or above, or a folder holding a known repo, as the MCP server's create_rule judges it) disabled.
+  3. Suggested: engine proposals as ghost blocks, with ✓ accept and ✕ dismiss. Confidence shows as border style.
+  4. Timesheet: solid, editable entries. Gap regions are hatched within work hours.
 - **Right panel (selection):**
   - Project/task picker, description, billable toggle.
   - Start and end time inputs. These are the non-drag alternative required by WCAG 2.5.7.

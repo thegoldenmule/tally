@@ -351,6 +351,43 @@ describe('Remember this', () => {
     expect(page.getByTestId('remember-target').element().textContent).toContain('Acme API')
   })
 
+  it('creates a broad directory rule disabled and says why; a leaf folder stays enabled', async () => {
+    const bodies: { enabled: boolean; match: { kind: string; value: string } }[] = []
+    worker.use(
+      http.post('/api/rules', async ({ request }) => {
+        bodies.push((await request.json()) as never)
+        return HttpResponse.json({ id: 'r-new', ...(bodies.at(-1) as object) }, { status: 201 })
+      }),
+    )
+    await openDialog()
+    await userEvent.selectOptions(page.getByLabelText('When the evidence is'), 'dir')
+    const value = page.getByLabelText('Matching')
+    await userEvent.clear(value)
+    await userEvent.type(value, '/src')
+    // /src holds the known repo /src/acme-api.
+    const broad = () => page.getByTestId('remember-broad').element().textContent
+    await vi.waitFor(() => expect(broad()).toContain('it would also match these repos: acme-api (/src/acme-api)'))
+    expect(broad()).toContain('So it is created disabled')
+    await userEvent.clear(value)
+    await userEvent.type(value, '/src/notes')
+    await expect.element(page.getByTestId('remember-broad')).not.toBeInTheDocument()
+    await userEvent.clear(value)
+    await userEvent.type(value, '/Users/me')
+    await vi.waitFor(() => expect(broad()).toContain('(it covers the home directory)'))
+    // The note describes the submit button, and the description does not promise live booking.
+    const submit = page.getByRole('button', { name: 'Create rule' }).element()
+    expect(submit.getAttribute('aria-describedby')).toBe(page.getByTestId('remember-broad').element().id)
+    const dialogText = page.getByTestId('remember-dialog').element().textContent
+    expect(dialogText).toContain('Creates a disabled rule that would book matching evidence to Acme API')
+    expect(dialogText).not.toContain('from now on')
+    await userEvent.click(page.getByRole('button', { name: 'Create rule' }))
+    await expect.element(page.getByTestId('remember-dialog')).not.toBeInTheDocument()
+    expect(bodies.at(-1)).toMatchObject({ enabled: false, match: { kind: 'dir', value: '/Users/me' } })
+    await expect.element(page.getByText(/Rule created disabled/)).toBeVisible()
+    const live = () => Array.from(document.querySelectorAll('[aria-live]'), (n) => n.textContent ?? '').join(' | ')
+    await vi.waitFor(() => expect(live()).toContain('Rule created, disabled.'))
+  })
+
   it('Cancel creates nothing', async () => {
     let posted = false
     worker.use(

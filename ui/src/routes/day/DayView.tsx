@@ -66,6 +66,8 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
   const dayQ = $api.useQuery('get', '/api/days/{date}', { params: { path: { date } } })
   const projectsQ = $api.useQuery('get', '/api/projects')
   const tasksQ = $api.useQuery('get', '/api/tasks')
+  // Repos put a commit in its project's lane when no Claude lane has the commit's repo id.
+  const reposQ = $api.useQuery('get', '/api/repos', undefined, { retry: false })
   const commands = useDayCommands(date)
   const ops = useOverlay(date)
   const [selection, dispatch] = useReducer(selectionReducer, emptySelection)
@@ -77,7 +79,15 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
   const actions = useDayActions(date, dayQ.data?.entries_hash, commands)
 
   const day = dayQ.data
-  const catalog: Catalog = useMemo(() => ({ projects: projectsQ.data ?? [], tasks: tasksQ.data ?? [] }), [projectsQ.data, tasksQ.data])
+  const catalog: Catalog = useMemo(
+    () => ({
+      projects: projectsQ.data ?? [],
+      tasks: tasksQ.data ?? [],
+      repos: Array.isArray(reposQ.data) ? reposQ.data : undefined,
+      reposPending: reposQ.isPending,
+    }),
+    [projectsQ.data, tasksQ.data, reposQ.data, reposQ.isPending],
+  )
   const entries = useMemo(() => (day ? applyOps(day.entries, ops, resolveId) : []), [day, ops])
   const hidden = useMemo(() => hiddenProposals(ops), [ops])
   const lanes = useMemo(() => (day ? buildLanes(day, entries, catalog, hidden) : []), [day, entries, catalog, hidden])

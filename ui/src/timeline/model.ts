@@ -1,6 +1,7 @@
 // The timeline view model: lanes and blocks derived from a DayModel (PLAN.md §8.2 layout).
 import type {
   ActivityBlock,
+  ActivityLane,
   CommitMarker,
   Conflict,
   DayModel,
@@ -15,9 +16,22 @@ import type {
 } from '@/api/types'
 import { overlaps, parseInstant, type Instant } from '@/lib/intervals'
 import { formatClock, formatDuration, formatRange } from '@/lib/time'
+import {
+  baseName,
+  commitPlace,
+  commitRepoRoot,
+  dirOfKey,
+  disambiguate,
+  isWorktree,
+  laneGroupKey,
+  laneProjectName,
+  laneRoot,
+  normPath,
+  type RepoRef,
+} from './projectLanes'
 
-/** Lane kinds, top to bottom. */
-export type LaneKind = 'calendar' | 'claude' | 'commits' | 'suggested' | 'timesheet'
+/** Lane kinds, top to bottom. A project lane holds one project's Claude turns and commits. */
+export type LaneKind = 'calendar' | 'project' | 'suggested' | 'timesheet'
 
 /** What a block stands for. */
 export type BlockKind = 'meeting' | 'turn' | 'commit' | 'proposal' | 'entry' | 'gap' | 'gapmark'
@@ -27,6 +41,11 @@ export interface TLBlock {
   /** Unique within the timeline, e.g. `entry:01J…`. */
   id: string
   laneId: string
+  /**
+   * The daemon's attribution key behind a turn (`ActivityLane.key`: a repo id or `dir:<path>`),
+   * or a commit's repo id. A project lane merges several keys, so its id is not one.
+   */
+  sourceKey?: string
   kind: BlockKind
   start: Instant
   /** Equal to `start` for point markers (commits). */
@@ -47,7 +66,7 @@ export interface TLBlock {
   muted?: boolean
   /** The underlying API object. */
   ref: Entry | Proposal | MeetingBlock | ActivityBlock | CommitMarker | Gap | GapMark
-  /** Colour slot for repo lanes (0-based). */
+  /** Colour slot for project lanes (0-based). */
   colour?: number
 }
 
@@ -62,7 +81,14 @@ export interface TLUnderlay {
 export interface TLLane {
   id: string
   kind: LaneKind
+  /** Visible header text (a project lane's project name). */
   label: string
+  /** The lane's accessible name when it differs from `label`, e.g. "Claude activity in acme-api". */
+  a11yLabel?: string
+  /** A project lane's header glyph: Claude activity, or commits only. */
+  badge?: 'claude' | 'commits'
+  /** Header tooltip: the folders behind a project lane, one per line. */
+  detail?: string
   /** Focusable blocks in time order. */
   blocks: TLBlock[]
   underlays: TLUnderlay[]
@@ -75,6 +101,13 @@ export interface TLLane {
 export interface Catalog {
   projects: Project[]
   tasks: Task[]
+  /**
+   * Known repos (GET /api/repos): where a commit goes when no Claude lane has its repo id, and
+   * what a directory rule would reach. Undefined when the list cannot be read.
+   */
+  repos?: RepoRef[]
+  /** The repo list is still loading: commits it would place are held back. */
+  reposPending?: boolean
 }
 
 /** The project/task label of a key, e.g. "Acme API · Development", or "No project". */
@@ -92,6 +125,9 @@ export function entryProjectLabel(e: Pick<Entry, 'project_id' | 'task_id' | 'bil
 }
 
 const t = parseInstant
+
+/** The group key of the lane for commits whose repo is unknown. */
+const OTHER_COMMITS = 'other-commits'
 
 /** Builds the lanes for a day. `entries` is the optimistic entry list (may differ from day.entries). */
 export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hiddenProposals: ReadonlySet<string>): TLLane[] {
@@ -142,24 +178,59 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
       .sort(byStart),
   })
 
-  // 2. Claude activity, one lane per repo
-  day.lanes.claude.forEach((lane, i) => {
-    const id = `claude:${lane.key}`
-    lanes.push({
-      id,
-      kind: 'claude',
-      label: `Claude: ${lane.label}`,
-      colour: i % 6,
-      chips: [],
-      underlays: lane.blocks.filter((b) => b.kind === 'attention').map((b) => ({ start: t(b.start), end: t(b.end), colour: i % 6 })),
-      blocks: lane.blocks
+  // 2. One lane per repo or folder, Claude Code worktrees folded in: its Claude activity (merged
+  // across the attribution keys in that folder) and its commits.
+  type Group = { name: string; root?: string; claude: ActivityLane[]; commits: CommitMarker[]; repoRoots: string[] }
+  const groups = new Map<string, Group>()
+  const group = (key: string, name: string, root?: string) => {
+    let g = groups.get(key)
+    if (!g) groups.set(key, (g = { name, root, claude: [], commits: [], repoRoots: [] }))
+    return g
+  }
+  for (const lane of day.lanes.claude) {
+    const key = laneGroupKey(lane)
+    group(key, laneProjectName(lane), laneRoot(lane) ? key : undefined).claude.push(lane)
+  }
+  const repos = cat.repos
+  const rootOf = (c: CommitMarker) => commitRepoRoot(c, day.lanes.claude, repos)
+  for (const c of day.lanes.commits) {
+    const place = commitPlace(c, day.lanes.claude, repos, cat.reposPending)
+    // While the repo list loads, a commit no Claude lane claims waits rather than flickering
+    // through a lane of its own; once the list is known, unknown repos share one lane.
+    if (place === 'pending') continue
+    const g = place === 'unknown' ? group(OTHER_COMMITS, 'Other commits') : group(place.group, place.name, place.root)
+    g.commits.push(c)
+    const root = rootOf(c)
+    if (root && !g.claude.some((l) => l.key === c.repo_id) && !g.repoRoots.includes(normPath(root))) g.repoRoots.push(normPath(root))
+  }
+  const labels = disambiguate(new Map([...groups].filter(([k]) => k !== OTHER_COMMITS).map(([k, g]) => [k, { name: g.name, root: g.root }])))
+  // The same commit reaches the day once per repo that has it (a worktree logs its main repo's
+  // history too): keep one per lane, preferring a copy from outside a worktree.
+  const inWorktree = (c: CommitMarker) => isWorktree(rootOf(c) ?? '')
+  const dedupe = (cs: CommitMarker[]) => {
+    const bySha = new Map<string, CommitMarker>()
+    for (const c of cs) {
+      const prev = bySha.get(c.sha)
+      if (!prev || (inWorktree(prev) && !inWorktree(c))) bySha.set(c.sha, c)
+    }
+    return [...bySha.values()]
+  }
+  ;[...groups].forEach(([key, g], i) => {
+    const id = `project:${key}`
+    const name = labels.get(key) ?? g.name
+    const colour = i % 6
+    const hasClaude = g.claude.length > 0
+    const turns: TLBlock[] = g.claude.flatMap((lane) => {
+      const worktree = lane.repo_root ?? dirOfKey(lane.key)
+      const where = worktree && isWorktree(worktree) ? `${name} (worktree ${baseName(worktree)})` : name
+      return lane.blocks
         .filter((b) => b.kind === 'turn')
         .map((b, n) => {
           const start = t(b.start)
           const end = t(b.end)
           const conflictIds = conflictsFor((c) => c.session_ids.includes(b.session_id) && overlaps(iv(c), { start, end }))
           const label = [
-            `Claude turn in ${lane.label}${b.branch ? ` on ${b.branch}` : ''}`,
+            `Claude turn in ${where}${b.branch ? ` on ${b.branch}` : ''}`,
             formatRange(start, end, tz),
             b.capped ? 'capped at the unattended limit' : '',
             `maps to ${keyLabel(b.key, cat)}`,
@@ -170,51 +241,57 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
           return {
             id: `turn:${lane.key}:${b.session_id}:${b.prompt_id ?? n}`,
             laneId: id,
+            sourceKey: lane.key,
             kind: 'turn' as const,
             start,
             end,
-            title: b.branch ?? lane.label,
+            title: b.branch ?? name,
             label,
             roleDescription: 'Claude turn',
             key: b.key,
             conflictIds,
             variant: b.capped ? 'capped' : undefined,
             ref: b,
-            colour: i % 6,
+            colour,
           }
         })
-        .sort(byStart),
+    })
+    const commits: TLBlock[] = dedupe(g.commits).map((c) => {
+      const at = t(c.at)
+      return {
+        // Lane and sha only: which repo's copy survives the dedupe can change when the repo
+        // list arrives, and the id must not.
+        id: `commit:${id}:${c.sha}`,
+        laneId: id,
+        sourceKey: c.repo_id,
+        kind: 'commit' as const,
+        start: at,
+        end: at,
+        title: c.subject,
+        label: `Commit ${c.sha.slice(0, 7)} in ${key === OTHER_COMMITS ? 'an unknown repository' : name}: ${c.subject}, ${formatClock(at, tz)}`,
+        roleDescription: 'commit',
+        conflictIds: [],
+        ref: c,
+      }
+    })
+    const paths = [...new Set([...g.claude.map((l) => laneRoot(l) ?? l.label), ...g.repoRoots])]
+    lanes.push({
+      id,
+      kind: 'project',
+      label: name,
+      a11yLabel: key === OTHER_COMMITS ? name : `${hasClaude ? 'Claude activity' : 'Commits'} in ${name}`,
+      badge: hasClaude ? 'claude' : 'commits',
+      detail: paths.join('\n'),
+      colour,
+      chips: [],
+      underlays: g.claude.flatMap((lane) =>
+        lane.blocks.filter((b) => b.kind === 'attention').map((b) => ({ start: t(b.start), end: t(b.end), colour })),
+      ),
+      blocks: [...turns, ...commits].sort(byStart),
     })
   })
 
-  // 3. Git commits
-  lanes.push({
-    id: 'commits',
-    kind: 'commits',
-    label: 'Commits',
-    chips: [],
-    underlays: [],
-    blocks: day.lanes.commits
-      .map((c) => {
-        const at = t(c.at)
-        const repo = day.lanes.claude.find((l) => l.key === c.repo_id)?.label ?? c.repo_id
-        return {
-          id: `commit:${c.sha}`,
-          laneId: 'commits',
-          kind: 'commit' as const,
-          start: at,
-          end: at,
-          title: c.subject,
-          label: `Commit ${c.sha.slice(0, 7)} in ${repo}: ${c.subject}, ${formatClock(at, tz)}`,
-          roleDescription: 'commit',
-          conflictIds: [],
-          ref: c,
-        }
-      })
-      .sort(byStart),
-  })
-
-  // 4. Suggested
+  // 3. Suggested
   lanes.push({
     id: 'suggested',
     kind: 'suggested',
@@ -254,7 +331,7 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
       .sort(byStart),
   })
 
-  // 5. Timesheet: entries, gap marks and gaps share one lane and one keyboard order.
+  // 4. Timesheet: entries, gap marks and gaps share one lane and one keyboard order.
   const counted = meetings.filter((m) => m.counted && !m.all_day)
   const entryBlocks: TLBlock[] = entries.map((e) => {
     const start = t(e.start)

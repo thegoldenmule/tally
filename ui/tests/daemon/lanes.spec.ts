@@ -23,10 +23,10 @@ test('the day view renders lanes from the real daemon', async ({ page }) => {
     .toBeGreaterThan(0)
 
   await page.goto('/#/day/2026-11-02')
-  for (const name of ['Claude: acme-api', 'Suggested', 'Timesheet']) {
+  for (const name of ['Claude activity in acme-api', 'Suggested', 'Timesheet']) {
     await expect(page.getByRole('group', { name, exact: true })).toBeVisible()
   }
   const suggestion = page.getByRole('group', { name: 'Suggested', exact: true }).getByRole('button', { name: /^Suggested: / })
   await expect(suggestion.first()).toBeVisible()
-  await expect(page.getByRole('group', { name: 'Claude: acme-api', exact: true }).getByRole('button').first()).toBeVisible()
+  await expect(page.getByRole('group', { name: 'Claude activity in acme-api', exact: true }).getByRole('button').first()).toBeVisible()
 })

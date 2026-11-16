@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { toast } from '@/lib/toast'
 import { MATCH_KINDS } from '@/routes/rules/ruleModel'
+import { describeReach, dirReach, isBroad } from './dirReach'
 import { keyLabel, type Catalog } from './model'
 
 /** The priority the rules API uses for priority 0 (WP I): 110 for meetings, 100 for activity. */
@@ -44,6 +45,10 @@ export function RememberThisDialog({ rule, catalog, onClose }: RememberThisDialo
   const target = keyLabel({ project_id: rule.then.project_id, task_id: rule.then.task_id, billable: false }, catalog)
   // A priority chosen for the suggested kind follows a change of kind; 0 lets the API pick it.
   const priority = kind === rule.match.kind ? rule.priority : defaultPriority(kind)
+  // A directory rule that reaches the home folder, a file system root or known repos is created
+  // disabled, to be tested on a day first (like the MCP server's create_rule).
+  const reach = kind === 'dir' && value.trim() ? dirReach(value, repos.length ? repos : (catalog.repos ?? [])) : undefined
+  const broad = !!reach && isBroad(reach)
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -53,6 +58,7 @@ export function RememberThisDialog({ rule, catalog, onClose }: RememberThisDialo
     }
     const body: RuleBody = {
       ...rule,
+      enabled: !broad,
       priority,
       match: { ...rule.match, kind, value: value.trim(), ...(kind === rule.match.kind ? {} : { repo_id: undefined }) },
     }
@@ -66,8 +72,13 @@ export function RememberThisDialog({ rule, catalog, onClose }: RememberThisDialo
       }
       void qc.invalidateQueries({ predicate: isPathQuery('/api/rules') })
       const shown = kind === 'repo' ? (repoName(body.match.value) ?? body.match.value) : body.match.value
-      toast(`Rule created: ${info.label.toLowerCase()} “${shown}” maps to ${target}.`, 'success')
-      announce('Rule created.', 'polite')
+      toast(
+        broad
+          ? `Rule created disabled: ${info.label.toLowerCase()} “${shown}” maps to ${target}. Test it under Rules, then enable it.`
+          : `Rule created: ${info.label.toLowerCase()} “${shown}” maps to ${target}.`,
+        'success',
+      )
+      announce(broad ? 'Rule created, disabled.' : 'Rule created.', 'polite')
       onClose()
     } catch {
       setError('Could not reach the tally daemon.')
@@ -82,7 +93,15 @@ export function RememberThisDialog({ rule, catalog, onClose }: RememberThisDialo
         <DialogHeader>
           <DialogTitle>Remember this</DialogTitle>
           <DialogDescription>
-            Creates a rule: from now on, matching evidence is booked to <strong className="text-foreground">{target}</strong>.
+            {broad ? (
+              <>
+                Creates a disabled rule that would book matching evidence to <strong className="text-foreground">{target}</strong> once you enable it.
+              </>
+            ) : (
+              <>
+                Creates a rule: from now on, matching evidence is booked to <strong className="text-foreground">{target}</strong>.
+              </>
+            )}
           </DialogDescription>
         </DialogHeader>
         <FieldRow label="When the evidence is" htmlFor={`${id}-kind`} help={info.help}>
@@ -114,6 +133,11 @@ export function RememberThisDialog({ rule, catalog, onClose }: RememberThisDialo
           <dt className="text-muted-foreground">Priority</dt>
           <dd data-testid="remember-priority">{priority} (the default for this kind)</dd>
         </dl>
+        {broad && reach && (
+          <p id={`${id}-broad`} className="rounded-md border border-dashed px-2 py-1.5 text-sm text-muted-foreground" data-testid="remember-broad">
+            {describeReach(reach)} So it is created disabled: test it on a day under Rules, then enable it.
+          </p>
+        )}
         {error && (
           <p role="alert" className="text-sm text-destructive">
             {error}
@@ -123,7 +147,7 @@ export function RememberThisDialog({ rule, catalog, onClose }: RememberThisDialo
           <Button variant="outline" onPress={onClose}>
             Cancel
           </Button>
-          <Button type="submit" isDisabled={busy}>
+          <Button type="submit" isDisabled={busy} aria-describedby={broad ? `${id}-broad` : undefined}>
             Create rule
           </Button>
         </DialogFooter>
