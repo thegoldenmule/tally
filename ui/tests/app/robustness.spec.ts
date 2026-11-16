@@ -82,17 +82,17 @@ test.describe('fixture day', () => {
 })
 
 test.describe('typed times on DST days', () => {
-  test('end of day (24:00) and the second 1:30 of a fall-back day are reachable without dragging', async ({ page }) => {
+  test('end of day (12 am) and the second 1:30 am of a fall-back day are reachable without dragging', async ({ page }) => {
     await openDay(page, '2026-11-01')
     await page.locator('[role=group][data-lane-id="timesheet"]').focus()
     await page.keyboard.press('n')
     await expectServerEntry(page, '2026-11-01T05:00:00Z', '2026-11-01T05:15:00Z', '2026-11-01')
     const panel = page.getByRole('complementary', { name: 'Selection' })
     const end = panel.getByLabel('End', { exact: true })
-    await end.fill('24:00')
+    await end.fill('12 am')
     await end.press('Enter')
     await expectServerEntry(page, '2026-11-01T05:00:00Z', '2026-11-02T06:00:00Z', '2026-11-01')
-    await expect(panel.getByLabel('End', { exact: true })).toHaveValue('24:00')
+    await expect(panel.getByLabel('End', { exact: true })).toHaveValue('12:00 am')
 
     const start = panel.getByLabel('Start', { exact: true })
     await start.fill('1:30')
@@ -101,6 +101,16 @@ test.describe('typed times on DST days', () => {
     await panel.getByLabel('Start occurrence').selectOption({ label: 'CST' })
     await expectServerEntry(page, '2026-11-01T07:30:00Z', '2026-11-02T06:00:00Z', '2026-11-01')
     await expect(page.locator('[data-kind="entry"]')).toHaveAttribute('aria-label', /^No project, 1:30 am CST–12:00 am/)
+    await expect(start).toHaveValue('1:30 am')
+    await expect(panel.getByLabel('Start occurrence')).toHaveValue('1')
+
+    // 24-hour input still works: 24:00 is the end of the day too.
+    await end.fill('23:00')
+    await end.press('Enter')
+    await expectServerEntry(page, '2026-11-01T07:30:00Z', '2026-11-02T05:00:00Z', '2026-11-01')
+    await end.fill('24:00')
+    await end.press('Enter')
+    await expectServerEntry(page, '2026-11-01T07:30:00Z', '2026-11-02T06:00:00Z', '2026-11-01')
   })
 
   test('a wall time skipped by spring forward is rejected', async ({ page }) => {

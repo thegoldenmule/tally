@@ -157,7 +157,7 @@ test('A accepts a suggestion, Del dismisses one, G snaps an entry', async ({ pag
   // Make an off-grid entry with the WCAG 2.5.7 time inputs, then snap it with G.
   await focusEntry(page)
   const start = page.getByLabel('Start', { exact: true })
-  await start.fill('13:07')
+  await start.fill('1:07p')
   await start.press('Enter')
   await expectServerEntry(page, '2026-11-02T19:07:00Z', '2026-11-02T20:00:00Z')
   await fixtureEntry(page).focus()
