@@ -1047,7 +1047,7 @@ function LaneTrack(p: LaneTrackProps) {
           key={`u${i}`}
           aria-hidden
           data-testid="attention"
-          className="pointer-events-none absolute top-[3px] bottom-[3px] rounded-md bg-[color-mix(in_oklch,var(--repo)_12%,transparent)]"
+          className="pointer-events-none absolute top-[3px] bottom-[3px] rounded-md bg-[color-mix(in_oklch,var(--repo)_20%,transparent)]"
           style={{ left: `${pct(u.start, view)}%`, width: `${pct(u.end, view) - pct(u.start, view)}%` }}
         />
       ))}
