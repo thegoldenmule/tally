@@ -442,3 +442,149 @@ describe('spans in a project lane', () => {
     expect(repoAndWorktree(10, 50)).toEqual({ kind: 'dir', value: TERN })
   })
 })
+
+describe('joining a lane’s spans across pauses', () => {
+  const P1: ProjectKey = { project_id: 'p1', billable: true }
+  const P2: ProjectKey = { project_id: 'p2', billable: true }
+  const P1nb: ProjectKey = { project_id: 'p1', billable: false }
+  const at = (hm: string) => `2026-11-02T${hm}:00Z`
+  const att = (start: string, end: string, session: string, key: ProjectKey): ActivityBlock => ({ ...turn(start, end, session, key), kind: 'attention', prompt_id: undefined })
+  const laneOf = (blocks: ActivityBlock[], commits: CommitMarker[] = [], gridMinutes?: number) => {
+    const day = withLanes([{ key: 'r-tern', label: 'tern-pilot', repo_root: TERN, blocks }], commits)
+    return buildLanes(day, day.entries, catalog, new Set(), { gridMinutes }).filter((l) => l.kind === 'project')[0]
+  }
+  const rangesOf = (lane: { blocks: TLBlock[] }) =>
+    lane.blocks.map((b) => [new Date(b.start).toISOString().slice(11, 16), new Date(b.end).toISOString().slice(11, 16), b.key?.project_id, b.turns!.length])
+  const T = (s: string) => `turn:r-tern:${s}:${s}-p`
+
+  it('joins a pause up to the grid (15 minutes by default, to the minute) and not a longer one', () => {
+    const pause = (start: string) => rangesOf(laneOf([turn(at('15:00'), at('15:30'), 's1', P1), turn(start, at('16:00'), 's2', P1)]))
+    expect(pause(at('15:44'))).toEqual([['15:00', '16:00', 'p1', 2]])
+    // 15 minutes and a few ms (a prompt's timestamp) is still 15 minutes.
+    expect(pause('2026-11-02T15:45:00.018Z')).toEqual([['15:00', '16:00', 'p1', 2]])
+    expect(pause(at('15:46'))).toEqual([
+      ['15:00', '15:30', 'p1', 1],
+      ['15:46', '16:00', 'p1', 1],
+    ])
+  })
+
+  it('takes the threshold from the grid it is given, else the day’s grid_minutes', () => {
+    const blocks = [turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:30'), at('15:40'), 's2', P1)]
+    expect(laneOf(blocks).blocks).toHaveLength(2)
+    expect(laneOf(blocks, [], 30).blocks).toHaveLength(1)
+    expect(laneOf(blocks, [], 5).blocks).toHaveLength(2)
+    const day = { ...withLanes([{ key: 'r-tern', label: 'tern-pilot', repo_root: TERN, blocks }], []), settings: { ...base.settings, grid_minutes: 30 as const } }
+    expect(projectLanes(day)[0].blocks).toHaveLength(1)
+  })
+
+  it('joins a pause of any length that the engine’s attention of the same mapping covers, with no band left over', () => {
+    const lane = laneOf([turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:50'), at('16:00'), 's1', P1), att(at('15:00'), at('16:00'), 's1', P1)])
+    expect(rangesOf(lane)).toEqual([['15:00', '16:00', 'p1', 2]])
+    expect(lane.blocks[0].active).toBe(60 * 60_000)
+    expect(lane.underlays).toEqual([])
+    // Without the attention the same 40-minute pause splits.
+    expect(laneOf([turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:50'), at('16:00'), 's1', P1)]).blocks).toHaveLength(2)
+  })
+
+  it('does not join across attention another mapping won, and shows that attention as a band', () => {
+    const lane = laneOf([turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:50'), at('16:00'), 's1', P1), att(at('15:10'), at('15:50'), 's2', P2)])
+    expect(rangesOf(lane)).toEqual([
+      ['15:00', '15:10', 'p1', 1],
+      ['15:50', '16:00', 'p1', 1],
+    ])
+    expect(lane.underlays.map((u) => [u.start, u.end])).toEqual([[parseInstant(at('15:10')), parseInstant(at('15:50'))]])
+  })
+
+  it('never joins across a change of project, task or billable', () => {
+    for (const other of [P2, { ...P1, task_id: 't9' }, P1nb]) {
+      const lane = laneOf([turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:15'), at('15:20'), 's2', other), turn(at('15:25'), at('15:30'), 's3', P1)])
+      expect(lane.blocks.map((b) => b.key), JSON.stringify(other)).toEqual([P1, other, P1])
+      expect(lane.blocks.map((b) => b.joined)).toEqual([
+        { before: false, after: false },
+        { before: false, after: false },
+        { before: false, after: false },
+      ])
+    }
+  })
+
+  it('merges same-mapping pieces after a split into one span, named after its first piece', () => {
+    // p1 hands over to p2 flush at 15:10; p2's two turns then join across a 5-minute pause.
+    const lane = laneOf([turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:10'), at('15:20'), 's2', P2), turn(at('15:25'), at('15:30'), 's3', P2)])
+    expect(rangesOf(lane)).toEqual([
+      ['15:00', '15:10', 'p1', 1],
+      ['15:10', '15:30', 'p2', 2],
+    ])
+    expect(lane.blocks.map((b) => [b.id, b.joined])).toEqual([
+      [`span:${T('s1')}`, { before: false, after: true }],
+      [`span:${T('s2')}:after:${T('s1')}`, { before: true, after: false }],
+    ])
+    expect(lane.blocks[1].owners!.map((b) => b.id)).toEqual([T('s2'), T('s3')])
+    expect(lane.blocks[1].active).toBe(15 * 60_000)
+  })
+
+  it('keeps its first piece’s id as later turns join it', () => {
+    const one = laneOf([turn(at('15:00'), at('15:30'), 's1', P1)])
+    const more = laneOf([turn(at('15:00'), at('15:30'), 's1', P1), turn(at('15:40'), at('15:50'), 's2', P1), turn(at('16:00'), at('16:05'), 's3', P1)])
+    expect(more.blocks.map((b) => b.id)).toEqual(one.blocks.map((b) => b.id))
+  })
+
+  it('counts active minutes as its turns’ time, not the pauses, in the hover, label and field', () => {
+    const lane = laneOf([turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:20'), at('15:30'), 's2', P1), turn(at('15:40'), at('15:52'), 's3', P1)])
+    const [span] = lane.blocks
+    expect([span.start, span.end]).toEqual([parseInstant(at('15:00')), parseInstant(at('15:52'))])
+    expect(span.active).toBe(32 * 60_000)
+    expect(span.hover.split('\n')[1]).toBe('9:00–9:52 am · 3 turns · 32 min active')
+    expect(span.label).toMatch(/, 9:00–9:52 am, 3 turns, 32 min active, maps to p1$/)
+  })
+
+  it('counts the attention the engine gave the mapping inside a span, overlaps once', () => {
+    // Turns 15:00–15:10 and 15:20–15:30 (a short pause, joined); attention runs on to 15:15.
+    const lane = laneOf([turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:20'), at('15:30'), 's1', P1), att(at('15:00'), at('15:15'), 's1', P1)])
+    expect(lane.blocks[0].active).toBe(25 * 60_000)
+  })
+
+  it('takes the union of its pieces’ conflicts, and Remember this the longest turn of any piece', () => {
+    const conflict = (id: string, session: string, start: string, end: string): Conflict => ({
+      id,
+      kind: 'multitasking',
+      start: at(start),
+      end: at(end),
+      session_ids: [session],
+      entry_ids: [],
+      proposal_ids: [],
+      occurrence_keys: [],
+      candidates: [],
+    })
+    const day = {
+      ...withLanes(
+        [
+          { key: 'r-tern', label: 'tern-pilot', repo_root: TERN, blocks: [turn(at('15:00'), at('15:05'), 's1', P1)] },
+          dirLane(WT4, [turn(at('15:15'), at('15:45'), 's2', P1)]),
+        ],
+        [],
+      ),
+      conflicts: [conflict('c1', 's1', '15:02', '15:04'), conflict('c2', 's2', '15:40', '15:42')],
+    }
+    const [lane] = projectLanes(day)
+    expect(lane.blocks).toHaveLength(1)
+    expect(lane.blocks[0].conflictIds).toEqual(['c1', 'c2'])
+    expect(ruleFrom(lane.blocks, 'prj')?.match).toEqual({ kind: 'dir', value: TERN })
+  })
+
+  it('says how many commits fall in it, and lists them', () => {
+    const lane = laneOf(
+      [turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:20'), at('15:30'), 's2', P1), turn(at('17:00'), at('17:10'), 's3', P1)],
+      [commit('aaaaaaa1', 'r-tern', at('15:05')), commit('bbbbbbb2', 'r-tern', at('15:15')), commit('ccccccc3', 'r-tern', at('17:10')), commit('ddddddd4', 'r-tern', at('18:00'))],
+    )
+    const [first, second] = lane.blocks
+    expect(first.hover.split('\n')[1]).toBe('9:00–9:30 am · 2 turns · 20 min active · 2 commits')
+    expect(first.label).toMatch(/, 20 min active, 2 commits, maps to p1$/)
+    expect(first.commits!.map((c) => c.hover)).toEqual(['aaaaaaa subject aaaaaaa1', 'bbbbbbb subject bbbbbbb2'])
+    expect(second.hover).toMatch(/ · 1 commit\n/)
+    // A commit outside every span is still the lane's evidence (for entries), in no span.
+    expect(lane.commits!.map((c) => c.id.slice(-8))).toEqual(['aaaaaaa1', 'bbbbbbb2', 'ccccccc3', 'ddddddd4'])
+    const none = laneOf([turn(at('15:00'), at('15:10'), 's1', P1)])
+    expect(none.blocks[0].hover).not.toMatch(/commit/)
+    expect(none.blocks[0].commits).toEqual([])
+  })
+})
