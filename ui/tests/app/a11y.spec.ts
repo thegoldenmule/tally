@@ -23,8 +23,8 @@ test('every block has a role description and a full label', async ({ page }) => 
     expect(b.label.length, b.id!).toBeGreaterThan(5)
   }
   await expect(fixtureEntry(page)).toHaveAttribute('aria-roledescription', 'time entry')
-  await expect(fixtureEntry(page)).toHaveAttribute('aria-label', 'Acme API · Development, 13:00–14:00, 1 h, billable, “Code review with the team”')
-  await expect(page.locator('[data-block-id="proposal:p-2"]')).toHaveAttribute('aria-label', /^Suggested: Internal meetings · Stand-ups, 9:30–10:00, low confidence, Team standup, has a conflict$/)
+  await expect(fixtureEntry(page)).toHaveAttribute('aria-label', 'Acme API · Development, 1:00–2:00 pm, 1 h, billable, “Code review with the team”')
+  await expect(page.locator('[data-block-id="proposal:p-2"]')).toHaveAttribute('aria-label', /^Suggested: Internal meetings · Stand-ups, 9:30–10:00 am, low confidence, Team standup, has a conflict$/)
 })
 
 test('lanes are labelled groups', async ({ page }) => {
@@ -106,10 +106,11 @@ test('focus order: navigation, header controls, then the timeline lanes, then th
 test('the selection panel offers start and end inputs as the non-drag alternative', async ({ page }) => {
   await fixtureEntry(page).click()
   const panel = page.getByRole('complementary', { name: 'Selection' })
-  await expect(panel.getByLabel('Start', { exact: true })).toHaveValue('13:00')
-  await expect(panel.getByLabel('End', { exact: true })).toHaveValue('14:00')
+  await expect(panel.getByLabel('Start', { exact: true })).toHaveValue('1:00 pm')
+  await expect(panel.getByLabel('End', { exact: true })).toHaveValue('2:00 pm')
   const end = panel.getByLabel('End', { exact: true })
-  await end.fill('12:00')
+  await expect(end).toHaveAttribute('placeholder', 'e.g. 9:30 am')
+  await end.fill('12 pm')
   await end.press('Enter')
   await expect(panel.getByText('The end must be after the start.')).toBeVisible()
   await expect(panel.getByRole('list', { name: 'Evidence' })).toBeVisible()

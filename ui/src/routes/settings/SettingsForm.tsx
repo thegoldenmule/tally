@@ -12,7 +12,9 @@ import {
   GROUPS,
   WEEKDAYS,
   draftPatch,
+  draftToSettings,
   isDirty,
+  sameFieldValue,
   toDraft,
   validateDraft,
   type Draft,
@@ -78,6 +80,7 @@ function FieldRow({
         id={id}
         value={value}
         inputMode={def.kind === 'int' || def.kind === 'float' ? 'decimal' : undefined}
+        placeholder={def.kind === 'time' ? 'e.g. 5:30 pm' : undefined}
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy}
         onChange={(e) => onChange(e.target.value)}
@@ -92,7 +95,7 @@ function FieldRow({
       <div className="flex flex-col gap-1">
         <div className="flex items-center gap-2">
           <div className={def.kind === 'bool' ? '' : 'w-full max-w-md'}>{control}</div>
-          {reset !== undefined && value !== reset && (
+          {reset !== undefined && !sameFieldValue(def, value, reset) && (
             <Button size="xs" variant="ghost" onPress={() => onChange(reset)} aria-label={`Reset ${def.label} to its default`}>
               Reset
             </Button>
@@ -127,9 +130,9 @@ function WorkHours({ draft, errors, onChange }: { draft: Draft; errors: Record<s
                 {draft.hours[day].length === 0 && <span className="text-sm text-muted-foreground">Not a work day</span>}
                 {draft.hours[day].map((r, i) => (
                   <span key={i} className="flex items-center gap-1">
-                    <Input className="w-20" aria-label={`${DAY_LABEL[day]} range ${i + 1} start`} value={r.start} onChange={(e) => set(day, i, 'start', e.target.value)} />
+                    <Input className="w-24" placeholder="9:00 am" aria-label={`${DAY_LABEL[day]} range ${i + 1} start`} value={r.start} onChange={(e) => set(day, i, 'start', e.target.value)} />
                     <span aria-hidden>to</span>
-                    <Input className="w-20" aria-label={`${DAY_LABEL[day]} range ${i + 1} end`} value={r.end} onChange={(e) => set(day, i, 'end', e.target.value)} />
+                    <Input className="w-24" placeholder="5:00 pm" aria-label={`${DAY_LABEL[day]} range ${i + 1} end`} value={r.end} onChange={(e) => set(day, i, 'end', e.target.value)} />
                     <Button
                       size="xs"
                       variant="ghost"
@@ -144,7 +147,7 @@ function WorkHours({ draft, errors, onChange }: { draft: Draft; errors: Record<s
                   size="xs"
                   variant="outline"
                   aria-label={`Add a ${DAY_LABEL[day]} range`}
-                  onPress={() => onChange({ ...draft.hours, [day]: [...draft.hours[day], { start: '09:00', end: '17:00' }] })}
+                  onPress={() => onChange({ ...draft.hours, [day]: [...draft.hours[day], { start: '9:00 am', end: '5:00 pm' }] })}
                 >
                   Add range
                 </Button>
@@ -177,8 +180,9 @@ export function SettingsForm({ settings, onSave }: SettingsFormProps) {
 
   const client = validateDraft(draft)
   const errors = { ...client, ...(failure?.fields ?? {}) }
-  const dirty = isDirty(settings, draft)
   const invalid = Object.keys(client).length > 0
+  // A field with an error counts as changed, so Discard can always restore the saved values.
+  const dirty = invalid || isDirty(settings, draft)
 
   const edit = (next: Draft) => {
     setDraft(next)
@@ -190,9 +194,12 @@ export function SettingsForm({ settings, onSave }: SettingsFormProps) {
     setSaving(true)
     setSaved(false)
     try {
-      const f = await onSave(draftPatch(settings, draft))
+      const sent = draft
+      const f = await onSave(draftPatch(settings, sent))
       setFailure(f)
       setSaved(f === undefined)
+      // Show what was saved in its usual form (`6PM` becomes `6:00 pm`), unless edited meanwhile.
+      if (f === undefined) setDraft((cur) => (cur === sent ? toDraft(draftToSettings(settings, sent)) : cur))
     } finally {
       setSaving(false)
     }

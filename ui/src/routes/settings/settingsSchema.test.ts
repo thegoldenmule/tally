@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Settings } from '@/api/types'
+import { clockValueText } from '@/lib/time'
 import { scenarios } from '@/mocks/fixtures'
 import {
   DEFAULT_TEXT,
@@ -12,6 +13,7 @@ import {
   isDirty,
   keyOfServerError,
   parseDuration,
+  sameFieldValue,
   toDraft,
   validateDraft,
   validateField,
@@ -71,7 +73,10 @@ describe('every Appendix B range', () => {
     ['timezone', '', false],
     ['review_time', '17:30', true],
     ['review_time', '24:00', false],
-    ['review_time', '5pm', false],
+    ['review_time', '5pm', true],
+    ['review_time', '5', false],
+    ['review_time', '5:30', false],
+    ['review_time', '05:30', true],
     ['ticket_regex', '[A-Z]+-\\d+', true],
     ['ticket_regex', '(', false],
     ['identity.emails', 'a@b.co\nc@d.io', true],
@@ -127,21 +132,48 @@ describe('work hours', () => {
     const d = toDraft(base).hours
     return { ...d, mon }
   }
-  it('accepts sorted, non-overlapping ranges and 24:00 ends', () => {
-    expect(validateHours(hours([{ start: '08:00', end: '12:00' }, { start: '13:00', end: '24:00' }]))).toEqual({})
+  it('accepts sorted, non-overlapping ranges and end-of-day ends, typed either way', () => {
+    expect(validateHours(hours([{ start: '08:00', end: '12 pm' }, { start: '13:00', end: '24:00' }]))).toEqual({})
+    expect(validateHours(hours([{ start: '8:00 am', end: '12 pm' }, { start: '1pm', end: '12:00 am' }]))).toEqual({})
     expect(validateHours(hours([]))).toEqual({})
   })
-  it('rejects reversed, overlapping and malformed ranges', () => {
-    expect(validateHours(hours([{ start: '12:00', end: '08:00' }])).mon).toMatch(/empty or reversed/)
-    expect(validateHours(hours([{ start: '08:00', end: '12:00' }, { start: '11:00', end: '13:00' }])).mon).toMatch(/overlap/)
-    expect(validateHours(hours([{ start: '8:00', end: '12:00' }])).mon).toMatch(/not a valid/)
+  it('shows and pre-fills 12-hour times, and stores HH:MM', () => {
+    const d = toDraft(base)
+    expect(d.fields.review_time).toBe('5:30 pm')
+    expect(d.hours.mon[0]).toEqual({ start: clockValueText(base.work_hours.mon[0].start), end: clockValueText(base.work_hours.mon[0].end) })
+    expect(d.hours.mon[0].start).toMatch(/^\d{1,2}:\d{2} (am|pm)$/)
+    d.fields.review_time = '6pm'
+    d.hours.sat = [{ start: '9:30a', end: '12 am' }]
+    const s = draftToSettings(base, d)
+    expect(s.review_time).toBe('18:00')
+    expect(s.work_hours.sat).toEqual([{ start: '09:30', end: '24:00' }])
+  })
+  it('rejects reversed, overlapping and malformed ranges, naming times in 12-hour form', () => {
+    expect(validateHours(hours([{ start: '12:00 pm', end: '08:00' }])).mon).toBe('12:00 pm–8:00 am is empty or reversed.')
+    expect(validateHours(hours([{ start: '9:00 am', end: '8 am' }])).mon).toBe('9:00 am–8:00 am is empty or reversed.')
+    expect(validateHours(hours([{ start: '08:00', end: '12pm' }, { start: '11am', end: '13:00' }])).mon).toBe('Ranges overlap or are out of order at 11:00 am.')
+    expect(validateHours(hours([{ start: '8', end: '12 pm' }])).mon).toMatch(/not a valid/)
+    expect(validateHours(hours([{ start: '8:00', end: '5:00' }])).mon).toBe('8:00–5:00: add am or pm, e.g. 9:00 am.')
+    expect(validateHours(hours([{ start: '09:00', end: '12:00' }])).mon).toBe('09:00–12:00: add am or pm, e.g. 9:00 am.')
+    expect(validateHours(hours([{ start: '13 pm', end: '2 pm' }])).mon).toMatch(/not a valid/)
     expect(validateHours(hours([{ start: '24:00', end: '24:00' }])).mon).toMatch(/not a valid/)
   })
   it('clockMinutes', () => {
     expect(clockMinutes('00:00')).toBe(0)
+    expect(clockMinutes('12 am')).toBe(0)
+    expect(clockMinutes('5:30 PM')).toBe(1050)
     expect(clockMinutes('24:00')).toBeNull()
     expect(clockMinutes('24:00', true)).toBe(1440)
+    expect(clockMinutes('12 am', true)).toBe(1440)
     expect(clockMinutes('12:60')).toBeNull()
+  })
+  it('review_time takes either form and explains itself in 12-hour form', () => {
+    expect(validateField(field('review_time'), '5:30 pm')).toBeNull()
+    expect(validateField(field('review_time'), '17:30')).toBeNull()
+    expect(validateField(field('review_time'), '24:00')).toBe('Enter a time such as 5:30 pm.')
+    expect(validateField(field('review_time'), '5:30')).toBe('Add am or pm, e.g. 5:30 pm.')
+    expect(validateField(field('review_time'), '12:00')).toBe('Add am or pm, e.g. 5:30 pm.')
+    expect(validateField(field('review_time'), 'teatime')).toBe('Enter a time such as 5:30 pm.')
   })
 })
 
@@ -161,7 +193,7 @@ describe('drafts', () => {
     d.fields.count_tentative = 'false'
     d.fields['identity.emails'] = ' a@b.co \n\n c@d.io '
     d.fields['backups.daily_keep'] = '14'
-    d.hours.sat = [{ start: '10:00', end: '12:00' }]
+    d.hours.sat = [{ start: '10 am', end: '12:00 PM' }]
     expect(isDirty(base, d)).toBe(true)
     const s = draftToSettings(base, d)
     expect(s.grid_minutes).toBe(30)
@@ -175,6 +207,25 @@ describe('drafts', () => {
   })
 })
 
+describe('dirtiness', () => {
+  it('compares values, not texts', () => {
+    const d = toDraft(base)
+    d.fields.review_time = ' 5:30PM '
+    d.hours.mon = base.work_hours.mon.map((r) => ({ start: r.start, end: r.end }))
+    expect(isDirty(base, d)).toBe(false)
+    d.fields.review_time = '6pm'
+    expect(isDirty(base, d)).toBe(true)
+    d.fields.review_time = '5:30'
+    expect(isDirty(base, d)).toBe(true)
+  })
+  it('sameFieldValue reads times', () => {
+    expect(sameFieldValue(field('review_time'), '6PM', '6:00 pm')).toBe(true)
+    expect(sameFieldValue(field('review_time'), '17:30', '5:30 pm')).toBe(true)
+    expect(sameFieldValue(field('review_time'), '5:30', '5:30 pm')).toBe(false)
+    expect(sameFieldValue(field('lead_in'), '2m', '120s')).toBe(false)
+  })
+})
+
 describe('patches', () => {
   it('is empty for an untouched draft and holds only changed keys, nested', () => {
     expect(draftPatch(base, toDraft(base))).toEqual({})
@@ -182,7 +233,7 @@ describe('patches', () => {
     d.fields.grid_minutes = '30'
     d.fields['update.channel'] = 'beta'
     d.fields['identity.emails'] = 'a@b.co'
-    d.hours.sun = [{ start: '10:00', end: '11:00' }]
+    d.hours.sun = [{ start: '10am', end: '11 am' }]
     expect(draftPatch(base, d)).toEqual({
       grid_minutes: 30,
       update: { channel: 'beta' },

@@ -51,10 +51,10 @@ test('Enter grabs; arrows move and resize; Enter commits', async ({ page }) => {
   await page.keyboard.press('ArrowRight')
   await page.keyboard.press('Shift+ArrowRight')
   await page.keyboard.press('Alt+ArrowLeft')
-  await expect.poll(() => announcements(page)).toContain('13:15–14:45')
+  await expect.poll(() => announcements(page)).toContain('1:15–2:45 pm')
   await page.keyboard.press('Enter')
   await expectServerEntry(page, '2026-11-02T19:15:00Z', '2026-11-02T20:45:00Z')
-  await expect.poll(() => announcements(page)).toContain('Saved 13:15–14:45')
+  await expect.poll(() => announcements(page)).toContain('Saved 1:15–2:45 pm')
   await expect(fixtureEntry(page)).toBeFocused()
 })
 
@@ -64,7 +64,7 @@ test('Esc cancels a grab', async ({ page }) => {
   await page.keyboard.press('ArrowLeft')
   await page.keyboard.press('Escape')
   await expect.poll(() => announcements(page)).toContain('Move cancelled')
-  await expect(fixtureEntry(page)).toHaveAttribute('aria-label', /13:00–14:00/)
+  await expect(fixtureEntry(page)).toHaveAttribute('aria-label', /1:00–2:00 pm/)
   expect((await serverEntries(page))[0].version).toBe(1)
 })
 
@@ -157,7 +157,7 @@ test('A accepts a suggestion, Del dismisses one, G snaps an entry', async ({ pag
   // Make an off-grid entry with the WCAG 2.5.7 time inputs, then snap it with G.
   await focusEntry(page)
   const start = page.getByLabel('Start', { exact: true })
-  await start.fill('13:07')
+  await start.fill('1:07p')
   await start.press('Enter')
   await expectServerEntry(page, '2026-11-02T19:07:00Z', '2026-11-02T20:00:00Z')
   await fixtureEntry(page).focus()

@@ -21,7 +21,7 @@ test('the timeline works with no CSP violations', async ({ page }) => {
   await page.mouse.down()
   await page.mouse.move(await xAt(page, '2026-11-02T20:33:00Z'), y, { steps: 10 })
   await page.mouse.up()
-  await expect(entry).toHaveAttribute('aria-label', /14:00–15:00/)
+  await expect(entry).toHaveAttribute('aria-label', /2:00–3:00 pm/)
 
   // Context menu, select popover, dialog, toast, theme.
   await entry.click({ button: 'right' })

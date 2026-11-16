@@ -1,6 +1,7 @@
 // The Settings screen's field table (PLAN.md Appendix B) and the client-side validation that mirrors
 // internal/model.Settings.Validate. The server is the authority; this only saves a round trip.
 import type { Settings } from '@/api/types'
+import { clockText, clockValue, clockValueText, isAmbiguousClock, parseClockText } from '@/lib/time'
 
 /** How a field is edited. */
 export type FieldKind = 'enum' | 'bool' | 'int' | 'float' | 'duration' | 'text' | 'time' | 'emails'
@@ -41,7 +42,7 @@ export const FIELDS: readonly FieldDef[] = [
   { key: 'count_tentative', label: 'Count tentative meetings', group: 'Grid and inference', kind: 'bool', help: 'Tentative meetings count, with low confidence.', range: 'on or off' },
 
   { key: 'timezone', label: 'Time zone', group: 'Work week', kind: 'text', help: 'An IANA zone name, or "system" for the OS zone.', range: 'IANA name or system' },
-  { key: 'review_time', label: 'Review time', group: 'Work week', kind: 'time', help: 'Local time the day becomes ready for review.', range: 'HH:MM' },
+  { key: 'review_time', label: 'Review time', group: 'Work week', kind: 'time', help: 'Local time the day becomes ready for review.', range: '12:00 am to 11:59 pm' },
 
   { key: 'ticket_regex', label: 'Ticket pattern', group: 'Descriptions and identity', kind: 'text', help: 'Regex that extracts ticket ids from branch names.', range: 'a regular expression' },
   { key: 'identity.emails', label: 'Your emails', group: 'Descriptions and identity', kind: 'emails', help: "Extra emails for git --author and calendar RSVP matching, one per line. Each repo's git user.email is added automatically.", range: 'one email per line' },
@@ -115,6 +116,7 @@ export function formatDuration(seconds: number): string {
 export function fieldText(s: Settings, f: FieldDef): string {
   const v = getPath(s, f.key)
   if (f.kind === 'emails') return ((v as string[] | undefined) ?? []).join('\n')
+  if (f.kind === 'time') return clockValueText(String(v ?? ''))
   return String(v ?? '')
 }
 
@@ -123,19 +125,27 @@ export function toDraft(s: Settings): Draft {
   const fields: Record<string, string> = {}
   for (const f of FIELDS) fields[f.key] = fieldText(s, f)
   const hours = {} as Record<Weekday, RangeDraft[]>
-  for (const d of WEEKDAYS) hours[d] = s.work_hours[d].map((r) => ({ start: r.start, end: r.end }))
+  for (const d of WEEKDAYS) hours[d] = s.work_hours[d].map((r) => ({ start: clockValueText(r.start), end: clockValueText(r.end) }))
   return { fields, hours }
 }
 
-/** Minutes since midnight of "HH:MM" (24:00 allowed when `end`), or null. */
+/**
+ * Minutes since midnight of a typed time (`9:30 am`, `9am`, or 24-hour `HH:MM`), or null. With
+ * `end`, midnight is the end of the day (1440), typed as `12 am`, `00:00` or `24:00`; without it,
+ * `24:00` is rejected. A time that reads either way (`5:30`) is rejected too: settings have no
+ * current time to take am or pm from.
+ */
 export function clockMinutes(t: string, end = false): number | null {
-  const m = /^(\d{2}):(\d{2})$/.exec(t)
-  if (!m) return null
-  const h = Number(m[1])
-  const min = Number(m[2])
-  if (min > 59 || h > 24 || (h === 24 && min !== 0)) return null
-  if (h === 24 && !end) return null
-  return h * 60 + min
+  const min = parseClockText(t)
+  if (min === null) return null
+  if (end) return min === 0 ? 1440 : min
+  return min === 1440 ? null : min
+}
+
+/** A typed time as the machine `HH:MM` the API stores (`24:00` for an end of day), or the text as it is when it does not parse. */
+function clockMachine(t: string, end = false): string {
+  const min = clockMinutes(t, end)
+  return min === null ? t : clockValue(min)
 }
 
 function validTimeZone(z: string): boolean {
@@ -185,7 +195,8 @@ export function validateField(f: FieldDef, text: string): string | null {
       return null
     }
     case 'time':
-      return clockMinutes(t) === null ? 'Enter a time as HH:MM.' : null
+      if (isAmbiguousClock(t)) return 'Add am or pm, e.g. 5:30 pm.'
+      return clockMinutes(t) === null ? 'Enter a time such as 5:30 pm.' : null
     case 'emails': {
       for (const line of text.split('\n').map((l) => l.trim()).filter(Boolean)) {
         if (!line.includes('@') || /\s/.test(line)) return `"${line}" is not an email address.`
@@ -221,9 +232,10 @@ export function validateHours(hours: Draft['hours']): Partial<Record<Weekday, st
     for (const r of hours[d]) {
       const a = clockMinutes(r.start)
       const b = clockMinutes(r.end, true)
-      if (a === null || b === null) out[d] = `${r.start || '?'}–${r.end || '?'} is not a valid HH:MM range.`
-      else if (a >= b) out[d] = `${r.start}–${r.end} is empty or reversed.`
-      else if (a < prevEnd) out[d] = `Ranges overlap or are out of order at ${r.start}.`
+      if (isAmbiguousClock(r.start) || isAmbiguousClock(r.end)) out[d] = `${r.start}–${r.end}: add am or pm, e.g. 9:00 am.`
+      else if (a === null || b === null) out[d] = `${r.start || '?'}–${r.end || '?'} is not a valid range. Enter times such as 9:00 am.`
+      else if (a >= b) out[d] = `${clockText(a)}–${clockText(b)} is empty or reversed.`
+      else if (a < prevEnd) out[d] = `Ranges overlap or are out of order at ${clockText(a)}.`
       else prevEnd = b
       if (out[d]) break
     }
@@ -267,13 +279,16 @@ export function draftToSettings(base: Settings, d: Draft): Settings {
         v = formatDuration(s)
         break
       }
+      case 'time':
+        v = clockMachine(t)
+        break
       default:
         v = t
     }
     setPath(out, f.key, v)
   }
   const wh: Record<string, unknown> = {}
-  for (const day of WEEKDAYS) wh[day] = d.hours[day].map((r) => ({ start: r.start, end: r.end }))
+  for (const day of WEEKDAYS) wh[day] = d.hours[day].map((r) => ({ start: clockMachine(r.start.trim()), end: clockMachine(r.end.trim(), true) }))
   out.work_hours = wh
   return out as unknown as Settings
 }
@@ -304,7 +319,14 @@ export function draftPatch(base: Settings, d: Draft): SettingsPatch {
 
 /** Whether the draft differs from the settings it was made from. */
 export function isDirty(base: Settings, d: Draft): boolean {
-  return JSON.stringify(toDraft(base)) !== JSON.stringify(d)
+  return Object.keys(draftPatch(base, d)).length > 0
+}
+
+/** Whether two texts of a field mean the same value (`6PM` and `6:00 pm` for a time). */
+export function sameFieldValue(f: FieldDef, a: string, b: string): boolean {
+  if (f.kind !== 'time') return a === b
+  const x = clockMinutes(a)
+  return x !== null ? x === clockMinutes(b) : a.trim() === b.trim()
 }
 
 /** The Appendix B defaults the "Reset" links restore (update.source is the build's default, so unset here). */
@@ -319,7 +341,7 @@ export const DEFAULT_TEXT: Readonly<Record<string, string>> = {
   meeting_precedence: 'meeting_over_claude',
   count_tentative: 'true',
   timezone: 'system',
-  review_time: '17:30',
+  review_time: '5:30 pm',
   ticket_regex: String.raw`[A-Z][A-Z0-9]+-\d+`,
   'identity.emails': '',
   description_template: '{repo} · {branch_ticket|branch} — {top_commit_subjects|top_paths}',

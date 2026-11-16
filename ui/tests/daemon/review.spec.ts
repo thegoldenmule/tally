@@ -109,20 +109,20 @@ test('an overlap conflict is resolved each way, each as one undo step', async ({
     await expect(item).toBeVisible()
   }
 
-  await item.getByRole('button', { name: 'Give 9:30–10:00 to No project 9:00–10:00' }).click()
+  await item.getByRole('button', { name: 'Give 9:30–10:00 am to No project 9:00–10:00 am' }).click()
   await expect.poll(() => spans(page, date)).toEqual(['14:00-15:00', '15:00-16:00'])
   await expect(item).toHaveCount(0)
   await undo()
 
-  await item.getByRole('button', { name: 'Give 9:30–10:00 to No project 9:30–11:00' }).click()
+  await item.getByRole('button', { name: 'Give 9:30–10:00 am to No project 9:30–11:00 am' }).click()
   await expect.poll(() => spans(page, date)).toEqual(['14:00-14:30', '14:30-16:00'])
   await undo()
 
-  await item.getByRole('button', { name: 'Split 9:30–10:00 evenly' }).click()
+  await item.getByRole('button', { name: 'Split 9:30–10:00 am evenly' }).click()
   await expect.poll(() => spans(page, date)).toEqual(['14:00-14:45', '14:45-16:00'])
   await undo()
 
-  await item.getByRole('button', { name: 'Ignore the conflict at 9:30–10:00' }).click()
+  await item.getByRole('button', { name: 'Ignore the conflict at 9:30–10:00 am' }).click()
   await expect.poll(async () => (await day(page, date)).conflicts.filter((c) => c.kind === 'overlap')).toEqual([])
   await expect(item).toHaveCount(0)
   await page.getByRole('button', { name: 'Undo' }).click()
