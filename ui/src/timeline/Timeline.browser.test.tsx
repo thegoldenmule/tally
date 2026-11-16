@@ -123,7 +123,7 @@ describe('Timeline pointer machine in a real browser', () => {
     // Grab at 13:30, release at 14:33: start 14:03 snaps to 14:00.
     drag(el, [r.left + r.width / 2, y], [xOf('2026-11-02T20:33:00Z'), y])
     await vi.waitFor(() => expect(commands.move).toHaveBeenCalled())
-    expect(commands.move).toHaveBeenCalledWith(['01M6F4DGR04RE2FNA6Z78Y6YCF'], 60 * 60_000, 'Moved to 14:00–15:00.', { '01M6F4DGR04RE2FNA6Z78Y6YCF': 1 }) // version seen at pointerdown
+    expect(commands.move).toHaveBeenCalledWith(['01M6F4DGR04RE2FNA6Z78Y6YCF'], 60 * 60_000, 'Moved to 2:00–3:00 pm.', { '01M6F4DGR04RE2FNA6Z78Y6YCF': 1 }) // version seen at pointerdown
   })
 
   it('drags the end edge to resize, with Alt for 1-minute precision', async () => {

@@ -100,7 +100,7 @@ describe('gap quick-fill popover', () => {
   it('opens from the keyboard and marks exactly the gap as a break', async () => {
     const gap = day().gaps[0]
     await openGap(gap.start)
-    expect(page.getByTestId('gap-popover').element().textContent).toContain('Fill the gap 8:00–9:00 (1 h)')
+    expect(page.getByTestId('gap-popover').element().textContent).toContain('Fill the gap 8:00–9:00 am (1 h)')
     await userEvent.click(page.getByRole('button', { name: 'Break' }))
     await vi.waitFor(() => expect(day().gap_marks.find((g) => g.kind === 'break' && g.start === gap.start)?.end).toBe(gap.end))
     await vi.waitFor(() => expect(block(`gap:${gap.start}`)).toBeNull())
@@ -141,7 +141,7 @@ describe('conflicts drawer', () => {
   it('lists each conflict with a red outline, hatch, icon and a text label', async () => {
     await expect.element(drawer()).toBeVisible()
     const item = conflictItem('c-1')!
-    expect(item.textContent).toContain('Conflict: Claude during a meeting, 9:30–10:00')
+    expect(item.textContent).toContain('Conflict: Claude during a meeting, 9:30–10:00 am')
     expect(item.className).toContain('border-conflict')
     expect(item.querySelector('.tl-conflict-hatch')).not.toBeNull()
     expect(item.querySelector('svg')).not.toBeNull()
@@ -156,7 +156,7 @@ describe('conflicts drawer', () => {
   ] as const) {
     it(`gives the time to ${name}, and one undo restores the conflict`, async () => {
       await expect.element(drawer()).toBeVisible()
-      await userEvent.click(page.getByRole('button', { name: `Give 9:30–10:00 to ${name}` }))
+      await userEvent.click(page.getByRole('button', { name: `Give 9:30–10:00 am to ${name}` }))
       await vi.waitFor(() => expect(day().conflicts.map((c) => c.id)).not.toContain('c-1'))
       const made = day().entries.find((e) => e.start === '2026-11-02T15:30:00Z')!
       expect(made).toMatchObject({ end: '2026-11-02T16:00:00Z', project_id: party === 0 ? 'prj-internal' : 'prj-acme-api' })
@@ -172,23 +172,23 @@ describe('conflicts drawer', () => {
   it('waits while a resolve runs: every action is disabled until it settles', async () => {
     await expect.element(drawer()).toBeVisible()
     db.latencyMs = 400
-    await userEvent.click(page.getByRole('button', { name: 'Give 9:30–10:00 to Team standup' }))
-    await expect.element(page.getByRole('button', { name: 'Ignore the conflict at 15:00–15:30' })).toBeDisabled()
+    await userEvent.click(page.getByRole('button', { name: 'Give 9:30–10:00 am to Team standup' }))
+    await expect.element(page.getByRole('button', { name: 'Ignore the conflict at 3:00–3:30 pm' })).toBeDisabled()
     await vi.waitFor(() => expect(conflictItem('c-1')).toBeNull(), { timeout: 3000 })
-    await expect.element(page.getByRole('button', { name: 'Ignore the conflict at 15:00–15:30' })).toBeEnabled()
+    await expect.element(page.getByRole('button', { name: 'Ignore the conflict at 3:00–3:30 pm' })).toBeEnabled()
   })
 
   it('a conflict another window already resolved says so and shows the latest day', async () => {
     await expect.element(drawer()).toBeVisible()
     db.ignoreConflict(D, 'c-1') // elsewhere, after this view loaded
-    await userEvent.click(page.getByRole('button', { name: 'Split 9:30–10:00 evenly' }))
+    await userEvent.click(page.getByRole('button', { name: 'Split 9:30–10:00 am evenly' }))
     await expect.element(page.getByText('That conflict was already resolved. Showing the latest version.')).toBeVisible()
     await vi.waitFor(() => expect(conflictItem('c-1')).toBeNull())
   })
 
   it('splits the time evenly as one undo step', async () => {
     await expect.element(drawer()).toBeVisible()
-    await userEvent.click(page.getByRole('button', { name: 'Split 9:30–10:00 evenly' }))
+    await userEvent.click(page.getByRole('button', { name: 'Split 9:30–10:00 am evenly' }))
     await vi.waitFor(() =>
       expect(
         day()
@@ -203,7 +203,7 @@ describe('conflicts drawer', () => {
 
   it('ignores a conflict, and undo shows it again', async () => {
     await expect.element(drawer()).toBeVisible()
-    await userEvent.click(page.getByRole('button', { name: 'Ignore the conflict at 15:00–15:30' }))
+    await userEvent.click(page.getByRole('button', { name: 'Ignore the conflict at 3:00–3:30 pm' }))
     await vi.waitFor(() => expect(conflictItem('c-2')).toBeNull())
     expect(day().ignored_conflict_ids).toEqual(['c-2'])
     await userEvent.click(page.getByRole('button', { name: 'Undo' }))
@@ -214,9 +214,9 @@ describe('conflicts drawer', () => {
     await loaded()
     await userEvent.click(page.getByRole('button', { name: 'Approve day' }))
     await expect.element(page.getByTestId('approved-banner')).toBeVisible()
-    await expect.element(page.getByRole('button', { name: 'Give 9:30–10:00 to Team standup' })).toBeDisabled()
-    await expect.element(page.getByRole('button', { name: 'Split 9:30–10:00 evenly' })).toBeDisabled()
-    await expect.element(page.getByRole('button', { name: 'Ignore the conflict at 9:30–10:00' })).toBeEnabled()
+    await expect.element(page.getByRole('button', { name: 'Give 9:30–10:00 am to Team standup' })).toBeDisabled()
+    await expect.element(page.getByRole('button', { name: 'Split 9:30–10:00 am evenly' })).toBeDisabled()
+    await expect.element(page.getByRole('button', { name: 'Ignore the conflict at 9:30–10:00 am' })).toBeEnabled()
   })
 })
 
