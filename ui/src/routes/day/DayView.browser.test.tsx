@@ -1,7 +1,7 @@
 // Vitest browser mode: WP L's parts of the day view against the in-memory mock daemon (MSW
 // service worker over MockDb): the gap quick-fill popover, the conflicts drawer (each
-// resolution, each one undo step), review mode, the header's approve / reopen / export, and the
-// "Remember this" dialog.
+// resolution, each one undo step), review mode, the header's approve / reopen / export, Accept
+// all in the Suggested lane header, and the "Remember this" dialog.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Outlet, RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router'
 import { http, HttpResponse } from 'msw'
@@ -290,6 +290,73 @@ describe('header actions', () => {
     await expect.element(page.getByText('2026-11-02 is in the future; approve it once it has begun.')).toBeVisible()
     await userEvent.click(page.getByRole('button', { name: 'Export' }))
     await expect.element(page.getByTestId('export-path')).toHaveTextContent('Already exported: /data/exports/day.csv')
+  })
+})
+
+describe('Accept all in the Suggested lane header', () => {
+  // The toolbar's button comes first in the DOM; the lane header's is inside its header.
+  const toolbarAcceptAll = () => page.getByRole('button', { name: 'Accept all suggestions' }).nth(0)
+  const laneAcceptAll = () => page.getByTestId('lane-header-suggested').getByRole('button', { name: 'Accept all suggestions' })
+
+  /** Records each accept request's body, then lets the mock daemon answer it. */
+  function recordAccepts(): unknown[] {
+    const bodies: unknown[] = []
+    worker.use(
+      http.post('/api/days/:date/accept', async ({ request }) => {
+        const body = (await request.json()) as { all?: boolean; proposal_ids?: string[]; inputs_hash: string }
+        bodies.push(body)
+        return HttpResponse.json(db.accept(D, body).body as never)
+      }),
+    )
+    return bodies
+  }
+
+  it('sends the same request as the toolbar, with its toast and undo, and disables itself once nothing is left', async () => {
+    const bodies = recordAccepts()
+    await loaded()
+    const n = day().proposals.length
+    expect(n).toBeGreaterThan(1)
+    expect(toolbarAcceptAll().element()).not.toBe(laneAcceptAll().element())
+
+    // The toolbar's request, then undone.
+    let hash = day().inputs_hash
+    await userEvent.click(toolbarAcceptAll())
+    await vi.waitFor(() => expect(day().proposals).toHaveLength(0))
+    expect(bodies[0]).toEqual({ all: true, inputs_hash: hash })
+    await userEvent.click(page.getByRole('button', { name: 'Undo' }))
+    await vi.waitFor(() => expect(day().proposals).toHaveLength(n))
+    await expect.element(laneAcceptAll()).toBeEnabled()
+    toastQueue.clear()
+
+    // The lane header's: the same request, toast and result, and no timeline selection.
+    hash = day().inputs_hash
+    await userEvent.click(laneAcceptAll())
+    await vi.waitFor(() => expect(day().proposals).toHaveLength(0))
+    expect(bodies[1]).toEqual({ all: true, inputs_hash: hash })
+    expect(bodies).toHaveLength(2)
+    await expect.element(page.getByText(`${n} suggestions accepted.`)).toBeVisible()
+    expect(page.getByTestId('timeline').element().querySelector('[data-selected]')).toBeNull()
+    expect(page.getByTestId('marquee').query()).toBeNull()
+
+    // Nothing left to accept: both are disabled.
+    await expect.element(laneAcceptAll()).toBeDisabled()
+    await expect.element(toolbarAcceptAll()).toBeDisabled()
+
+    // Undo brings the suggestions (and the button) back.
+    await userEvent.click(page.getByRole('button', { name: 'Undo' }))
+    await vi.waitFor(() => expect(day().proposals).toHaveLength(n))
+    await expect.element(laneAcceptAll()).toBeEnabled()
+  })
+
+  it('is disabled on an approved day', async () => {
+    const bodies = recordAccepts()
+    await loaded()
+    await expect.element(laneAcceptAll()).toBeEnabled()
+    await userEvent.click(page.getByRole('button', { name: 'Approve day' }))
+    await expect.element(page.getByTestId('approved-banner')).toBeVisible()
+    await expect.element(laneAcceptAll()).toBeDisabled()
+    await expect.element(toolbarAcceptAll()).toBeDisabled()
+    expect(bodies).toEqual([])
   })
 })
 
