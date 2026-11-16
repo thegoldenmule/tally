@@ -601,6 +601,8 @@ describe('Remember this', () => {
     await userEvent.keyboard(' ')
     await expect.element(page.getByRole('heading', { name: 'Turns' })).toBeVisible()
     await expect.element(page.getByRole('list', { name: 'Evidence' })).toMatchTextContent(/^Claude turn in acme-api on feature\/ABC-123, /)
+    // Each turn says how much of it falls inside the bar (a turn can run past a piece).
+    await expect.element(page.getByRole('list', { name: 'Evidence' })).toMatchTextContent(/ in this bar$/)
     await userEvent.click(page.getByRole('button', { name: 'Remember this' }))
     await expect.element(page.getByTestId('remember-dialog')).toBeVisible()
     expect(page.getByLabelText('When the evidence is').element()).toHaveProperty('value', 'repo')

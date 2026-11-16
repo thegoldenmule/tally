@@ -236,6 +236,28 @@ describe('project lanes', () => {
     expect(selection.selected).toEqual([bars[0].dataset.blockId])
   })
 
+  it('Enter on time two projects shared (split_even) creates an entry with no project', async () => {
+    const lane = day.lanes.claude[0]
+    const base = lane.blocks.find((b) => b.kind === 'turn')!
+    const other = { project_id: 'prj-other', billable: false }
+    const at = { start: '2026-11-02T22:00:00Z', end: '2026-11-02T23:00:00Z' }
+    const pair = (session: string, key = base.key) => [
+      { ...base, ...at, session_id: session, prompt_id: session, key },
+      { ...base, ...at, kind: 'attention' as const, session_id: session, prompt_id: undefined, key, weight: 0.5 },
+    ]
+    const wt = { key: 'dir:/Users/me/src/acme-api/.claude/worktrees/w', label: '', blocks: pair('x2', other) }
+    render({ ...day, lanes: { ...day.lanes, claude: [{ ...lane, blocks: [...lane.blocks, ...pair('x1')] }, wt] } })
+    const shared = Array.from(host.querySelectorAll<HTMLElement>(`[role=group][data-lane-id="${LANE}"] [data-kind="span"]`)).find((el) =>
+      /split between/.test(el.getAttribute('aria-label') ?? ''),
+    )!
+    act(() => shared.focus())
+    await userEvent.keyboard('{Enter}')
+    await vi.waitFor(() => expect(commands.create).toHaveBeenCalled())
+    const [range, fields] = commands.create.mock.calls[0] as unknown as [{ start: number; end: number }, { project_id?: string }]
+    expect([range.start, range.end].map((t) => new Date(t).toISOString())).toEqual(['2026-11-02T22:00:00.000Z', '2026-11-02T23:00:00.000Z'])
+    expect(fields.project_id).toBeUndefined()
+  })
+
   it('arrow keys move between spans and commits in time order', async () => {
     const blocks = Array.from(host.querySelectorAll<HTMLElement>(`[role=group][data-lane-id="${LANE}"] [data-block-id]`))
     expect(blocks.map((el) => el.dataset.kind)).toEqual(['span', 'span', 'commit', 'span', 'span', 'span'])
