@@ -111,6 +111,28 @@ describe('SettingsForm', () => {
     await expect.element(save()).toBeDisabled()
   })
 
+  it('keeps what is typed while a save is pending, and redraws only an untouched draft', async () => {
+    let finish!: (f: SaveFailure | undefined) => void
+    onSave.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+    mount()
+    const review = page.getByLabelText('Review time')
+    await review.fill('6PM')
+    await save().click()
+    await vi.waitFor(() => expect(onSave).toHaveBeenCalled())
+    await review.fill('7pm')
+    await act(async () => finish(undefined))
+    await expect.element(review).toHaveValue('7pm')
+  })
+
+  it('treats a field with an error as changed, so Discard restores the saved value', async () => {
+    mount()
+    const review = page.getByLabelText('Review time')
+    await review.fill('5:30')
+    await expect.element(page.getByRole('button', { name: 'Discard changes' })).toBeEnabled()
+    await page.getByRole('button', { name: 'Discard changes' }).click()
+    await expect.element(review).toHaveValue('5:30 pm')
+  })
+
   it("shows the server's per-field errors and keeps the edits", async () => {
     onSave.mockResolvedValueOnce({ fields: { ticket_regex: 'error parsing regexp' } })
     mount()

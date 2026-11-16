@@ -180,8 +180,9 @@ export function SettingsForm({ settings, onSave }: SettingsFormProps) {
 
   const client = validateDraft(draft)
   const errors = { ...client, ...(failure?.fields ?? {}) }
-  const dirty = isDirty(settings, draft)
   const invalid = Object.keys(client).length > 0
+  // A field with an error counts as changed, so Discard can always restore the saved values.
+  const dirty = invalid || isDirty(settings, draft)
 
   const edit = (next: Draft) => {
     setDraft(next)
