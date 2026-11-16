@@ -655,6 +655,14 @@ function conflictReason(error: unknown): string | undefined {
   return typeof v === 'string' ? v : undefined
 }
 
+/**
+ * Whether "Accept all suggestions" (`accept('all')`) can run on `day`: it has suggestions and is
+ * not approved. The day toolbar and the Suggested lane's header share it.
+ */
+export function canAcceptAll(day: DayModel): boolean {
+  return day.status !== 'approved' && day.proposals.length > 0
+}
+
 /** The command API of one day. `base` carries the versions seen when the gesture started. */
 export interface DayCommands {
   create(range: Interval, fields?: NewEntryFields): Promise<string | undefined>
