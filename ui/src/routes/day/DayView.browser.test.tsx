@@ -306,6 +306,8 @@ describe('Accept all in the Suggested lane header', () => {
   function gate(held: boolean) {
     let open = () => {}
     const wait = held ? new Promise<void>((r) => (open = r)) : Promise.resolve()
+    // A failing test must not leave a request hanging into the next one.
+    onTestFinished(() => open())
     return { wait, open: () => open() }
   }
 
@@ -426,6 +428,32 @@ describe('Accept all in the Suggested lane header', () => {
     await expect.element(laneButton()).toBeDisabled()
   })
 
+  it('stays disabled, with the lane empty, between the reply and the refetch that follows it', async () => {
+    const { bodies } = recordAccepts()
+    await loaded()
+    const n = day().proposals.length
+    // From now on, day reads wait: the reply has landed, the refetch has not.
+    const read = gate(true)
+    let reads = 0
+    worker.use(
+      http.get('/api/days/:date', async () => {
+        reads++
+        await read.wait
+        return HttpResponse.json(db.getDay(D) as never)
+      }),
+    )
+    await userEvent.click(laneAcceptAll())
+    // The queue drained (the reply is merged and the pending op gone) and refetches the day.
+    await vi.waitFor(() => expect(reads).toBeGreaterThan(0))
+    expect(bodies).toHaveLength(1)
+    expect(page.getByTestId('timeline').element().querySelectorAll('[data-kind="proposal"]')).toHaveLength(0)
+    await expect.element(laneAcceptAll()).toBeDisabled()
+    await expect.element(toolbarAcceptAll()).toBeDisabled()
+    read.open()
+    await vi.waitFor(() => expect(day().entries.filter((e) => e.origin === 'proposal')).toHaveLength(n))
+    await expect.element(laneAcceptAll()).toBeDisabled()
+  })
+
   it('is disabled on an approved day', async () => {
     const { bodies } = recordAccepts()
     await loaded()
@@ -462,9 +490,12 @@ describe('Accept all in the Suggested lane header', () => {
     const outer = header.getBoundingClientRect()
     expect(content.top).toBeGreaterThanOrEqual(outer.top)
     expect(content.bottom).toBeLessThanOrEqual(outer.bottom)
-    // The section label's gap grows with it too.
+    // The section label (sized in rem) outgrows the 20 px gap, and the gap grows with it.
     const label = page.getByTestId('output-section-label').element()
-    expect(label.querySelector('span')!.getBoundingClientRect().top).toBeGreaterThanOrEqual(label.getBoundingClientRect().top)
+    const labelBox = label.getBoundingClientRect()
+    expect(labelBox.height).toBeGreaterThan(20)
+    expect(label.querySelector('span')!.getBoundingClientRect().top).toBeGreaterThanOrEqual(labelBox.top)
+    expect(Math.abs(labelBox.bottom - box('suggested').t.top)).toBeLessThan(1)
   })
 })
 
