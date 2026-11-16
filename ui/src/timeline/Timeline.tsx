@@ -46,6 +46,27 @@ export interface TimelineProps {
 // A project lane holds turns (packed into rows when they overlap) with commit markers over them.
 const LANE_HEIGHT: Record<TLLane['kind'], number> = { calendar: 44, project: 38, suggested: 44, timesheet: 60 }
 
+/** Each packed row of a project lane gets at least this many px (a block is 6 px less). */
+const PROJECT_ROW_PX = 20
+
+type Rows = Map<string, { row: number; rows: number }>
+
+/** Row placement of a lane's blocks (gaps and point markers are not packed). */
+function laneRows(lane: TLLane): Rows {
+  return packRows(lane.blocks.filter((b) => b.kind !== 'gap' && b.kind !== 'commit'))
+}
+
+/**
+ * A lane's height. A project lane can merge several concurrent worktrees, so it grows with its
+ * deepest overlap to keep every turn legible; the other lanes have a fixed height.
+ */
+function laneHeight(lane: TLLane, rows: Rows): number {
+  if (lane.kind !== 'project') return LANE_HEIGHT[lane.kind]
+  let deepest = 1
+  for (const r of rows.values()) deepest = Math.max(deepest, r.rows)
+  return Math.max(LANE_HEIGHT.project, deepest * PROJECT_ROW_PX)
+}
+
 /** The DOM id of a lane's header label (lane ids can hold any project name). */
 function laneLabelId(lane: TLLane): string {
   return `lane-label-${encodeURIComponent(lane.id)}`
@@ -112,6 +133,17 @@ export function Timeline(props: TimelineProps) {
     [day, zoom, lanes],
   )
   const axis = useMemo(() => axisLines(view, tz, gridMinutes), [view, tz, gridMinutes])
+  // Packed rows and heights per lane, shared by the lane headers and the tracks.
+  const layout = useMemo(
+    () =>
+      new Map(
+        lanes.map((l) => {
+          const rows = laneRows(l)
+          return [l.id, { rows, height: laneHeight(l, rows) }] as const
+        }),
+      ),
+    [lanes],
+  )
 
   const [rawFocusId, setFocusId] = useState<string | null>(null)
   const [laneMemory, setLaneMemory] = useState<Record<string, string>>({})
@@ -735,7 +767,7 @@ export function Timeline(props: TimelineProps) {
                 'flex flex-col justify-center truncate border-b pr-2 text-xs font-medium text-muted-foreground',
                 lane.colour !== undefined && `tl-repo-${lane.colour}`,
               )}
-              style={{ height: LANE_HEIGHT[lane.kind] }}
+              style={{ height: layout.get(lane.id)!.height }}
               title={lane.detail}
               data-testid={`lane-header-${lane.id}`}
             >
@@ -777,7 +809,8 @@ export function Timeline(props: TimelineProps) {
               key={lane.id}
               lane={lane}
               view={view}
-              height={LANE_HEIGHT[lane.kind]}
+              height={layout.get(lane.id)!.height}
+              rows={layout.get(lane.id)!.rows}
               tabStop={tabStop(lane)}
               selected={selected}
               grabbedId={grab?.blockId}
@@ -914,6 +947,7 @@ interface LaneTrackProps {
   lane: TLLane
   view: Interval
   height: number
+  rows: Rows
   tabStop?: string
   selected: ReadonlySet<string>
   grabbedId?: string
@@ -931,8 +965,7 @@ interface LaneTrackProps {
 }
 
 function LaneTrack(p: LaneTrackProps) {
-  const { lane, view, height } = p
-  const rows = useMemo(() => packRows(lane.blocks.filter((b) => b.kind !== 'gap' && b.kind !== 'commit')), [lane.blocks])
+  const { lane, view, height, rows } = p
   const empty = lane.blocks.length === 0
   return (
     <div

@@ -76,7 +76,7 @@ test('focus order: navigation, header controls, then the timeline lanes, then th
   expect(order.indexOf('nav')).toBeLessThan(order.indexOf('header'))
   expect(order.indexOf('header')).toBeLessThan(firstLane)
   const lanes = order.filter((o) => o.startsWith('lane:'))
-  expect(lanes.slice(0, 4)).toEqual(['lane:calendar', 'lane:project:acme-api', 'lane:suggested', 'lane:timesheet'])
+  expect(lanes.slice(0, 4)).toEqual(['lane:calendar', 'lane:project:/Users/me/src/acme-api', 'lane:suggested', 'lane:timesheet'])
 })
 
 test('the selection panel offers start and end inputs as the non-drag alternative', async ({ page }) => {

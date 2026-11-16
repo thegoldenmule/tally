@@ -16,7 +16,19 @@ import type {
 } from '@/api/types'
 import { overlaps, parseInstant, type Instant } from '@/lib/intervals'
 import { formatClock, formatDuration, formatRange } from '@/lib/time'
-import { baseName, commitProjectName, dirOfKey, isWorktree, laneProjectName, laneRoot, type RepoRef } from './projectLanes'
+import {
+  baseName,
+  commitPlace,
+  commitRepoRoot,
+  dirOfKey,
+  disambiguate,
+  isWorktree,
+  laneGroupKey,
+  laneProjectName,
+  laneRoot,
+  normPath,
+  type RepoRef,
+} from './projectLanes'
 
 /** Lane kinds, top to bottom. A project lane holds one project's Claude turns and commits. */
 export type LaneKind = 'calendar' | 'project' | 'suggested' | 'timesheet'
@@ -89,8 +101,13 @@ export interface TLLane {
 export interface Catalog {
   projects: Project[]
   tasks: Task[]
-  /** Known repos (GET /api/repos), to put a commit in its project's lane; optional. */
+  /**
+   * Known repos (GET /api/repos): where a commit goes when no Claude lane has its repo id, and
+   * what a directory rule would reach. Undefined when the list cannot be read.
+   */
   repos?: RepoRef[]
+  /** The repo list is still loading: commits it would place are held back. */
+  reposPending?: boolean
 }
 
 /** The project/task label of a key, e.g. "Acme API · Development", or "No project". */
@@ -108,6 +125,9 @@ export function entryProjectLabel(e: Pick<Entry, 'project_id' | 'task_id' | 'bil
 }
 
 const t = parseInstant
+
+/** The group key of the lane for commits whose repo is unknown. */
+const OTHER_COMMITS = 'other-commits'
 
 /** Builds the lanes for a day. `entries` is the optimistic entry list (may differ from day.entries). */
 export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hiddenProposals: ReadonlySet<string>): TLLane[] {
@@ -158,30 +178,51 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
       .sort(byStart),
   })
 
-  // 2. One lane per project: its Claude activity (merged across the attribution keys that share
-  // a project name, e.g. a folder and its worktrees) and its commits.
-  type Group = { name: string; claude: ActivityLane[]; commits: CommitMarker[]; repoRoots: string[] }
+  // 2. One lane per repo or folder, Claude Code worktrees folded in: its Claude activity (merged
+  // across the attribution keys in that folder) and its commits.
+  type Group = { name: string; root?: string; claude: ActivityLane[]; commits: CommitMarker[]; repoRoots: string[] }
   const groups = new Map<string, Group>()
-  const group = (name: string) => {
-    let g = groups.get(name)
-    if (!g) groups.set(name, (g = { name, claude: [], commits: [], repoRoots: [] }))
+  const group = (key: string, name: string, root?: string) => {
+    let g = groups.get(key)
+    if (!g) groups.set(key, (g = { name, root, claude: [], commits: [], repoRoots: [] }))
     return g
   }
-  for (const lane of day.lanes.claude) group(laneProjectName(lane)).claude.push(lane)
-  const repos = cat.repos ?? []
-  for (const c of day.lanes.commits) {
-    const g = group(commitProjectName(c, day.lanes.claude, repos))
-    g.commits.push(c)
-    const root = repos.find((r) => r.id === c.repo_id)?.root
-    if (root && !g.claude.some((l) => l.key === c.repo_id) && !g.repoRoots.includes(root)) g.repoRoots.push(root)
+  for (const lane of day.lanes.claude) {
+    const key = laneGroupKey(lane)
+    group(key, laneProjectName(lane), laneRoot(lane) ? key : undefined).claude.push(lane)
   }
-  ;[...groups.values()].forEach((g, i) => {
-    const id = `project:${g.name}`
+  const repos = cat.repos
+  const rootOf = (c: CommitMarker) => commitRepoRoot(c, day.lanes.claude, repos)
+  for (const c of day.lanes.commits) {
+    const place = commitPlace(c, day.lanes.claude, repos, cat.reposPending)
+    // While the repo list loads, a commit no Claude lane claims waits rather than flickering
+    // through a lane of its own; once the list is known, unknown repos share one lane.
+    if (place === 'pending') continue
+    const g = place === 'unknown' ? group(OTHER_COMMITS, 'Other commits') : group(place.group, place.name, place.root)
+    g.commits.push(c)
+    const root = rootOf(c)
+    if (root && !g.claude.some((l) => l.key === c.repo_id) && !g.repoRoots.includes(normPath(root))) g.repoRoots.push(normPath(root))
+  }
+  const labels = disambiguate(new Map([...groups].filter(([k]) => k !== OTHER_COMMITS).map(([k, g]) => [k, { name: g.name, root: g.root }])))
+  // The same commit reaches the day once per repo that has it (a worktree logs its main repo's
+  // history too): keep one per lane, preferring a copy from outside a worktree.
+  const inWorktree = (c: CommitMarker) => isWorktree(rootOf(c) ?? '')
+  const dedupe = (cs: CommitMarker[]) => {
+    const bySha = new Map<string, CommitMarker>()
+    for (const c of cs) {
+      const prev = bySha.get(c.sha)
+      if (!prev || (inWorktree(prev) && !inWorktree(c))) bySha.set(c.sha, c)
+    }
+    return [...bySha.values()]
+  }
+  ;[...groups].forEach(([key, g], i) => {
+    const id = `project:${key}`
+    const name = labels.get(key) ?? g.name
     const colour = i % 6
     const hasClaude = g.claude.length > 0
     const turns: TLBlock[] = g.claude.flatMap((lane) => {
       const worktree = lane.repo_root ?? dirOfKey(lane.key)
-      const where = worktree && isWorktree(worktree) ? `${g.name} (worktree ${baseName(worktree)})` : g.name
+      const where = worktree && isWorktree(worktree) ? `${name} (worktree ${baseName(worktree)})` : name
       return lane.blocks
         .filter((b) => b.kind === 'turn')
         .map((b, n) => {
@@ -204,7 +245,7 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
             kind: 'turn' as const,
             start,
             end,
-            title: b.branch ?? g.name,
+            title: b.branch ?? name,
             label,
             roleDescription: 'Claude turn',
             key: b.key,
@@ -215,17 +256,17 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
           }
         })
     })
-    const commits: TLBlock[] = g.commits.map((c) => {
+    const commits: TLBlock[] = dedupe(g.commits).map((c) => {
       const at = t(c.at)
       return {
-        id: `commit:${c.sha}`,
+        id: `commit:${c.repo_id}:${c.sha}`,
         laneId: id,
         sourceKey: c.repo_id,
         kind: 'commit' as const,
         start: at,
         end: at,
         title: c.subject,
-        label: `Commit ${c.sha.slice(0, 7)} in ${g.name}: ${c.subject}, ${formatClock(at, tz)}`,
+        label: `Commit ${c.sha.slice(0, 7)} in ${key === OTHER_COMMITS ? 'an unknown repository' : name}: ${c.subject}, ${formatClock(at, tz)}`,
         roleDescription: 'commit',
         conflictIds: [],
         ref: c,
@@ -235,8 +276,8 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
     lanes.push({
       id,
       kind: 'project',
-      label: g.name,
-      a11yLabel: `${hasClaude ? 'Claude activity' : 'Commits'} in ${g.name}`,
+      label: name,
+      a11yLabel: key === OTHER_COMMITS ? name : `${hasClaude ? 'Claude activity' : 'Commits'} in ${name}`,
       badge: hasClaude ? 'claude' : 'commits',
       detail: paths.join('\n'),
       colour,

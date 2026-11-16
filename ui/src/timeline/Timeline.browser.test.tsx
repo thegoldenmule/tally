@@ -48,12 +48,15 @@ let host: HTMLDivElement
 let commands: ReturnType<typeof fakeCommands>
 let selection: SelectionState
 
-function render() {
+let shown: DayModel = day
+
+function render(d: DayModel = shown) {
+  shown = d
   act(() =>
     root.render(
       <Timeline
-        day={day}
-        entries={day.entries}
+        day={d}
+        entries={d.entries}
         hiddenProposals={new Set()}
         catalog={catalog}
         gridMinutes={15}
@@ -77,7 +80,7 @@ beforeEach(() => {
   root = createRoot(host)
   commands = fakeCommands()
   selection = emptySelection
-  render()
+  render(day)
 })
 
 afterEach(() => {
@@ -168,7 +171,7 @@ describe('Timeline pointer machine in a real browser', () => {
 })
 
 describe('project lanes', () => {
-  const LANE = 'project:acme-api'
+  const LANE = 'project:/Users/me/src/acme-api'
 
   it('shows the project name with a Claude badge, names the lane as Claude activity and lists its folder', () => {
     const header = host.querySelector<HTMLElement>(`[data-testid="lane-header-${LANE}"]`)!
@@ -188,5 +191,24 @@ describe('project lanes', () => {
     act(() => commit.focus())
     await userEvent.keyboard(' ')
     expect(selection.selected).toEqual([commit.dataset.blockId])
+  })
+
+  it('grows a lane with six concurrent worktrees so every turn stays legible', () => {
+    const lane = day.lanes.claude[0]
+    const turns = Array.from({ length: 6 }, (_, i) => ({
+      ...lane.blocks.find((b) => b.kind === 'turn')!,
+      session_id: `wt-${i}`,
+      prompt_id: `wt-${i}`,
+      start: `2026-11-02T16:${String(i * 2).padStart(2, '0')}:00Z`,
+      end: '2026-11-02T17:30:00Z',
+    }))
+    const wts = turns.map((b, i) => ({ key: `dir:/Users/me/src/acme-api/.claude/worktrees/w${i}`, label: '', blocks: [b] }))
+    render({ ...day, lanes: { ...day.lanes, claude: [lane, ...wts] } })
+    const track = host.querySelector<HTMLElement>(`[role=group][data-lane-id="${LANE}"]`)!
+    const header = host.querySelector<HTMLElement>(`[data-testid="lane-header-${LANE}"]`)!
+    expect(header.getBoundingClientRect().height).toBe(track.getBoundingClientRect().height)
+    expect(track.getBoundingClientRect().height).toBeGreaterThanOrEqual(6 * 20)
+    const heights = turns.map((b) => host.querySelector<HTMLElement>(`[data-block-id^="turn:dir:"][data-block-id$=":${b.session_id}:${b.prompt_id}"]`)!.getBoundingClientRect().height)
+    for (const h of heights) expect(h).toBeGreaterThanOrEqual(12)
   })
 })

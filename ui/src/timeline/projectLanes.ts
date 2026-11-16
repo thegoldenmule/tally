@@ -1,11 +1,12 @@
-// Project lanes: the day timeline shows one lane per project, not one per attribution key. The
-// daemon's Claude lanes are keyed by repo id or `dir:<path>` (engine laneOf), so a project's main
-// folder and its Claude Code worktrees arrive as separate lanes, and commits arrive in a list of
-// their own. These pure helpers name each lane after its project and say which project a commit
-// belongs to; model.ts merges by that name. Presentation only: the engine's keys are untouched.
+// Project lanes: the day timeline shows one lane per repo or folder, with Claude Code worktrees
+// folded into the folder they belong to, instead of one lane per attribution key. The daemon's
+// Claude lanes are keyed by repo id or `dir:<path>` (engine laneOf), so a folder and its worktrees
+// arrive as separate lanes, and commits arrive in a list of their own. These pure helpers say
+// which folder (the group key) a lane or a commit belongs to and what to call it; model.ts merges
+// by the group key. Presentation only: the engine's keys are untouched.
 import type { ActivityLane, CommitMarker } from '@/api/types'
 
-/** The repo fields the commit mapping needs (GET /api/repos). */
+/** The repo fields the timeline needs (GET /api/repos). */
 export interface RepoRef {
   id: string
   name: string
@@ -37,6 +38,14 @@ export function baseName(p: string): string {
   return s.slice(s.lastIndexOf('/') + 1) || s
 }
 
+/** The parent folder of a path, or undefined at the top. */
+export function parentOf(p: string): string | undefined {
+  const s = normPath(p)
+  const i = s.lastIndexOf('/')
+  if (i <= 0) return i === 0 && s.length > 1 ? '/' : undefined
+  return s.slice(0, i)
+}
+
 /** The project name of a path: the basename of its project folder. */
 export function projectNameOfPath(p: string): string {
   return baseName(projectRoot(p))
@@ -51,6 +60,15 @@ export function dirOfKey(key: string): string | undefined {
 export function laneRoot(lane: Pick<ActivityLane, 'key' | 'repo_root'>): string | undefined {
   const p = lane.repo_root || dirOfKey(lane.key)
   return p ? normPath(p) : undefined
+}
+
+/**
+ * The group a Claude lane belongs to: its project folder (worktrees folded in), or its key when
+ * the lane has no folder. Lanes with the same group share a timeline lane.
+ */
+export function laneGroupKey(lane: Pick<ActivityLane, 'key' | 'repo_root'>): string {
+  const root = laneRoot(lane)
+  return root ? projectRoot(root) : lane.key
 }
 
 /**
@@ -71,32 +89,63 @@ export function repoProjectName(repo: RepoRef): string {
   return repo.name || repo.id
 }
 
-/** Whether `p` is `dir` or lies beneath it (both normalised). */
-function atOrBelow(p: string, dir: string): boolean {
-  return p === dir || p.startsWith(dir === '/' ? '/' : `${dir}/`)
+/** Where a commit goes: a group (with the name to use if it starts one), or undecided. */
+export type CommitPlace = { group: string; name: string; root?: string } | 'pending' | 'unknown'
+
+/**
+ * The group a commit belongs to: the group of the Claude lane keyed by its repo id; else its
+ * repo's project folder (the root with any worktree suffix removed), which is the group of every
+ * Claude lane in that folder or its worktrees. Without the repo it is 'pending' while the repo
+ * list loads and 'unknown' once it cannot be read or does not have the repo.
+ */
+export function commitPlace(
+  c: Pick<CommitMarker, 'repo_id'>,
+  lanes: readonly Pick<ActivityLane, 'key' | 'label' | 'repo_root'>[],
+  repos: readonly RepoRef[] | undefined,
+  reposPending = false,
+): CommitPlace {
+  const byKey = lanes.find((l) => l.key === c.repo_id)
+  if (byKey) return { group: laneGroupKey(byKey), name: laneProjectName(byKey), root: laneRoot(byKey) && laneGroupKey(byKey) }
+  const repo = repos?.find((r) => r.id === c.repo_id)
+  if (repo?.root) return { group: projectRoot(repo.root), name: repoProjectName(repo), root: projectRoot(repo.root) }
+  if (repo) return { group: repo.id, name: repoProjectName(repo) }
+  return reposPending ? 'pending' : 'unknown'
+}
+
+/** The root of a commit's repo: the lane keyed by its repo id, else the known repo. */
+export function commitRepoRoot(c: Pick<CommitMarker, 'repo_id'>, lanes: readonly Pick<ActivityLane, 'key' | 'repo_root'>[], repos: readonly RepoRef[] | undefined) {
+  const lane = lanes.find((l) => l.key === c.repo_id)
+  return lane?.repo_root || repos?.find((r) => r.id === c.repo_id)?.root
 }
 
 /**
- * The project name a commit belongs to. In order: the Claude lane keyed by the commit's repo id;
- * else the first Claude lane whose folder is the repo's root or lies beneath it; else the repo's
- * own project name; else (the repo list is unavailable) the repo id.
+ * Labels for groups that share a display name: each gets the shortest run of parent folders
+ * that tells them apart, e.g. `api (acme)` and `api (globex)`. `groups` maps a group key to its
+ * name and folder (undefined when it has none); the result maps each key to its label.
  */
-export function commitProjectName(
-  c: Pick<CommitMarker, 'repo_id'>,
-  lanes: readonly Pick<ActivityLane, 'key' | 'label' | 'repo_root'>[],
-  repos: readonly RepoRef[],
-): string {
-  const byKey = lanes.find((l) => l.key === c.repo_id)
-  if (byKey) return laneProjectName(byKey)
-  const repo = repos.find((r) => r.id === c.repo_id)
-  if (!repo) return c.repo_id
-  if (repo.root) {
-    const root = normPath(repo.root)
-    const below = lanes.find((l) => {
-      const lr = laneRoot(l)
-      return lr !== undefined && atOrBelow(lr, root)
+export function disambiguate(groups: ReadonlyMap<string, { name: string; root?: string }>): Map<string, string> {
+  const out = new Map<string, string>()
+  const byName = new Map<string, string[]>()
+  for (const [k, g] of groups) byName.set(g.name, [...(byName.get(g.name) ?? []), k])
+  for (const [name, keys] of byName) {
+    if (keys.length === 1) {
+      out.set(keys[0], name)
+      continue
+    }
+    // Parent folders, nearest first, for each group.
+    const parents = keys.map((k) => {
+      const segs: string[] = []
+      for (let p = groups.get(k)!.root && parentOf(groups.get(k)!.root!); p && p !== '/'; p = parentOf(p)) segs.push(baseName(p))
+      return segs
     })
-    if (below) return laneProjectName(below)
+    const max = Math.max(1, ...parents.map((s) => s.length))
+    let depth = 1
+    const hint = (i: number, d: number) => parents[i].slice(0, d).reverse().join('/')
+    while (depth < max && new Set(keys.map((_, i) => hint(i, depth))).size < keys.length) depth++
+    keys.forEach((k, i) => {
+      const h = hint(i, depth) || groups.get(k)!.root || k
+      out.set(k, `${name} (${h})`)
+    })
   }
-  return repoProjectName(repo)
+  return out
 }
