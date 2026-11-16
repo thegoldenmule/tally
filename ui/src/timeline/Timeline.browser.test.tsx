@@ -193,22 +193,75 @@ describe('project lanes', () => {
     expect(selection.selected).toEqual([commit.dataset.blockId])
   })
 
-  it('grows a lane with six concurrent worktrees so every turn stays legible', () => {
+  it('draws six concurrent worktrees as one full-height bar in a lane of fixed height, with a hover title', async () => {
     const lane = day.lanes.claude[0]
     const turns = Array.from({ length: 6 }, (_, i) => ({
       ...lane.blocks.find((b) => b.kind === 'turn')!,
       session_id: `wt-${i}`,
       prompt_id: `wt-${i}`,
+      branch: `wt-${i}`,
       start: `2026-11-02T16:${String(i * 2).padStart(2, '0')}:00Z`,
       end: '2026-11-02T17:30:00Z',
     }))
+    const before = host.querySelector<HTMLElement>(`[role=group][data-lane-id="${LANE}"]`)!.getBoundingClientRect().height
     const wts = turns.map((b, i) => ({ key: `dir:/Users/me/src/acme-api/.claude/worktrees/w${i}`, label: '', blocks: [b] }))
     render({ ...day, lanes: { ...day.lanes, claude: [lane, ...wts] } })
     const track = host.querySelector<HTMLElement>(`[role=group][data-lane-id="${LANE}"]`)!
     const header = host.querySelector<HTMLElement>(`[data-testid="lane-header-${LANE}"]`)!
-    expect(header.getBoundingClientRect().height).toBe(track.getBoundingClientRect().height)
-    expect(track.getBoundingClientRect().height).toBeGreaterThanOrEqual(6 * 20)
-    const heights = turns.map((b) => host.querySelector<HTMLElement>(`[data-block-id^="turn:dir:"][data-block-id$=":${b.session_id}:${b.prompt_id}"]`)!.getBoundingClientRect().height)
-    for (const h of heights) expect(h).toBeGreaterThanOrEqual(12)
+    const tr = track.getBoundingClientRect()
+    expect(tr.height).toBe(before)
+    expect(header.getBoundingClientRect().height).toBe(tr.height)
+    expect(track.querySelector('[data-kind="turn"]')).toBeNull()
+    // The worktrees' turns and the lane's own 16:18–16:51 turn are one bar from 16:00 to 17:30.
+    const bars = Array.from(track.querySelectorAll<HTMLElement>('[data-kind="span"]')).filter((el) => {
+      const r = el.getBoundingClientRect()
+      return r.right > xOf('2026-11-02T16:00:00Z') && r.left < xOf('2026-11-02T17:30:00Z')
+    })
+    expect(bars).toHaveLength(1)
+    const bar = bars[0].getBoundingClientRect()
+    expect(bar.left).toBeCloseTo(xOf('2026-11-02T16:00:00Z'), 0)
+    expect(bar.right).toBeCloseTo(xOf('2026-11-02T17:30:00Z'), 0)
+    expect(bar.height).toBe(track.clientHeight - 6)
+    expect(bars[0].getAttribute('aria-roledescription')).toBe('Claude activity')
+    expect(bars[0].getAttribute('aria-label')).toMatch(/^Claude activity in acme-api on wt-0, .*, wt-5 and feature\/ABC-123, .*, 7 turns, /)
+    expect(bars[0].title.split('\n')).toEqual([
+      'acme-api',
+      'Branches: wt-0, wt-1, wt-2, wt-3, wt-4, wt-5, feature/ABC-123',
+      expect.stringMatching(/–.* · 7 turns$/),
+      expect.stringMatching(/^Maps to /),
+    ])
+    // It is one keyboard stop, selected as a whole (the panel then lists its turns: DayView test).
+    act(() => bars[0].focus())
+    await userEvent.keyboard(' ')
+    expect(selection.selected).toEqual([bars[0].dataset.blockId])
+  })
+
+  it('arrow keys move between spans and commits in time order', async () => {
+    const blocks = Array.from(host.querySelectorAll<HTMLElement>(`[role=group][data-lane-id="${LANE}"] [data-block-id]`))
+    expect(blocks.map((el) => el.dataset.kind)).toEqual(['span', 'span', 'commit', 'span', 'span', 'span'])
+    act(() => blocks[0].focus())
+    await userEvent.keyboard('{ArrowRight}{ArrowRight}')
+    expect(document.activeElement).toBe(host.querySelector(`[data-block-id="${blocks[2].dataset.blockId}"]`))
+    await userEvent.keyboard('{ArrowRight}')
+    expect(selection.selected).toEqual([blocks[3].dataset.blockId])
+  })
+
+  it('draws attention as a lighter full-height band behind the bars', () => {
+    const track = host.querySelector<HTMLElement>(`[role=group][data-lane-id="${LANE}"]`)!
+    const bands = track.querySelectorAll<HTMLElement>('[data-testid="attention"]')
+    expect(bands.length).toBeGreaterThan(0)
+    expect(bands[0].getBoundingClientRect().height).toBe(track.clientHeight - 6)
+    expect(bands[0].getAttribute('aria-hidden')).toBe('true')
+  })
+
+  it('gives every kind of block a hover title, apart from its accessible name', () => {
+    const titleOf = (sel: string) => host.querySelector<HTMLElement>(sel)!.title
+    const meeting = host.querySelector<HTMLElement>('[data-kind="meeting"]')!
+    expect(meeting.title).toMatch(/^.+\n\d{1,2}:\d{2}–\d{1,2}:\d{2}$/)
+    expect(meeting.title).not.toBe(meeting.getAttribute('aria-label'))
+    expect(titleOf('[data-kind="commit"]')).toBe('25c21fd ABC-123: use a fake clock in TestCheckout')
+    expect(titleOf('[data-block-id="proposal:p-1"]')).toMatch(/\n\d{1,2}:\d{2}–\d{1,2}:\d{2}$/)
+    expect(titleOf(`[data-block-id="${ENTRY}"]`)).toMatch(/\n\d{1,2}:\d{2}–\d{1,2}:\d{2}$/)
+    expect(titleOf('[data-kind="span"]')).toMatch(/^acme-api\nBranch: feature\/ABC-123\n/)
   })
 })

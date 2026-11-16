@@ -594,6 +594,20 @@ describe('Remember this', () => {
     await vi.waitFor(() => expect(live()).toContain('Rule created, disabled.'))
   })
 
+  it('on a span of Claude activity: lists its turns, and the rule uses its turn’s repo', async () => {
+    await loaded()
+    const span = page.getByTestId('timeline').element().querySelector<HTMLElement>('[data-kind="span"]')!
+    act(() => span.focus())
+    await userEvent.keyboard(' ')
+    await expect.element(page.getByRole('heading', { name: 'Turns' })).toBeVisible()
+    await expect.element(page.getByRole('list', { name: 'Evidence' })).toMatchTextContent(/^Claude turn in acme-api on feature\/ABC-123, /)
+    await userEvent.click(page.getByRole('button', { name: 'Remember this' }))
+    await expect.element(page.getByTestId('remember-dialog')).toBeVisible()
+    expect(page.getByLabelText('When the evidence is').element()).toHaveProperty('value', 'repo')
+    await vi.waitFor(() => expect(page.getByLabelText('Matching').element().tagName).toBe('SELECT'))
+    await expect.element(page.getByLabelText('Matching')).toHaveValue(REPO)
+  })
+
   it('Cancel creates nothing', async () => {
     let posted = false
     worker.use(
