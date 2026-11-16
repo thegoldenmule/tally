@@ -80,17 +80,35 @@ describe('SettingsForm', () => {
     expect(onSave.mock.calls[0][0]).toEqual({ work_hours: { sat: [{ start: '09:00', end: '12:00' }] } })
   })
 
-  it('shows review time in 12-hour form and saves it as HH:MM', async () => {
+  it('shows review time in 12-hour form, saves 6PM as 18:00 and then shows 6:00 pm', async () => {
+    // As SettingsView does: the saved settings are refetched before the save resolves.
+    onSave.mockImplementationOnce(async (patch) => {
+      mount({ ...settings, ...(patch as Partial<Settings>) })
+      return undefined
+    })
     mount()
     const review = page.getByLabelText('Review time')
+    const status = () => host.querySelector('[role=status]')?.textContent
     await expect.element(review).toHaveValue('5:30 pm')
     await expect.element(review).toHaveAttribute('placeholder', 'e.g. 5:30 pm')
     await review.fill('25:00')
     await expect.element(page.getByText('Enter a time such as 5:30 pm.')).toBeVisible()
+    await review.fill('5:30')
+    await expect.element(page.getByText('Add am or pm, e.g. 5:30 pm.')).toBeVisible()
+    await expect.element(save()).toBeDisabled()
+    // The default typed another way is the default: no Reset, nothing to save.
+    await review.fill('17:30')
+    await expect.element(page.getByRole('button', { name: 'Reset Review time to its default' })).not.toBeInTheDocument()
+    await expect.element(save()).toBeDisabled()
     await review.fill('6PM')
+    await expect.element(page.getByRole('button', { name: 'Reset Review time to its default' })).toBeVisible()
+    await expect.poll(status).toBe('Unsaved changes.')
     await save().click()
     await vi.waitFor(() => expect(onSave).toHaveBeenCalled())
     expect(onSave.mock.calls[0][0]).toEqual({ review_time: '18:00' })
+    await expect.element(review).toHaveValue('6:00 pm')
+    await expect.poll(status).toBe('Saved.')
+    await expect.element(save()).toBeDisabled()
   })
 
   it("shows the server's per-field errors and keeps the edits", async () => {

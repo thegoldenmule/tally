@@ -1,7 +1,7 @@
 // The Settings screen's field table (PLAN.md Appendix B) and the client-side validation that mirrors
 // internal/model.Settings.Validate. The server is the authority; this only saves a round trip.
 import type { Settings } from '@/api/types'
-import { clockText, clockValue, clockValueText, parseClockText } from '@/lib/time'
+import { clockText, clockValue, clockValueText, isAmbiguousClock, parseClockText } from '@/lib/time'
 
 /** How a field is edited. */
 export type FieldKind = 'enum' | 'bool' | 'int' | 'float' | 'duration' | 'text' | 'time' | 'emails'
@@ -132,7 +132,8 @@ export function toDraft(s: Settings): Draft {
 /**
  * Minutes since midnight of a typed time (`9:30 am`, `9am`, or 24-hour `HH:MM`), or null. With
  * `end`, midnight is the end of the day (1440), typed as `12 am`, `00:00` or `24:00`; without it,
- * `24:00` is rejected.
+ * `24:00` is rejected. A time that reads either way (`5:30`) is rejected too: settings have no
+ * current time to take am or pm from.
  */
 export function clockMinutes(t: string, end = false): number | null {
   const min = parseClockText(t)
@@ -194,6 +195,7 @@ export function validateField(f: FieldDef, text: string): string | null {
       return null
     }
     case 'time':
+      if (isAmbiguousClock(t)) return 'Add am or pm, e.g. 5:30 pm.'
       return clockMinutes(t) === null ? 'Enter a time such as 5:30 pm.' : null
     case 'emails': {
       for (const line of text.split('\n').map((l) => l.trim()).filter(Boolean)) {
@@ -230,7 +232,8 @@ export function validateHours(hours: Draft['hours']): Partial<Record<Weekday, st
     for (const r of hours[d]) {
       const a = clockMinutes(r.start)
       const b = clockMinutes(r.end, true)
-      if (a === null || b === null) out[d] = `${r.start || '?'}–${r.end || '?'} is not a valid range. Enter times such as 9:00 am.`
+      if (isAmbiguousClock(r.start) || isAmbiguousClock(r.end)) out[d] = `${r.start}–${r.end}: add am or pm, e.g. 9:00 am.`
+      else if (a === null || b === null) out[d] = `${r.start || '?'}–${r.end || '?'} is not a valid range. Enter times such as 9:00 am.`
       else if (a >= b) out[d] = `${clockText(a)}–${clockText(b)} is empty or reversed.`
       else if (a < prevEnd) out[d] = `Ranges overlap or are out of order at ${clockText(a)}.`
       else prevEnd = b
@@ -316,7 +319,14 @@ export function draftPatch(base: Settings, d: Draft): SettingsPatch {
 
 /** Whether the draft differs from the settings it was made from. */
 export function isDirty(base: Settings, d: Draft): boolean {
-  return JSON.stringify(toDraft(base)) !== JSON.stringify(d)
+  return Object.keys(draftPatch(base, d)).length > 0
+}
+
+/** Whether two texts of a field mean the same value (`6PM` and `6:00 pm` for a time). */
+export function sameFieldValue(f: FieldDef, a: string, b: string): boolean {
+  if (f.kind !== 'time') return a === b
+  const x = clockMinutes(a)
+  return x !== null ? x === clockMinutes(b) : a.trim() === b.trim()
 }
 
 /** The Appendix B defaults the "Reset" links restore (update.source is the build's default, so unset here). */
