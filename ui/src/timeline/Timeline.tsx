@@ -2,7 +2,7 @@
 // timesheet lane, one pointer state machine with setPointerCapture, and a full keyboard model.
 import { announce } from '@react-aria/live-announcer'
 import { CheckCheckIcon, CheckIcon, GitCommitHorizontalIcon, SquareTerminalIcon, TimerOffIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useKeyboard } from 'react-aria'
 import { Button as AriaButton, Dialog as AriaDialog, Menu, Popover } from 'react-aria-components'
 import { cn } from '@/lib/utils'
@@ -163,12 +163,13 @@ export function Timeline(props: TimelineProps) {
 
   // Each lane header's content height (and the output section label's), measured: with larger text
   // or text spacing a header can need more than its lane's height, and then the lane grows with it
-  // so header and track stay aligned.
+  // so header and track stay aligned. Measured before paint (and again on every resize), so a
+  // header never shows overflowed for a frame.
   const headerColRef = useRef<HTMLDivElement>(null)
   const [headerMin, setHeaderMin] = useState<Record<string, number>>({})
-  useEffect(() => {
+  useLayoutEffect(() => {
     const col = headerColRef.current
-    if (!col || typeof ResizeObserver === 'undefined') return
+    if (!col) return
     const measure = () => {
       const next: Record<string, number> = {}
       for (const el of Array.from(col.querySelectorAll<HTMLElement>('[data-header-content]'))) {
@@ -180,6 +181,8 @@ export function Timeline(props: TimelineProps) {
         return keys.length === Object.keys(prev).length && keys.every((k) => prev[k] === next[k]) ? prev : next
       })
     }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
     const ro = new ResizeObserver(measure)
     col.querySelectorAll('[data-header-content]').forEach((el) => ro.observe(el))
     return () => ro.disconnect()
@@ -811,7 +814,7 @@ export function Timeline(props: TimelineProps) {
                 {/* The output section starts at Suggested: this label is as tall as its track's top margin (--tl-section-gap). */}
                 {lane.kind === 'suggested' && (
                   <div
-                    className="flex h-(--tl-section-gap) items-end pb-0.5 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase"
+                    className="flex h-(--tl-section-gap) items-end pb-0.5 text-[0.625rem] font-semibold tracking-wide text-muted-foreground uppercase"
                     data-testid="output-section-label"
                   >
                     <span data-header-content={SECTION_LABEL}>Your day</span>
