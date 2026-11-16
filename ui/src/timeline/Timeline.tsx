@@ -44,28 +44,23 @@ export interface TimelineProps {
   onEntryCreated?: (entryId: string) => void
 }
 
-// A project lane holds turns (packed into rows when they overlap) with commit markers over them.
+// A project lane holds full-height spans of Claude activity with commit markers over them.
 const LANE_HEIGHT: Record<TLLane['kind'], number> = { calendar: 44, project: 38, suggested: 44, timesheet: 60 }
-
-/** Each packed row of a project lane gets at least this many px (a block is 6 px less). */
-const PROJECT_ROW_PX = 20
 
 type Rows = Map<string, { row: number; rows: number }>
 
-/** Row placement of a lane's blocks (gaps and point markers are not packed). */
+/**
+ * Row placement of a lane's blocks (gaps and point markers are not packed). A project lane's
+ * spans never overlap, so each takes the lane's full height.
+ */
 function laneRows(lane: TLLane): Rows {
+  if (lane.kind === 'project') return new Map()
   return packRows(lane.blocks.filter((b) => b.kind !== 'gap' && b.kind !== 'commit'))
 }
 
-/**
- * A lane's height. A project lane can merge several concurrent worktrees, so it grows with its
- * deepest overlap to keep every turn legible; the other lanes have a fixed height.
- */
-function laneHeight(lane: TLLane, rows: Rows): number {
-  if (lane.kind !== 'project') return LANE_HEIGHT[lane.kind]
-  let deepest = 1
-  for (const r of rows.values()) deepest = Math.max(deepest, r.rows)
-  return Math.max(LANE_HEIGHT.project, deepest * PROJECT_ROW_PX)
+/** A lane's height: fixed per kind. */
+function laneHeight(lane: TLLane): number {
+  return LANE_HEIGHT[lane.kind]
 }
 
 /**
@@ -150,16 +145,7 @@ export function Timeline(props: TimelineProps) {
   )
   const axis = useMemo(() => axisLines(view, tz, gridMinutes), [view, tz, gridMinutes])
   // Packed rows and heights per lane, shared by the lane headers and the tracks.
-  const layout = useMemo(
-    () =>
-      new Map(
-        lanes.map((l) => {
-          const rows = laneRows(l)
-          return [l.id, { rows, height: laneHeight(l, rows) }] as const
-        }),
-      ),
-    [lanes],
-  )
+  const layout = useMemo(() => new Map(lanes.map((l) => [l.id, { rows: laneRows(l), height: laneHeight(l) }] as const)), [lanes])
 
   // Each lane header's content height (and the output section label's), measured: with larger text
   // or text spacing a header can need more than its lane's height, and then the lane grows with it
@@ -375,7 +361,7 @@ export function Timeline(props: TimelineProps) {
       }
       pressVersions.current = versions
       press = beginPress({ ...base, mode: edge ? (edge === 'start' ? 'resize-start' : 'resize-end') : 'move', blockId: b.id, ids, origins })
-    } else if (b && (b.kind === 'meeting' || b.kind === 'turn' || b.kind === 'proposal') && !readOnly && !additive) {
+    } else if (b && (b.kind === 'meeting' || b.kind === 'span' || b.kind === 'proposal') && !readOnly && !additive) {
       press = beginPress({ ...base, mode: 'drop', blockId: b.id, ids: [], origins: { [b.id]: { start: b.start, end: b.end } } })
     } else {
       const create = laneId === 'timesheet' && !additive && !readOnly && (!b || b.kind === 'gap')
@@ -637,7 +623,7 @@ export function Timeline(props: TimelineProps) {
             `Grabbed ${b.title}, ${formatRange(orig.start, orig.end, tz)}. Arrow keys move it, Shift+arrows resize the end, Alt+arrows resize the start. Enter saves, Escape cancels.`,
             'polite',
           )
-        } else if (b.kind === 'meeting' || b.kind === 'turn' || b.kind === 'proposal') {
+        } else if (b.kind === 'meeting' || b.kind === 'span' || b.kind === 'proposal') {
           void createFrom(b)
         } else if (b.kind === 'gap') {
           if (props.renderGapPopover) setGapPopover({ gap: b.ref as Gap, blockId: b.id, anchor: { current: blockRefs.current.get(b.id) ?? null } })
@@ -978,7 +964,7 @@ export function Timeline(props: TimelineProps) {
               </ContextMenuItem>
             </>
           )}
-          {(menuBlock?.kind === 'meeting' || menuBlock?.kind === 'turn') && (
+          {(menuBlock?.kind === 'meeting' || menuBlock?.kind === 'span') && (
             <ContextMenuItem id="create" isDisabled={readOnly}>
               Create entry from this
             </ContextMenuItem>
@@ -1051,11 +1037,14 @@ function LaneTrack(p: LaneTrackProps) {
       )}
       style={{ height }}
     >
+      {/* Bridged attention: a lighter full-height band behind the spans, in the lane colour, that
+          shows between turns where the time still counted. */}
       {lane.underlays.map((u, i) => (
         <div
           key={`u${i}`}
           aria-hidden
-          className="pointer-events-none absolute bottom-1 h-1.5 rounded-full bg-[var(--repo)] opacity-40"
+          data-testid="attention"
+          className="pointer-events-none absolute top-[3px] bottom-[3px] rounded-md bg-[color-mix(in_oklch,var(--repo)_12%,transparent)]"
           style={{ left: `${pct(u.start, view)}%`, width: `${pct(u.end, view) - pct(u.start, view)}%` }}
         />
       ))}
@@ -1194,6 +1183,9 @@ function BlockView(p: BlockViewProps) {
     'data-selected': p.selected || undefined,
     'data-conflict': conflict || undefined,
     'data-variant': b.variant,
+    // Native hover text: it stays out of the accessible name and description (aria-label and
+    // aria-describedby win), never opens on keyboard focus, and the browser hides it on press.
+    title: b.hover,
     onFocus: p.onFocus,
     onBlur: p.onBlur,
   } as const
@@ -1205,7 +1197,6 @@ function BlockView(p: BlockViewProps) {
         {...common}
         className={cn('absolute inset-y-1 z-20 flex w-3 -translate-x-1/2 cursor-default justify-center', ring)}
         style={{ left: `${left}%` }}
-        title={b.label}
       >
         <span aria-hidden className="h-full w-0.5 bg-foreground/70" />
         <span aria-hidden className="absolute top-1/2 size-2 -translate-y-1/2 rounded-full bg-foreground" />
@@ -1232,7 +1223,7 @@ function BlockView(p: BlockViewProps) {
   const body = (
     <>
       {conflict && <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0 text-conflict" data-testid="conflict-icon" />}
-      {b.kind === 'turn' && b.variant === 'capped' && <TimerOffIcon aria-hidden className="size-3 shrink-0" />}
+      {b.kind === 'span' && b.variant === 'capped' && <TimerOffIcon aria-hidden className="size-3 shrink-0" />}
       <span className="truncate font-medium">{b.title}</span>
       <span className="truncate opacity-80 tabular-nums">{timeText}</span>
     </>
@@ -1275,7 +1266,6 @@ function BlockView(p: BlockViewProps) {
           ring,
         )}
         style={pos}
-        title={`${b.label}`}
       >
         {conflict && <span aria-hidden className="tl-conflict-hatch pointer-events-none absolute inset-0" />}
         <span className="relative flex min-w-0 flex-1 items-center gap-1">{body}</span>
@@ -1315,17 +1305,21 @@ function BlockView(p: BlockViewProps) {
     )
   }
 
-  // meeting / turn
+  // meeting / span. Spans of one run that differ in mapping sit flush: square inner corners and a
+  // thin divider instead of the accent edge, so the run reads as one bar.
   const meetingCls =
     b.kind === 'meeting'
       ? cn('border bg-secondary text-secondary-foreground', b.muted && 'border-dashed opacity-50 line-through', b.variant === 'tentative' && 'border-dashed')
-      : 'border-l-4 border-[var(--repo)] bg-[color-mix(in_oklch,var(--repo)_28%,var(--background))] text-foreground'
+      : cn(
+          'border-[var(--repo)] bg-[color-mix(in_oklch,var(--repo)_28%,var(--background))] text-foreground',
+          b.joined?.before ? 'rounded-l-none border-l' : 'border-l-4',
+          b.joined?.after && 'rounded-r-none',
+        )
   return (
     <div
       {...common}
       className={cn('absolute z-10 flex cursor-grab items-center gap-1 overflow-hidden rounded-md px-1.5 text-[11px]', meetingCls, conflictCls, ring)}
       style={pos}
-      title={b.label}
     >
       {conflict && <span aria-hidden className="tl-conflict-hatch pointer-events-none absolute inset-0" />}
       <span className="relative flex min-w-0 items-center gap-1">{body}</span>

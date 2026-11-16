@@ -1,7 +1,9 @@
 // The day timeline's project lanes (one per repo or folder, worktrees folded in, commits inside)
-// built by buildLanes, and "Remember this" building its rule from a turn's own attribution key.
+// built by buildLanes, their turns merged into spans, and "Remember this" building its rule from a
+// turn's own attribution key.
 import { describe, expect, it } from 'vitest'
-import type { ActivityBlock, ActivityLane, CommitMarker, DayModel } from '@/api/types'
+import type { ActivityBlock, ActivityLane, CommitMarker, Conflict, DayModel, ProjectKey } from '@/api/types'
+import { parseInstant } from '@/lib/intervals'
 import { scenarios } from '@/mocks/fixtures'
 import { buildLanes, type Catalog, type TLBlock } from './model'
 import type { RepoRef } from './projectLanes'
@@ -14,15 +16,17 @@ const dirLane = (path: string, blocks: ActivityBlock[] = []): ActivityLane => ({
 const sample = scenarios['sample:meeting-overlap']
 const catalog: Catalog = { projects: sample.catalog.projects, tasks: sample.catalog.tasks }
 const base: DayModel = sample.day
-const turn = (start: string, end: string, session: string): ActivityBlock => ({
+const NONE: ProjectKey = { project_id: '', billable: false }
+const turn = (start: string, end: string, session: string, key: ProjectKey = NONE, branch?: string): ActivityBlock => ({
   kind: 'turn',
   start,
   end,
   session_id: session,
   prompt_id: `${session}-p`,
-  key: { project_id: '', billable: false },
+  key,
   capped: false,
   weight: 1,
+  branch,
 })
 const attention = (start: string, end: string): ActivityBlock => ({ ...turn(start, end, 'a'), kind: 'attention' })
 const commit = (sha: string, repo: string, at: string): CommitMarker => ({ repo_id: repo, sha, at, subject: `subject ${sha}` })
@@ -54,22 +58,29 @@ describe('buildLanes project lanes', () => {
     ])
   })
 
-  it('folds worktree lanes in, keeping each block’s source key, colour and the attention underlays', () => {
+  it('folds worktree lanes in: overlapping turns become one span that keeps each turn’s source key', () => {
     const trex = projects[0]
-    expect(trex.blocks.map((b: TLBlock) => [b.id, b.sourceKey, b.laneId])).toEqual([
-      [`turn:dir:${TREX}:s1:s1-p`, `dir:${TREX}`, `project:${TREX}`],
-      [`turn:dir:${WT4}:s3:s3-p`, `dir:${WT4}`, `project:${TREX}`],
-      [`commit:project:${TREX}:bbbbbbb2`, 'r-trex', `project:${TREX}`],
+    // The span takes its longest turn's key (the worktree's 40 minutes).
+    expect(trex.blocks.map((b: TLBlock) => [b.id, b.kind, b.sourceKey, b.laneId])).toEqual([
+      [`span:turn:dir:${TREX}:s1:s1-p`, 'span', `dir:${WT4}`, `project:${TREX}`],
+      [`commit:project:${TREX}:bbbbbbb2`, 'commit', 'r-trex', `project:${TREX}`],
     ])
-    expect(trex.blocks.filter((b) => b.kind === 'turn').every((b) => b.colour === 0)).toBe(true)
+    const span = trex.blocks[0]
+    expect([span.start, span.end]).toEqual([parseInstant('2026-11-02T15:00:00Z'), parseInstant('2026-11-02T15:50:00Z')])
+    expect(span.turns!.map((b) => [b.id, b.kind, b.sourceKey])).toEqual([
+      [`turn:dir:${TREX}:s1:s1-p`, 'turn', `dir:${TREX}`],
+      [`turn:dir:${WT4}:s3:s3-p`, 'turn', `dir:${WT4}`],
+    ])
+    expect(span.colour).toBe(0)
+    expect(span.title).toBe('trex-pilot')
+    expect(span.label).toMatch(/^Claude activity in trex-pilot, .*, 2 turns, maps to No project$/)
+    expect(span.turns![1].label).toMatch(/^Claude turn in trex-pilot \(worktree lmt-4\), /)
     expect(trex.underlays).toEqual([expect.objectContaining({ colour: 0 })])
     expect(trex.detail).toBe(`${TREX}\n${WT4}`)
-    expect(trex.blocks[1].label).toMatch(/^Claude turn in trex-pilot \(worktree lmt-4\), /)
-    expect(trex.blocks[0].title).toBe('trex-pilot')
   })
 
   it('puts each commit in its lane, with its existing label shape', () => {
-    expect(projects[1].blocks.map((b) => b.id)).toEqual(['turn:r-api:s2:s2-p', 'commit:project:/src/acme-api:aaaaaaa1'])
+    expect(projects[1].blocks.map((b) => b.id)).toEqual(['span:turn:r-api:s2:s2-p', 'commit:project:/src/acme-api:aaaaaaa1'])
     expect(projects[1].blocks[1].label).toMatch(/^Commit aaaaaaa in acme-api: subject aaaaaaa1, /)
     expect(projects[2].blocks.map((b) => b.id)).toEqual(['commit:project:/src/acme-web:ccccccc3'])
     expect(projects[2].detail).toBe('/src/acme-web')
@@ -202,5 +213,109 @@ describe('ruleFrom', () => {
     const meeting = { id: 'meeting:m', laneId: 'calendar', kind: 'meeting', title: 'Standup (daily)', start: 0, end: 5, conflictIds: [] } as unknown as TLBlock
     expect(ruleFrom([meeting], 'prj')?.match).toEqual({ kind: 'calendar_title_regex', value: '^Standup \\(daily\\)$' })
     expect(ruleFrom([], 'prj')).toBeUndefined()
+  })
+})
+
+describe('spans in a project lane', () => {
+  const P1: ProjectKey = { project_id: 'p1', billable: true }
+  const P2: ProjectKey = { project_id: 'p2', billable: true }
+  const at = (hm: string) => `2026-11-02T${hm}:00Z`
+  const conflict = (id: string, session: string, start: string, end: string): Conflict => ({
+    id,
+    kind: 'multitasking',
+    start: at(start),
+    end: at(end),
+    session_ids: [session],
+    entry_ids: [],
+    proposal_ids: [],
+    occurrence_keys: [],
+    candidates: [],
+  })
+  const laneOf = (blocks: ActivityBlock[], wt: ActivityBlock[] = [], conflicts: Conflict[] = []) => {
+    const day = { ...withLanes([dirLane(TREX, blocks), dirLane(WT4, wt)], []), conflicts }
+    return projectLanes(day)[0]
+  }
+
+  it('merges overlapping turns from a folder and its worktree into one span, with branches and a hover', () => {
+    const lane = laneOf([turn(at('15:00'), at('15:30'), 's1', P1, 'main')], [turn(at('15:20'), at('16:00'), 's2', P1, 'feat')])
+    expect(lane.blocks).toHaveLength(1)
+    const [span] = lane.blocks
+    expect(span.kind).toBe('span')
+    expect(span.roleDescription).toBe('Claude activity')
+    expect(span.title).toBe('main, feat')
+    expect(span.label).toMatch(/^Claude activity in trex-pilot on main and feat, .*, 2 turns, maps to /)
+    expect(span.hover.split('\n')).toEqual(['trex-pilot', 'Branches: main, feat', expect.stringMatching(/ · 2 turns$/), expect.stringMatching(/^Maps to /)])
+    expect(span.key).toEqual(P1)
+    expect(span.joined).toEqual({ before: false, after: false })
+  })
+
+  it('merges touching turns and keeps a gap between runs', () => {
+    const lane = laneOf([turn(at('15:00'), at('15:30'), 's1'), turn(at('15:30'), at('15:45'), 's2'), turn(at('16:00'), at('16:10'), 's3')])
+    expect(lane.blocks.map((b) => [b.id, b.turns!.length])).toEqual([
+      [`span:turn:dir:${TREX}:s1:s1-p`, 2],
+      [`span:turn:dir:${TREX}:s3:s3-p`, 1],
+    ])
+    expect(lane.blocks[1].label).toMatch(/, 1 turn, /)
+  })
+
+  it('splits a run where the mapping changes, into adjacent pieces with unique ids', () => {
+    const lane = laneOf([turn(at('15:00'), at('16:00'), 's1', P1)], [turn(at('15:20'), at('15:40'), 's2', P2)])
+    expect(lane.blocks.map((b) => [b.id, b.key?.project_id, b.joined])).toEqual([
+      [`span:turn:dir:${TREX}:s1:s1-p`, 'p1', { before: false, after: true }],
+      [`span:turn:dir:${WT4}:s2:s2-p`, 'p2', { before: true, after: true }],
+      [`span:turn:dir:${TREX}:s1:s1-p:2`, 'p1', { before: true, after: false }],
+    ])
+    expect(lane.blocks.map((b) => [b.start, b.end])).toEqual([
+      [parseInstant(at('15:00')), parseInstant(at('15:20'))],
+      [parseInstant(at('15:20')), parseInstant(at('15:40'))],
+      [parseInstant(at('15:40')), parseInstant(at('16:00'))],
+    ])
+  })
+
+  it('flags a span with the union of its turns’ conflicts that reach it', () => {
+    const lane = laneOf(
+      [turn(at('15:00'), at('15:30'), 's1'), turn(at('17:00'), at('17:30'), 's3')],
+      [turn(at('15:10'), at('15:50'), 's2')],
+      [conflict('c1', 's1', '15:05', '15:10'), conflict('c2', 's2', '15:40', '15:45'), conflict('c3', 's3', '17:10', '17:20')],
+    )
+    expect(lane.blocks.map((b) => b.conflictIds)).toEqual([['c1', 'c2'], ['c3']])
+    expect(lane.blocks[0].label).toMatch(/has 2 conflicts$/)
+  })
+
+  it('keeps a span’s id while its run grows, and every id unique', () => {
+    const first = laneOf([turn(at('15:00'), at('15:30'), 's1')])
+    const grown = laneOf([turn(at('15:00'), at('15:30'), 's1'), turn(at('15:25'), at('16:00'), 's2')], [turn(at('15:50'), at('16:30'), 's3')])
+    expect(grown.blocks.map((b) => b.id)).toEqual(first.blocks.map((b) => b.id))
+    const day = withLanes([dirLane(TREX, [turn(at('15:00'), at('15:30'), 's1')]), dirLane('/w/other', [turn(at('15:00'), at('15:30'), 's1')])], [])
+    const ids = buildLanes(day, day.entries, catalog, new Set()).flatMap((l) => l.blocks.map((b) => b.id))
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+
+  it('draws attention as one band per stretch, however many worktrees it came from', () => {
+    const lane = laneOf(
+      [turn(at('15:00'), at('15:30'), 's1'), attention(at('15:00'), at('15:40'))],
+      [attention(at('15:30'), at('15:50')), attention(at('16:30'), at('16:40'))],
+    )
+    expect(lane.underlays.map((u) => [u.start, u.end])).toEqual([
+      [parseInstant(at('15:00')), parseInstant(at('15:50'))],
+      [parseInstant(at('16:30')), parseInstant(at('16:40'))],
+    ])
+  })
+
+  it('gives "Remember this" the longest turn inside a span', () => {
+    const repoAndWorktree = (main: number, wt: number) => {
+      const day = withLanes(
+        [
+          { key: 'r-trex', label: 'trex-pilot', repo_root: TREX, blocks: [turn(at('15:00'), at(`15:${String(main).padStart(2, '0')}`), 's1')] },
+          dirLane(WT4, [turn(at('15:00'), at(`15:${String(wt).padStart(2, '0')}`), 's2')]),
+        ],
+        [],
+      )
+      const [lane] = projectLanes(day)
+      expect(lane.blocks).toHaveLength(1)
+      return ruleFrom(lane.blocks, 'prj')?.match
+    }
+    expect(repoAndWorktree(50, 10)).toEqual({ kind: 'repo', value: 'r-trex' })
+    expect(repoAndWorktree(10, 50)).toEqual({ kind: 'dir', value: TREX })
   })
 })
