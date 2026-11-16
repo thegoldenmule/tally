@@ -1,16 +1,17 @@
 // The custom day timeline (PLAN.md §8.2, Appendix A.3): lanes of evidence above the editable
 // timesheet lane, one pointer state machine with setPointerCapture, and a full keyboard model.
 import { announce } from '@react-aria/live-announcer'
-import { CheckIcon, GitCommitHorizontalIcon, SquareTerminalIcon, TimerOffIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
+import { CheckCheckIcon, CheckIcon, GitCommitHorizontalIcon, SquareTerminalIcon, TimerOffIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useKeyboard } from 'react-aria'
 import { Button as AriaButton, Dialog as AriaDialog, Menu, Popover } from 'react-aria-components'
 import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
 import { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu'
 import type { DayModel, Entry, Gap, GridMinutes, Proposal } from '@/api/types'
 import { overlaps, parseInstant, type Instant, type Interval } from '@/lib/intervals'
 import { formatClock, formatDuration, formatRange, zoneAbbrev } from '@/lib/time'
-import type { BaseVersions, DayCommands } from './commands'
+import { canAcceptAll, type BaseVersions, type DayCommands } from './commands'
 import { entryInterval, snapRange, splitPoint, stepMove, stepResize, nextEntry, type SnapContext } from './entryOps'
 import { axisLines, packRows, pct, timeAt, viewWindow, type Zoom } from './geometry'
 import { buildLanes, entryIdOf, findBlock, proposalIdOf, type BlockFilter, type Catalog, type TLBlock, type TLLane } from './model'
@@ -782,7 +783,7 @@ export function Timeline(props: TimelineProps) {
                   className={cn(
                     'flex flex-col justify-center border-b pr-2 text-xs',
                     output
-                      ? cn('border-l-2 border-l-entry/70 bg-lane pl-2 font-semibold text-foreground', lane.kind === 'suggested' && 'border-t')
+                      ? cn('gap-0.5 border-l-2 border-l-entry/70 bg-lane pl-2 font-semibold text-foreground', lane.kind === 'suggested' && 'border-t')
                       : 'truncate font-medium text-muted-foreground',
                     lane.colour !== undefined && `tl-repo-${lane.colour}`,
                   )}
@@ -796,6 +797,21 @@ export function Timeline(props: TimelineProps) {
                     <span className="truncate">{lane.label}</span>
                   </span>
                   {lane.chips.length > 0 && <span className="truncate font-normal">All day: {lane.chips.join(', ')}</span>}
+                  {lane.kind === 'suggested' && (
+                    // The toolbar's "Accept all suggestions": the same command and enabled state.
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      className="h-5 self-start px-1.5 text-[11px]"
+                      aria-label="Accept all suggestions"
+                      isDisabled={!canAcceptAll(day)}
+                      onPress={() => void commands.accept('all')}
+                      data-testid="lane-accept-all"
+                    >
+                      <CheckCheckIcon aria-hidden />
+                      Accept all
+                    </Button>
+                  )}
                 </div>
               </Fragment>
             )
