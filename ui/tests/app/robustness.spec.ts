@@ -46,6 +46,20 @@ test.describe('fixture day', () => {
     await expectServerEntry(page, '2026-11-02T19:00:00Z', '2026-11-02T20:30:00Z')
     await expect(panel.getByLabel('End', { exact: true })).toHaveValue('2:30 pm')
 
+    // Across noon, the reading nearer the time in the field wins: 11:45 over 1:00 pm is 11:45 am
+    // (11:45 pm would also follow an 11 am start), and 11:30 over 12:00 pm is 11:30 am.
+    const set = async (field: 'Start' | 'End', text: string, start: string, end: string) => {
+      await panel.getByLabel(field, { exact: true }).fill(text)
+      await panel.getByLabel(field, { exact: true }).press('Enter')
+      await expectServerEntry(page, start, end)
+    }
+    await set('Start', '11am', '2026-11-02T17:00:00Z', '2026-11-02T20:30:00Z')
+    await set('End', '1 pm', '2026-11-02T17:00:00Z', '2026-11-02T19:00:00Z')
+    await set('End', '11:45', '2026-11-02T17:00:00Z', '2026-11-02T17:45:00Z')
+    await set('End', '1 pm', '2026-11-02T17:00:00Z', '2026-11-02T19:00:00Z')
+    await set('Start', '12 pm', '2026-11-02T18:00:00Z', '2026-11-02T19:00:00Z')
+    await set('Start', '11:30', '2026-11-02T17:30:00Z', '2026-11-02T19:00:00Z')
+
     // On a morning entry (the 10:15–11:00 am suggestion, accepted), 2:30 is 2:30 am.
     await clickBlock(page, 'proposal:p-3')
     await page.keyboard.press('a')
@@ -142,6 +156,20 @@ test.describe('typed times on DST days', () => {
     await end.fill('24:00')
     await end.press('Enter')
     await expectServerEntry(page, '2026-11-01T07:30:00Z', '2026-11-02T06:00:00Z', '2026-11-01')
+
+    // Over an end of day, a time without am/pm is read nearer midnight when it fits: 11:30 is
+    // 11:30 pm; 12:30 can only be 12:30 pm (12:30 am is before the start).
+    await end.fill('11:30')
+    await end.press('Enter')
+    await expectServerEntry(page, '2026-11-01T07:30:00Z', '2026-11-02T05:30:00Z', '2026-11-01')
+    await expect(end).toHaveValue('11:30 pm')
+    await end.fill('12 am')
+    await end.press('Enter')
+    await expectServerEntry(page, '2026-11-01T07:30:00Z', '2026-11-02T06:00:00Z', '2026-11-01')
+    await end.fill('12:30')
+    await end.press('Enter')
+    await expectServerEntry(page, '2026-11-01T07:30:00Z', '2026-11-01T18:30:00Z', '2026-11-01')
+    await expect(end).toHaveValue('12:30 pm')
   })
 
   test('a wall time skipped by spring forward is rejected', async ({ page }) => {
