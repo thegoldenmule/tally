@@ -39,7 +39,7 @@ import type { CommandResult, CreateEntryBody, DayModel, Entry, ErrorModel, GapMa
 import { formatInstant, parseInstant, type Instant, type Interval } from '@/lib/intervals'
 import { toast } from '@/lib/toast'
 import { duplicateRange, entryInterval, mergeEntries, shiftEntries, snapEntries, splitEntry, withRange, type SnapContext } from './entryOps'
-import { applyOps, bindTempId, newTempId, overlayStore, resolveId, type PendingOp } from './overlay'
+import { applyOps, bindTempId, hiddenProposals, newTempId, overlayStore, resolveId, type PendingOp } from './overlay'
 import { recordStep, settleStep, takeRedo, takeUndo, undoStore, useUndoState, type UndoStep } from './undoStack'
 
 /** What an openapi-fetch call resolves to. */
@@ -656,11 +656,12 @@ function conflictReason(error: unknown): string | undefined {
 }
 
 /**
- * Whether "Accept all suggestions" (`accept('all')`) can run on `day`: it has suggestions and is
- * not approved. The day toolbar and the Suggested lane's header share it.
+ * Whether "Accept all suggestions" (`accept('all')`) can run on `day`: it is not approved and
+ * offers a suggestion that no pending accept or dismiss has consumed (`hidden`, from
+ * {@link hiddenProposals}). The day toolbar and the Suggested lane's header share it.
  */
-export function canAcceptAll(day: DayModel): boolean {
-  return day.status !== 'approved' && day.proposals.length > 0
+export function canAcceptAll(day: DayModel, hidden: ReadonlySet<string>): boolean {
+  return day.status !== 'approved' && day.proposals.some((p) => !hidden.has(p.id))
 }
 
 /** The command API of one day. `base` carries the versions seen when the gesture started. */
@@ -929,7 +930,10 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
       notSaved('Not accepted: the day is not loaded yet.')
       return
     }
-    const proposals = ids === 'all' ? day.proposals : day.proposals.filter((p) => ids.includes(p.id))
+    // A suggestion a pending accept or dismiss already consumed is no longer offered: accepting it
+    // again would add a second local entry (and a 422 once the first command lands).
+    const hidden = hiddenProposals(overlayStore.get(date))
+    const proposals = (ids === 'all' ? day.proposals : day.proposals.filter((p) => ids.includes(p.id))).filter((p) => !hidden.has(p.id))
     if (proposals.length === 0) {
       notSaved(ids === 'all' ? 'There are no suggestions to accept.' : 'Not accepted: that suggestion is no longer offered.')
       return
@@ -958,7 +962,7 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
           if (!d) return undefined
           return api.POST('/api/days/{date}/accept', { signal: ctx.signal,
             params: { path: { date } },
-            body: ids === 'all' ? { all: true, inputs_hash: d.inputs_hash } : { proposal_ids: ids, inputs_hash: d.inputs_hash },
+            body: ids === 'all' ? { all: true, inputs_hash: d.inputs_hash } : { proposal_ids: proposals.map((p) => p.id), inputs_hash: d.inputs_hash },
           })
         },
       ],
