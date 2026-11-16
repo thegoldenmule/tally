@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { overlaps, parseInstant, type Instant, type Interval } from '@/lib/intervals'
-import { clockValue, formatClock, formatClockAt, formatDuration, formatInputTime, formatRange, parseClockText, wallClockCandidates, zoneAbbrev } from '@/lib/time'
+import { clockValue, formatClock, formatClockAt, formatDuration, formatInputTime, formatRange, meridiemAt, parseClockText, wallClockCandidates, zoneAbbrev } from '@/lib/time'
 import type { DayCommands } from './commands'
 import { entryInterval } from './entryOps'
 import { entryIdOf, findBlock, keyLabel, type Catalog, type TLBlock, type TLLane } from './model'
@@ -65,7 +65,8 @@ function Heading({ children }: { children: ReactNode }) {
 
 /**
  * A typed time field (the WCAG 2.5.7 alternative to dragging). Shows and pre-fills `9:00 am`;
- * accepts 12-hour times (`9am`, `9:30 pm`, `9:30p`) and 24-hour `HH:MM`. The end field also takes
+ * accepts 12-hour times (`9am`, `9:30 pm`, `9:30p`) and 24-hour times (`09:30`, `13:30`); `2:30`
+ * without am/pm keeps the am or pm of the time in the field. The end field also takes
  * the end of the day, shown as `12:00 am` and typed as `12 am`, `00:00` or `24:00`. On a fall-back
  * day a wall time that occurs twice gets a zone choice (`CDT` / `CST`), so either occurrence can be
  * targeted. The parent keys the field by its value, so a server change resets the draft.
@@ -95,10 +96,11 @@ function TimeField({
   const shown = atEnd ? '12:00 am' : formatClock(t, tz)
   const [text, setText] = useState(shown)
   const [error, setError] = useState<string>()
-  // The typed text as machine `HH:MM`; in the end field midnight is the end of the day (an end at
-  // the start of the day is never valid), so `12 am` there means `24:00`.
+  // The typed text as machine `HH:MM`. A time without am/pm that reads either way (`2:30`) takes
+  // the meridiem of the time in the field. In the end field midnight is the end of the day (an end
+  // at the start of the day is never valid), so `12 am` there means `24:00`.
   const valueOf = (v: string): string | undefined => {
-    const min = parseClockText(v)
+    const min = parseClockText(v, atEnd ? 'am' : meridiemAt(t, tz))
     if (min === null) return undefined
     return clockValue(endOfDay !== undefined && min === 0 ? 1440 : min)
   }
@@ -108,13 +110,15 @@ function TimeField({
   const [pick, setPick] = useState(initialPick)
   const commit = (choice = pick) => {
     const v = valueOf(text)
-    if (text.trim() === shown && choice === initialPick) return
     if (!v) return setError('Enter a time such as 9:30 am.')
     if (v === '24:00' && endOfDay === undefined) return setError('The end of the day is only allowed for the end.')
     const cs = wallClockCandidates(date, v, tz)
     if (cs.length === 0) return setError('That time does not exist on this day (the clocks jump forward).')
     setError(undefined)
-    onCommit(cs[Math.min(choice, cs.length - 1)])
+    const next = cs[Math.min(choice, cs.length - 1)]
+    // Retyping the same time another way (`1 pm` over `1:00 pm`) changes nothing: no save, no undo step.
+    if (next !== t) onCommit(next)
+    else setText(shown)
   }
   const message = error ?? invalid
   return (

@@ -1,7 +1,7 @@
 // Robustness of the editing layer: Esc mid-drag, clamping and clipping, undo/redo ordering,
 // multi-delete as one undo step, and typed times at the edges of a DST day.
 import { expect, test } from '@playwright/test'
-import { clickBlock, entryBlocks, expectServerEntry, fixtureEntry, openDay, serverEntries, tracks, xAt } from './helpers'
+import { announcements, clickBlock, entryBlocks, expectServerEntry, fixtureEntry, openDay, serverEntries, tracks, xAt } from './helpers'
 
 test.describe('fixture day', () => {
   test.beforeEach(async ({ page }) => {
@@ -24,6 +24,37 @@ test.describe('fixture day', () => {
     await expect(entry).toContainText('1:00–2:00 pm')
     expect((await serverEntries(page))[0]).toMatchObject({ start: '2026-11-02T19:00:00Z', version: 1 })
     expect(await tracks(page).evaluate((el) => el.hasPointerCapture(1))).toBe(false)
+  })
+
+  test('a typed time without am/pm keeps the am or pm of its field; retyping the same time saves nothing', async ({ page }) => {
+    const panel = page.getByRole('complementary', { name: 'Selection' })
+    await clickBlock(page, 'entry:01M6F4DGR04RE2FNA6Z78Y6YCF')
+    const start = panel.getByLabel('Start', { exact: true })
+    const end = panel.getByLabel('End', { exact: true })
+    await expect(start).toHaveValue('1:00 pm')
+
+    // The same time spelled another way: no save, no undo step, no announcement.
+    await start.fill('1 pm')
+    await start.press('Enter')
+    await expect(start).toHaveValue('1:00 pm')
+    expect((await serverEntries(page))[0]).toMatchObject({ start: '2026-11-02T19:00:00Z', version: 1 })
+    expect(await announcements(page)).not.toContain('Times set to')
+
+    // 2:30 over 2:00 pm is 2:30 pm, not 2:30 am.
+    await end.fill('2:30')
+    await end.press('Enter')
+    await expectServerEntry(page, '2026-11-02T19:00:00Z', '2026-11-02T20:30:00Z')
+    await expect(panel.getByLabel('End', { exact: true })).toHaveValue('2:30 pm')
+
+    // On a morning entry (the 10:15–11:00 am suggestion, accepted), 2:30 is 2:30 am.
+    await clickBlock(page, 'proposal:p-3')
+    await page.keyboard.press('a')
+    await expectServerEntry(page, '2026-11-02T16:15:00Z', '2026-11-02T17:00:00Z')
+    await page.locator('[data-kind="entry"][aria-label*="10:15–11:00 am"]').click({ position: { x: 4, y: 4 } })
+    await expect(panel.getByLabel('Start', { exact: true })).toHaveValue('10:15 am')
+    await panel.getByLabel('Start', { exact: true }).fill('2:30')
+    await panel.getByLabel('Start', { exact: true }).press('Enter')
+    await expectServerEntry(page, '2026-11-02T08:30:00Z', '2026-11-02T17:00:00Z')
   })
 
   test('drags are clamped to the day and lanes clip at the window edge', async ({ page }) => {
