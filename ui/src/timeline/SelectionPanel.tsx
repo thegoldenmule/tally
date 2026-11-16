@@ -508,9 +508,7 @@ function EvidencePanel(p: SelectionPanelProps & { block: TLBlock; onRemember: On
         <Heading>{b.roleDescription[0].toUpperCase() + b.roleDescription.slice(1)}</Heading>
         <p className="mt-1">{b.title}</p>
         <p className="text-muted-foreground tabular-nums">
-          {b.kind === 'commit'
-            ? formatClockAt(b.start, tz)
-            : `${formatRange(b.start, b.end, tz)} · ${b.active !== undefined ? `${formatDuration(b.active)} active` : formatDuration(b.end - b.start)}`}
+          {formatRange(b.start, b.end, tz)} · {b.active !== undefined ? `${formatDuration(b.active)} active` : formatDuration(b.end - b.start)}
         </p>
         {b.conflictIds.length > 0 && (
           <p className="mt-1 flex items-center gap-1 text-conflict">
