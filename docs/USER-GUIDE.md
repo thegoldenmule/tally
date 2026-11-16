@@ -87,7 +87,9 @@ Every action works from the keyboard. Each lane is one tab stop. The Suggested l
 | Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z | Undo, redo |
 | ? | Shortcut list |
 
-The side panel's start and end fields are the non-drag alternative for changing times. Results are announced in a polite live region for screen readers, and each block has a full label such as "acme-api, 9:00 to 10:15, overlaps Standup".
+The side panel's start and end fields are the non-drag alternative for changing times. Results are announced in a polite live region for screen readers, and each block has a full label such as "acme-api, 9:00 to 10:15 am, overlaps Standup".
+
+The web UI shows clock times on a 12-hour clock with am/pm: `9:05 am`, `12:00 pm`, and a range as `9:00–10:15 am` (the first am/pm is left out when both ends share it) or `11:30 am–1:00 pm`. In the hour that repeats when the clocks go back, a time also carries its zone, as in `1:30 am CST`. The typed start and end fields, and the time settings, take 24-hour `HH:MM` (`13:30`, and `24:00` for the end of the day).
 
 ### Side panel
 
@@ -111,7 +113,7 @@ Each choice fills exactly the gap and is one undoable step. Break, Personal and 
 
 ### Conflicts drawer
 
-One card per conflict, with the parties and the actions **Give to A**, **Give to B**, **Split evenly** and **Ignore**. Button names say what they do, such as "Give 9:30 to 10:00 to Team standup". The kinds are:
+One card per conflict, with the parties and the actions **Give to A**, **Give to B**, **Split evenly** and **Ignore**. Button names say what they do, such as "Give 9:30 to 10:00 am to Team standup". The kinds are:
 
 | Kind (as shown) | Meaning |
 |---|---|
