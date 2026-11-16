@@ -78,6 +78,7 @@ function FieldRow({
         id={id}
         value={value}
         inputMode={def.kind === 'int' || def.kind === 'float' ? 'decimal' : undefined}
+        placeholder={def.kind === 'time' ? 'e.g. 5:30 pm' : undefined}
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy}
         onChange={(e) => onChange(e.target.value)}
@@ -127,9 +128,9 @@ function WorkHours({ draft, errors, onChange }: { draft: Draft; errors: Record<s
                 {draft.hours[day].length === 0 && <span className="text-sm text-muted-foreground">Not a work day</span>}
                 {draft.hours[day].map((r, i) => (
                   <span key={i} className="flex items-center gap-1">
-                    <Input className="w-20" aria-label={`${DAY_LABEL[day]} range ${i + 1} start`} value={r.start} onChange={(e) => set(day, i, 'start', e.target.value)} />
+                    <Input className="w-24" placeholder="9:00 am" aria-label={`${DAY_LABEL[day]} range ${i + 1} start`} value={r.start} onChange={(e) => set(day, i, 'start', e.target.value)} />
                     <span aria-hidden>to</span>
-                    <Input className="w-20" aria-label={`${DAY_LABEL[day]} range ${i + 1} end`} value={r.end} onChange={(e) => set(day, i, 'end', e.target.value)} />
+                    <Input className="w-24" placeholder="5:00 pm" aria-label={`${DAY_LABEL[day]} range ${i + 1} end`} value={r.end} onChange={(e) => set(day, i, 'end', e.target.value)} />
                     <Button
                       size="xs"
                       variant="ghost"
@@ -144,7 +145,7 @@ function WorkHours({ draft, errors, onChange }: { draft: Draft; errors: Record<s
                   size="xs"
                   variant="outline"
                   aria-label={`Add a ${DAY_LABEL[day]} range`}
-                  onPress={() => onChange({ ...draft.hours, [day]: [...draft.hours[day], { start: '09:00', end: '17:00' }] })}
+                  onPress={() => onChange({ ...draft.hours, [day]: [...draft.hours[day], { start: '9:00 am', end: '5:00 pm' }] })}
                 >
                   Add range
                 </Button>
