@@ -2,7 +2,7 @@
 // timesheet lane, one pointer state machine with setPointerCapture, and a full keyboard model.
 import { announce } from '@react-aria/live-announcer'
 import { CheckIcon, GitCommitHorizontalIcon, SquareTerminalIcon, TimerOffIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useKeyboard } from 'react-aria'
 import { Button as AriaButton, Dialog as AriaDialog, Menu, Popover } from 'react-aria-components'
 import { cn } from '@/lib/utils'
@@ -65,6 +65,14 @@ function laneHeight(lane: TLLane, rows: Rows): number {
   let deepest = 1
   for (const r of rows.values()) deepest = Math.max(deepest, r.rows)
   return Math.max(LANE_HEIGHT.project, deepest * PROJECT_ROW_PX)
+}
+
+/**
+ * Suggested and Timesheet are the day's output (what you act on), set apart from the evidence
+ * lanes above them by a labelled gap, a tinted background and a stronger header.
+ */
+function isOutputLane(lane: TLLane): boolean {
+  return lane.kind === 'suggested' || lane.kind === 'timesheet'
 }
 
 /** The DOM id of a lane's header label (lane ids can hold any project name). */
@@ -760,24 +768,38 @@ export function Timeline(props: TimelineProps) {
       </div>
       <div className="grid grid-cols-[9rem_minmax(0,1fr)]">
         <div className="flex flex-col">
-          {lanes.map((lane) => (
-            <div
-              key={lane.id}
-              className={cn(
-                'flex flex-col justify-center truncate border-b pr-2 text-xs font-medium text-muted-foreground',
-                lane.colour !== undefined && `tl-repo-${lane.colour}`,
-              )}
-              style={{ height: layout.get(lane.id)!.height }}
-              title={lane.detail}
-              data-testid={`lane-header-${lane.id}`}
-            >
-              <span id={laneLabelId(lane)} className="flex min-w-0 items-center gap-1">
-                {lane.badge && <LaneBadge kind={lane.badge} />}
-                <span className="truncate">{lane.label}</span>
-              </span>
-              {lane.chips.length > 0 && <span className="truncate font-normal">All day: {lane.chips.join(', ')}</span>}
-            </div>
-          ))}
+          {lanes.map((lane) => {
+            const output = isOutputLane(lane)
+            return (
+              <Fragment key={lane.id}>
+                {/* The output section starts at Suggested: this label is as tall as its track's top margin. */}
+                {lane.kind === 'suggested' && (
+                  <div className="flex h-5 items-end pb-0.5 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase" data-testid="output-section-label">
+                    Your timesheet
+                  </div>
+                )}
+                <div
+                  className={cn(
+                    'flex flex-col justify-center border-b pr-2 text-xs',
+                    output
+                      ? cn('border-l-2 border-l-entry/70 bg-lane pl-2 font-semibold text-foreground', lane.kind === 'suggested' && 'border-t')
+                      : 'truncate font-medium text-muted-foreground',
+                    lane.colour !== undefined && `tl-repo-${lane.colour}`,
+                  )}
+                  style={{ height: layout.get(lane.id)!.height }}
+                  title={lane.detail}
+                  data-testid={`lane-header-${lane.id}`}
+                  data-section={output ? 'output' : 'evidence'}
+                >
+                  <span id={laneLabelId(lane)} className="flex min-w-0 items-center gap-1">
+                    {lane.badge && <LaneBadge kind={lane.badge} />}
+                    <span className="truncate">{lane.label}</span>
+                  </span>
+                  {lane.chips.length > 0 && <span className="truncate font-normal">All day: {lane.chips.join(', ')}</span>}
+                </div>
+              </Fragment>
+            )
+          })}
         </div>
         <div
           ref={tracksRef}
@@ -979,7 +1001,7 @@ function LaneTrack(p: LaneTrackProps) {
       tabIndex={empty ? 0 : undefined}
       className={cn(
         'relative border-b outline-none focus-visible:ring-2 focus-visible:ring-ring',
-        lane.kind === 'timesheet' ? 'bg-lane' : '',
+        isOutputLane(lane) ? cn('bg-lane', lane.kind === 'suggested' && 'mt-5 border-t') : '',
         lane.colour !== undefined ? `tl-repo-${lane.colour}` : '',
       )}
       style={{ height }}
