@@ -19,7 +19,7 @@ test('dragTo moves an entry one hour, snapped to the grid', async ({ page }) => 
     targetPosition: { x: target, y: (await laneY(page, 'timesheet')) - tbox.y },
   })
   await expectServerEntry(page, '2026-11-02T20:00:00Z', '2026-11-02T21:00:00Z')
-  await expect(entry).toHaveAttribute('aria-label', /14:00–15:00/)
+  await expect(entry).toHaveAttribute('aria-label', /2:00–3:00 pm/)
 })
 
 test('mouse resize snaps to the grid, and Alt gives 1-minute precision', async ({ page }) => {
@@ -30,7 +30,7 @@ test('mouse resize snaps to the grid, and Alt gives 1-minute precision', async (
   await page.mouse.move(box.x + box.width - 2, y)
   await page.mouse.down()
   await page.mouse.move(await xAt(page, '2026-11-02T20:37:00Z'), y, { steps: 10 })
-  await expect(page.getByTestId('timeline')).toContainText('13:00–14:30')
+  await expect(page.getByTestId('timeline')).toContainText('1:00–2:30 pm')
   await page.mouse.up()
   await expectServerEntry(page, '2026-11-02T19:00:00Z', '2026-11-02T20:30:00Z')
 
@@ -50,7 +50,7 @@ test('click-drag on the empty timesheet creates an entry and focuses the project
   await page.mouse.move(await xAt(page, '2026-11-02T22:05:00Z'), y)
   await page.mouse.down()
   await page.mouse.move(await xAt(page, '2026-11-02T22:50:00Z'), y, { steps: 8 })
-  await expect(page.getByTestId('create-preview')).toHaveText('16:00–17:00')
+  await expect(page.getByTestId('create-preview')).toHaveText('4:00–5:00 pm')
   await page.mouse.up()
   await expectServerEntry(page, '2026-11-02T22:00:00Z', '2026-11-02T23:00:00Z')
   await expect(page.getByTestId('project-picker')).toBeFocused()
@@ -111,7 +111,7 @@ test('context menu splits at the cursor, then undo and redo', async ({ page }) =
   const entry = fixtureEntry(page)
   const box = (await entry.boundingBox())!
   await page.mouse.click(await xAt(page, '2026-11-02T19:20:00Z'), box.y + box.height / 2, { button: 'right' })
-  await page.getByRole('menuitem', { name: 'Split at 13:15' }).click()
+  await page.getByRole('menuitem', { name: 'Split at 1:15 pm' }).click()
   await expectServerEntry(page, '2026-11-02T19:00:00Z', '2026-11-02T19:15:00Z')
   await expectServerEntry(page, '2026-11-02T19:15:00Z', '2026-11-02T20:00:00Z')
   await entryBlocks(page).first().focus()
@@ -132,6 +132,6 @@ test('a stale version (409) refetches the day and explains why', async ({ page }
   await page.mouse.move(await xAt(page, '2026-11-02T20:30:00Z'), y, { steps: 10 })
   await page.mouse.up()
   await expect(page.getByText(/changed in another window/)).toBeVisible()
-  await expect(entry).toHaveAttribute('aria-label', /13:00–14:00/)
+  await expect(entry).toHaveAttribute('aria-label', /1:00–2:00 pm/)
   await expectServerEntry(page, '2026-11-02T19:00:00Z', '2026-11-02T20:00:00Z')
 })

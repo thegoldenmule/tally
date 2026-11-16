@@ -23,8 +23,8 @@ test('every block has a role description and a full label', async ({ page }) => 
     expect(b.label.length, b.id!).toBeGreaterThan(5)
   }
   await expect(fixtureEntry(page)).toHaveAttribute('aria-roledescription', 'time entry')
-  await expect(fixtureEntry(page)).toHaveAttribute('aria-label', 'Acme API · Development, 13:00–14:00, 1 h, billable, “Code review with the team”')
-  await expect(page.locator('[data-block-id="proposal:p-2"]')).toHaveAttribute('aria-label', /^Suggested: Internal meetings · Stand-ups, 9:30–10:00, low confidence, Team standup, has a conflict$/)
+  await expect(fixtureEntry(page)).toHaveAttribute('aria-label', 'Acme API · Development, 1:00–2:00 pm, 1 h, billable, “Code review with the team”')
+  await expect(page.locator('[data-block-id="proposal:p-2"]')).toHaveAttribute('aria-label', /^Suggested: Internal meetings · Stand-ups, 9:30–10:00 am, low confidence, Team standup, has a conflict$/)
 })
 
 test('lanes are labelled groups', async ({ page }) => {

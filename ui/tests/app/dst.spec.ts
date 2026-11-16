@@ -6,12 +6,12 @@ import { expectServerEntry, laneY, openDay, xAt } from './helpers'
 test.describe('browser in Asia/Tokyo, day in America/Chicago', () => {
   test.use({ timezoneId: 'Asia/Tokyo' })
 
-  test('fall back: a 25-hour day shows 1:00 twice and creates across the repeated hour', async ({ page }) => {
+  test('fall back: a 25-hour day shows 1 am twice and creates across the repeated hour', async ({ page }) => {
     await openDay(page, '2026-11-01')
     await page.getByRole('radio', { name: '24 h' }).click()
     const labels = await page.locator('[data-hour]').allTextContents()
     expect(labels).toHaveLength(25)
-    expect(labels.filter((l) => l.startsWith('1:00'))).toEqual(['1:00 CDT', '1:00 CST'])
+    expect(labels.filter((l) => l.startsWith('1 am'))).toEqual(['1 am CDT', '1 am CST'])
 
     // Drag from just after the first 1:00 (06:00Z) to just before the second (07:00Z); the
     // created entry snaps outwards to the grid: exactly one real hour, 1:00 CDT to 1:00 CST.
@@ -21,16 +21,16 @@ test.describe('browser in Asia/Tokyo, day in America/Chicago', () => {
     await page.mouse.move(await xAt(page, '2026-11-01T06:57:00Z'), y, { steps: 12 })
     await page.mouse.up()
     await expectServerEntry(page, '2026-11-01T06:00:00Z', '2026-11-01T07:00:00Z', '2026-11-01')
-    await expect(page.locator('[data-kind="entry"]')).toHaveAttribute('aria-label', /1:00 CDT–1:00 CST, 1 h/)
+    await expect(page.locator('[data-kind="entry"]')).toHaveAttribute('aria-label', /1:00 am CDT–1:00 am CST, 1 h/)
   })
 
-  test('spring forward: a 23-hour day has no 2:00 line', async ({ page }) => {
+  test('spring forward: a 23-hour day has no 2 am line', async ({ page }) => {
     await openDay(page, '2026-03-08')
     await page.getByRole('radio', { name: '24 h' }).click()
     const labels = await page.locator('[data-hour]').allTextContents()
     expect(labels).toHaveLength(23)
-    expect(labels).not.toContain('2:00')
-    expect(labels.slice(0, 3)).toEqual(['0:00', '1:00', '3:00'])
+    expect(labels).not.toContain('2 am')
+    expect(labels.slice(0, 3)).toEqual(['12 am', '1 am', '3 am'])
   })
 })
 
@@ -42,12 +42,12 @@ test.describe('browser in America/Los_Angeles with a fixed clock', () => {
     await page.goto('/?scenario=sample:meeting-overlap#/')
     await expect(page).toHaveURL(/#\/day\/2026-11-02$/)
     const line = page.getByTestId('now-line')
-    await expect(line).toHaveAttribute('title', 'Now 10:30')
+    await expect(line).toHaveAttribute('title', 'Now 10:30 am')
     const box = (await line.boundingBox())!
     expect(Math.abs(box.x - (await xAt(page, '2026-11-02T16:30:00Z')))).toBeLessThan(3)
 
     // The line follows the clock.
     await page.clock.runFor(30 * 60_000)
-    await expect(line).toHaveAttribute('title', 'Now 11:00')
+    await expect(line).toHaveAttribute('title', 'Now 11:00 am')
   })
 })
