@@ -28,7 +28,7 @@ test('every block has a role description and a full label', async ({ page }) => 
 })
 
 test('lanes are labelled groups', async ({ page }) => {
-  for (const name of ['Calendar', 'Claude: acme-api', 'Commits', 'Suggested', 'Timesheet']) {
+  for (const name of ['Calendar', 'Claude activity in acme-api', 'Suggested', 'Timesheet']) {
     await expect(page.getByRole('group', { name, exact: true })).toBeVisible()
   }
 })
@@ -76,7 +76,7 @@ test('focus order: navigation, header controls, then the timeline lanes, then th
   expect(order.indexOf('nav')).toBeLessThan(order.indexOf('header'))
   expect(order.indexOf('header')).toBeLessThan(firstLane)
   const lanes = order.filter((o) => o.startsWith('lane:'))
-  expect(lanes.slice(0, 5)).toEqual(['lane:calendar', 'lane:claude:d3bcb7a418f29e5d', 'lane:commits', 'lane:suggested', 'lane:timesheet'])
+  expect(lanes.slice(0, 4)).toEqual(['lane:calendar', 'lane:project:acme-api', 'lane:suggested', 'lane:timesheet'])
 })
 
 test('the selection panel offers start and end inputs as the non-drag alternative', async ({ page }) => {

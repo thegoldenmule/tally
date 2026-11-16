@@ -59,7 +59,7 @@ test('project, rule, week, approve and export on the real daemon', async ({ page
     .toBeGreaterThan(0)
   await page.goto(`/#/day/${DATE}`)
   // (A click on a suggestion accepts it, which is WP H's command; a Claude turn just selects.)
-  await page.getByRole('group', { name: 'Claude: acme-api', exact: true }).getByRole('button').first().click()
+  await page.getByRole('group', { name: 'Claude activity in acme-api', exact: true }).getByRole('button').first().click()
   await page.getByTestId('project-picker').click()
   await page.getByRole('option', { name: NAME }).click()
   await page.getByRole('button', { name: 'Remember this' }).click()
