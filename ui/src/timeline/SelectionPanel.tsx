@@ -13,6 +13,8 @@ import { formatDuration, formatInputTime, formatRange, wallClockCandidates, zone
 import type { DayCommands } from './commands'
 import { entryInterval } from './entryOps'
 import { entryIdOf, findBlock, keyLabel, type Catalog, type TLBlock, type TLLane } from './model'
+import { dirReach, isBroad } from './dirReach'
+import { isWorktree, normPath, projectFolder, projectRoot, type RepoRef } from './projectLanes'
 import { RememberThisDialog } from './RememberThisDialog'
 import { selectedOf, type SelectionState } from './selection'
 
@@ -184,7 +186,7 @@ function DescriptionField({ value, disabled, onCommit }: { value: string; disabl
 /** Evidence overlapping a range, from the lanes (for entries, which carry no evidence of their own). */
 function evidenceFor(range: Interval, lanes: TLLane[]): TLBlock[] {
   return lanes
-    .filter((l) => l.kind === 'calendar' || l.kind === 'claude' || l.kind === 'commits')
+    .filter((l) => l.kind === 'calendar' || l.kind === 'project')
     .flatMap((l) =>
       l.blocks.filter((b) =>
         b.kind === 'commit' ? b.start >= range.start && b.start < range.end : !b.muted && overlaps(range, { start: b.start, end: b.end }),
@@ -222,18 +224,32 @@ function evidenceKind(k: Evidence['kind']) {
   return k === 'turn' ? 'Claude turn' : k === 'meeting' ? 'Meeting' : 'Commit'
 }
 
-/** Builds a rule matching the strongest evidence of a block, or undefined when none fits. */
-export function ruleFrom(evidence: TLBlock[], projectId: string, taskId?: string): RuleBody | undefined {
-  const turnLanes = evidence.filter((b) => b.kind === 'turn')
+/**
+ * Builds a rule matching the strongest evidence of a block, or undefined when none fits. The
+ * longest Claude turn wins, by its own attribution key (a project lane can merge several keys):
+ * `dir:<path>` gives a `dir` rule and anything else a `repo` rule. A worktree's key would go dead
+ * with the worktree, so the rule targets the project it belongs to: the folder without the
+ * worktree suffix, or the known repo at that folder. A broad `dir` rule (see dirReach) is made
+ * disabled, to be tested first.
+ */
+export function ruleFrom(evidence: TLBlock[], projectId: string, taskId?: string, repos: readonly RepoRef[] = []): RuleBody | undefined {
+  const turns = evidence.filter((b) => b.kind === 'turn' && b.sourceKey)
   const longest = (bs: TLBlock[]) => bs.reduce((a, b) => (b.end - b.start > a.end - a.start ? b : a))
-  if (turnLanes.length) {
-    const repoId = longest(turnLanes).laneId.replace(/^claude:/, '')
-    return { enabled: true, priority: 100, match: { kind: 'repo', value: repoId }, then: { project_id: projectId, task_id: taskId } }
+  const then = { project_id: projectId, task_id: taskId }
+  if (turns.length) {
+    const key = longest(turns).sourceKey!
+    if (key.startsWith('dir:')) {
+      const dir = projectFolder(key.slice(4))
+      return { enabled: !isBroad(dirReach(dir, repos)), priority: 100, match: { kind: 'dir', value: dir }, then }
+    }
+    const root = repos.find((r) => r.id === key)?.root
+    const main = root && isWorktree(root) ? repos.find((r) => r.root && normPath(r.root) === projectRoot(root)) : undefined
+    return { enabled: true, priority: 100, match: { kind: 'repo', value: main?.id ?? key }, then }
   }
   const meetings = evidence.filter((b) => b.kind === 'meeting')
   if (meetings.length) {
     const title = longest(meetings).title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    return { enabled: true, priority: 110, match: { kind: 'calendar_title_regex', value: `^${title}$` }, then: { project_id: projectId, task_id: taskId } }
+    return { enabled: true, priority: 110, match: { kind: 'calendar_title_regex', value: `^${title}$` }, then }
   }
   return undefined
 }
@@ -242,16 +258,18 @@ function RememberThis({
   evidence,
   projectId,
   taskId,
+  repos,
   readOnly,
   onRemember,
 }: {
   evidence: TLBlock[]
   projectId?: string
   taskId?: string
+  repos?: readonly RepoRef[]
   readOnly: boolean
   onRemember: OnRemember
 }) {
-  const rule = projectId ? ruleFrom(evidence, projectId, taskId) : undefined
+  const rule = projectId ? ruleFrom(evidence, projectId, taskId, repos) : undefined
   const reason = !projectId ? 'Choose a project first.' : !rule ? 'No repo or meeting evidence to base a rule on.' : undefined
   return (
     <div className="flex flex-col gap-1">
@@ -409,7 +427,14 @@ function EntryPanel(p: SelectionPanelProps & { block: TLBlock; onRemember: OnRem
         </h3>
         <EvidenceList items={evidenceItems(evidence)} />
       </section>
-      <RememberThis evidence={evidence} projectId={entry.project_id} taskId={entry.task_id} readOnly={p.readOnly} onRemember={p.onRemember} />
+      <RememberThis
+        evidence={evidence}
+        projectId={entry.project_id}
+        taskId={entry.task_id}
+        repos={p.catalog.repos}
+        readOnly={p.readOnly}
+        onRemember={p.onRemember}
+      />
     </>
   )
 }
@@ -476,7 +501,14 @@ function EvidencePanel(p: SelectionPanelProps & { block: TLBlock; onRemember: On
               setTaskId(tid)
             }}
           />
-          <RememberThis evidence={evidence} projectId={projectId} taskId={taskId} readOnly={p.readOnly} onRemember={p.onRemember} />
+          <RememberThis
+            evidence={evidence}
+            projectId={projectId}
+            taskId={taskId}
+            repos={p.catalog.repos}
+            readOnly={p.readOnly}
+            onRemember={p.onRemember}
+          />
         </>
       )}
     </>

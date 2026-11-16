@@ -21,11 +21,11 @@ async function focusEntry(page: Page) {
 test('each lane is one tab stop, in top-to-bottom order', async ({ page }) => {
   await page.locator('[data-kind="meeting"]').first().click()
   const lanes = [(await focused(page)).lane]
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 3; i++) {
     await page.keyboard.press('Tab')
     lanes.push((await focused(page)).lane)
   }
-  expect(lanes).toEqual(['calendar', 'claude:d3bcb7a418f29e5d', 'commits', 'suggested', 'timesheet'])
+  expect(lanes).toEqual(['calendar', 'project:/Users/me/src/acme-api', 'suggested', 'timesheet'])
   await page.keyboard.press('Shift+Tab')
   expect((await focused(page)).lane).toBe('suggested')
 })
@@ -35,7 +35,7 @@ test('arrows move between blocks and lanes', async ({ page }) => {
   await page.keyboard.press('ArrowRight')
   expect((await focused(page)).block).toBe('proposal:p-2')
   await page.keyboard.press('ArrowUp')
-  expect((await focused(page)).lane).toBe('commits')
+  expect((await focused(page)).lane).toBe('project:/Users/me/src/acme-api')
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('ArrowDown')
   expect((await focused(page)).lane).toBe('timesheet')

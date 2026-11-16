@@ -40,10 +40,9 @@ Route `#/day/<date>`. The home page is today.
 From top to bottom:
 
 1. **Calendar**: meetings from your calendar sources.
-2. **Claude: `<repo>`**: one lane per repo (or directory, for work outside git), showing turns and the attention bridged between them.
-3. **Commits**: git commits as point markers.
-4. **Suggested**: what tally proposes, as ghost blocks. Each has an accept (check mark) and a dismiss (cross) button. The border style shows confidence.
-5. **Timesheet**: your entries, as solid editable blocks. Hatched regions inside work hours are **gaps**.
+2. **One lane per repo or folder (worktrees folded in)**, headed by the folder's name (never the full path) and a small coloured badge: a terminal glyph for Claude activity, or a commit glyph for a repo that only has commits that day. The lane shows the Claude turns in that repo or folder, the attention bridged between them, and its git commits as point markers. A Claude Code worktree (`<folder>/.claude/worktrees/<name>`) belongs to its folder, so the main folder and its worktrees share one lane, and a commit both of them logged shows once. Two different folders with the same name get separate lanes, told apart by their parent folder, for example `api (acme)` and `api (globex)`. Commits from a repo tally does not know (or while the repository list cannot be read) go in one **Other commits** lane. Hover the header to see the folders behind it. Screen readers announce the lane as "Claude activity in `<name>`" (or "Commits in `<name>`"). A lane grows taller when several worktrees ran at once, so each turn stays readable.
+3. **Suggested**: what tally proposes, as ghost blocks. Each has an accept (check mark) and a dismiss (cross) button. The border style shows confidence.
+4. **Timesheet**: your entries, as solid editable blocks. Hatched regions inside work hours are **gaps**.
 
 A conflict is drawn with a red outline, a hatch pattern and an icon, never by colour alone. The line for the current time moves live on today's view, and the day refreshes when new activity arrives.
 
@@ -135,7 +134,7 @@ The **Review** toggle (header) shows only unresolved blocks and a review bar. "U
 
 ### Remember this
 
-Assigning a project to a block offers **Remember this**, which creates a rule. A dialog shows the rule (match kind, value, target, priority), lets you change the kind and value, and shows the rules API's problem text if the rule is refused (for example an identical rule). The default priority is 100 for activity and 110 for meetings.
+Assigning a project to a block offers **Remember this**, which creates a rule. A dialog shows the rule (match kind, value, target, priority), lets you change the kind and value, and shows the rules API's problem text if the rule is refused (for example an identical rule). It uses the longest Claude turn under the block: a turn in a repo gives a repo rule, a turn outside git gives a directory rule. A turn in a Claude Code worktree outside git gives a directory rule for the folder the worktree belongs to. A turn in a git worktree gives a repo rule for the main repo when tally knows that repo (it is listed under Sources), so the rule outlives the worktree; otherwise the rule targets the worktree's own repo and stops matching once the worktree is deleted. A directory rule is **broad** when it is a file system root, your home directory or a folder above it, or a folder that holds a known repo; the dialog says what else it would match, and creates it **disabled** so you can test it on a day under Rules before you enable it (the same rule as [broad directory rules](#broad-directory-rules) in chat). Without Claude activity it uses the longest meeting's title. The default priority is 100 for activity and 110 for meetings.
 
 ## Week
 
