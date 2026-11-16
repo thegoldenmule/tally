@@ -135,7 +135,7 @@ export function Timeline(props: TimelineProps) {
     [tz, gridMinutes, day.start, day.end],
   )
 
-  const allLanes = useMemo(() => buildLanes(day, entries, catalog, hiddenProposals, { gridMinutes }), [day, entries, catalog, hiddenProposals, gridMinutes])
+  const allLanes = useMemo(() => buildLanes(day, entries, catalog, hiddenProposals), [day, entries, catalog, hiddenProposals])
   const lanes = useMemo(
     () => (filter ? allLanes.map((l) => ({ ...l, blocks: l.blocks.filter((b) => filter(b, day)) })) : allLanes),
     [allLanes, filter, day],

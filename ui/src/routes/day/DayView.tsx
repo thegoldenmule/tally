@@ -84,15 +84,12 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
       projects: projectsQ.data ?? [],
       tasks: tasksQ.data ?? [],
       repos: Array.isArray(reposQ.data) ? reposQ.data : undefined,
-      reposPending: reposQ.isPending,
     }),
-    [projectsQ.data, tasksQ.data, reposQ.data, reposQ.isPending],
+    [projectsQ.data, tasksQ.data, reposQ.data],
   )
   const entries = useMemo(() => (day ? applyOps(day.entries, ops, resolveId) : []), [day, ops])
   const hidden = useMemo(() => hiddenProposals(ops), [ops])
-  // The selection panel reads the same lanes as the timeline: the same grid joins the same spans.
-  const gridMinutes = gridOverride ?? day?.settings.grid_minutes
-  const lanes = useMemo(() => (day ? buildLanes(day, entries, catalog, hidden, { gridMinutes }) : []), [day, entries, catalog, hidden, gridMinutes])
+  const lanes = useMemo(() => (day ? buildLanes(day, entries, catalog, hidden) : []), [day, entries, catalog, hidden])
   const filter = review ? (slots?.reviewFilter ?? reviewFilter) : undefined
   const unresolved = useMemo(() => (day ? unresolvedItems(day, entries, hidden) : undefined), [day, entries, hidden])
   const readyForReview = useReviewBadge(day)
