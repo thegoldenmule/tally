@@ -47,6 +47,7 @@ let root: Root
 let host: HTMLDivElement
 let commands: ReturnType<typeof fakeCommands>
 let selection: SelectionState
+let onEntryCreated: ReturnType<typeof vi.fn<(id: string) => void>>
 
 let shown: DayModel = day
 
@@ -68,6 +69,7 @@ function render(d: DayModel = shown) {
           selection = selectionReducer(selection, a)
           render()
         }}
+        onEntryCreated={onEntryCreated}
       />,
     ),
   )
@@ -80,6 +82,7 @@ beforeEach(() => {
   root = createRoot(host)
   commands = fakeCommands()
   selection = emptySelection
+  onEntryCreated = vi.fn<(id: string) => void>()
   render(day)
 })
 
@@ -256,6 +259,8 @@ describe('project lanes', () => {
     const [range, fields] = commands.create.mock.calls[0] as unknown as [{ start: number; end: number }, { project_id?: string }]
     expect([range.start, range.end].map((t) => new Date(t).toISOString())).toEqual(['2026-11-02T22:00:00.000Z', '2026-11-02T23:00:00.000Z'])
     expect(fields.project_id).toBeUndefined()
+    // No default project: the picker opens for the new entry.
+    await vi.waitFor(() => expect(onEntryCreated).toHaveBeenCalledWith('new-id'))
   })
 
   it('arrow keys move between spans and commits in time order', async () => {
