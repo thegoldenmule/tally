@@ -6,15 +6,46 @@ import { format, getISOWeek, getISOWeekYear } from 'date-fns'
 // clocks; TZDate is used for calendar-date formatting.
 import { addDays, dayStart, localDateOf, parseDate, tzOffset, wallTime, type Instant, type LocalDate } from './intervals'
 
-/** `H:mm` in `tz`, e.g. `9:05`. */
-export function formatClock(t: Instant, tz: string): string {
+/** The wall-clock hour (0–23) and minute at `t` in `tz`. */
+function wallHM(t: Instant, tz: string): { h: number; m: number } {
   const w = new Date(wallTime(t, tz))
-  return `${w.getUTCHours()}:${String(w.getUTCMinutes()).padStart(2, '0')}`
+  return { h: w.getUTCHours(), m: w.getUTCMinutes() }
 }
 
-/** `HH:mm` in `tz`, the value format of `<input type="time">`. */
+/** `am` or `pm` for a 0–23 hour. */
+function meridiem(h: number): 'am' | 'pm' {
+  return h < 12 ? 'am' : 'pm'
+}
+
+/** The 12-hour clock hour (1–12) of a 0–23 hour. */
+function hour12(h: number): number {
+  return h % 12 === 0 ? 12 : h % 12
+}
+
+/** `h:mm` without the meridiem, e.g. `9:05` for 09:05 and 21:05. */
+function clockDigits(t: Instant, tz: string): string {
+  const { h, m } = wallHM(t, tz)
+  return `${hour12(h)}:${String(m).padStart(2, '0')}`
+}
+
+/** `h:mm am` in `tz`, e.g. `9:05 am`, `12:00 pm`, `12:30 am`. */
+export function formatClock(t: Instant, tz: string): string {
+  return `${clockDigits(t, tz)} ${meridiem(wallHM(t, tz).h)}`
+}
+
+/** A compact time-axis label: `6 am`, `12 pm`; `6:30 am` for a line not on the hour. */
+export function formatAxisHour(t: Instant, tz: string): string {
+  const { h, m } = wallHM(t, tz)
+  return m === 0 ? `${hour12(h)} ${meridiem(h)}` : formatClock(t, tz)
+}
+
+/**
+ * `HH:mm` (24-hour, zero-padded) in `tz`: the value format of `<input type="time">` and of typed
+ * time fields. A machine format, independent of the 12-hour display of `formatClock`.
+ */
 export function formatInputTime(t: Instant, tz: string): string {
-  return formatClock(t, tz).padStart(5, '0')
+  const { h, m } = wallHM(t, tz)
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
 }
 
 /** Whether the wall-clock minute at `t` occurs twice on its local date (a fall-back hour). */
@@ -31,14 +62,21 @@ export function isRepeatedWallTime(t: Instant, tz: string): boolean {
 
 const repeatedCache = new Map<string, boolean>()
 
-/** `H:mm`, plus the zone abbreviation when that wall time occurs twice that day (`1:30 CST`). */
+/** `h:mm am`, plus the zone abbreviation when that wall time occurs twice that day (`1:30 am CST`). */
 export function formatClockAt(t: Instant, tz: string): string {
   return isRepeatedWallTime(t, tz) ? `${formatClock(t, tz)} ${zoneAbbrev(t, tz)}` : formatClock(t, tz)
 }
 
-/** `9:00–10:15` in `tz`; times in a repeated hour carry their zone abbreviation. */
+/**
+ * A clock range in `tz`: `9:00–10:15 am`, `11:30 am–1:00 pm`. The start drops its meridiem when
+ * both ends share it; times in a repeated hour carry their zone abbreviation and keep both
+ * meridiems (`1:30 am CDT–1:15 am CST`).
+ */
 export function formatRange(start: Instant, end: Instant, tz: string): string {
-  return `${formatClockAt(start, tz)}–${formatClockAt(end, tz)}`
+  const end12 = formatClockAt(end, tz)
+  const shared = meridiem(wallHM(start, tz).h) === meridiem(wallHM(end, tz).h)
+  if (shared && !isRepeatedWallTime(start, tz) && !isRepeatedWallTime(end, tz)) return `${clockDigits(start, tz)}–${end12}`
+  return `${formatClockAt(start, tz)}–${end12}`
 }
 
 /** The short zone name at `t`, e.g. `CDT`. */
@@ -132,13 +170,13 @@ export function todayLocal(now: Instant = Date.now()): LocalDate {
 }
 
 /**
- * `2026-11-03 17:45 GMT+5:45`: a timestamp in `tz` (the settings zone), for logs and system
+ * `2026-11-03 5:45 pm GMT+5:45`: a timestamp in `tz` (the settings zone), for logs and system
  * screens. A string that is not an instant is returned as it is.
  */
 export function formatDateTime(iso: string, tz: string): string {
   const t = Date.parse(iso)
   if (Number.isNaN(t)) return iso
-  return `${localDateOf(t, tz)} ${formatInputTime(t, tz)} ${zoneAbbrev(t, tz)}`
+  return `${localDateOf(t, tz)} ${formatClock(t, tz)} ${zoneAbbrev(t, tz)}`
 }
 
 /** ISO week `YYYY-Www` of a local date. */
