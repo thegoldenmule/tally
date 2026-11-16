@@ -61,7 +61,7 @@ export interface TLBlock {
   end: Instant
   /** Short visible text. */
   title: string
-  /** Full accessible name, e.g. "Acme API, 9:00–10:15, overlaps Team standup". */
+  /** Full accessible name, e.g. "Acme API, 9:00–10:15 am, overlaps Team standup". */
   label: string
   /** Hover text (the block's `title` attribute), one fact per line. */
   hover: string
