@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 import '@/index.css'
-import type { DayModel } from '@/api/types'
+import type { DayModel, GridMinutes } from '@/api/types'
 import { scenarios } from '@/mocks/fixtures'
 import { parseInstant } from '@/lib/intervals'
 import type { DayCommands } from './commands'
@@ -50,9 +50,11 @@ let selection: SelectionState
 let onEntryCreated: ReturnType<typeof vi.fn<(id: string) => void>>
 
 let shown: DayModel = day
+let grid: GridMinutes = 15
 
-function render(d: DayModel = shown) {
+function render(d: DayModel = shown, g: GridMinutes = grid) {
   shown = d
+  grid = g
   act(() =>
     root.render(
       <Timeline
@@ -60,7 +62,7 @@ function render(d: DayModel = shown) {
         entries={d.entries}
         hiddenProposals={new Set()}
         catalog={catalog}
-        gridMinutes={15}
+        gridMinutes={grid}
         zoom="work"
         now={parseInstant('2026-11-02T16:30:00Z')}
         commands={commands}
@@ -80,6 +82,7 @@ beforeEach(() => {
   host.style.width = '1200px'
   document.body.append(host)
   root = createRoot(host)
+  grid = 15
   commands = fakeCommands()
   selection = emptySelection
   onEntryCreated = vi.fn<(id: string) => void>()
@@ -189,9 +192,25 @@ describe('project lanes', () => {
 
   it('draws no commit markers: the span a commit was made in counts it in its hover and name', () => {
     expect(host.querySelector('[data-kind="commit"]')).toBeNull()
-    const first = host.querySelector<HTMLElement>(`[role=group][data-lane-id="${LANE}"] [data-kind="span"]`)!
-    expect(first.title.split('\n')[2]).toMatch(/ · 2 turns · 37 min active · 1 commit$/)
-    expect(first.getAttribute('aria-label')).toMatch(/, 2 turns, 37 min active, 1 commit, maps to /)
+    const spans = Array.from(host.querySelectorAll<HTMLElement>(`[role=group][data-lane-id="${LANE}"] [data-kind="span"]`))
+    // The commit at 15:51 is in the 15:38–15:55 span, not the one before it.
+    expect(spans.map((el) => /commit/.test(el.title))).toEqual([false, true, false, false, false])
+    expect(spans[1].title.split('\n')[2]).toMatch(/ · 1 turn · 17 min active · 1 commit$/)
+    expect(spans[1].getAttribute('aria-label')).toMatch(/, 1 turn, 17 min active, 1 commit, maps to /)
+  })
+
+  it('joins by the engine’s idle_threshold, whatever the snap grid', () => {
+    const bars = () =>
+      Array.from(host.querySelectorAll<HTMLElement>(`[role=group][data-lane-id="${LANE}"] [data-kind="span"]`)).map((el) => [el.dataset.blockId, el.title])
+    const at15 = bars()
+    // The fixture's 15-minute pause (15:23–15:38) is longer than its 10-minute idle_threshold.
+    expect(at15).toHaveLength(5)
+    render(shown, 60)
+    expect(bars()).toEqual(at15)
+    render(shown, 5)
+    expect(bars()).toEqual(at15)
+    render({ ...day, settings: { ...day.settings, idle_threshold: '16m' } }, 5)
+    expect(bars()).toHaveLength(4)
   })
 
   it('joins six short bursts with commits within an hour into one block, with no commit marks', async () => {
@@ -253,22 +272,22 @@ describe('project lanes', () => {
     expect(header.getBoundingClientRect().height).toBe(tr.height)
     expect(track.querySelector('[data-kind="turn"]')).toBeNull()
     // The worktrees' turns and the lane's own 16:18–16:51 turn are one bar to 17:30, joined across
-    // the short pauses with the lane's 15:03–15:55 turns before them.
+    // a 5-minute pause with the lane's 15:38–15:55 turn before them.
     const bars = Array.from(track.querySelectorAll<HTMLElement>('[data-kind="span"]')).filter((el) => {
       const r = el.getBoundingClientRect()
       return r.right > xOf('2026-11-02T16:00:00Z') && r.left < xOf('2026-11-02T17:30:00Z')
     })
     expect(bars).toHaveLength(1)
     const bar = bars[0].getBoundingClientRect()
-    expect(bar.left).toBeCloseTo(xOf('2026-11-02T15:03:00Z'), 0)
+    expect(bar.left).toBeCloseTo(xOf('2026-11-02T15:38:00Z'), 0)
     expect(bar.right).toBeCloseTo(xOf('2026-11-02T17:30:00Z'), 0)
     expect(bar.height).toBe(track.clientHeight - 6)
     expect(bars[0].getAttribute('aria-roledescription')).toBe('Claude activity')
-    expect(bars[0].getAttribute('aria-label')).toMatch(/^Claude activity in acme-api on feature\/ABC-123, wt-0, .* and wt-5, .*, 9 turns, /)
+    expect(bars[0].getAttribute('aria-label')).toMatch(/^Claude activity in acme-api on feature\/ABC-123, wt-0, .* and wt-5, .*, 8 turns, /)
     expect(bars[0].title.split('\n')).toEqual([
       'acme-api',
       'Branches: feature/ABC-123, wt-0, wt-1, wt-2, wt-3, wt-4, wt-5',
-      expect.stringMatching(/–.* · 9 turns · .* active · 1 commit$/),
+      expect.stringMatching(/–.* · 8 turns · .* active · 1 commit$/),
       expect.stringMatching(/^Maps to /),
     ])
     // It is one keyboard stop, selected as a whole (the panel then lists its turns: DayView test).
@@ -303,7 +322,7 @@ describe('project lanes', () => {
 
   it('arrow keys move between spans in time order, with no stops for commits', async () => {
     const blocks = Array.from(host.querySelectorAll<HTMLElement>(`[role=group][data-lane-id="${LANE}"] [data-block-id]`))
-    expect(blocks.map((el) => el.dataset.kind)).toEqual(['span', 'span', 'span', 'span'])
+    expect(blocks.map((el) => el.dataset.kind)).toEqual(['span', 'span', 'span', 'span', 'span'])
     act(() => blocks[0].focus())
     await userEvent.keyboard('{ArrowRight}{ArrowRight}')
     expect(document.activeElement).toBe(host.querySelector(`[data-block-id="${blocks[2].dataset.blockId}"]`))
@@ -333,6 +352,6 @@ describe('project lanes', () => {
     expect(meeting.title).not.toBe(meeting.getAttribute('aria-label'))
     expect(titleOf('[data-block-id="proposal:p-1"]')).toMatch(/\n\d{1,2}:\d{2}( [ap]m)?–\d{1,2}:\d{2} [ap]m$/)
     expect(titleOf(`[data-block-id="${ENTRY}"]`)).toMatch(/\n\d{1,2}:\d{2}( [ap]m)?–\d{1,2}:\d{2} [ap]m$/)
-    expect(titleOf('[data-kind="span"]')).toMatch(/^acme-api\nBranch: feature\/ABC-123\n.* · 1 commit\nMaps to /)
+    expect(titleOf('[data-kind="span"]')).toMatch(/^acme-api\nBranch: feature\/ABC-123\n.* · 1 turn · 20 min active\nMaps to /)
   })
 })

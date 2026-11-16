@@ -596,17 +596,19 @@ describe('Remember this', () => {
 
   it('on a span of Claude activity: lists its turns, and the rule uses its turn’s repo', async () => {
     await loaded()
-    const span = page.getByTestId('timeline').element().querySelector<HTMLElement>('[data-kind="span"]')!
+    // The span the fixture's commit was made in.
+    const span = Array.from(page.getByTestId('timeline').element().querySelectorAll<HTMLElement>('[data-kind="span"]')).find((el) =>
+      /1 commit/.test(el.getAttribute('aria-label') ?? ''),
+    )!
     act(() => span.focus())
     await userEvent.keyboard(' ')
     await expect.element(page.getByRole('heading', { name: 'Turns' })).toBeVisible()
     await expect.element(page.getByRole('list', { name: 'Evidence' })).toMatchTextContent(/^Claude turn in acme-api on feature\/ABC-123, /)
     // Each turn says how much of it falls inside the bar (a turn can run past a piece).
     await expect.element(page.getByRole('list', { name: 'Evidence' })).toMatchTextContent(/ in this bar$/)
-    // The bar joins two turns across a short pause: it says how long they were active, and lists
-    // the commit made during it.
-    await expect.element(page.getByText(/^9:03–9:55\sam · 37 min active$/)).toBeVisible()
-    await expect.element(page.getByRole('list', { name: 'Commits' })).toMatchTextContent(/^25c21fd ABC-123: use a fake clock in TestCheckout/)
+    // It says how long it was active, and lists the commit made during it.
+    await expect.element(page.getByText(/^9:38–9:55\sam · 17 min active$/)).toBeVisible()
+    await expect.element(page.getByRole('region', { name: 'Commits' })).toMatchTextContent(/^Commits25c21fd ABC-123: use a fake clock in TestCheckout/)
     await userEvent.click(page.getByRole('button', { name: 'Remember this' }))
     await expect.element(page.getByTestId('remember-dialog')).toBeVisible()
     expect(page.getByLabelText('When the evidence is').element()).toHaveProperty('value', 'repo')
