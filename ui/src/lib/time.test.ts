@@ -12,6 +12,7 @@ import {
   formatInputTime,
   formatRange,
   fromWallClock,
+  isAmbiguousClock,
   parseClockText,
   wallClockCandidates,
 } from './time'
@@ -50,6 +51,18 @@ describe('12-hour clock', () => {
     expect(formatRange(t('2026-11-02T17:30:00Z'), t('2026-11-02T19:00:00Z'), CHI)).toBe('11:30 am–1:00 pm')
     expect(formatRange(t('2026-11-02T19:00:00Z'), t('2026-11-02T20:00:00Z'), CHI)).toBe('1:00–2:00 pm')
     expect(formatRange(t('2026-11-03T05:00:00Z'), t('2026-11-03T06:00:00Z'), CHI)).toBe('11:00 pm–12:00 am')
+  })
+
+  it('keeps both meridiems for 12 hours or more, or across midnight', () => {
+    // A whole day: midnight to midnight.
+    expect(formatRange(t('2026-11-02T06:00:00Z'), t('2026-11-03T06:00:00Z'), CHI)).toBe('12:00 am–12:00 am')
+    // The whole 25-hour fall-back day.
+    expect(formatRange(t('2026-11-01T05:00:00Z'), t('2026-11-02T06:00:00Z'), CHI)).toBe('12:00 am–12:00 am')
+    // Same meridiem, a day apart or 12 hours or more apart.
+    expect(formatRange(t('2026-11-02T15:00:00Z'), t('2026-11-03T16:00:00Z'), CHI)).toBe('9:00 am–10:00 am')
+    expect(formatRange(t('2026-11-02T06:00:00Z'), t('2026-11-02T17:59:00Z'), CHI)).toBe('12:00–11:59 am')
+    expect(formatRange(t('2026-11-02T18:00:00Z'), t('2026-11-03T05:59:00Z'), CHI)).toBe('12:00–11:59 pm')
+    expect(formatRange(t('2026-11-02T06:00:00Z'), t('2026-11-02T06:00:00Z'), CHI)).toBe('12:00–12:00 am')
   })
 
   it('labels the time axis compactly', () => {
@@ -92,12 +105,29 @@ describe('typed clock times', () => {
     for (const [text, min] of cases) expect(parseClockText(text), text).toBe(min)
   })
 
-  it('still parses 24-hour HH:MM, including 24:00', () => {
+  it('still parses unambiguous 24-hour times, including 24:00', () => {
     expect(parseClockText('13:30')).toBe(810)
+    expect(parseClockText('23:59')).toBe(1439)
     expect(parseClockText('09:05')).toBe(545)
-    expect(parseClockText('9:05')).toBe(545)
     expect(parseClockText('00:00')).toBe(0)
+    expect(parseClockText('0:30')).toBe(30)
     expect(parseClockText('24:00')).toBe(1440)
+    for (const text of ['13:30', '09:05', '0:30', '24:00', '9am']) expect(isAmbiguousClock(text), text).toBe(false)
+  })
+
+  it('reads an H:MM of 1 to 12 without a leading zero only with a given meridiem', () => {
+    for (const text of ['2:30', '9:05', '10:00', '12:15']) {
+      expect(isAmbiguousClock(text), text).toBe(true)
+      expect(parseClockText(text), text).toBeNull()
+    }
+    expect(parseClockText('2:30', 'pm')).toBe(870)
+    expect(parseClockText('2:30', 'am')).toBe(150)
+    expect(parseClockText('12:15', 'am')).toBe(15)
+    expect(parseClockText('12:15', 'pm')).toBe(735)
+    // The meridiem only settles ambiguous text.
+    expect(parseClockText('13:30', 'am')).toBe(810)
+    expect(parseClockText('09:30', 'pm')).toBe(570)
+    expect(parseClockText('9:30 am', 'pm')).toBe(570)
   })
 
   it('rejects ambiguous and impossible times', () => {
