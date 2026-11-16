@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { overlaps, parseInstant, type Instant, type Interval } from '@/lib/intervals'
-import { formatDuration, formatInputTime, formatRange, wallClockCandidates, zoneAbbrev } from '@/lib/time'
+import { formatClockAt, formatDuration, formatInputTime, formatRange, wallClockCandidates, zoneAbbrev } from '@/lib/time'
 import type { DayCommands } from './commands'
 import { entryInterval } from './entryOps'
 import { entryIdOf, findBlock, keyLabel, type Catalog, type TLBlock, type TLLane } from './model'
@@ -466,7 +466,7 @@ function EvidencePanel(p: SelectionPanelProps & { block: TLBlock; onRemember: On
         <Heading>{b.roleDescription[0].toUpperCase() + b.roleDescription.slice(1)}</Heading>
         <p className="mt-1">{b.title}</p>
         <p className="text-muted-foreground tabular-nums">
-          {b.kind === 'commit' ? formatRange(b.start, b.start, tz).split('–')[0] : `${formatRange(b.start, b.end, tz)} · ${formatDuration(b.end - b.start)}`}
+          {b.kind === 'commit' ? formatClockAt(b.start, tz) : `${formatRange(b.start, b.end, tz)} · ${formatDuration(b.end - b.start)}`}
         </p>
         {b.conflictIds.length > 0 && (
           <p className="mt-1 flex items-center gap-1 text-conflict">

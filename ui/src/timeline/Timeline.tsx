@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu'
 import type { DayModel, Entry, Gap, GridMinutes, Proposal } from '@/api/types'
 import { overlaps, parseInstant, type Instant, type Interval } from '@/lib/intervals'
-import { formatClock, formatDuration, formatRange, zoneAbbrev } from '@/lib/time'
+import { formatAxisHour, formatClock, formatDuration, formatRange, zoneAbbrev } from '@/lib/time'
 import { canAcceptAll, type BaseVersions, type DayCommands } from './commands'
 import { entryInterval, snapRange, splitPoint, stepMove, stepResize, nextEntry, type SnapContext } from './entryOps'
 import { axisLines, packRows, pct, timeAt, viewWindow, type Zoom } from './geometry'
@@ -767,7 +767,7 @@ export function Timeline(props: TimelineProps) {
   const laneHeightOf = (lane: TLLane) => Math.max(layout.get(lane.id)!.height, headerMin[lane.id] ?? 0)
   const sectionGap = Math.max(SECTION_GAP_PX, headerMin[SECTION_LABEL] ?? 0)
 
-  const hourLabels = axis.hours.map((h) => formatClock(h, tz))
+  const hourLabels = axis.hours.map((h) => formatAxisHour(h, tz))
   const dupes = new Set(hourLabels.filter((l, i) => hourLabels.indexOf(l) !== i))
   const nowPct = pct(now, view)
   const menuBlock = menu ? findBlock(lanes, menu.blockId) : undefined
