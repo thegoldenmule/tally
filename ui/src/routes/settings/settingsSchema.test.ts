@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Settings } from '@/api/types'
+import { clockValueText } from '@/lib/time'
 import { scenarios } from '@/mocks/fixtures'
 import {
   DEFAULT_TEXT,
@@ -71,7 +72,8 @@ describe('every Appendix B range', () => {
     ['timezone', '', false],
     ['review_time', '17:30', true],
     ['review_time', '24:00', false],
-    ['review_time', '5pm', false],
+    ['review_time', '5pm', true],
+    ['review_time', '5', false],
     ['ticket_regex', '[A-Z]+-\\d+', true],
     ['ticket_regex', '(', false],
     ['identity.emails', 'a@b.co\nc@d.io', true],
@@ -127,21 +129,44 @@ describe('work hours', () => {
     const d = toDraft(base).hours
     return { ...d, mon }
   }
-  it('accepts sorted, non-overlapping ranges and 24:00 ends', () => {
+  it('accepts sorted, non-overlapping ranges and end-of-day ends, typed either way', () => {
     expect(validateHours(hours([{ start: '08:00', end: '12:00' }, { start: '13:00', end: '24:00' }]))).toEqual({})
+    expect(validateHours(hours([{ start: '8:00 am', end: '12 pm' }, { start: '1pm', end: '12:00 am' }]))).toEqual({})
     expect(validateHours(hours([]))).toEqual({})
   })
-  it('rejects reversed, overlapping and malformed ranges', () => {
-    expect(validateHours(hours([{ start: '12:00', end: '08:00' }])).mon).toMatch(/empty or reversed/)
-    expect(validateHours(hours([{ start: '08:00', end: '12:00' }, { start: '11:00', end: '13:00' }])).mon).toMatch(/overlap/)
-    expect(validateHours(hours([{ start: '8:00', end: '12:00' }])).mon).toMatch(/not a valid/)
+  it('shows and pre-fills 12-hour times, and stores HH:MM', () => {
+    const d = toDraft(base)
+    expect(d.fields.review_time).toBe('5:30 pm')
+    expect(d.hours.mon[0]).toEqual({ start: clockValueText(base.work_hours.mon[0].start), end: clockValueText(base.work_hours.mon[0].end) })
+    expect(d.hours.mon[0].start).toMatch(/^\d{1,2}:\d{2} (am|pm)$/)
+    d.fields.review_time = '6pm'
+    d.hours.sat = [{ start: '9:30a', end: '12 am' }]
+    const s = draftToSettings(base, d)
+    expect(s.review_time).toBe('18:00')
+    expect(s.work_hours.sat).toEqual([{ start: '09:30', end: '24:00' }])
+  })
+  it('rejects reversed, overlapping and malformed ranges, naming times in 12-hour form', () => {
+    expect(validateHours(hours([{ start: '12:00', end: '08:00' }])).mon).toBe('12:00 pm–8:00 am is empty or reversed.')
+    expect(validateHours(hours([{ start: '9:00 am', end: '8 am' }])).mon).toBe('9:00 am–8:00 am is empty or reversed.')
+    expect(validateHours(hours([{ start: '08:00', end: '12:00' }, { start: '11:00', end: '13:00' }])).mon).toBe('Ranges overlap or are out of order at 11:00 am.')
+    expect(validateHours(hours([{ start: '8', end: '12:00' }])).mon).toMatch(/not a valid/)
+    expect(validateHours(hours([{ start: '13 pm', end: '2 pm' }])).mon).toMatch(/not a valid/)
     expect(validateHours(hours([{ start: '24:00', end: '24:00' }])).mon).toMatch(/not a valid/)
   })
   it('clockMinutes', () => {
     expect(clockMinutes('00:00')).toBe(0)
+    expect(clockMinutes('12 am')).toBe(0)
+    expect(clockMinutes('5:30 PM')).toBe(1050)
     expect(clockMinutes('24:00')).toBeNull()
     expect(clockMinutes('24:00', true)).toBe(1440)
+    expect(clockMinutes('12 am', true)).toBe(1440)
     expect(clockMinutes('12:60')).toBeNull()
+  })
+  it('review_time takes either form and explains itself in 12-hour form', () => {
+    expect(validateField(field('review_time'), '5:30 pm')).toBeNull()
+    expect(validateField(field('review_time'), '17:30')).toBeNull()
+    expect(validateField(field('review_time'), '24:00')).toBe('Enter a time such as 5:30 pm.')
+    expect(validateField(field('review_time'), 'teatime')).toBe('Enter a time such as 5:30 pm.')
   })
 })
 
