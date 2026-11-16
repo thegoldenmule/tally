@@ -325,6 +325,19 @@ describe('spans in a project lane', () => {
     expect(ruleFrom([lane.blocks[0]], 'prj')?.match).toEqual({ kind: 'repo', value: 'r-tern' })
   })
 
+  it('cuts a piece where the engine’s attention changes hands inside the turns', () => {
+    // Both turns run to 16:00, so 15:30 is no turn edge: only the attention says S1 won it back.
+    const lane = laneOf(
+      [turn(at('15:00'), at('16:00'), 's1', P1), att(at('15:00'), at('15:10'), 's1', P1), att(at('15:30'), at('16:00'), 's1', P1)],
+      [turn(at('15:10'), at('16:00'), 's2', P2), att(at('15:10'), at('15:30'), 's2', P2)],
+    )
+    expect(piecesOf(lane)).toEqual([
+      ['15:00', '15:10', 'p1'],
+      ['15:10', '15:30', 'p2'],
+      ['15:30', '16:00', 'p1'],
+    ])
+  })
+
   it('under split_even, makes shared time a piece with no default project', () => {
     const lane = laneOf(
       [
