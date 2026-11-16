@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { overlaps, parseInstant, type Instant, type Interval } from '@/lib/intervals'
-import { formatClockAt, formatDuration, formatInputTime, formatRange, wallClockCandidates, zoneAbbrev } from '@/lib/time'
+import { clockValue, formatClock, formatClockAt, formatDuration, formatInputTime, formatRange, parseClockText, wallClockCandidates, zoneAbbrev } from '@/lib/time'
 import type { DayCommands } from './commands'
 import { entryInterval } from './entryOps'
 import { entryIdOf, findBlock, keyLabel, type Catalog, type TLBlock, type TLLane } from './model'
@@ -64,10 +64,11 @@ function Heading({ children }: { children: ReactNode }) {
 }
 
 /**
- * A typed time field (the WCAG 2.5.7 alternative to dragging). Accepts `HH:MM`; the end field also
- * accepts `24:00` (end of day). On a fall-back day a wall time that occurs twice gets a zone
- * choice (`CDT` / `CST`), so either occurrence can be targeted. The parent keys the field by its
- * value, so a server change resets the draft.
+ * A typed time field (the WCAG 2.5.7 alternative to dragging). Shows and pre-fills `9:00 am`;
+ * accepts 12-hour times (`9am`, `9:30 pm`, `9:30p`) and 24-hour `HH:MM`. The end field also takes
+ * the end of the day, shown as `12:00 am` and typed as `12 am`, `00:00` or `24:00`. On a fall-back
+ * day a wall time that occurs twice gets a zone choice (`CDT` / `CST`), so either occurrence can be
+ * targeted. The parent keys the field by its value, so a server change resets the draft.
  */
 function TimeField({
   label,
@@ -83,24 +84,33 @@ function TimeField({
   t: Instant
   date: string
   tz: string
-  /** The day's end instant; when set, `24:00` is accepted and shown for it. */
+  /** The day's end instant; when set, the end of the day is accepted and shown as `12:00 am`. */
   endOfDay?: Instant
   invalid?: string
   onCommit: (t: Instant) => void
   disabled?: boolean
 }) {
   const id = useId()
-  const shown = endOfDay !== undefined && t === endOfDay ? '24:00' : formatInputTime(t, tz)
+  const atEnd = endOfDay !== undefined && t === endOfDay
+  const shown = atEnd ? '12:00 am' : formatClock(t, tz)
   const [text, setText] = useState(shown)
   const [error, setError] = useState<string>()
-  const candidates = CLOCK.test(text.trim()) ? wallClockCandidates(date, text.trim(), tz) : []
-  const initialPick = Math.max(0, wallClockCandidates(date, shown, tz).indexOf(t))
+  // The typed text as machine `HH:MM`; in the end field midnight is the end of the day (an end at
+  // the start of the day is never valid), so `12 am` there means `24:00`.
+  const valueOf = (v: string): string | undefined => {
+    const min = parseClockText(v)
+    if (min === null) return undefined
+    return clockValue(endOfDay !== undefined && min === 0 ? 1440 : min)
+  }
+  const typed = valueOf(text)
+  const candidates = typed ? wallClockCandidates(date, typed, tz) : []
+  const initialPick = Math.max(0, wallClockCandidates(date, atEnd ? '24:00' : formatInputTime(t, tz), tz).indexOf(t))
   const [pick, setPick] = useState(initialPick)
   const commit = (choice = pick) => {
-    const v = text.trim()
-    if (v === shown && choice === initialPick) return
-    if (!CLOCK.test(v)) return setError('Use HH:MM, for example 09:30.')
-    if (v === '24:00' && endOfDay === undefined) return setError('24:00 is only allowed for the end.')
+    const v = valueOf(text)
+    if (text.trim() === shown && choice === initialPick) return
+    if (!v) return setError('Enter a time such as 9:30 am.')
+    if (v === '24:00' && endOfDay === undefined) return setError('The end of the day is only allowed for the end.')
     const cs = wallClockCandidates(date, v, tz)
     if (cs.length === 0) return setError('That time does not exist on this day (the clocks jump forward).')
     setError(undefined)
@@ -116,9 +126,8 @@ function TimeField({
         <input
           id={id}
           type="text"
-          inputMode="numeric"
           autoComplete="off"
-          placeholder="HH:MM"
+          placeholder="e.g. 9:30 am"
           value={text}
           disabled={disabled}
           aria-invalid={!!message || undefined}
@@ -161,8 +170,6 @@ function TimeField({
     </div>
   )
 }
-
-const CLOCK = /^\d{1,2}:\d{2}$/
 
 function DescriptionField({ value, disabled, onCommit }: { value: string; disabled: boolean; onCommit: (v: string) => void }) {
   // Keyed by the server value, so a change from elsewhere resets the draft.

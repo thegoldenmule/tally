@@ -26,8 +26,8 @@ test.describe('browser in Pacific/Kiritimati (UTC+14), settings in America/Chica
     await expect(fixtureEntry(page)).toHaveAttribute('aria-label', /1:00–2:00 pm/)
     await fixtureEntry(page).click({ position: { x: 4, y: 4 } })
     const panel = page.getByRole('complementary', { name: 'Selection' })
-    await expect(panel.getByLabel('Start', { exact: true })).toHaveValue('13:00')
-    await expect(panel.getByLabel('End', { exact: true })).toHaveValue('14:00')
+    await expect(panel.getByLabel('Start', { exact: true })).toHaveValue('1:00 pm')
+    await expect(panel.getByLabel('End', { exact: true })).toHaveValue('2:00 pm')
 
     // 17:45 in Chicago is past review_time (in Kiritimati it would be 13:45, not yet).
     await expect(page.getByTestId('ready-badge')).toHaveText('Ready for review')
