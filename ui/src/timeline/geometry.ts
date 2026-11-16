@@ -1,4 +1,5 @@
-// Time <-> position maths for the horizontal axis, and row packing for overlapping blocks.
+// Time <-> position maths for the horizontal axis, row packing for overlapping blocks, and the
+// merging of a project lane's Claude turns into spans.
 import type { DayModel } from '@/api/types'
 import { HOUR, grid, intersect, parseInstant, snap, union, type Instant, type Interval } from '@/lib/intervals'
 
@@ -59,4 +60,49 @@ export function packRows<T extends { id: string; start: Instant; end: Instant }>
   }
   flush()
   return out
+}
+
+/** A run of time from {@link mergeSpans}, with the items of its group that are active in it. */
+export interface Span<T> {
+  start: Instant
+  end: Instant
+  group: string
+  /** The items of `group` active somewhere in the span, in start order. */
+  items: T[]
+}
+
+/**
+ * Merges items that overlap or touch into spans covering their union. Where items of different
+ * groups overlap, the most recently started one owns the time (as the engine's default
+ * `last_prompt` attribution does), and a span ends where the owner's group changes, so spans never
+ * overlap and the pieces of one run of activity stay adjacent. Spans come in time order.
+ */
+export function mergeSpans<T extends { id: string; start: Instant; end: Instant }>(items: readonly T[], groupOf: (item: T) => string): Span<T>[] {
+  const byStart = (a: T, b: T) => a.start - b.start || a.id.localeCompare(b.id)
+  const sorted = [...items].sort(byStart)
+  const cuts = [...new Set(sorted.flatMap((x) => [x.start, x.end]))].sort((a, b) => a - b)
+  const out: Span<T>[] = []
+  let cur: Span<T> | undefined
+  let next = 0
+  let active: T[] = []
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    const from = cuts[i]
+    while (next < sorted.length && sorted[next].start <= from) active.push(sorted[next++])
+    active = active.filter((x) => x.end > from)
+    if (active.length === 0) continue
+    // The last item pushed started most recently (ties broken by id): it owns this piece.
+    const group = groupOf(active[active.length - 1])
+    if (!cur || cur.group !== group || cur.end !== from) out.push((cur = { start: from, end: from, group, items: [] }))
+    cur.end = cuts[i + 1]
+    for (const x of active) if (groupOf(x) === group && !cur.items.includes(x)) cur.items.push(x)
+  }
+  // An empty item owns no time: it joins a span of its group at its instant, or stands alone.
+  for (const x of sorted) {
+    if (x.end > x.start) continue
+    const host = out.find((s) => s.group === groupOf(x) && s.start <= x.start && x.start <= s.end)
+    if (host) host.items.push(x)
+    else out.push({ start: x.start, end: x.start, group: groupOf(x), items: [x] })
+  }
+  for (const s of out) s.items.sort(byStart)
+  return out.sort((a, b) => a.start - b.start || a.end - b.end)
 }
