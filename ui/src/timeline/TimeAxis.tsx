@@ -1,5 +1,5 @@
 // The hour labels above the lanes, thinned to the axis width (axisLabels.ts).
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { Instant, Interval } from '@/lib/intervals'
 import { axisLabels } from './axisLabels'
 import { pct } from './geometry'
@@ -8,10 +8,11 @@ import { pct } from './geometry'
 export function TimeAxis({ hours, view, tz }: { hours: readonly Instant[]; view: Interval; tz: string }) {
   const ref = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
-  useEffect(() => {
+  // Measured before the first paint, so the unthinned labels never show; then on every resize.
+  useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
-    // Fires once on observe, then on every resize.
+    setWidth(el.clientWidth)
     const ro = new ResizeObserver(() => setWidth(el.clientWidth))
     ro.observe(el)
     return () => ro.disconnect()
