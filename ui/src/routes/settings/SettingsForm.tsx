@@ -12,7 +12,9 @@ import {
   GROUPS,
   WEEKDAYS,
   draftPatch,
+  draftToSettings,
   isDirty,
+  sameFieldValue,
   toDraft,
   validateDraft,
   type Draft,
@@ -93,7 +95,7 @@ function FieldRow({
       <div className="flex flex-col gap-1">
         <div className="flex items-center gap-2">
           <div className={def.kind === 'bool' ? '' : 'w-full max-w-md'}>{control}</div>
-          {reset !== undefined && value !== reset && (
+          {reset !== undefined && !sameFieldValue(def, value, reset) && (
             <Button size="xs" variant="ghost" onPress={() => onChange(reset)} aria-label={`Reset ${def.label} to its default`}>
               Reset
             </Button>
@@ -191,9 +193,12 @@ export function SettingsForm({ settings, onSave }: SettingsFormProps) {
     setSaving(true)
     setSaved(false)
     try {
-      const f = await onSave(draftPatch(settings, draft))
+      const sent = draft
+      const f = await onSave(draftPatch(settings, sent))
       setFailure(f)
       setSaved(f === undefined)
+      // Show what was saved in its usual form (`6PM` becomes `6:00 pm`), unless edited meanwhile.
+      if (f === undefined) setDraft((cur) => (cur === sent ? toDraft(draftToSettings(settings, sent)) : cur))
     } finally {
       setSaving(false)
     }
