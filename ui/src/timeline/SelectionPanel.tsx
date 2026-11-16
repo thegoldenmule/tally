@@ -183,15 +183,24 @@ function DescriptionField({ value, disabled, onCommit }: { value: string; disabl
   )
 }
 
-/** Evidence overlapping a range, from the lanes (for entries, which carry no evidence of their own). */
+/**
+ * Blocks with each span replaced by its turns (`owners`: only the turns with the mapping it shows),
+ * each block once: a turn that runs through several spans is listed once.
+ */
+export function withTurns(blocks: readonly TLBlock[], which: 'turns' | 'owners' = 'turns'): TLBlock[] {
+  const out = new Map<string, TLBlock>()
+  for (const b of blocks) for (const x of b.kind === 'span' ? (b[which] ?? b.turns ?? []) : [b]) out.set(x.id, x)
+  return [...out.values()]
+}
+
+/**
+ * Evidence overlapping a range, from the lanes (for entries, which carry no evidence of their
+ * own): meetings, commits, and the turns of each span.
+ */
 function evidenceFor(range: Interval, lanes: TLLane[]): TLBlock[] {
-  return lanes
-    .filter((l) => l.kind === 'calendar' || l.kind === 'project')
-    .flatMap((l) =>
-      l.blocks.filter((b) =>
-        b.kind === 'commit' ? b.start >= range.start && b.start < range.end : !b.muted && overlaps(range, { start: b.start, end: b.end }),
-      ),
-    )
+  return withTurns(lanes.filter((l) => l.kind === 'calendar' || l.kind === 'project').flatMap((l) => l.blocks)).filter((b) =>
+    b.kind === 'commit' ? b.start >= range.start && b.start < range.end : !b.muted && overlaps(range, { start: b.start, end: b.end }),
+  )
 }
 
 function EvidenceList({ items }: { items: { key: string; text: string; detail?: string }[] }) {
@@ -208,8 +217,13 @@ function EvidenceList({ items }: { items: { key: string; text: string; detail?: 
   )
 }
 
-function evidenceItems(blocks: TLBlock[]) {
-  return blocks.map((b) => ({ key: b.id, text: b.label }))
+function evidenceItems(blocks: TLBlock[], within?: Interval) {
+  return blocks.map((b) => ({
+    key: b.id,
+    text: b.label,
+    // A span's turn can run past it: say how much of it falls inside.
+    detail: within ? `${formatDuration(Math.max(0, Math.min(b.end, within.end) - Math.max(b.start, within.start)))} in this bar` : undefined,
+  }))
 }
 
 function proposalEvidence(p: Proposal) {
@@ -226,14 +240,15 @@ function evidenceKind(k: Evidence['kind']) {
 
 /**
  * Builds a rule matching the strongest evidence of a block, or undefined when none fits. The
- * longest Claude turn wins, by its own attribution key (a project lane can merge several keys):
+ * longest Claude turn (spans count as their turns) wins, by its own attribution key (a project
+ * lane can merge several keys):
  * `dir:<path>` gives a `dir` rule and anything else a `repo` rule. A worktree's key would go dead
  * with the worktree, so the rule targets the project it belongs to: the folder without the
  * worktree suffix, or the known repo at that folder. A broad `dir` rule (see dirReach) is made
  * disabled, to be tested first.
  */
 export function ruleFrom(evidence: TLBlock[], projectId: string, taskId?: string, repos: readonly RepoRef[] = []): RuleBody | undefined {
-  const turns = evidence.filter((b) => b.kind === 'turn' && b.sourceKey)
+  const turns = withTurns(evidence, 'owners').filter((b) => b.kind === 'turn' && b.sourceKey)
   const longest = (bs: TLBlock[]) => bs.reduce((a, b) => (b.end - b.start > a.end - a.start ? b : a))
   const then = { project_id: projectId, task_id: taskId }
   if (turns.length) {
@@ -444,7 +459,7 @@ function EvidencePanel(p: SelectionPanelProps & { block: TLBlock; onRemember: On
   const tz = p.day.timezone
   const [projectId, setProjectId] = useState(b.key?.project_id)
   const [taskId, setTaskId] = useState(b.key?.task_id)
-  const evidence = b.kind === 'proposal' ? evidenceFor({ start: b.start, end: b.end }, p.lanes) : [b]
+  const evidence = b.kind === 'proposal' ? evidenceFor({ start: b.start, end: b.end }, p.lanes) : withTurns([b])
   return (
     <>
       <div>
@@ -480,6 +495,14 @@ function EvidencePanel(p: SelectionPanelProps & { block: TLBlock; onRemember: On
           </section>
         </>
       )}
+      {b.kind === 'span' && (
+        <section aria-labelledby="evidence-h" className="flex flex-col gap-2">
+          <h3 id="evidence-h" className="text-xs font-semibold">
+            Turns
+          </h3>
+          <EvidenceList items={evidenceItems(evidence, b)} />
+        </section>
+      )}
       {b.kind === 'gap' && (
         <Button
           size="sm"
@@ -489,7 +512,7 @@ function EvidencePanel(p: SelectionPanelProps & { block: TLBlock; onRemember: On
           Fill with a new entry
         </Button>
       )}
-      {(b.kind === 'meeting' || b.kind === 'turn' || b.kind === 'proposal') && (
+      {(b.kind === 'meeting' || b.kind === 'span' || b.kind === 'proposal') && (
         <>
           <ProjectPicker
             catalog={p.catalog}
@@ -502,7 +525,7 @@ function EvidencePanel(p: SelectionPanelProps & { block: TLBlock; onRemember: On
             }}
           />
           <RememberThis
-            evidence={evidence}
+            evidence={b.kind === 'span' ? [b] : evidence}
             projectId={projectId}
             taskId={taskId}
             repos={p.catalog.repos}

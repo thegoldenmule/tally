@@ -40,11 +40,13 @@ Route `#/day/<date>`. The home page is today.
 From top to bottom, the evidence tally gathered (calendar, repos and folders), then, under a **Your day** label, the two lanes you act on (Suggested and Timesheet). Those two have a tinted background and a bold heading, so the evidence above them reads as input. With larger text a lane grows to fit its heading.
 
 1. **Calendar**: meetings from your calendar sources.
-2. **One lane per repo or folder (worktrees folded in)**, headed by the folder's name (never the full path) and a small coloured badge: a terminal glyph for Claude activity, or a commit glyph for a repo that only has commits that day. The lane shows the Claude turns in that repo or folder, the attention bridged between them, and its git commits as point markers. A Claude Code worktree (`<folder>/.claude/worktrees/<name>`) belongs to its folder, so the main folder and its worktrees share one lane, and a commit both of them logged shows once. Two different folders with the same name get separate lanes, told apart by their parent folder, for example `api (acme)` and `api (globex)`. Commits from a repo tally does not know (or while the repository list cannot be read) go in one **Other commits** lane. Hover the header to see the folders behind it. Screen readers announce the lane as "Claude activity in `<name>`" (or "Commits in `<name>`"). A lane grows taller when several worktrees ran at once, so each turn stays readable.
+2. **One lane per repo or folder (worktrees folded in)**, headed by the folder's name (never the full path) and a small coloured badge: a terminal glyph for Claude activity, or a commit glyph for a repo that only has commits that day. The lane shows the Claude activity in that repo or folder as full-height bars, and its git commits as point markers on top. Turns that overlap or touch (parallel sessions, subagents, worktrees) make one bar per period of activity. Where the project the time counts toward changes, the bar is split into pieces that sit flush, so it still reads as one bar. Where this folder's sessions overlap each other, each piece follows tally's own attribution of that time (see [How inference works](#how-inference-works): with `parallel_attribution` set to `last_prompt`, overlapping time goes to the session you prompted most recently). With `split_even`, time two projects shared is its own piece with no project of its own. Time a session in another folder won keeps this folder's mapping (the most recently started turn's), with no attention band behind it. Time between turns that still counted (attention bridged across a short pause) shows as a lighter band in the lane's colour behind the bars. A Claude Code worktree (`<folder>/.claude/worktrees/<name>`) belongs to its folder, so the main folder and its worktrees share one lane, and a commit both of them logged shows once. Two different folders with the same name get separate lanes, told apart by their parent folder, for example `api (acme)` and `api (globex)`. Commits from a repo tally does not know (or while the repository list cannot be read) go in one **Other commits** lane. Hover the header to see the folders behind it. Screen readers announce the lane as "Claude activity in `<name>`" (or "Commits in `<name>`"), and each bar with its branches, time, number of turns and project.
 3. **Suggested**: what tally proposes, as ghost blocks. Each has an accept (check mark) and a dismiss (cross) button. The border style shows confidence. **Accept all** under the lane name accepts every suggestion on the day, exactly like the toolbar's Accept all suggestions (one undo step); it is disabled when there is nothing left to accept or the day is approved. In review mode it accepts only the suggestions the lane shows, and says how many (**Accept 2**); the toolbar's button still accepts all.
 4. **Timesheet**: your entries, as solid editable blocks. Hatched regions inside work hours are **gaps**.
 
-A conflict is drawn with a red outline, a hatch pattern and an icon, never by colour alone. The line for the current time moves live on today's view, and the day refreshes when new activity arrives.
+Hover a block to see what it is: a meeting's title and time, a bar's project, branches, time and number of turns, a commit's short hash and subject, or a suggestion's or entry's description and project.
+
+A conflict is drawn with a red outline, a hatch pattern and an icon, never by colour alone. A bar of Claude activity (or piece of one) is flagged when a conflict of one of its turns falls inside it. The line for the current time moves live on today's view, and the day refreshes when new activity arrives.
 
 ### Pointer gestures
 
@@ -53,7 +55,7 @@ A conflict is drawn with a red outline, a hatch pattern and an icon, never by co
 | Drag a timesheet block | Move it, snapped to the grid. Hold **Alt** for 1-minute precision |
 | Drag a block's edge | Resize it (snapped) |
 | Drag on empty timesheet space | Create an entry and pick its project |
-| Drag a meeting, a Claude turn or a suggestion onto the timesheet lane | Create an entry from it, with its mapped project |
+| Drag a meeting, a bar of Claude activity or a suggestion onto the timesheet lane | Create an entry from it, with its mapped project. A split bar gives an entry for the piece you dragged; a piece that projects shared asks for a project |
 | Shift-click | Add or remove a block from the selection |
 | Shift-drag on empty space | Marquee selection |
 | Right-click | Split at the cursor, merge with the next, duplicate, delete |
@@ -73,7 +75,7 @@ Every action works from the keyboard. Each lane is one tab stop. The Suggested l
 | Home, End | First or last block |
 | Space | Add the block to, or remove it from, the selection |
 | Esc | Clear the selection (or cancel a grab) |
-| Enter | On an entry: grab it. While grabbed, Left/Right move it one grid step, Shift+Left/Right resize the end, Alt+Left/Right resize the start, Enter saves and Esc cancels. On a meeting, a turn or a suggestion: create an entry from it |
+| Enter | On an entry: grab it. While grabbed, Left/Right move it one grid step, Shift+Left/Right resize the end, Alt+Left/Right resize the start, Enter saves and Esc cancels. On a meeting, a bar of Claude activity or a suggestion: create an entry from it |
 | S | Split at the midpoint (or at the pointer) |
 | M | Merge with the next entry |
 | D | Duplicate |
@@ -91,7 +93,7 @@ The side panel's start and end fields are the non-drag alternative for changing 
 
 - **With nothing selected:** a day summary (time by project) and the **conflicts drawer** (below).
 - **With an entry selected:** project and task pickers, the description, a Billable switch, start and end times in the day's time zone, the evidence that explains the block, and **Remember this** (below).
-- **With a suggestion, meeting or turn selected:** what it maps to and with what confidence, and buttons to accept or dismiss a suggestion. The evidence list shows the exact minutes each turn, meeting and commit contributed.
+- **With a suggestion, meeting or bar of Claude activity selected:** what it maps to and with what confidence, and buttons to accept or dismiss a suggestion. A suggestion's evidence list shows the exact minutes each turn, meeting and commit contributed. A bar (or piece of one) lists every turn that overlaps it, with its folder (or worktree), branch and full time range, and how many minutes of it fall inside the bar.
 - **With several entries selected:** Snap to grid and Delete.
 
 An entry created from a suggestion remembers where it came from (its origin and the evidence snapshot).
@@ -134,7 +136,7 @@ The **Review** toggle (header) shows only unresolved blocks and a review bar. "U
 
 ### Remember this
 
-Assigning a project to a block offers **Remember this**, which creates a rule. A dialog shows the rule (match kind, value, target, priority), lets you change the kind and value, and shows the rules API's problem text if the rule is refused (for example an identical rule). It uses the longest Claude turn under the block: a turn in a repo gives a repo rule, a turn outside git gives a directory rule. A turn in a Claude Code worktree outside git gives a directory rule for the folder the worktree belongs to. A turn in a git worktree gives a repo rule for the main repo when tally knows that repo (it is listed under Sources), so the rule outlives the worktree; otherwise the rule targets the worktree's own repo and stops matching once the worktree is deleted. A directory rule is **broad** when it is a file system root, your home directory or a folder above it, or a folder that holds a known repo; the dialog says what else it would match, and creates it **disabled** so you can test it on a day under Rules before you enable it (the same rule as [broad directory rules](#broad-directory-rules) in chat). Without Claude activity it uses the longest meeting's title. The default priority is 100 for activity and 110 for meetings.
+Assigning a project to a block offers **Remember this**, which creates a rule. A dialog shows the rule (match kind, value, target, priority), lets you change the kind and value, and shows the rules API's problem text if the rule is refused (for example an identical rule). It uses the longest Claude turn under the block (in a bar of Claude activity, the longest of its turns that count toward the project the bar shows): a turn in a repo gives a repo rule, a turn outside git gives a directory rule. A turn in a Claude Code worktree outside git gives a directory rule for the folder the worktree belongs to. A turn in a git worktree gives a repo rule for the main repo when tally knows that repo (it is listed under Sources), so the rule outlives the worktree; otherwise the rule targets the worktree's own repo and stops matching once the worktree is deleted. A directory rule is **broad** when it is a file system root, your home directory or a folder above it, or a folder that holds a known repo; the dialog says what else it would match, and creates it **disabled** so you can test it on a day under Rules before you enable it (the same rule as [broad directory rules](#broad-directory-rules) in chat). Without Claude activity it uses the longest meeting's title. The default priority is 100 for activity and 110 for meetings.
 
 ## Week
 
