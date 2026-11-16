@@ -187,13 +187,50 @@ describe('project lanes', () => {
     expect(host.textContent).not.toContain('Claude:')
   })
 
-  it('draws commits in the project lane, focusable and selectable like before', async () => {
-    const commit = host.querySelector<HTMLElement>(`[role=group][data-lane-id="${LANE}"] [data-kind="commit"]`)!
-    expect(commit.getAttribute('aria-roledescription')).toBe('commit')
-    expect(commit.getAttribute('aria-label')).toMatch(/^Commit [0-9a-f]{7} in acme-api: /)
-    act(() => commit.focus())
-    await userEvent.keyboard(' ')
-    expect(selection.selected).toEqual([commit.dataset.blockId])
+  it('draws no commit markers: the span a commit was made in counts it in its hover and name', () => {
+    expect(host.querySelector('[data-kind="commit"]')).toBeNull()
+    const first = host.querySelector<HTMLElement>(`[role=group][data-lane-id="${LANE}"] [data-kind="span"]`)!
+    expect(first.title.split('\n')[2]).toMatch(/ · 2 turns · 37 min active · 1 commit$/)
+    expect(first.getAttribute('aria-label')).toMatch(/, 2 turns, 37 min active, 1 commit, maps to /)
+  })
+
+  it('joins six short bursts with commits within an hour into one block, with no commit marks', async () => {
+    // The screenshots: bursts of a few minutes, a few minutes apart, each with a commit.
+    const lane = day.lanes.claude[0]
+    const base = lane.blocks.find((b) => b.kind === 'turn')!
+    const bursts = [
+      ['21:00', '21:04', '21:03'],
+      ['21:10', '21:15', '21:14'],
+      ['21:22', '21:27', '21:26'],
+      ['21:33', '21:38', '21:37'],
+      ['21:45', '21:50', '21:49'],
+      ['21:55', '22:00', '21:59'],
+    ]
+    const iso = (hm: string) => `2026-11-02T${hm}:00Z`
+    const turns = bursts.map(([s, e], i) => ({ ...base, prompt_id: `b${i}`, start: iso(s), end: iso(e) }))
+    const commits = bursts.map(([, , c], i) => ({ repo_id: lane.key, sha: `${i}`.repeat(40), at: iso(c), subject: `burst ${i}` }))
+    render({ ...day, lanes: { ...day.lanes, claude: [{ ...lane, blocks: [...lane.blocks, ...turns] }], commits: [...day.lanes.commits, ...commits] } })
+    const track = host.querySelector<HTMLElement>(`[role=group][data-lane-id="${LANE}"]`)!
+    const bars = Array.from(track.querySelectorAll<HTMLElement>('[data-kind="span"]')).filter((el) => {
+      const r = el.getBoundingClientRect()
+      return r.right > xOf('2026-11-02T21:00:00Z') && r.left < xOf('2026-11-02T22:00:00Z')
+    })
+    expect(bars).toHaveLength(1)
+    const [bar] = bars
+    const r = bar.getBoundingClientRect()
+    expect(r.left).toBeCloseTo(xOf('2026-11-02T21:00:00Z'), 0)
+    expect(r.right).toBeCloseTo(xOf('2026-11-02T22:00:00Z'), 0)
+    // One bar with one accent edge.
+    expect(getComputedStyle(bar).borderLeftWidth).toBe('4px')
+    expect(host.querySelectorAll('[data-kind="commit"]')).toHaveLength(0)
+    expect(bar.title.split('\n')[2]).toBe('3:00–4:00 pm · 6 turns · 29 min active · 6 commits')
+    // Enter creates an entry over the whole block with its mapping.
+    act(() => bar.focus())
+    await userEvent.keyboard('{Enter}')
+    await vi.waitFor(() => expect(commands.create).toHaveBeenCalled())
+    const [range, fields] = commands.create.mock.calls[0] as unknown as [{ start: number; end: number }, { project_id?: string }]
+    expect([range.start, range.end].map((t) => new Date(t).toISOString())).toEqual(['2026-11-02T21:00:00.000Z', '2026-11-02T22:00:00.000Z'])
+    expect(fields.project_id).toBe(base.key.project_id)
   })
 
   it('draws six concurrent worktrees as one full-height bar in a lane of fixed height, with a hover title', async () => {
@@ -215,22 +252,23 @@ describe('project lanes', () => {
     expect(tr.height).toBe(before)
     expect(header.getBoundingClientRect().height).toBe(tr.height)
     expect(track.querySelector('[data-kind="turn"]')).toBeNull()
-    // The worktrees' turns and the lane's own 16:18–16:51 turn are one bar from 16:00 to 17:30.
+    // The worktrees' turns and the lane's own 16:18–16:51 turn are one bar to 17:30, joined across
+    // the short pauses with the lane's 15:03–15:55 turns before them.
     const bars = Array.from(track.querySelectorAll<HTMLElement>('[data-kind="span"]')).filter((el) => {
       const r = el.getBoundingClientRect()
       return r.right > xOf('2026-11-02T16:00:00Z') && r.left < xOf('2026-11-02T17:30:00Z')
     })
     expect(bars).toHaveLength(1)
     const bar = bars[0].getBoundingClientRect()
-    expect(bar.left).toBeCloseTo(xOf('2026-11-02T16:00:00Z'), 0)
+    expect(bar.left).toBeCloseTo(xOf('2026-11-02T15:03:00Z'), 0)
     expect(bar.right).toBeCloseTo(xOf('2026-11-02T17:30:00Z'), 0)
     expect(bar.height).toBe(track.clientHeight - 6)
     expect(bars[0].getAttribute('aria-roledescription')).toBe('Claude activity')
-    expect(bars[0].getAttribute('aria-label')).toMatch(/^Claude activity in acme-api on wt-0, .*, wt-5 and feature\/ABC-123, .*, 7 turns, /)
+    expect(bars[0].getAttribute('aria-label')).toMatch(/^Claude activity in acme-api on feature\/ABC-123, wt-0, .* and wt-5, .*, 9 turns, /)
     expect(bars[0].title.split('\n')).toEqual([
       'acme-api',
-      'Branches: wt-0, wt-1, wt-2, wt-3, wt-4, wt-5, feature/ABC-123',
-      expect.stringMatching(/–.* · 7 turns$/),
+      'Branches: feature/ABC-123, wt-0, wt-1, wt-2, wt-3, wt-4, wt-5',
+      expect.stringMatching(/–.* · 9 turns · .* active · 1 commit$/),
       expect.stringMatching(/^Maps to /),
     ])
     // It is one keyboard stop, selected as a whole (the panel then lists its turns: DayView test).
@@ -263,9 +301,9 @@ describe('project lanes', () => {
     await vi.waitFor(() => expect(onEntryCreated).toHaveBeenCalledWith('new-id'))
   })
 
-  it('arrow keys move between spans and commits in time order', async () => {
+  it('arrow keys move between spans in time order, with no stops for commits', async () => {
     const blocks = Array.from(host.querySelectorAll<HTMLElement>(`[role=group][data-lane-id="${LANE}"] [data-block-id]`))
-    expect(blocks.map((el) => el.dataset.kind)).toEqual(['span', 'span', 'commit', 'span', 'span', 'span'])
+    expect(blocks.map((el) => el.dataset.kind)).toEqual(['span', 'span', 'span', 'span'])
     act(() => blocks[0].focus())
     await userEvent.keyboard('{ArrowRight}{ArrowRight}')
     expect(document.activeElement).toBe(host.querySelector(`[data-block-id="${blocks[2].dataset.blockId}"]`))
@@ -273,10 +311,17 @@ describe('project lanes', () => {
     expect(selection.selected).toEqual([blocks[3].dataset.blockId])
   })
 
-  it('draws attention as a lighter full-height band behind the bars', () => {
+  it('draws attention only where no bar covers it, as a lighter full-height band', () => {
+    const bandsOf = () => host.querySelector<HTMLElement>(`[role=group][data-lane-id="${LANE}"]`)!.querySelectorAll<HTMLElement>('[data-testid="attention"]')
+    // The fixture's attention all lies under its bars.
+    expect(bandsOf()).toHaveLength(0)
+    const lane = day.lanes.claude[0]
+    const att = lane.blocks.find((b) => b.kind === 'attention')!
+    render({ ...day, lanes: { ...day.lanes, claude: [{ ...lane, blocks: [...lane.blocks, { ...att, start: '2026-11-02T22:00:00Z', end: '2026-11-02T22:30:00Z' }] }] } })
     const track = host.querySelector<HTMLElement>(`[role=group][data-lane-id="${LANE}"]`)!
-    const bands = track.querySelectorAll<HTMLElement>('[data-testid="attention"]')
-    expect(bands.length).toBeGreaterThan(0)
+    const bands = bandsOf()
+    expect(bands).toHaveLength(1)
+    expect(bands[0].getBoundingClientRect().left).toBeCloseTo(xOf('2026-11-02T22:00:00Z'), 0)
     expect(bands[0].getBoundingClientRect().height).toBe(track.clientHeight - 6)
     expect(bands[0].getAttribute('aria-hidden')).toBe('true')
   })
@@ -286,9 +331,8 @@ describe('project lanes', () => {
     const meeting = host.querySelector<HTMLElement>('[data-kind="meeting"]')!
     expect(meeting.title).toMatch(/^.+\n\d{1,2}:\d{2}( [ap]m)?–\d{1,2}:\d{2} [ap]m$/)
     expect(meeting.title).not.toBe(meeting.getAttribute('aria-label'))
-    expect(titleOf('[data-kind="commit"]')).toBe('25c21fd ABC-123: use a fake clock in TestCheckout')
     expect(titleOf('[data-block-id="proposal:p-1"]')).toMatch(/\n\d{1,2}:\d{2}( [ap]m)?–\d{1,2}:\d{2} [ap]m$/)
     expect(titleOf(`[data-block-id="${ENTRY}"]`)).toMatch(/\n\d{1,2}:\d{2}( [ap]m)?–\d{1,2}:\d{2} [ap]m$/)
-    expect(titleOf('[data-kind="span"]')).toMatch(/^acme-api\nBranch: feature\/ABC-123\n/)
+    expect(titleOf('[data-kind="span"]')).toMatch(/^acme-api\nBranch: feature\/ABC-123\n.* · 1 commit\nMaps to /)
   })
 })
