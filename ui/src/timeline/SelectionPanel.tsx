@@ -14,7 +14,7 @@ import type { DayCommands } from './commands'
 import { entryInterval } from './entryOps'
 import { entryIdOf, findBlock, keyLabel, type Catalog, type TLBlock, type TLLane } from './model'
 import { dirReach, isBroad } from './dirReach'
-import { isWorktree, normPath, projectRoot, type RepoRef } from './projectLanes'
+import { isWorktree, normPath, projectFolder, projectRoot, type RepoRef } from './projectLanes'
 import { RememberThisDialog } from './RememberThisDialog'
 import { selectedOf, type SelectionState } from './selection'
 
@@ -239,7 +239,7 @@ export function ruleFrom(evidence: TLBlock[], projectId: string, taskId?: string
   if (turns.length) {
     const key = longest(turns).sourceKey!
     if (key.startsWith('dir:')) {
-      const dir = projectRoot(key.slice(4))
+      const dir = projectFolder(key.slice(4))
       return { enabled: !isBroad(dirReach(dir, repos)), priority: 100, match: { kind: 'dir', value: dir }, then }
     }
     const root = repos.find((r) => r.id === key)?.root

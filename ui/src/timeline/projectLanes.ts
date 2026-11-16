@@ -16,15 +16,25 @@ export interface RepoRef {
 /** A Claude Code worktree below a project: `<project>/.claude/worktrees/<name>`, and anything under it. */
 const WORKTREE = /\/\.claude\/worktrees\/[^/]+(?:\/.*)?$/
 
-/** A path with forward slashes and no trailing slash (the root `/` stays). */
+/** A path with forward slashes, no trailing slash (the root `/` stays) and a lower-case drive letter. */
 export function normPath(p: string): string {
-  const s = p.replace(/\\/g, '/')
+  let s = p.replace(/\\/g, '/')
+  if (/^[A-Za-z]:/.test(s)) s = s[0].toLowerCase() + s.slice(1)
   return s.length > 1 ? s.replace(/\/+$/, '') : s
 }
 
-/** The project folder of a path: the path with any Claude Code worktree suffix removed. */
+/** The project folder of a path: the path with any Claude Code worktree suffix removed (normalised, for grouping). */
 export function projectRoot(p: string): string {
   return normPath(p).replace(WORKTREE, '')
+}
+
+/**
+ * {@link projectRoot} keeping the path's own drive-letter case, for a rule value: the engine
+ * compares directories case-sensitively against the cwd it recorded.
+ */
+export function projectFolder(p: string): string {
+  const s = p.replace(/\\/g, '/')
+  return (s.length > 1 ? s.replace(/\/+$/, '') : s).replace(WORKTREE, '')
 }
 
 /** Whether a path lies in a Claude Code worktree. */

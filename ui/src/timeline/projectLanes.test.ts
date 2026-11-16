@@ -10,7 +10,9 @@ import {
   disambiguate,
   laneGroupKey,
   laneProjectName,
+  normPath,
   parentOf,
+  projectFolder,
   projectNameOfPath,
   projectRoot,
   type RepoRef,
@@ -28,7 +30,15 @@ describe('project names', () => {
     expect(projectNameOfPath(`${TERN}/.claude/worktrees/lmt-4`)).toBe('tern-pilot')
     expect(projectNameOfPath('C:\\work\\acme\\.claude\\worktrees\\a')).toBe('acme')
     expect(baseName('/')).toBe('/')
-    expect([parentOf('/a/b'), parentOf('/a'), parentOf('/'), parentOf('C:/x')]).toEqual(['/a', '/', undefined, 'C:'])
+    expect([parentOf('/a/b'), parentOf('/a'), parentOf('/'), parentOf('C:/x')]).toEqual(['/a', '/', undefined, 'c:'])
+  })
+
+  it('normalises Windows paths, lower-casing the drive letter for grouping but not for rule values', () => {
+    expect(normPath('C:\\Users\\me\\proj\\')).toBe('c:/Users/me/proj')
+    expect(normPath('c:/Users/me/proj')).toBe('c:/Users/me/proj')
+    expect(projectRoot('C:\\Users\\me\\proj\\.claude\\worktrees\\w1')).toBe(projectRoot('c:/Users/me/proj'))
+    expect(projectFolder('C:\\Users\\me\\proj\\.claude\\worktrees\\w1')).toBe('C:/Users/me/proj')
+    expect(projectFolder(`${TERN}/.claude/worktrees/lmt-4/src`)).toBe(TERN)
   })
 
   it('names a dir lane by its folder, and its worktrees by the same project', () => {

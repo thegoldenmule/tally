@@ -59,7 +59,7 @@ describe('buildLanes project lanes', () => {
     expect(tern.blocks.map((b: TLBlock) => [b.id, b.sourceKey, b.laneId])).toEqual([
       [`turn:dir:${TERN}:s1:s1-p`, `dir:${TERN}`, `project:${TERN}`],
       [`turn:dir:${WT4}:s3:s3-p`, `dir:${WT4}`, `project:${TERN}`],
-      ['commit:r-tern:bbbbbbb2', 'r-tern', `project:${TERN}`],
+      [`commit:project:${TERN}:bbbbbbb2`, 'r-tern', `project:${TERN}`],
     ])
     expect(tern.blocks.filter((b) => b.kind === 'turn').every((b) => b.colour === 0)).toBe(true)
     expect(tern.underlays).toEqual([expect.objectContaining({ colour: 0 })])
@@ -69,9 +69,9 @@ describe('buildLanes project lanes', () => {
   })
 
   it('puts each commit in its lane, with its existing label shape', () => {
-    expect(projects[1].blocks.map((b) => b.id)).toEqual(['turn:r-api:s2:s2-p', 'commit:r-api:aaaaaaa1'])
+    expect(projects[1].blocks.map((b) => b.id)).toEqual(['turn:r-api:s2:s2-p', 'commit:project:/src/acme-api:aaaaaaa1'])
     expect(projects[1].blocks[1].label).toMatch(/^Commit aaaaaaa in acme-api: subject aaaaaaa1, /)
-    expect(projects[2].blocks.map((b) => b.id)).toEqual(['commit:r-web:ccccccc3'])
+    expect(projects[2].blocks.map((b) => b.id)).toEqual(['commit:project:/src/acme-web:ccccccc3'])
     expect(projects[2].detail).toBe('/src/acme-web')
   })
 
@@ -85,7 +85,7 @@ describe('buildLanes project lanes', () => {
   it('puts commits of unknown repos in one "Other commits" lane once the repo list fails', () => {
     const other = projectLanes(day).at(-1)!
     expect([other.id, other.label, other.a11yLabel, other.badge]).toEqual(['project:other-commits', 'Other commits', 'Other commits', 'commits'])
-    expect(other.blocks.map((b) => b.id)).toEqual(['commit:r-tern:bbbbbbb2', 'commit:r-web:ccccccc3'])
+    expect(other.blocks.map((b) => b.id)).toEqual(['commit:project:other-commits:bbbbbbb2', 'commit:project:other-commits:ccccccc3'])
     expect(other.blocks[0].label).toMatch(/^Commit bbbbbbb in an unknown repository: /)
   })
 })
@@ -103,10 +103,25 @@ describe('commits the main repo and its worktrees both log', () => {
   it('shows each sha once per lane, preferring the copy from outside the worktree, with unique ids', () => {
     const [lane] = projectLanes(day, { ...catalog, repos })
     const ids = lane.blocks.filter((b) => b.kind === 'commit').map((b) => b.id)
-    expect(ids).toEqual(['commit:r-tern:dddddddd', 'commit:r-wt:eeeeeeee'])
+    expect(ids).toEqual([`commit:project:${TERN}:dddddddd`, `commit:project:${TERN}:eeeeeeee`])
+    expect(lane.blocks.find((b) => b.id.endsWith(':dddddddd'))!.sourceKey).toBe('r-tern')
     expect(new Set(buildLanes(day, day.entries, { ...catalog, repos }, new Set()).flatMap((l) => l.blocks.map((b) => b.id))).size).toBe(
       buildLanes(day, day.entries, { ...catalog, repos }, new Set()).flatMap((l) => l.blocks).length,
     )
+  })
+})
+
+describe('commit ids', () => {
+  it('stay the same when the repo list arrives and another copy wins the dedupe', () => {
+    const day = withLanes(
+      [{ key: 'r-wt', label: 'lmt-4', repo_root: WT4, blocks: [turn('2026-11-02T15:00:00Z', '2026-11-02T15:30:00Z', 's1')] }],
+      [commit('dddddddd', 'r-wt', '2026-11-02T15:10:00Z'), commit('dddddddd', 'r-tern', '2026-11-02T15:10:00Z')],
+    )
+    const commitsOf = (cat: Catalog) => projectLanes(day, cat).flatMap((l) => l.blocks.filter((b) => b.kind === 'commit').map((b) => [b.id, b.sourceKey]))
+    const loading = commitsOf({ ...catalog, reposPending: true })
+    const loaded = commitsOf({ ...catalog, repos: [{ id: 'r-tern', name: 'tern-pilot', root: TERN }, { id: 'r-wt', name: 'lmt-4', root: WT4 }] })
+    expect(loading).toEqual([[`commit:project:${TERN}:dddddddd`, 'r-wt']])
+    expect(loaded).toEqual([[`commit:project:${TERN}:dddddddd`, 'r-tern']])
   })
 })
 
@@ -134,6 +149,17 @@ describe('folders that share a name', () => {
       [],
     )
     expect(projectLanes(day).map((l) => l.label)).toEqual(['tally (src)', 'tally (Downloads)'])
+  })
+
+  it('treat Windows drive letters case-insensitively', () => {
+    const day = withLanes(
+      [
+        dirLane('C:\\Users\\me\\proj', [turn('2026-11-02T15:00:00Z', '2026-11-02T15:30:00Z', 's1')]),
+        dirLane('c:/Users/me/proj/.claude/worktrees/w1', [turn('2026-11-02T16:00:00Z', '2026-11-02T16:30:00Z', 's2')]),
+      ],
+      [],
+    )
+    expect(projectLanes(day).map((l) => [l.id, l.label, l.blocks.length])).toEqual([['project:c:/Users/me/proj', 'proj', 2]])
   })
 })
 
@@ -167,6 +193,7 @@ describe('ruleFrom', () => {
   it('targets the project behind a worktree turn, not the worktree', () => {
     expect(ruleFrom([block(`dir:${WT4}/src`, 0, 30)], 'prj', undefined, repos)?.match).toEqual({ kind: 'dir', value: TERN })
     expect(ruleFrom([block('r-wt', 0, 30)], 'prj', undefined, repos)?.match).toEqual({ kind: 'repo', value: 'r-tern' })
+    expect(ruleFrom([block('dir:C:/Users/me/proj/.claude/worktrees/w1', 0, 30)], 'prj', undefined, repos)?.match).toEqual({ kind: 'dir', value: 'C:/Users/me/proj' })
     // No known repo at the project folder: keep the worktree's own key.
     expect(ruleFrom([block('r-lone-wt', 0, 30)], 'prj', undefined, repos)?.match).toEqual({ kind: 'repo', value: 'r-lone-wt' })
   })
