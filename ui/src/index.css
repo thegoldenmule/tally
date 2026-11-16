@@ -85,7 +85,8 @@
     --now: oklch(0.6 0.2 260);
     --entry: oklch(0.45 0.12 255);
     --entry-foreground: oklch(0.99 0 0);
-    --lane: oklch(0.985 0 0);
+    /* The output lanes' (Suggested, Timesheet) tint: translucent, so the gridlines show through. */
+    --lane: color-mix(in oklch, var(--entry) 6%, transparent);
     --gridline: oklch(0.92 0 0);
     --hatch: oklch(0.86 0 0);
     --repo-0: oklch(0.62 0.13 200);
@@ -141,7 +142,7 @@
     --now: oklch(0.72 0.16 260);
     --entry: oklch(0.62 0.12 255);
     --entry-foreground: oklch(0.15 0 0);
-    --lane: oklch(0.18 0 0);
+    --lane: color-mix(in oklch, var(--entry) 10%, transparent);
     --gridline: oklch(1 0 0 / 8%);
     --hatch: oklch(1 0 0 / 18%);
     --repo-0: oklch(0.7 0.12 200);

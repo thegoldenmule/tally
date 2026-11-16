@@ -336,6 +336,68 @@ describe('inputs_hash freshness', () => {
     expect(undoStore.get().undo).toHaveLength(2)
   })
 
+  it('a second accept all while the first is pending accepts nothing twice', async () => {
+    const c = createDayCommands(qc, D)
+    const n = h.db.getDay(D).proposals.length
+    h.hold = true
+    const a1 = c.accept('all')
+    const a2 = c.accept('all')
+    // One local entry per suggestion, not two.
+    expect(applyOps([], overlayStore.get(D), resolveId)).toHaveLength(n)
+    await drain(Promise.all([a1, a2]))
+    expect(calls('/api/days/{date}/accept')).toHaveLength(1)
+    expect(h.toasts).toEqual([{ message: 'There are no suggestions to accept.', level: 'warning' }])
+    expect(h.db.getDay(D).entries.filter((e) => e.origin === 'proposal')).toHaveLength(n)
+    expect(undoStore.get().undo).toHaveLength(1)
+  })
+
+  it('accept all after a pending dismiss accepts and counts only the rest', async () => {
+    const c = createDayCommands(qc, D)
+    const ps = h.db.getDay(D).proposals
+    const n = ps.length
+    vi.mocked(announce).mockClear()
+    h.hold = true
+    const d = c.dismiss([ps[0].id])
+    const a = c.accept('all')
+    expect(applyOps([], overlayStore.get(D), resolveId)).toHaveLength(n - 1)
+    await drain(Promise.all([d, a]))
+    expect(h.toasts).toEqual([])
+    expect(h.db.getDay(D).entries.filter((e) => e.origin === 'proposal')).toHaveLength(n - 1)
+    expect(vi.mocked(announce).mock.calls.map((x) => x[0])).toContain(`${n - 1} suggestions accepted.`)
+  })
+
+  it('accepting a suggestion a pending command consumed sends nothing', async () => {
+    const c = createDayCommands(qc, D)
+    const [p1, p2] = h.db.getDay(D).proposals
+    h.hold = true
+    const a1 = c.accept([p1.id])
+    const a2 = c.accept([p1.id, p2.id])
+    await drain(Promise.all([a1, a2]))
+    const sent = calls('/api/days/{date}/accept').map((x) => (x.init as { body: { proposal_ids: string[] } }).body.proposal_ids)
+    expect(sent).toEqual([[p1.id], [p2.id]])
+    expect(h.toasts).toEqual([])
+  })
+
+  it('a successful accept or dismiss drops its suggestions from the cached day before any refetch', async () => {
+    const c = createDayCommands(qc, D)
+    const [p1, p2] = h.db.getDay(D).proposals
+    const cached = () => qc.getQueryData<DayModel>(dayQueryKey(D))!.proposals.map((p) => p.id)
+    await c.accept([p1.id])
+    expect(cached()).not.toContain(p1.id)
+    expect(overlayStore.get(D)).toEqual([])
+    await c.dismiss([p2.id])
+    expect(cached()).not.toContain(p2.id)
+  })
+
+  it('a failed accept keeps its suggestions in the cached day', async () => {
+    const c = createDayCommands(qc, D)
+    const [p1] = h.db.getDay(D).proposals
+    h.db.createEntry({ start: '2026-11-02T14:00:00Z', end: '2026-11-02T14:30:00Z' }) // another window: stale hash
+    await c.accept([p1.id])
+    expect(h.toasts.map((t) => t.level)).toEqual(['warning'])
+    expect(qc.getQueryData<DayModel>(dayQueryKey(D))!.proposals.map((p) => p.id)).toContain(p1.id)
+  })
+
   it('a stale hash is still a 409', async () => {
     const c = createDayCommands(qc, D)
     h.db.createEntry({ start: '2026-11-02T14:00:00Z', end: '2026-11-02T14:30:00Z' }) // another window
