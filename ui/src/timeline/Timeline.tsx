@@ -40,7 +40,7 @@ export interface TimelineProps {
   filter?: BlockFilter
   /** WP L slot: the quick-fill popover for a clicked gap. Without it a gap click selects the gap. */
   renderGapPopover?: (gap: Gap, close: () => void) => ReactNode
-  /** Called after a click-drag (or N) creates an entry, to open the project picker. */
+  /** Called after a click-drag (or N), or a shared span with no project, creates an entry, to open the project picker. */
   onEntryCreated?: (entryId: string) => void
 }
 
