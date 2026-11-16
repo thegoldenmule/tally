@@ -14,7 +14,7 @@ import type {
   Proposal,
   Task,
 } from '@/api/types'
-import { MINUTE, duration, intersect, overlaps, parseInstant, subtract, union, type Instant, type Interval } from '@/lib/intervals'
+import { MINUTE, duration, intersect, overlaps, parseDuration, parseInstant, subtract, union, type Instant, type Interval } from '@/lib/intervals'
 import { formatClock, formatDuration, formatRange } from '@/lib/time'
 import { joinSpans, mergeSpans } from './geometry'
 import {
@@ -28,6 +28,7 @@ import {
   laneProjectName,
   laneRoot,
   normPath,
+  repoProjectName,
   type RepoRef,
 } from './projectLanes'
 
@@ -119,8 +120,6 @@ export interface TLLane {
   detail?: string
   /** Focusable blocks in time order. */
   blocks: TLBlock[]
-  /** A project lane's commits (deduplicated, in time order): evidence, never drawn or focusable. */
-  commits?: TLBlock[]
   underlays: TLUnderlay[]
   /** All-day meetings, shown as chips in the lane header. */
   chips: string[]
@@ -136,8 +135,6 @@ export interface Catalog {
    * what a directory rule would reach. Undefined when the list cannot be read.
    */
   repos?: RepoRef[]
-  /** The repo list is still loading: commits it would place are held back. */
-  reposPending?: boolean
 }
 
 /** The project/task label of a key, e.g. "Acme API · Development", or "No project". */
@@ -156,19 +153,63 @@ export function entryProjectLabel(e: Pick<Entry, 'project_id' | 'task_id' | 'bil
 
 const t = parseInstant
 
-/** Options of {@link buildLanes}. */
-export interface LaneOptions {
-  /**
-   * The snap grid in minutes (the day view's grid, else the day's `grid_minutes`, else 15): a
-   * project lane joins spans of one mapping across a pause at most this long.
-   */
-  gridMinutes?: number
+/** The engine's default `idle_threshold`. */
+const DEFAULT_IDLE = 10 * MINUTE
+
+/**
+ * The longest pause a project lane's span joins across without attention: the engine's
+ * `idle_threshold`, the pause it bridges within a session as continuous work (PLAN.md §6.1 step 1).
+ */
+function idleThreshold(day: DayModel): number {
+  try {
+    return day.settings?.idle_threshold ? parseDuration(day.settings.idle_threshold) : DEFAULT_IDLE
+  } catch {
+    return DEFAULT_IDLE
+  }
+}
+
+/**
+ * The day's commits as evidence blocks, one per sha (a worktree logs its main repo's history too:
+ * the copy from outside a worktree wins), in time order. Read from the day, not the lanes, so a
+ * commit in a repo with no Claude activity is evidence too.
+ */
+export function dayCommits(day: DayModel, cat: Catalog): TLBlock[] {
+  const tz = day.timezone
+  const rootOf = (c: CommitMarker) => commitRepoRoot(c, day.lanes.claude, cat.repos)
+  const inWorktree = (c: CommitMarker) => isWorktree(rootOf(c) ?? '')
+  const bySha = new Map<string, CommitMarker>()
+  for (const c of day.lanes.commits) {
+    const prev = bySha.get(c.sha)
+    if (!prev || (inWorktree(prev) && !inWorktree(c))) bySha.set(c.sha, c)
+  }
+  return [...bySha.values()]
+    .map((c) => {
+      const at = t(c.at)
+      const lane = day.lanes.claude.find((l) => l.key === c.repo_id)
+      const repo = cat.repos?.find((r) => r.id === c.repo_id)
+      const name = lane ? laneProjectName(lane) : repo ? repoProjectName(repo) : undefined
+      return {
+        id: `commit:${c.sha}`,
+        laneId: '',
+        sourceKey: c.repo_id,
+        kind: 'commit' as const,
+        start: at,
+        end: at,
+        title: c.subject,
+        label: `Commit ${c.sha.slice(0, 7)}${name ? ` in ${name}` : ''}: ${c.subject}, ${formatClock(at, tz)}`,
+        hover: `${c.sha.slice(0, 7)} ${c.subject}`,
+        roleDescription: 'commit',
+        conflictIds: [],
+        ref: c,
+      }
+    })
+    .sort(byStart)
 }
 
 /** Builds the lanes for a day. `entries` is the optimistic entry list (may differ from day.entries). */
-export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hiddenProposals: ReadonlySet<string>, opts: LaneOptions = {}): TLLane[] {
+export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hiddenProposals: ReadonlySet<string>): TLLane[] {
   const tz = day.timezone
-  const joinMinutes = opts.gridMinutes ?? day.settings?.grid_minutes ?? 15
+  const idle = idleThreshold(day)
   const conflictsFor = (pred: (c: Conflict) => boolean) => day.conflicts.filter(pred).map((c) => c.id)
   const lanes: TLLane[] = []
 
@@ -230,9 +271,9 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
   const repos = cat.repos
   const rootOf = (c: CommitMarker) => commitRepoRoot(c, day.lanes.claude, repos)
   for (const c of day.lanes.commits) {
-    // A commit whose repo is still loading, unknown, or a folder without Claude activity is left out.
-    const place = commitPlace(c, day.lanes.claude, repos, cat.reposPending)
-    const g = typeof place === 'object' ? groups.get(place.group) : undefined
+    // A commit whose repo is unknown (or still loading), or in a folder without Claude activity, is left out.
+    const place = commitPlace(c, day.lanes.claude, repos)
+    const g = place ? groups.get(place.group) : undefined
     if (!g) continue
     g.commits.push(c)
     const root = rootOf(c)
@@ -318,7 +359,7 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
       }
     })
     commits.sort(byStart)
-    const spans = spanBlocks(turns, attention, commits, { name, laneId: id, colour, joinMinutes }, day.conflicts, cat, tz)
+    const spans = spanBlocks(turns, attention, commits, { name, laneId: id, colour, idle }, day.conflicts, cat, tz)
     const paths = [...new Set([...g.claude.map((l) => laneRoot(l) ?? l.label), ...g.repoRoots])]
     lanes.push({
       id,
@@ -334,7 +375,6 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
       underlays: subtract(union(attention.map(iv)), union(spans.map((b) => ({ start: b.start, end: b.end })))).filter((u) => duration(u) >= MINUTE)
         .map((u) => ({ ...u, colour })),
       blocks: spans,
-      commits,
     })
   })
 
@@ -471,17 +511,18 @@ interface SpanLane {
   name: string
   laneId: string
   colour: number
-  /** Pauses up to this many minutes (rounded to the minute) join. */
-  joinMinutes: number
+  /** Pauses up to this long (ms) join: the engine's `idle_threshold`. */
+  idle: number
 }
 
 /**
  * A project lane's spans: one block per stretch of work with one mapping. Turns that overlap or
  * touch merge, cut into pieces where the mapping of the time changes; then consecutive pieces with
- * the same mapping join across the pause between them when it is at most the grid, or whatever its
- * length when the engine's attention of that mapping covers it (the engine counted that time). A
- * change of mapping always ends a span. A span covers its whole stretch, pauses included, and its
- * active time counts only its pieces and its mapping's attention.
+ * the same mapping join across the pause between them when it is at most the engine's
+ * `idle_threshold` and no attention of another mapping reaches into it, or whatever its length
+ * when the lane's attention of each of its mappings covers it. A change of mapping always ends a
+ * span. A span covers its whole stretch, pauses included, and its active time counts only its
+ * pieces and its mappings' attention: time with Claude activity, not the engine's weighted minutes.
  *
  * The mapping of a stretch is the engine's: the lane's attention blocks are the time the engine's
  * sweep gave each session (PLAN.md §6.1 step 2, under `parallel_attribution`) with the winner's
@@ -522,22 +563,23 @@ function spanBlocks(
     return mapping(latest.key!)
   }
   const mapsOf = (group: string) => (group.startsWith(MIXED) ? (JSON.parse(group.slice(MIXED.length)) as string[]) : [group])
-  // The attention of a group's mappings, as disjoint intervals.
+  // The attention of some mappings, as disjoint intervals.
   const attOf = new Map<string, Interval[]>()
-  const attentionOf = (group: string) => {
-    let a = attOf.get(group)
-    if (!a) {
-      const maps = mapsOf(group)
-      attOf.set(group, (a = union(att.filter((x) => maps.includes(x.mapping)))))
-    }
+  const attentionOf = (maps: readonly string[]) => {
+    const k = JSON.stringify(maps)
+    let a = attOf.get(k)
+    if (!a) attOf.set(k, (a = union(att.filter((x) => maps.includes(x.mapping)))))
     return a
   }
+  const covers = (a: readonly Interval[], gap: Interval) => a.some((x) => x.start <= gap.start && x.end >= gap.end)
   const pieces = mergeSpans(turns, groupAt, att.flatMap((a) => [a.start, a.end]))
-  const runs = joinSpans(
-    pieces,
-    (gap) => Math.round(duration(gap) / MINUTE) <= lane.joinMinutes,
-    (group, gap) => attentionOf(group).some((a) => a.start <= gap.start && a.end >= gap.end),
-  )
+  const runs = joinSpans(pieces, (group, gap) => {
+    const maps = mapsOf(group)
+    // Counted by the engine for every mapping of the group: joins whatever its length.
+    if (maps.every((m) => covers(attentionOf([m]), gap))) return true
+    // A short pause, unless another mapping's attention reaches into it.
+    return duration(gap) <= lane.idle && !att.some((a) => !maps.includes(a.mapping) && overlaps(a, gap))
+  })
   const byId = new Map(conflicts.map((c) => [c.id, c]))
   const ownerOf = (s: (typeof pieces)[number]) => {
     const maps = mapsOf(s.group)
@@ -576,7 +618,7 @@ function spanBlocks(
       ),
     ]
     // Active time: the pieces, plus the attention of this mapping inside the span.
-    const counted = intersect(union([...parts, ...attentionOf(first.group)].map((x) => ({ start: x.start, end: x.end }))), [{ start, end }])
+    const counted = intersect(union([...parts, ...attentionOf(maps)].map((x) => ({ start: x.start, end: x.end }))), [{ start, end }])
     const active = counted.reduce((sum, x) => sum + duration(x), 0)
     // Commits made during the span; one at the instant two spans meet goes to the earlier.
     const mine = commits.filter((c) => c.start >= start && c.start <= end && !placed.has(c.id))

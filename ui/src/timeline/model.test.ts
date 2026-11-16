@@ -8,7 +8,7 @@ import { parseInstant } from '@/lib/intervals'
 import { scenarios } from '@/mocks/fixtures'
 import { buildLanes, type Catalog, type TLBlock } from './model'
 import type { RepoRef } from './projectLanes'
-import { ruleFrom, withTurns } from './SelectionPanel'
+import { evidenceFor, ruleFrom, withTurns } from './SelectionPanel'
 
 const TERN = '/Users/x/projects/work/tern-pilot'
 const WT4 = `${TERN}/.claude/worktrees/lmt-4`
@@ -56,8 +56,8 @@ describe('buildLanes project lanes', () => {
       ['tern-pilot', 'Claude activity in tern-pilot', 'claude', 0],
       ['acme-api', 'Claude activity in acme-api', 'claude', 1],
     ])
-    // acme-web only has a commit that day: no lane, and no block anywhere.
-    expect(lanes.flatMap((l) => [...l.blocks, ...(l.commits ?? [])]).some((b) => b.id.includes('ccccccc3'))).toBe(false)
+    // acme-web only has a commit that day: no lane, and in no span.
+    expect(lanes.flatMap((l) => l.blocks.flatMap((b) => [b, ...(b.commits ?? [])])).some((b) => b.id.includes('ccccccc3'))).toBe(false)
   })
 
   it('folds worktree lanes in: overlapping turns become one span that keeps each turn’s source key', () => {
@@ -79,23 +79,15 @@ describe('buildLanes project lanes', () => {
     expect(tern.detail).toBe(`${TERN}\n${WT4}`)
   })
 
-  it('keeps each commit as evidence of its lane and of the span it was made in, never as a block', () => {
+  it('keeps each commit as evidence of the span it was made in, never as a block', () => {
     expect(projects.flatMap((l) => l.blocks.map((b) => b.kind))).toEqual(['span', 'span'])
-    expect(projects[1].commits!.map((b) => b.id)).toEqual(['commit:project:/src/acme-api:aaaaaaa1'])
-    expect(projects[1].commits![0].label).toMatch(/^Commit aaaaaaa in acme-api: subject aaaaaaa1, /)
     expect(projects[1].blocks[0].commits!.map((b) => b.id)).toEqual(['commit:project:/src/acme-api:aaaaaaa1'])
+    expect(projects[1].blocks[0].commits![0].label).toMatch(/^Commit aaaaaaa in acme-api: subject aaaaaaa1, /)
     expect(projects[0].blocks[0].commits!.map((b) => b.id)).toEqual([`commit:project:${TERN}:bbbbbbb2`])
   })
 
-  it('holds back commits it cannot place while the repo list loads', () => {
-    expect(projectLanes(day, { ...catalog, reposPending: true }).map((l) => [l.id, l.commits!.length])).toEqual([
-      [`project:${TERN}`, 0],
-      ['project:/src/acme-api', 1],
-    ])
-  })
-
-  it('leaves out commits of unknown repos, with no "Other commits" lane', () => {
-    expect(projectLanes(day).map((l) => [l.id, l.commits!.map((b) => b.id)])).toEqual([
+  it('leaves out commits of repos it cannot place (unknown, or the repo list not read yet), with no "Other commits" lane', () => {
+    expect(projectLanes(day).map((l) => [l.id, l.blocks.flatMap((b) => b.commits!.map((c) => c.id))])).toEqual([
       [`project:${TERN}`, []],
       ['project:/src/acme-api', ['commit:project:/src/acme-api:aaaaaaa1']],
     ])
@@ -114,9 +106,9 @@ describe('commits the main repo and its worktrees both log', () => {
 
   it('shows each sha once per lane, preferring the copy from outside the worktree, with unique ids', () => {
     const [lane] = projectLanes(day, { ...catalog, repos })
-    const ids = lane.commits!.map((b) => b.id)
-    expect(ids).toEqual([`commit:project:${TERN}:dddddddd`, `commit:project:${TERN}:eeeeeeee`])
-    expect(lane.commits!.find((b) => b.id.endsWith(':dddddddd'))!.sourceKey).toBe('r-tern')
+    const commits = lane.blocks[0].commits!
+    expect(commits.map((b) => b.id)).toEqual([`commit:project:${TERN}:dddddddd`, `commit:project:${TERN}:eeeeeeee`])
+    expect(commits.find((b) => b.id.endsWith(':dddddddd'))!.sourceKey).toBe('r-tern')
     expect(lane.blocks[0].hover).toMatch(/ · 2 commits\n/)
   })
 })
@@ -127,8 +119,8 @@ describe('commit ids', () => {
       [{ key: 'r-wt', label: 'lmt-4', repo_root: WT4, blocks: [turn('2026-11-02T15:00:00Z', '2026-11-02T15:30:00Z', 's1')] }],
       [commit('dddddddd', 'r-wt', '2026-11-02T15:10:00Z'), commit('dddddddd', 'r-tern', '2026-11-02T15:10:00Z')],
     )
-    const commitsOf = (cat: Catalog) => projectLanes(day, cat).flatMap((l) => l.commits!.map((b) => [b.id, b.sourceKey]))
-    const loading = commitsOf({ ...catalog, reposPending: true })
+    const commitsOf = (cat: Catalog) => projectLanes(day, cat).flatMap((l) => l.blocks.flatMap((b) => b.commits!.map((c) => [c.id, c.sourceKey])))
+    const loading = commitsOf(catalog)
     const loaded = commitsOf({ ...catalog, repos: [{ id: 'r-tern', name: 'tern-pilot', root: TERN }, { id: 'r-wt', name: 'lmt-4', root: WT4 }] })
     expect(loading).toEqual([[`commit:project:${TERN}:dddddddd`, 'r-wt']])
     expect(loaded).toEqual([[`commit:project:${TERN}:dddddddd`, 'r-tern']])
@@ -449,32 +441,62 @@ describe('joining a lane’s spans across pauses', () => {
   const P1nb: ProjectKey = { project_id: 'p1', billable: false }
   const at = (hm: string) => `2026-11-02T${hm}:00Z`
   const att = (start: string, end: string, session: string, key: ProjectKey): ActivityBlock => ({ ...turn(start, end, session, key), kind: 'attention', prompt_id: undefined })
-  const laneOf = (blocks: ActivityBlock[], commits: CommitMarker[] = [], gridMinutes?: number) => {
+  const laneOf = (blocks: ActivityBlock[], commits: CommitMarker[] = [], settings: Partial<DayModel['settings']> = {}) => {
     const day = withLanes([{ key: 'r-tern', label: 'tern-pilot', repo_root: TERN, blocks }], commits)
-    return buildLanes(day, day.entries, catalog, new Set(), { gridMinutes }).filter((l) => l.kind === 'project')[0]
+    return projectLanes({ ...day, settings: { ...day.settings, ...settings } })[0]
   }
   const rangesOf = (lane: { blocks: TLBlock[] }) =>
     lane.blocks.map((b) => [new Date(b.start).toISOString().slice(11, 16), new Date(b.end).toISOString().slice(11, 16), b.key?.project_id, b.turns!.length])
   const T = (s: string) => `turn:r-tern:${s}:${s}-p`
 
-  it('joins a pause up to the grid (15 minutes by default, to the minute) and not a longer one', () => {
+  it('joins a pause up to the engine’s idle_threshold (10 minutes by default) and not a longer one', () => {
+    expect(base.settings.idle_threshold).toBe('10m')
     const pause = (start: string) => rangesOf(laneOf([turn(at('15:00'), at('15:30'), 's1', P1), turn(start, at('16:00'), 's2', P1)]))
-    expect(pause(at('15:44'))).toEqual([['15:00', '16:00', 'p1', 2]])
-    // 15 minutes and a few ms (a prompt's timestamp) is still 15 minutes.
-    expect(pause('2026-11-02T15:45:00.018Z')).toEqual([['15:00', '16:00', 'p1', 2]])
-    expect(pause(at('15:46'))).toEqual([
+    expect(pause(at('15:39'))).toEqual([['15:00', '16:00', 'p1', 2]])
+    expect(pause(at('15:40'))).toEqual([['15:00', '16:00', 'p1', 2]])
+    expect(pause('2026-11-02T15:40:00.018Z')).toEqual([
       ['15:00', '15:30', 'p1', 1],
-      ['15:46', '16:00', 'p1', 1],
+      ['15:40', '16:00', 'p1', 1],
     ])
   })
 
-  it('takes the threshold from the grid it is given, else the day’s grid_minutes', () => {
+  it('takes the threshold from idle_threshold, never from the snap grid', () => {
     const blocks = [turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:30'), at('15:40'), 's2', P1)]
     expect(laneOf(blocks).blocks).toHaveLength(2)
-    expect(laneOf(blocks, [], 30).blocks).toHaveLength(1)
-    expect(laneOf(blocks, [], 5).blocks).toHaveLength(2)
-    const day = { ...withLanes([{ key: 'r-tern', label: 'tern-pilot', repo_root: TERN, blocks }], []), settings: { ...base.settings, grid_minutes: 30 as const } }
-    expect(projectLanes(day)[0].blocks).toHaveLength(1)
+    expect(laneOf(blocks, [], { idle_threshold: '30m' }).blocks).toHaveLength(1)
+    expect(laneOf(blocks, [], { idle_threshold: '5m' }).blocks).toHaveLength(2)
+    expect(laneOf(blocks, [], { grid_minutes: 60 }).blocks).toHaveLength(2)
+    expect(laneOf([turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:15'), at('15:20'), 's2', P1)], [], { grid_minutes: 5 }).blocks).toHaveLength(1)
+  })
+
+  it('does not join a short pause another mapping’s attention reaches into, and shows that attention as a band', () => {
+    // s1 and s3 map to p1 with a 10-minute pause, but p2's session s2 held the attention then.
+    const lane = laneOf([turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:20'), at('15:30'), 's3', P1), att(at('15:10'), at('15:20'), 's2', P2)])
+    expect(rangesOf(lane)).toEqual([
+      ['15:00', '15:10', 'p1', 1],
+      ['15:20', '15:30', 'p1', 1],
+    ])
+    expect(lane.underlays.map((u) => [u.start, u.end])).toEqual([[parseInstant(at('15:10')), parseInstant(at('15:20'))]])
+    // Partly is enough to refuse.
+    expect(laneOf([turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:20'), at('15:30'), 's3', P1), att(at('15:12'), at('15:14'), 's2', P2)]).blocks).toHaveLength(2)
+  })
+
+  it('joins a long pause of time two projects shared only when the attention of both covers it', () => {
+    // split_even: s1 (p1) and s2 (p2) share 15:00–15:10 and 15:40–15:50, a 30-minute pause between.
+    const shared = (start: string, end: string) => [
+      turn(at(start), at(end), 's1', P1),
+      turn(at(start), at(end), 's2', P2),
+      { ...att(at(start), at(end), 's1', P1), weight: 0.5 },
+      { ...att(at(start), at(end), 's2', P2), weight: 0.5 },
+    ]
+    const both = [...shared('15:00', '15:10'), ...shared('15:40', '15:50')]
+    const oneSide = laneOf([...both, att(at('15:10'), at('15:40'), 's1', P1)])
+    expect(rangesOf(oneSide)).toEqual([
+      ['15:00', '15:10', undefined, 2],
+      ['15:40', '15:50', undefined, 2],
+    ])
+    const bothSides = laneOf([...both, { ...att(at('15:10'), at('15:40'), 's1', P1), weight: 0.5 }, { ...att(at('15:10'), at('15:40'), 's2', P2), weight: 0.5 }])
+    expect(rangesOf(bothSides)).toEqual([['15:00', '15:50', undefined, 4]])
   })
 
   it('joins a pause of any length that the engine’s attention of the same mapping covers, with no band left over', () => {
@@ -581,10 +603,49 @@ describe('joining a lane’s spans across pauses', () => {
     expect(first.label).toMatch(/, 20 min active, 2 commits, maps to p1$/)
     expect(first.commits!.map((c) => c.hover)).toEqual(['aaaaaaa subject aaaaaaa1', 'bbbbbbb subject bbbbbbb2'])
     expect(second.hover).toMatch(/ · 1 commit\n/)
-    // A commit outside every span is still the lane's evidence (for entries), in no span.
-    expect(lane.commits!.map((c) => c.id.slice(-8))).toEqual(['aaaaaaa1', 'bbbbbbb2', 'ccccccc3', 'ddddddd4'])
+    // A commit outside every span is in none.
+    expect(lane.blocks.flatMap((b) => b.commits!.map((c) => c.id.slice(-8)))).toEqual(['aaaaaaa1', 'bbbbbbb2', 'ccccccc3'])
     const none = laneOf([turn(at('15:00'), at('15:10'), 's1', P1)])
     expect(none.blocks[0].hover).not.toMatch(/commit/)
     expect(none.blocks[0].commits).toEqual([])
+  })
+
+  it('counts a commit at the instant two flush spans meet once, in the earlier span', () => {
+    const lane = laneOf([turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:10'), at('15:20'), 's2', P2)], [commit('aaaaaaa1', 'r-tern', at('15:10'))])
+    expect(lane.blocks.map((b) => [b.key?.project_id, b.joined, b.commits!.map((c) => c.id.slice(-8))])).toEqual([
+      ['p1', { before: false, after: true }, ['aaaaaaa1']],
+      ['p2', { before: true, after: false }, []],
+    ])
+    expect(lane.blocks[1].hover).not.toMatch(/commit/)
+  })
+})
+
+describe('evidence for an entry', () => {
+  const at = (hm: string) => `2026-11-02T${hm}:00Z`
+  const day = withLanes(
+    [{ key: 'r-api', label: 'acme-api', repo_root: '/src/acme-api', blocks: [turn(at('15:00'), at('15:30'), 's1')] }],
+    [commit('aaaaaaa1', 'r-api', at('15:10')), commit('ccccccc3', 'r-web', at('16:10')), commit('ccccccc3', 'r-web-wt', at('16:10')), commit('ddddddd4', 'r-web', at('18:00'))],
+  )
+  const repos: RepoRef[] = [
+    { id: 'r-web', name: 'acme-web', root: '/src/acme-web' },
+    { id: 'r-web-wt', name: 'w1', root: '/src/acme-web/.claude/worktrees/w1' },
+  ]
+  const cat = { ...catalog, repos }
+  const lanes = buildLanes(day, day.entries, cat, new Set())
+
+  it('lists the day’s commits in its range once per sha, also from a repo with no Claude activity', () => {
+    const ev = evidenceFor({ start: parseInstant(at('15:00')), end: parseInstant(at('17:00')) }, lanes, day, cat)
+    const commits = ev.filter((b) => b.kind === 'commit')
+    expect(commits.map((b) => [b.id, b.sourceKey])).toEqual([
+      ['commit:aaaaaaa1', 'r-api'],
+      ['commit:ccccccc3', 'r-web'],
+    ])
+    expect(commits[1].label).toMatch(/^Commit ccccccc in acme-web: subject ccccccc3, /)
+    expect(ev.some((b) => b.kind === 'turn')).toBe(true)
+  })
+
+  it('names an unknown repo’s commit without a repo', () => {
+    const ev = evidenceFor({ start: parseInstant(at('16:00')), end: parseInstant(at('17:00')) }, lanes, day, catalog)
+    expect(ev.map((b) => b.label)).toEqual([expect.stringMatching(/^Commit ccccccc: subject ccccccc3, /)])
   })
 })

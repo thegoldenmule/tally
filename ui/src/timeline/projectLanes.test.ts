@@ -87,9 +87,8 @@ describe('commitPlace', () => {
   })
   it('is pending while the repo list loads, and unknown when it cannot be read or lacks the repo', () => {
     expect(commitPlace({ repo_id: 'r-web' }, lanes, repos)).toMatchObject({ group: '/src/acme-web', name: 'acme-web' })
-    expect(commitPlace({ repo_id: 'r-web' }, lanes, undefined, true)).toBe('pending')
-    expect(commitPlace({ repo_id: 'r-web' }, lanes, undefined)).toBe('unknown')
-    expect(commitPlace({ repo_id: 'r-gone' }, lanes, repos)).toBe('unknown')
+    expect(commitPlace({ repo_id: 'r-web' }, lanes, undefined)).toBeUndefined()
+    expect(commitPlace({ repo_id: 'r-gone' }, lanes, repos)).toBeUndefined()
   })
 })
 

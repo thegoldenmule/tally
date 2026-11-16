@@ -12,7 +12,7 @@ import { overlaps, parseInstant, type Instant, type Interval } from '@/lib/inter
 import { clockValue, formatClock, formatClockAt, formatDuration, formatInputTime, formatRange, fromWallClock, isAmbiguousClock, parseClockText, wallClockCandidates, zoneAbbrev } from '@/lib/time'
 import type { DayCommands } from './commands'
 import { entryInterval } from './entryOps'
-import { entryIdOf, findBlock, keyLabel, type Catalog, type TLBlock, type TLLane } from './model'
+import { dayCommits, entryIdOf, findBlock, keyLabel, type Catalog, type TLBlock, type TLLane } from './model'
 import { dirReach, isBroad } from './dirReach'
 import { isWorktree, normPath, projectFolder, projectRoot, type RepoRef } from './projectLanes'
 import { RememberThisDialog } from './RememberThisDialog'
@@ -225,11 +225,12 @@ export function withTurns(blocks: readonly TLBlock[], which: 'turns' | 'owners' 
 }
 
 /**
- * Evidence overlapping a range, from the lanes (for entries, which carry no evidence of their
- * own): meetings, the turns of each span, and the project lanes' commits.
+ * Evidence overlapping a range (for entries, which carry no evidence of their own): meetings and
+ * the turns of each span from the lanes, and the day's commits, one per sha, whether or not their
+ * repo has a lane.
  */
-function evidenceFor(range: Interval, lanes: TLLane[]): TLBlock[] {
-  const blocks = lanes.filter((l) => l.kind === 'calendar' || l.kind === 'project').flatMap((l) => [...l.blocks, ...(l.commits ?? [])])
+export function evidenceFor(range: Interval, lanes: TLLane[], day: DayModel, catalog: Catalog): TLBlock[] {
+  const blocks = [...lanes.filter((l) => l.kind === 'calendar' || l.kind === 'project').flatMap((l) => l.blocks), ...dayCommits(day, catalog)]
   return withTurns(blocks).filter((b) =>
     b.kind === 'commit' ? b.start >= range.start && b.start < range.end : !b.muted && overlaps(range, { start: b.start, end: b.end }),
   )
@@ -398,7 +399,7 @@ function EntryPanel(p: SelectionPanelProps & { block: TLBlock; onRemember: OnRem
   const [rangeError, setRangeError] = useState<string>()
   if (!entry) return null
   const range = entryInterval(entry)
-  const evidence = evidenceFor(range, p.lanes)
+  const evidence = evidenceFor(range, p.lanes, p.day, p.catalog)
   // A new entry the server has not confirmed yet (temporary id) is read-only here for that moment:
   // the panel is keyed by block id, so its fields are replaced when the server id arrives, and
   // text typed meanwhile would be lost. The status line says why. (Keys and gestures on the
@@ -501,7 +502,8 @@ function EvidencePanel(p: SelectionPanelProps & { block: TLBlock; onRemember: On
   const tz = p.day.timezone
   const [projectId, setProjectId] = useState(b.key?.project_id)
   const [taskId, setTaskId] = useState(b.key?.task_id)
-  const evidence = b.kind === 'proposal' ? evidenceFor({ start: b.start, end: b.end }, p.lanes) : withTurns([b])
+  const commitsId = useId()
+  const evidence = b.kind === 'proposal' ? evidenceFor({ start: b.start, end: b.end }, p.lanes, p.day, p.catalog) : withTurns([b])
   return (
     <>
       <div>
@@ -546,11 +548,11 @@ function EvidencePanel(p: SelectionPanelProps & { block: TLBlock; onRemember: On
         </section>
       )}
       {b.kind === 'span' && !!b.commits?.length && (
-        <section aria-labelledby="commits-h" className="flex flex-col gap-2">
-          <h3 id="commits-h" className="text-xs font-semibold">
+        <section aria-labelledby={commitsId} className="flex flex-col gap-2">
+          <h3 id={commitsId} className="text-xs font-semibold">
             Commits
           </h3>
-          <ul aria-label="Commits" className="flex flex-col gap-1.5">
+          <ul className="flex flex-col gap-1.5">
             {b.commits.map((c) => (
               <li key={c.id} className="rounded-md border px-2 py-1">
                 <span className="block">

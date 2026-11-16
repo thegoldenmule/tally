@@ -99,27 +99,26 @@ export function repoProjectName(repo: RepoRef): string {
   return repo.name || repo.id
 }
 
-/** Where a commit goes: a group (with the name to use if it starts one), or undecided. */
-export type CommitPlace = { group: string; name: string; root?: string } | 'pending' | 'unknown'
+/** Where a commit goes: a group, with its name. */
+export type CommitPlace = { group: string; name: string; root?: string }
 
 /**
  * The group a commit belongs to: the group of the Claude lane keyed by its repo id; else its
  * repo's project folder (the root with any worktree suffix removed), which is the group of every
- * Claude lane in that folder or its worktrees. Without the repo it is 'pending' while the repo
- * list loads and 'unknown' once it cannot be read or does not have the repo.
+ * Claude lane in that folder or its worktrees. Undefined when the repo list does not have the
+ * repo (or cannot be read, or is still loading).
  */
 export function commitPlace(
   c: Pick<CommitMarker, 'repo_id'>,
   lanes: readonly Pick<ActivityLane, 'key' | 'label' | 'repo_root'>[],
   repos: readonly RepoRef[] | undefined,
-  reposPending = false,
-): CommitPlace {
+): CommitPlace | undefined {
   const byKey = lanes.find((l) => l.key === c.repo_id)
   if (byKey) return { group: laneGroupKey(byKey), name: laneProjectName(byKey), root: laneRoot(byKey) && laneGroupKey(byKey) }
   const repo = repos?.find((r) => r.id === c.repo_id)
   if (repo?.root) return { group: projectRoot(repo.root), name: repoProjectName(repo), root: projectRoot(repo.root) }
   if (repo) return { group: repo.id, name: repoProjectName(repo) }
-  return reposPending ? 'pending' : 'unknown'
+  return undefined
 }
 
 /** The root of a commit's repo: the lane keyed by its repo id, else the known repo. */
