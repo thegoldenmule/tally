@@ -1,11 +1,11 @@
 // Unit tests for the timeline's pure logic: edit maths, selection, pointer machine, undo stack,
-// optimistic overlay and result merging.
+// optimistic overlay, result merging, and the geometry of rows, spans and the view window.
 import { describe, expect, it } from 'vitest'
 import type { DayModel, Entry } from '@/api/types'
 import { formatInstant as f, parseInstant as t } from '@/lib/intervals'
 import { mergeResult } from './commands'
 import * as ops from './entryOps'
-import { packRows, viewWindow } from './geometry'
+import { mergeSpans, packRows, viewWindow } from './geometry'
 import { applyOps, hiddenProposals, type PendingOp } from './overlay'
 import { DRAG_THRESHOLD, beginPress, endPress, updatePress } from './pointer'
 import { emptySelection, selectedOf, selectionReducer } from './selection'
@@ -233,5 +233,41 @@ describe('geometry', () => {
     expect(fmt(viewWindow(day, 'work'))).toEqual(['2026-11-02T13:00:00Z', '2026-11-03T01:00:00Z'])
     expect(fmt(viewWindow(day, 'work', [iv('2026-11-02T07:10:00Z', '2026-11-02T08:00:00Z')]))).toEqual(['2026-11-02T06:00:00Z', '2026-11-03T01:00:00Z'])
     expect(fmt(viewWindow(day, 'day'))).toEqual(['2026-11-02T06:00:00Z', '2026-11-03T06:00:00Z'])
+  })
+})
+
+describe('mergeSpans', () => {
+  const item = (id: string, start: number, end: number, group = 'a') => ({ id, start, end, group })
+  const spans = (items: ReturnType<typeof item>[]) =>
+    mergeSpans(items, (x) => x.group).map((s) => [s.start, s.end, s.group, s.items.map((x) => x.id).join(' ')])
+
+  it('merges overlapping and touching items, and keeps gaps', () => {
+    expect(spans([item('b', 5, 15), item('a', 0, 10), item('c', 15, 20), item('d', 30, 40)])).toEqual([
+      [0, 20, 'a', 'a b c'],
+      [30, 40, 'a', 'd'],
+    ])
+  })
+
+  it('lists an item covered by later ones', () => {
+    expect(spans([item('long', 0, 30), item('x', 0, 10), item('y', 5, 8)])).toEqual([[0, 30, 'a', 'long x y']])
+  })
+
+  it('splits where the group of the most recently started item changes, leaving no overlap', () => {
+    expect(spans([item('a', 0, 60, 'p1'), item('b', 30, 45, 'p2')])).toEqual([
+      [0, 30, 'p1', 'a'],
+      [30, 45, 'p2', 'b'],
+      [45, 60, 'p1', 'a'],
+    ])
+    expect(spans([item('a', 0, 30, 'p1'), item('b', 30, 60, 'p2')])).toEqual([
+      [0, 30, 'p1', 'a'],
+      [30, 60, 'p2', 'b'],
+    ])
+  })
+
+  it('keeps an empty item', () => {
+    expect(spans([item('a', 0, 10), item('z', 5, 5), item('w', 20, 20)])).toEqual([
+      [0, 10, 'a', 'a z'],
+      [20, 20, 'a', 'w'],
+    ])
   })
 })
