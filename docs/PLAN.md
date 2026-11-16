@@ -580,10 +580,9 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
 - **Header:** date navigation, zoom (work hours or 24 h), grid selector (5/6/10/15/30/60, matching Appendix B), day total and per-project totals, day status, buttons "Accept all suggestions", "Approve day"/"Reopen day" and "Export".
 - **Lanes, top to bottom:**
   1. Calendar.
-  2. Claude activity, one sub-lane per repo, coloured, showing turns and the bridged attention.
-  3. Git commits, as point markers.
-  4. Suggested: engine proposals as ghost blocks, with ✓ accept and ✕ dismiss. Confidence shows as border style.
-  5. Timesheet: solid, editable entries. Gap regions are hatched within work hours.
+  2. One lane per project, coloured: its Claude turns, the bridged attention, and its git commits as point markers. The header shows the project name (no path) with a Claude badge, or a commit badge when the project only has commits that day. The UI groups the engine's attribution keys (repo id or `dir:<path>`) by project name, counting a Claude Code worktree (`<project>/.claude/worktrees/<name>`) as its project; a commit goes to the lane with its repo id, else the lane whose folder is at or below its repo's root, else a lane of its own. Presentation only: attribution still runs per key, each block keeps its key, and the API's lanes are unchanged.
+  3. Suggested: engine proposals as ghost blocks, with ✓ accept and ✕ dismiss. Confidence shows as border style.
+  4. Timesheet: solid, editable entries. Gap regions are hatched within work hours.
 - **Right panel (selection):**
   - Project/task picker, description, billable toggle.
   - Start and end time inputs. These are the non-drag alternative required by WCAG 2.5.7.
