@@ -11,7 +11,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { addDays } from '@/lib/intervals'
 import { formatHours, formatLongDate } from '@/lib/time'
 import { cn } from '@/lib/utils'
-import type { DayCommands } from '@/timeline/commands'
+import { canAcceptAll, type DayCommands } from '@/timeline/commands'
 import type { Zoom } from '@/timeline/geometry'
 import { keyLabel, type Catalog } from '@/timeline/model'
 import { useLocalToday, type Unresolved } from '@/timeline/review'
@@ -20,6 +20,8 @@ import type { DayActions } from './dayActions'
 /** Props of {@link DayHeader}. */
 export interface DayHeaderProps {
   day: DayModel
+  /** Proposals that pending accepts and dismisses consumed (hidden on the timeline). */
+  hiddenProposals: ReadonlySet<string>
   catalog: Catalog
   zoom: Zoom
   onZoom: (z: Zoom) => void
@@ -160,7 +162,7 @@ export function DayHeader(p: DayHeaderProps) {
             </Badge>
           )}
         </Toggle>
-        <Button size="sm" variant="outline" isDisabled={approved || day.proposals.length === 0} onPress={() => void p.commands.accept('all')}>
+        <Button size="sm" variant="outline" isDisabled={!canAcceptAll(day, p.hiddenProposals)} onPress={() => void p.commands.accept('all')}>
           Accept all suggestions
         </Button>
         {approved ? (

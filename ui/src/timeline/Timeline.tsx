@@ -1,16 +1,17 @@
 // The custom day timeline (PLAN.md §8.2, Appendix A.3): lanes of evidence above the editable
 // timesheet lane, one pointer state machine with setPointerCapture, and a full keyboard model.
 import { announce } from '@react-aria/live-announcer'
-import { CheckIcon, GitCommitHorizontalIcon, SquareTerminalIcon, TimerOffIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { CheckCheckIcon, CheckIcon, GitCommitHorizontalIcon, SquareTerminalIcon, TimerOffIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useKeyboard } from 'react-aria'
 import { Button as AriaButton, Dialog as AriaDialog, Menu, Popover } from 'react-aria-components'
 import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
 import { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu'
 import type { DayModel, Entry, Gap, GridMinutes, Proposal } from '@/api/types'
 import { overlaps, parseInstant, type Instant, type Interval } from '@/lib/intervals'
 import { formatClock, formatDuration, formatRange, zoneAbbrev } from '@/lib/time'
-import type { BaseVersions, DayCommands } from './commands'
+import { canAcceptAll, type BaseVersions, type DayCommands } from './commands'
 import { entryInterval, snapRange, splitPoint, stepMove, stepResize, nextEntry, type SnapContext } from './entryOps'
 import { axisLines, packRows, pct, timeAt, viewWindow, type Zoom } from './geometry'
 import { buildLanes, entryIdOf, findBlock, proposalIdOf, type BlockFilter, type Catalog, type TLBlock, type TLLane } from './model'
@@ -66,6 +67,21 @@ function laneHeight(lane: TLLane, rows: Rows): number {
   for (const r of rows.values()) deepest = Math.max(deepest, r.rows)
   return Math.max(LANE_HEIGHT.project, deepest * PROJECT_ROW_PX)
 }
+
+/**
+ * Suggested and Timesheet are the day's output (what you act on), set apart from the evidence
+ * lanes above them by a labelled gap, a tinted background and a stronger header.
+ */
+function isOutputLane(lane: TLLane): boolean {
+  return lane.kind === 'suggested' || lane.kind === 'timesheet'
+}
+
+/** The output section label's key among the measured header contents. */
+const SECTION_LABEL = '§output'
+/** The output section label's (and the gap above Suggested's track) height at normal text size. */
+const SECTION_GAP_PX = 20
+/** Room a lane header keeps around its content (its border box minus content), at least. */
+const HEADER_AIR_PX = 4
 
 /** The DOM id of a lane's header label (lane ids can hold any project name). */
 function laneLabelId(lane: TLLane): string {
@@ -144,6 +160,33 @@ export function Timeline(props: TimelineProps) {
       ),
     [lanes],
   )
+
+  // Each lane header's content height (and the output section label's), measured: with larger text
+  // or text spacing a header can need more than its lane's height, and then the lane grows with it
+  // so header and track stay aligned. Measured before paint (and again on every resize), so a
+  // header never shows overflowed for a frame.
+  const headerColRef = useRef<HTMLDivElement>(null)
+  const [headerMin, setHeaderMin] = useState<Record<string, number>>({})
+  useLayoutEffect(() => {
+    const col = headerColRef.current
+    if (!col) return
+    const measure = () => {
+      const next: Record<string, number> = {}
+      for (const el of Array.from(col.querySelectorAll<HTMLElement>('[data-header-content]'))) {
+        const box = el.parentElement!
+        next[el.dataset.headerContent!] = el.offsetHeight + (box.offsetHeight - box.clientHeight) + HEADER_AIR_PX
+      }
+      setHeaderMin((prev) => {
+        const keys = Object.keys(next)
+        return keys.length === Object.keys(prev).length && keys.every((k) => prev[k] === next[k]) ? prev : next
+      })
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(measure)
+    col.querySelectorAll('[data-header-content]').forEach((el) => ro.observe(el))
+    return () => ro.disconnect()
+  }, [lanes])
 
   const [rawFocusId, setFocusId] = useState<string | null>(null)
   const [laneMemory, setLaneMemory] = useState<Record<string, string>>({})
@@ -731,6 +774,10 @@ export function Timeline(props: TimelineProps) {
     return lane.blocks[0].id
   }
 
+  /** A lane is as tall as its layout needs, or as its header's content if that is taller (text zoom, text spacing). */
+  const laneHeightOf = (lane: TLLane) => Math.max(layout.get(lane.id)!.height, headerMin[lane.id] ?? 0)
+  const sectionGap = Math.max(SECTION_GAP_PX, headerMin[SECTION_LABEL] ?? 0)
+
   const hourLabels = axis.hours.map((h) => formatClock(h, tz))
   const dupes = new Set(hourLabels.filter((l, i) => hourLabels.indexOf(l) !== i))
   const nowPct = pct(now, view)
@@ -758,26 +805,46 @@ export function Timeline(props: TimelineProps) {
           })}
         </div>
       </div>
-      <div className="grid grid-cols-[9rem_minmax(0,1fr)]">
-        <div className="flex flex-col">
-          {lanes.map((lane) => (
-            <div
-              key={lane.id}
-              className={cn(
-                'flex flex-col justify-center truncate border-b pr-2 text-xs font-medium text-muted-foreground',
-                lane.colour !== undefined && `tl-repo-${lane.colour}`,
-              )}
-              style={{ height: layout.get(lane.id)!.height }}
-              title={lane.detail}
-              data-testid={`lane-header-${lane.id}`}
-            >
-              <span id={laneLabelId(lane)} className="flex min-w-0 items-center gap-1">
-                {lane.badge && <LaneBadge kind={lane.badge} />}
-                <span className="truncate">{lane.label}</span>
-              </span>
-              {lane.chips.length > 0 && <span className="truncate font-normal">All day: {lane.chips.join(', ')}</span>}
-            </div>
-          ))}
+      <div className="grid grid-cols-[9rem_minmax(0,1fr)]" style={{ '--tl-section-gap': `${sectionGap}px` } as React.CSSProperties}>
+        <div ref={headerColRef} className="flex flex-col">
+          {lanes.map((lane) => {
+            const output = isOutputLane(lane)
+            return (
+              <Fragment key={lane.id}>
+                {/* The output section starts at Suggested: this label is as tall as its track's top margin (--tl-section-gap). */}
+                {lane.kind === 'suggested' && (
+                  <div
+                    className="flex h-(--tl-section-gap) items-end pb-0.5 text-[0.625rem] font-semibold tracking-wide text-muted-foreground uppercase"
+                    data-testid="output-section-label"
+                  >
+                    <span data-header-content={SECTION_LABEL}>Your day</span>
+                  </div>
+                )}
+                <div
+                  className={cn(
+                    'flex flex-col justify-center border-b pr-2 text-xs',
+                    output
+                      ? cn('border-l-2 border-l-entry/70 bg-lane pl-2 font-semibold text-foreground', lane.kind === 'suggested' && 'border-t')
+                      : 'truncate font-medium text-muted-foreground',
+                    lane.colour !== undefined && `tl-repo-${lane.colour}`,
+                  )}
+                  style={{ height: laneHeightOf(lane) }}
+                  title={lane.detail}
+                  data-testid={`lane-header-${lane.id}`}
+                  data-section={output ? 'output' : 'evidence'}
+                >
+                  <div className="flex min-w-0 flex-col gap-0.5" data-header-content={lane.id}>
+                    <span id={laneLabelId(lane)} className="flex min-w-0 items-center gap-1">
+                      {lane.badge && <LaneBadge kind={lane.badge} />}
+                      <span className="truncate">{lane.label}</span>
+                    </span>
+                    {lane.chips.length > 0 && <span className="truncate font-normal">All day: {lane.chips.join(', ')}</span>}
+                    {lane.kind === 'suggested' && <AcceptShown day={day} lane={lane} hidden={hiddenProposals} filtered={!!filter} commands={commands} />}
+                  </div>
+                </div>
+              </Fragment>
+            )
+          })}
         </div>
         <div
           ref={tracksRef}
@@ -809,7 +876,7 @@ export function Timeline(props: TimelineProps) {
               key={lane.id}
               lane={lane}
               view={view}
-              height={layout.get(lane.id)!.height}
+              height={laneHeightOf(lane)}
               rows={layout.get(lane.id)!.rows}
               tabStop={tabStop(lane)}
               selected={selected}
@@ -979,7 +1046,7 @@ function LaneTrack(p: LaneTrackProps) {
       tabIndex={empty ? 0 : undefined}
       className={cn(
         'relative border-b outline-none focus-visible:ring-2 focus-visible:ring-ring',
-        lane.kind === 'timesheet' ? 'bg-lane' : '',
+        isOutputLane(lane) ? cn('bg-lane', lane.kind === 'suggested' && 'mt-(--tl-section-gap) border-t') : '',
         lane.colour !== undefined ? `tl-repo-${lane.colour}` : '',
       )}
       style={{ height }}
@@ -1014,6 +1081,49 @@ function LaneTrack(p: LaneTrackProps) {
       {p.createPreview && <Ghost range={p.createPreview} view={view} testId="create-preview" tz={p.tz} />}
       {p.dropPreview && <Ghost range={p.dropPreview} view={view} testId="drop-preview" tz={p.tz} />}
     </div>
+  )
+}
+
+/**
+ * The Suggested lane header's accept button. Unfiltered it is the toolbar's "Accept all
+ * suggestions" (the same command and enabled state); when review mode filters the lane it accepts
+ * exactly the suggestions the lane shows. Not a tab stop: the toolbar's button (and A on selected
+ * suggestions) covers keyboard users.
+ */
+function AcceptShown(p: { day: DayModel; lane: TLLane; hidden: ReadonlySet<string>; filtered: boolean; commands: DayCommands }) {
+  const cls = 'h-5 self-start px-1.5 text-[11px]'
+  if (!p.filtered) {
+    return (
+      <Button
+        size="xs"
+        variant="outline"
+        className={cls}
+        excludeFromTabOrder
+        aria-label="Accept all suggestions"
+        isDisabled={!canAcceptAll(p.day, p.hidden)}
+        onPress={() => void p.commands.accept('all')}
+        data-testid="lane-accept-all"
+      >
+        <CheckCheckIcon aria-hidden />
+        Accept all
+      </Button>
+    )
+  }
+  const ids = p.lane.blocks.flatMap((b) => (b.kind === 'proposal' ? [(b.ref as Proposal).id] : []))
+  return (
+    <Button
+      size="xs"
+      variant="outline"
+      className={cls}
+      excludeFromTabOrder
+      aria-label={`Accept ${ids.length} shown ${ids.length === 1 ? 'suggestion' : 'suggestions'}`}
+      isDisabled={p.day.status === 'approved' || ids.length === 0}
+      onPress={() => void p.commands.accept(ids)}
+      data-testid="lane-accept-all"
+    >
+      <CheckCheckIcon aria-hidden />
+      Accept {ids.length}
+    </Button>
   )
 }
 

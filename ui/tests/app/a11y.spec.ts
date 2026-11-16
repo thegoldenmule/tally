@@ -33,6 +33,27 @@ test('lanes are labelled groups', async ({ page }) => {
   }
 })
 
+test('Suggested and Timesheet are set apart from the evidence lanes, and Suggested offers Accept all', async ({ page }) => {
+  await expect(page.getByTestId('output-section-label')).toHaveText('Your day')
+  for (const id of ['calendar', 'project:/Users/me/src/acme-api']) await expect(page.getByTestId(`lane-header-${id}`)).toHaveAttribute('data-section', 'evidence')
+  for (const id of ['suggested', 'timesheet']) await expect(page.getByTestId(`lane-header-${id}`)).toHaveAttribute('data-section', 'output')
+  // The lane is still named by its label alone, and the button is named out of context.
+  await expect(page.getByRole('group', { name: 'Suggested', exact: true })).toBeVisible()
+  const header = page.getByTestId('lane-header-suggested')
+  const acceptAll = header.getByRole('button', { name: 'Accept all suggestions' })
+  await expect(acceptAll).toBeEnabled()
+  // Not a tab stop: the toolbar's Accept all suggestions covers keyboard users.
+  await expect(acceptAll).toHaveAttribute('tabindex', '-1')
+  await expect(header).toContainText('Suggested')
+  // Each lane header is as tall as its track and starts at the same y, so the gap above Suggested lines up.
+  for (const id of ['calendar', 'suggested', 'timesheet']) {
+    const h = (await page.getByTestId(`lane-header-${id}`).boundingBox())!
+    const t = (await page.locator(`[role=group][data-lane-id="${id}"]`).boundingBox())!
+    expect(Math.abs(h.y - t.y), id).toBeLessThan(1)
+    expect(Math.abs(h.height - t.height), id).toBeLessThan(1)
+  }
+})
+
 test('conflicts use an outline, a hatch and an icon, never colour alone', async ({ page }) => {
   const c = page.locator('[data-block-id="proposal:p-2"]')
   await expect(c).toHaveAttribute('data-conflict', 'true')
@@ -66,6 +87,7 @@ test('focus order: navigation, header controls, then the timeline lanes, then th
       await page.evaluate(() => {
         const el = document.activeElement as HTMLElement
         if (el.dataset.laneId) return `lane:${el.dataset.laneId}`
+        if (el.closest('[data-testid^="lane-header-"]')) return `lane-header:${el.getAttribute('aria-label')}`
         if (el.closest('aside')) return 'panel'
         if (el.closest('nav[aria-label="Main"]')) return 'nav'
         return 'header'
@@ -75,6 +97,8 @@ test('focus order: navigation, header controls, then the timeline lanes, then th
   const firstLane = order.indexOf('lane:calendar')
   expect(order.indexOf('nav')).toBeLessThan(order.indexOf('header'))
   expect(order.indexOf('header')).toBeLessThan(firstLane)
+  // The Suggested header's Accept all is not a tab stop (the toolbar has the same button).
+  expect(order.filter((o) => o.startsWith('lane-header:'))).toEqual([])
   const lanes = order.filter((o) => o.startsWith('lane:'))
   expect(lanes.slice(0, 4)).toEqual(['lane:calendar', 'lane:project:/Users/me/src/acme-api', 'lane:suggested', 'lane:timesheet'])
 })

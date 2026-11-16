@@ -31,17 +31,17 @@ Route `#/day/<date>`. The home page is today.
 | Snap grid | 5, 6, 10, 15, 30 or 60 minutes. This is a view choice for the open day; the default comes from the `grid_minutes` setting. Changing it never moves existing entries |
 | Totals | Tracked time, suggested time and gap time, plus tracked time per project |
 | Review | Review mode (below), with the number of unresolved items |
-| Accept all suggestions | Turns every suggestion on the day into an entry |
+| Accept all suggestions | Turns every suggestion on the day into an entry, as one undoable step. Disabled when there is nothing left to accept or the day is approved. The Suggested lane has the same button |
 | Approve day / Reopen day | Lock or unlock the day |
 | Export | Exports this day (needs the day to be approved) |
 
 ### Lanes
 
-From top to bottom:
+From top to bottom, the evidence tally gathered (calendar, repos and folders), then, under a **Your day** label, the two lanes you act on (Suggested and Timesheet). Those two have a tinted background and a bold heading, so the evidence above them reads as input. With larger text a lane grows to fit its heading.
 
 1. **Calendar**: meetings from your calendar sources.
 2. **One lane per repo or folder (worktrees folded in)**, headed by the folder's name (never the full path) and a small coloured badge: a terminal glyph for Claude activity, or a commit glyph for a repo that only has commits that day. The lane shows the Claude turns in that repo or folder, the attention bridged between them, and its git commits as point markers. A Claude Code worktree (`<folder>/.claude/worktrees/<name>`) belongs to its folder, so the main folder and its worktrees share one lane, and a commit both of them logged shows once. Two different folders with the same name get separate lanes, told apart by their parent folder, for example `api (acme)` and `api (globex)`. Commits from a repo tally does not know (or while the repository list cannot be read) go in one **Other commits** lane. Hover the header to see the folders behind it. Screen readers announce the lane as "Claude activity in `<name>`" (or "Commits in `<name>`"). A lane grows taller when several worktrees ran at once, so each turn stays readable.
-3. **Suggested**: what tally proposes, as ghost blocks. Each has an accept (check mark) and a dismiss (cross) button. The border style shows confidence.
+3. **Suggested**: what tally proposes, as ghost blocks. Each has an accept (check mark) and a dismiss (cross) button. The border style shows confidence. **Accept all** under the lane name accepts every suggestion on the day, exactly like the toolbar's Accept all suggestions (one undo step); it is disabled when there is nothing left to accept or the day is approved. In review mode it accepts only the suggestions the lane shows, and says how many (**Accept 2**); the toolbar's button still accepts all.
 4. **Timesheet**: your entries, as solid editable blocks. Hatched regions inside work hours are **gaps**.
 
 A conflict is drawn with a red outline, a hatch pattern and an icon, never by colour alone. The line for the current time moves live on today's view, and the day refreshes when new activity arrives.
@@ -63,7 +63,7 @@ With several entries selected, the arrow keys shift all of them by one grid step
 
 ### Keyboard
 
-Every action works from the keyboard. Each lane is one tab stop.
+Every action works from the keyboard. Each lane is one tab stop. The Suggested lane's **Accept all** is not a tab stop: use the toolbar's **Accept all suggestions**, or select suggestions (Space) and press **A**.
 
 | Keys | Action |
 |---|---|
