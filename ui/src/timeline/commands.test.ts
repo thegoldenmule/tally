@@ -378,6 +378,26 @@ describe('inputs_hash freshness', () => {
     expect(h.toasts).toEqual([])
   })
 
+  it('a successful accept or dismiss drops its suggestions from the cached day before any refetch', async () => {
+    const c = createDayCommands(qc, D)
+    const [p1, p2] = h.db.getDay(D).proposals
+    const cached = () => qc.getQueryData<DayModel>(dayQueryKey(D))!.proposals.map((p) => p.id)
+    await c.accept([p1.id])
+    expect(cached()).not.toContain(p1.id)
+    expect(overlayStore.get(D)).toEqual([])
+    await c.dismiss([p2.id])
+    expect(cached()).not.toContain(p2.id)
+  })
+
+  it('a failed accept keeps its suggestions in the cached day', async () => {
+    const c = createDayCommands(qc, D)
+    const [p1] = h.db.getDay(D).proposals
+    h.db.createEntry({ start: '2026-11-02T14:00:00Z', end: '2026-11-02T14:30:00Z' }) // another window: stale hash
+    await c.accept([p1.id])
+    expect(h.toasts.map((t) => t.level)).toEqual(['warning'])
+    expect(qc.getQueryData<DayModel>(dayQueryKey(D))!.proposals.map((p) => p.id)).toContain(p1.id)
+  })
+
   it('a stale hash is still a 409', async () => {
     const c = createDayCommands(qc, D)
     h.db.createEntry({ start: '2026-11-02T14:00:00Z', end: '2026-11-02T14:30:00Z' }) // another window

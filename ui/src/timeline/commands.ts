@@ -189,6 +189,16 @@ export function mergeResult(day: DayModel, r: CommandResult): DayModel {
   }
 }
 
+/**
+ * The cached day without the proposals a successful accept or dismiss consumed. The pending op
+ * hid them until its reply; without this they would show again (and Accept all re-enable) until
+ * the refetch after the queue drains. Exported for tests.
+ */
+export function withoutProposals(day: DayModel, ids: readonly string[]): DayModel {
+  const gone = new Set(ids)
+  return day.proposals.some((p) => gone.has(p.id)) ? { ...day, proposals: day.proposals.filter((p) => !gone.has(p.id)) } : day
+}
+
 function dayPredicate(date: string) {
   return { predicate: isPathQuery('/api/days/{date}', { date }) }
 }
@@ -546,6 +556,8 @@ function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<Comman
           break
         }
       }
+      const consumed = cmd.op.hideProposals
+      if (results.length && !failure && consumed?.length) writeDay(qc, date, (x) => (x ? withoutProposals(x, consumed) : x))
       if (results.length) {
         cmd.onSuccess?.(results)
         undoStore.set(recordStep(undoStore.get(), results.map((r) => r.correlation_id).filter(Boolean)))
