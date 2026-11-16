@@ -62,46 +62,51 @@ export function packRows<T extends { id: string; start: Instant; end: Instant }>
   return out
 }
 
-/** A run of time from {@link mergeSpans}, with the items of its group that are active in it. */
+/** A run of time from {@link mergeSpans}, with every item that overlaps it. */
 export interface Span<T> {
   start: Instant
   end: Instant
   group: string
-  /** The items of `group` active somewhere in the span, in start order. */
+  /** Every item that overlaps the span (an empty item: that touches it), whatever its group, in start order. */
   items: T[]
 }
 
 /**
- * Merges items that overlap or touch into spans covering their union. Where items of different
- * groups overlap, the most recently started one owns the time (as the engine's default
- * `last_prompt` attribution does), and a span ends where the owner's group changes, so spans never
- * overlap and the pieces of one run of activity stay adjacent. Spans come in time order.
+ * Merges items that overlap or touch into spans covering their union, split where the group of
+ * the time changes, so spans never overlap and the pieces of one run of activity stay adjacent.
+ * `groupAt` names the group of each elementary stretch of time (between consecutive item edges and
+ * `cuts`), given the items active in it in start order; the caller decides who owns the time. An
+ * item belongs to every span it overlaps, whether or not it owns any of its time. Spans come in
+ * time order.
  */
-export function mergeSpans<T extends { id: string; start: Instant; end: Instant }>(items: readonly T[], groupOf: (item: T) => string): Span<T>[] {
+export function mergeSpans<T extends { id: string; start: Instant; end: Instant }>(
+  items: readonly T[],
+  groupAt: (at: Interval, active: readonly T[]) => string,
+  cuts: readonly Instant[] = [],
+): Span<T>[] {
   const byStart = (a: T, b: T) => a.start - b.start || a.id.localeCompare(b.id)
   const sorted = [...items].sort(byStart)
-  const cuts = [...new Set(sorted.flatMap((x) => [x.start, x.end]))].sort((a, b) => a - b)
+  const edges = [...new Set([...sorted.flatMap((x) => [x.start, x.end]), ...cuts])].sort((a, b) => a - b)
   const out: Span<T>[] = []
   let cur: Span<T> | undefined
   let next = 0
   let active: T[] = []
-  for (let i = 0; i + 1 < cuts.length; i++) {
-    const from = cuts[i]
-    while (next < sorted.length && sorted[next].start <= from) active.push(sorted[next++])
-    active = active.filter((x) => x.end > from)
+  for (let i = 0; i + 1 < edges.length; i++) {
+    const at = { start: edges[i], end: edges[i + 1] }
+    while (next < sorted.length && sorted[next].start <= at.start) active.push(sorted[next++])
+    active = active.filter((x) => x.end > at.start)
     if (active.length === 0) continue
-    // The last item pushed started most recently (ties broken by id): it owns this piece.
-    const group = groupOf(active[active.length - 1])
-    if (!cur || cur.group !== group || cur.end !== from) out.push((cur = { start: from, end: from, group, items: [] }))
-    cur.end = cuts[i + 1]
-    for (const x of active) if (groupOf(x) === group && !cur.items.includes(x)) cur.items.push(x)
+    const group = groupAt(at, active)
+    if (!cur || cur.group !== group || cur.end !== at.start) out.push((cur = { start: at.start, end: at.start, group, items: [] }))
+    cur.end = at.end
+    for (const x of active) if (!cur.items.includes(x)) cur.items.push(x)
   }
-  // An empty item owns no time: it joins a span of its group at its instant, or stands alone.
+  // An empty item owns no time: it joins the spans at its instant, or stands alone.
   for (const x of sorted) {
     if (x.end > x.start) continue
-    const host = out.find((s) => s.group === groupOf(x) && s.start <= x.start && x.start <= s.end)
-    if (host) host.items.push(x)
-    else out.push({ start: x.start, end: x.start, group: groupOf(x), items: [x] })
+    const hosts = out.filter((s) => s.end > s.start && s.start <= x.start && x.start <= s.end)
+    for (const h of hosts) h.items.push(x)
+    if (!hosts.length) out.push({ start: x.start, end: x.start, group: groupAt({ start: x.start, end: x.start }, [x]), items: [x] })
   }
   for (const s of out) s.items.sort(byStart)
   return out.sort((a, b) => a.start - b.start || a.end - b.end)

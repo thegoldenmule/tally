@@ -238,8 +238,11 @@ describe('geometry', () => {
 
 describe('mergeSpans', () => {
   const item = (id: string, start: number, end: number, group = 'a') => ({ id, start, end, group })
-  const spans = (items: ReturnType<typeof item>[]) =>
-    mergeSpans(items, (x) => x.group).map((s) => [s.start, s.end, s.group, s.items.map((x) => x.id).join(' ')])
+  type Item = ReturnType<typeof item>
+  // The most recently started active item owns the time.
+  const latest = (_: unknown, active: readonly Item[]) => active[active.length - 1].group
+  const spans = (items: Item[], groupAt: (at: { start: number; end: number }, active: readonly Item[]) => string = latest, cuts: number[] = []) =>
+    mergeSpans(items, groupAt, cuts).map((s) => [s.start, s.end, s.group, s.items.map((x) => x.id).join(' ')])
 
   it('merges overlapping and touching items, and keeps gaps', () => {
     expect(spans([item('b', 5, 15), item('a', 0, 10), item('c', 15, 20), item('d', 30, 40)])).toEqual([
@@ -252,15 +255,29 @@ describe('mergeSpans', () => {
     expect(spans([item('long', 0, 30), item('x', 0, 10), item('y', 5, 8)])).toEqual([[0, 30, 'a', 'long x y']])
   })
 
-  it('splits where the group of the most recently started item changes, leaving no overlap', () => {
+  it('splits where the group of the time changes, listing every item that overlaps each piece', () => {
     expect(spans([item('a', 0, 60, 'p1'), item('b', 30, 45, 'p2')])).toEqual([
       [0, 30, 'p1', 'a'],
-      [30, 45, 'p2', 'b'],
+      [30, 45, 'p2', 'a b'],
       [45, 60, 'p1', 'a'],
     ])
     expect(spans([item('a', 0, 30, 'p1'), item('b', 30, 60, 'p2')])).toEqual([
       [0, 30, 'p1', 'a'],
       [30, 60, 'p2', 'b'],
+    ])
+  })
+
+  it('keeps an item that never owns any time, on the piece it overlaps', () => {
+    // Same start: the later id wins the time, the shorter item owns none of it.
+    expect(spans([item('a', 0, 10, 'p1'), item('b', 0, 20, 'p2')])).toEqual([[0, 20, 'p2', 'a b']])
+  })
+
+  it('asks the caller at each cut, so ownership can change inside an item', () => {
+    const owner = (at: { start: number }) => (at.start >= 10 && at.start < 20 ? 'p2' : 'p1')
+    expect(spans([item('a', 0, 30, 'p1')], owner, [10, 20, 50])).toEqual([
+      [0, 10, 'p1', 'a'],
+      [10, 20, 'p2', 'a'],
+      [20, 30, 'p1', 'a'],
     ])
   })
 
