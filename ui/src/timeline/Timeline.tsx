@@ -1,7 +1,7 @@
 // The custom day timeline (PLAN.md §8.2, Appendix A.3): lanes of evidence above the editable
 // timesheet lane, one pointer state machine with setPointerCapture, and a full keyboard model.
 import { announce } from '@react-aria/live-announcer'
-import { CheckCheckIcon, CheckIcon, GitCommitHorizontalIcon, SquareTerminalIcon, TimerOffIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
+import { CheckCheckIcon, CheckIcon, SquareTerminalIcon, TimerOffIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useKeyboard } from 'react-aria'
 import { Button as AriaButton, Dialog as AriaDialog, Menu, Popover } from 'react-aria-components'
@@ -45,18 +45,18 @@ export interface TimelineProps {
   onEntryCreated?: (entryId: string) => void
 }
 
-// A project lane holds full-height spans of Claude activity with commit markers over them.
+// A project lane holds full-height spans of Claude activity (its commits are their evidence, not drawn).
 const LANE_HEIGHT: Record<TLLane['kind'], number> = { calendar: 44, project: 38, suggested: 44, timesheet: 60 }
 
 type Rows = Map<string, { row: number; rows: number }>
 
 /**
- * Row placement of a lane's blocks (gaps and point markers are not packed). A project lane's
- * spans never overlap, so each takes the lane's full height.
+ * Row placement of a lane's blocks (gaps are not packed). A project lane's spans never overlap, so
+ * each takes the lane's full height.
  */
 function laneRows(lane: TLLane): Rows {
   if (lane.kind === 'project') return new Map()
-  return packRows(lane.blocks.filter((b) => b.kind !== 'gap' && b.kind !== 'commit'))
+  return packRows(lane.blocks.filter((b) => b.kind !== 'gap'))
 }
 
 /** A lane's height: fixed per kind. */
@@ -110,7 +110,7 @@ interface MenuState {
 /** Whether a key would edit the day (what an approved day refuses), on block `b` of `laneId`. */
 function isEditKey(e: KeyboardEvent, b: TLBlock | undefined, laneId: string): boolean {
   if (e.key === 'Delete' || e.key === 'Backspace') return b?.kind === 'entry' || b?.kind === 'proposal'
-  if (e.key === 'Enter') return b ? b.kind !== 'gapmark' && b.kind !== 'commit' : laneId === 'timesheet'
+  if (e.key === 'Enter') return b ? b.kind !== 'gapmark' : laneId === 'timesheet'
   if (e.metaKey || e.ctrlKey || e.altKey) return false
   switch (e.key.toLowerCase()) {
     case 's':
@@ -135,7 +135,7 @@ export function Timeline(props: TimelineProps) {
     [tz, gridMinutes, day.start, day.end],
   )
 
-  const allLanes = useMemo(() => buildLanes(day, entries, catalog, hiddenProposals), [day, entries, catalog, hiddenProposals])
+  const allLanes = useMemo(() => buildLanes(day, entries, catalog, hiddenProposals, { gridMinutes }), [day, entries, catalog, hiddenProposals, gridMinutes])
   const lanes = useMemo(
     () => (filter ? allLanes.map((l) => ({ ...l, blocks: l.blocks.filter((b) => filter(b, day)) })) : allLanes),
     [allLanes, filter, day],
@@ -440,7 +440,7 @@ export function Timeline(props: TimelineProps) {
   const onContextMenu = (e: React.MouseEvent) => {
     const blockEl = (e.target as HTMLElement).closest<HTMLElement>('[data-block-id]')
     const b = blockEl ? findBlock(lanes, blockEl.dataset.blockId) : undefined
-    if (!b || b.kind === 'gap' || b.kind === 'gapmark' || b.kind === 'commit') return
+    if (!b || b.kind === 'gap' || b.kind === 'gapmark') return
     e.preventDefault()
     if (!selected.has(b.id)) onSelection({ type: 'set', ids: [b.id] })
     focusBlock(b.id, b.laneId)
@@ -689,7 +689,7 @@ export function Timeline(props: TimelineProps) {
   }
 
   const openMenuFor = (b: TLBlock) => {
-    if (b.kind === 'gap' || b.kind === 'gapmark' || b.kind === 'commit') return
+    if (b.kind === 'gap' || b.kind === 'gapmark') return
     const el = blockRefs.current.get(b.id)
     const r = el?.getBoundingClientRect()
     setMenu({ blockId: b.id, x: r ? r.left + 8 : 0, y: r ? r.bottom : 0 })
@@ -1028,8 +1028,8 @@ function LaneTrack(p: LaneTrackProps) {
       )}
       style={{ height }}
     >
-      {/* Bridged attention: a lighter full-height band behind the spans, in the lane colour, that
-          shows between turns where the time still counted. */}
+      {/* Attention outside the spans (they take in the pauses it bridged): a lighter full-height
+          band in the lane colour where the time still counted. */}
       {lane.underlays.map((u, i) => (
         <div
           key={`u${i}`}
@@ -1107,16 +1107,15 @@ function AcceptShown(p: { day: DayModel; lane: TLLane; hidden: ReadonlySet<strin
   )
 }
 
-/** A project lane's header glyph, tinted with the lane colour: Claude activity, or commits only. */
-function LaneBadge({ kind }: { kind: 'claude' | 'commits' }) {
-  const Icon = kind === 'claude' ? SquareTerminalIcon : GitCommitHorizontalIcon
+/** A project lane's header glyph, tinted with the lane colour: Claude activity. */
+function LaneBadge({ kind }: { kind: 'claude' }) {
   return (
     <span
       aria-hidden
       data-badge={kind}
       className="flex size-4 shrink-0 items-center justify-center rounded-sm bg-[color-mix(in_oklch,var(--repo)_22%,transparent)] text-[var(--repo)]"
     >
-      <Icon className="size-3" strokeWidth={2.25} />
+      <SquareTerminalIcon className="size-3" strokeWidth={2.25} />
     </span>
   )
 }
@@ -1181,19 +1180,6 @@ function BlockView(p: BlockViewProps) {
     onBlur: p.onBlur,
   } as const
   const ring = 'outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 data-[selected]:ring-2 data-[selected]:ring-primary'
-
-  if (b.kind === 'commit') {
-    return (
-      <div
-        {...common}
-        className={cn('absolute inset-y-1 z-20 flex w-3 -translate-x-1/2 cursor-default justify-center', ring)}
-        style={{ left: `${left}%` }}
-      >
-        <span aria-hidden className="h-full w-0.5 bg-foreground/70" />
-        <span aria-hidden className="absolute top-1/2 size-2 -translate-y-1/2 rounded-full bg-foreground" />
-      </div>
-    )
-  }
 
   const pos = {
     left: `${left}%`,
@@ -1296,8 +1282,9 @@ function BlockView(p: BlockViewProps) {
     )
   }
 
-  // meeting / span. Spans of one run that differ in mapping sit flush: square inner corners and a
-  // thin divider instead of the accent edge, so the run reads as one bar.
+  // meeting / span. A span is one bar with one accent edge however many turns and pauses it takes
+  // in. Spans of one run that differ in mapping sit flush: square inner corners and a thin divider
+  // instead of the accent edge, so the run reads as one bar.
   const meetingCls =
     b.kind === 'meeting'
       ? cn('border bg-secondary text-secondary-foreground', b.muted && 'border-dashed opacity-50 line-through', b.variant === 'tentative' && 'border-dashed')

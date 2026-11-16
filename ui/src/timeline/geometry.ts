@@ -111,3 +111,26 @@ export function mergeSpans<T extends { id: string; start: Instant; end: Instant 
   for (const s of out) s.items.sort(byStart)
   return out.sort((a, b) => a.start - b.start || a.end - b.end)
 }
+
+/**
+ * Groups consecutive spans (in time order, as {@link mergeSpans} returns them) into runs that
+ * read as one block: a span joins the run before it when both have the same group and either the
+ * gap between them is short (`isShort`) or `bridged` says the time between them still counted.
+ * Spans that touch with the same group join too. A change of group always ends a run. Returns the
+ * runs as lists of indices into `spans`.
+ */
+export function joinSpans<T>(
+  spans: readonly Span<T>[],
+  isShort: (gap: Interval) => boolean,
+  bridged: (group: string, gap: Interval) => boolean,
+): number[][] {
+  const runs: number[][] = []
+  spans.forEach((s, i) => {
+    const run = runs[runs.length - 1]
+    const prev = run && spans[run[run.length - 1]]
+    const gap = prev && { start: prev.end, end: s.start }
+    if (prev && prev.group === s.group && gap!.end >= gap!.start && (gap!.end === gap!.start || isShort(gap!) || bridged(s.group, gap!))) run.push(i)
+    else runs.push([i])
+  })
+  return runs
+}
