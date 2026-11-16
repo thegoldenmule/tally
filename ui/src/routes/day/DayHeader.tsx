@@ -20,6 +20,8 @@ import type { DayActions } from './dayActions'
 /** Props of {@link DayHeader}. */
 export interface DayHeaderProps {
   day: DayModel
+  /** Proposals that pending accepts and dismisses consumed (hidden on the timeline). */
+  hiddenProposals: ReadonlySet<string>
   catalog: Catalog
   zoom: Zoom
   onZoom: (z: Zoom) => void
@@ -160,7 +162,7 @@ export function DayHeader(p: DayHeaderProps) {
             </Badge>
           )}
         </Toggle>
-        <Button size="sm" variant="outline" isDisabled={!canAcceptAll(day)} onPress={() => void p.commands.accept('all')}>
+        <Button size="sm" variant="outline" isDisabled={!canAcceptAll(day, p.hiddenProposals)} onPress={() => void p.commands.accept('all')}>
           Accept all suggestions
         </Button>
         {approved ? (

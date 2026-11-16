@@ -174,6 +174,7 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
     <div className="flex min-h-0 flex-1 flex-col">
       <DayHeader
         day={day}
+        hiddenProposals={hidden}
         catalog={catalog}
         zoom={zoom}
         onZoom={setZoom}

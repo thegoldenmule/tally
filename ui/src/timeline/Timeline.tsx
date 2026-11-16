@@ -804,7 +804,7 @@ export function Timeline(props: TimelineProps) {
                       variant="outline"
                       className="h-5 self-start px-1.5 text-[11px]"
                       aria-label="Accept all suggestions"
-                      isDisabled={!canAcceptAll(day)}
+                      isDisabled={!canAcceptAll(day, hiddenProposals)}
                       onPress={() => void commands.accept('all')}
                       data-testid="lane-accept-all"
                     >
