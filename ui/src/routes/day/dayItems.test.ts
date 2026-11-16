@@ -57,7 +57,7 @@ describe('conflictParties', () => {
     const es = [entry('e1', '2026-11-02T15:00:00Z', '2026-11-02T16:00:00Z', p.id), entry('e2', '2026-11-02T15:30:00Z', '2026-11-02T17:00:00Z', p.id)]
     const c: Conflict = { ...day.conflicts[0], kind: 'overlap', entry_ids: ['e1', 'e2'], candidates: [] }
     const parties = conflictParties(c, es, catalog, tz)
-    expect(parties.map((x) => x.name)).toEqual([`${p.name} 9:00–10:00`, `${p.name} 9:30–11:00`])
+    expect(parties.map((x) => x.name)).toEqual([`${p.name} 9:00–10:00 am`, `${p.name} 9:30–11:00 am`])
   })
 
   it('has no parties for kinds with nothing to choose', () => {

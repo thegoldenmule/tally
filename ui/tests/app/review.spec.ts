@@ -62,7 +62,7 @@ test('the conflicts drawer is reachable by keyboard and its buttons say what the
   await openDay(page)
   const drawer = page.getByTestId('conflicts-drawer')
   await expect(drawer.getByRole('listitem').filter({ hasText: 'Conflict: Claude during a meeting' })).toBeVisible()
-  const give = drawer.getByRole('button', { name: 'Give 9:30–10:00 to Team standup' })
+  const give = drawer.getByRole('button', { name: 'Give 9:30–10:00 am to Team standup' })
   await give.focus()
   await page.keyboard.press('Enter')
   await expect(drawer.getByRole('listitem').filter({ hasText: 'Claude during a meeting' })).toHaveCount(0)

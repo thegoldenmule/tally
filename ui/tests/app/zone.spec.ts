@@ -16,18 +16,19 @@ test.describe('browser in Pacific/Kiritimati (UTC+14), settings in America/Chica
     await expect(page.getByTestId('timeline')).toBeVisible({ timeout: FIRST_LOAD_TIMEOUT })
     await expect(page.getByTestId('day-today')).toHaveAttribute('href', /#\/day\/2026-11-02$/)
 
-    // Axis: the 24-hour view starts at 0:00 Chicago time.
+    // Axis: the 24-hour view starts at 12 am Chicago time (wide enough to label every hour).
+    await page.setViewportSize({ width: 1600, height: 900 })
     await page.getByRole('radio', { name: '24 h' }).click()
     const labels = await page.locator('[data-hour]').allTextContents()
     expect(labels).toHaveLength(24)
-    expect(labels.slice(0, 2)).toEqual(['0:00', '1:00'])
+    expect(labels.slice(0, 2)).toEqual(['12 am', '1 am'])
 
     // The fixture entry is 13:00–14:00 CST: its label and the typed time fields say so.
-    await expect(fixtureEntry(page)).toHaveAttribute('aria-label', /13:00–14:00/)
+    await expect(fixtureEntry(page)).toHaveAttribute('aria-label', /1:00–2:00 pm/)
     await fixtureEntry(page).click({ position: { x: 4, y: 4 } })
     const panel = page.getByRole('complementary', { name: 'Selection' })
-    await expect(panel.getByLabel('Start', { exact: true })).toHaveValue('13:00')
-    await expect(panel.getByLabel('End', { exact: true })).toHaveValue('14:00')
+    await expect(panel.getByLabel('Start', { exact: true })).toHaveValue('1:00 pm')
+    await expect(panel.getByLabel('End', { exact: true })).toHaveValue('2:00 pm')
 
     // 17:45 in Chicago is past review_time (in Kiritimati it would be 13:45, not yet).
     await expect(page.getByTestId('ready-badge')).toHaveText('Ready for review')
@@ -79,13 +80,13 @@ test.describe('keyboard moves across a DST jump (browser in Asia/Tokyo)', () => 
     await page.keyboard.press('a')
     await expectServerEntry(page, '2026-03-08T07:30:00Z', '2026-03-08T08:30:00Z', '2026-03-08')
     const entry = entryBlocks(page).first()
-    await expect(entry).toHaveAttribute('aria-label', /1:30–3:30/)
+    await expect(entry).toHaveAttribute('aria-label', /1:30–3:30 am/)
     await entry.click({ position: { x: 4, y: 4 } })
     await page.keyboard.press('Enter')
     await page.keyboard.press('ArrowRight') // 1:30 CST → 3:00 CDT: half an hour of real time
     await page.keyboard.press('Enter')
     await expectServerEntry(page, '2026-03-08T08:00:00Z', '2026-03-08T09:00:00Z', '2026-03-08')
-    await expect(entry).toHaveAttribute('aria-label', /3:00–4:00/)
+    await expect(entry).toHaveAttribute('aria-label', /3:00–4:00 am/)
     await page.keyboard.press('Enter')
     await page.keyboard.press('ArrowLeft') // and back again
     await page.keyboard.press('Enter')

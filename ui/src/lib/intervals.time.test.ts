@@ -68,8 +68,8 @@ for (const pz of processZones) {
     it('formats clock times, inputs and dates in the given zone, not the process zone', () => {
       process.env.TZ = pz
       const t = I.parseInstant('2026-11-03T12:00:00Z')
-      expect(formatClock(t, 'Asia/Kathmandu')).toBe('17:45')
-      expect(formatClock(t, 'Etc/GMT+12')).toBe('0:00')
+      expect(formatClock(t, 'Asia/Kathmandu')).toBe('5:45 pm')
+      expect(formatClock(t, 'Etc/GMT+12')).toBe('12:00 am')
       expect(formatInputTime(t, 'Pacific/Kiritimati')).toBe('02:00')
       expect(I.localDateOf(t, 'Pacific/Kiritimati')).toBe('2026-11-04')
       expect(I.localDateOf(t, 'Etc/GMT+12')).toBe('2026-11-03')

@@ -24,7 +24,7 @@ Route `#/day/<date>`. The home page is today.
 |---|---|
 | Previous day, Today, Next day | Move between days |
 | Open / Approved badge | The day's status |
-| Ready for review badge | Shown once the `review_time` setting (17:30 by default) has passed on an open day |
+| Ready for review badge | Shown once the `review_time` setting (5:30 pm by default) has passed on an open day |
 | Undo, Redo | Undo or redo the last action (also Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z) |
 | Keyboard shortcuts | Opens the shortcut list (also `?`) |
 | Zoom: Work hours / 24 h | Show the work-hours window (widened to fit any block outside it) or the whole day |
@@ -87,7 +87,9 @@ Every action works from the keyboard. Each lane is one tab stop. The Suggested l
 | Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z | Undo, redo |
 | ? | Shortcut list |
 
-The side panel's start and end fields are the non-drag alternative for changing times. Results are announced in a polite live region for screen readers, and each block has a full label such as "acme-api, 9:00 to 10:15, overlaps Standup".
+The side panel's start and end fields are the non-drag alternative for changing times. Results are announced in a polite live region for screen readers, and each block has a full label such as "acme-api, 9:00–10:15 am, overlaps Standup".
+
+The web UI shows clock times on a 12-hour clock with am/pm: `9:05 am`, `12:00 pm`, and a range as `9:00–10:15 am` (the first am/pm is left out when both ends share it, less than 12 hours apart on the same day) or `11:30 am–1:00 pm`. In the hour that repeats when the clocks go back, a time also carries its zone, as in `1:30 am CST`. Typed times (the side panel's start and end, and the time settings) show the same 12-hour form and accept it loosely, in any case, with or without a space or minutes (`9am`, `9:30 pm`, `9:30p`, `12 am`); 24-hour `13:30` and `09:30` also work. A time without am/pm whose hour is 1 to 12 with no leading zero, such as `2:30` or a two-digit `10:00` to `12:59`, could be either, so: the side panel takes the reading that makes a valid range with the other field, and if both do, the one nearer the time already in the field (`2:30` over `1:00 pm` is 2:30 pm, `11:45` over `1:00 pm` is 11:45 am); the settings ask you to add am or pm. In an end field, `12 am` (or `24:00`) is the end of the day. When the clocks go back, a time in the repeated hour gets a CDT/CST-style choice beside the field.
 
 ### Side panel
 
@@ -111,7 +113,7 @@ Each choice fills exactly the gap and is one undoable step. Break, Personal and 
 
 ### Conflicts drawer
 
-One card per conflict, with the parties and the actions **Give to A**, **Give to B**, **Split evenly** and **Ignore**. Button names say what they do, such as "Give 9:30 to 10:00 to Team standup". The kinds are:
+One card per conflict, with the parties and the actions **Give to A**, **Give to B**, **Split evenly** and **Ignore**. Button names say what they do, such as "Give 9:30–10:00 am to Team standup". The kinds are:
 
 | Kind (as shown) | Meaning |
 |---|---|
@@ -215,7 +217,7 @@ A daemon follows one Claude profile for life: the `CLAUDE_CONFIG_DIR` of whateve
 
 ## Claude (MCP)
 
-The Claude plugin also gives Claude Code an MCP server, `tally mcp`, so you can work on your timesheet in a Claude conversation: "what is still open on Tuesday?", "book 14:00 to 15:30 yesterday to ACME-API", "remember that this repo is ACME". Claude calls tally's tools, and the tools call the same local API as the web UI. So the same rules apply: an approved day is locked, an edit based on an old view is refused, and every change is an ordinary event that an open Day screen shows at once.
+The Claude plugin also gives Claude Code an MCP server, `tally mcp`, so you can work on your timesheet in a Claude conversation: "what is still open on Tuesday?", "book 2 to 3:30 pm yesterday to ACME-API", "remember that this repo is ACME". Claude calls tally's tools, and the tools call the same local API as the web UI. So the same rules apply: an approved day is locked, an edit based on an old view is refused, and every change is an ordinary event that an open Day screen shows at once.
 
 ### On with the plugin
 
@@ -440,8 +442,8 @@ Route `#/settings`. Change fields, then **Save settings** (or **Discard changes*
 | | Meeting precedence (`meeting_precedence`) | `meeting_over_claude` | `meeting_over_claude`, `claude_over_meeting`, `conflict` |
 | | Count tentative meetings (`count_tentative`) | on | on or off |
 | Work week | Time zone (`timezone`) | `system` | An IANA name such as `Europe/Berlin`, or `system` |
-| | Review time (`review_time`) | 17:30 | HH:MM |
-| | Work hours (`work_hours`) | Mon to Fri 08:00 to 18:00 | Per weekday, any number of sorted, non-overlapping ranges (24:00 allowed as an end) |
+| | Review time (`review_time`) | 5:30 pm | Any time of day, typed as `5:30 pm` or `17:30` (stored as `17:30`) |
+| | Work hours (`work_hours`) | Mon to Fri 8:00 am to 6:00 pm | Per weekday, any number of sorted, non-overlapping ranges (`12 am` as an end is the end of the day; stored as `HH:MM`, `24:00`) |
 | Descriptions and identity | Ticket pattern (`ticket_regex`) | `[A-Z][A-Z0-9]+-\d+` | A regular expression |
 | | Your emails (`identity.emails`) | none | One email per line |
 | | Description template (`description_template`) | `{repo} · {branch_ticket\|branch} — {top_commit_subjects\|top_paths}` | Not empty |

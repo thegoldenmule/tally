@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { overlaps, parseInstant, type Instant, type Interval } from '@/lib/intervals'
-import { formatDuration, formatInputTime, formatRange, wallClockCandidates, zoneAbbrev } from '@/lib/time'
+import { clockValue, formatClock, formatClockAt, formatDuration, formatInputTime, formatRange, fromWallClock, isAmbiguousClock, parseClockText, wallClockCandidates, zoneAbbrev } from '@/lib/time'
 import type { DayCommands } from './commands'
 import { entryInterval } from './entryOps'
 import { entryIdOf, findBlock, keyLabel, type Catalog, type TLBlock, type TLLane } from './model'
@@ -64,11 +64,21 @@ function Heading({ children }: { children: ReactNode }) {
 }
 
 /**
- * A typed time field (the WCAG 2.5.7 alternative to dragging). Accepts `HH:MM`; the end field also
- * accepts `24:00` (end of day). On a fall-back day a wall time that occurs twice gets a zone
- * choice (`CDT` / `CST`), so either occurrence can be targeted. The parent keys the field by its
- * value, so a server change resets the draft.
+ * A typed time field (the WCAG 2.5.7 alternative to dragging). Shows and pre-fills `9:00 am`;
+ * accepts 12-hour times (`9am`, `9:30 pm`, `9:30p`) and 24-hour times (`09:30`, `13:30`); `2:30`
+ * without am/pm takes the reading that fits the other field, else the one nearer the current time. The end field also takes
+ * the end of the day, shown as `12:00 am` and typed as `12 am`, `00:00` or `24:00`. On a fall-back
+ * day a wall time that occurs twice gets a zone choice (`CDT` / `CST`), so either occurrence can be
+ * targeted. The parent keys the field by its value, so a server change resets the draft.
  */
+/** One reading of a typed time: its `HH:MM`, its instant, and whether it fits the other field. */
+interface Reading {
+  value: string
+  at: Instant
+  ok?: boolean
+  error?: string
+}
+
 function TimeField({
   label,
   t,
@@ -76,6 +86,7 @@ function TimeField({
   tz,
   endOfDay,
   invalid,
+  accepts,
   onCommit,
   disabled,
 }: {
@@ -83,28 +94,51 @@ function TimeField({
   t: Instant
   date: string
   tz: string
-  /** The day's end instant; when set, `24:00` is accepted and shown for it. */
+  /** The day's end instant; when set, the end of the day is accepted and shown as `12:00 am`. */
   endOfDay?: Instant
   invalid?: string
+  /** Whether an instant makes a valid range with the other field (picks between am and pm). */
+  accepts: (t: Instant) => boolean
   onCommit: (t: Instant) => void
   disabled?: boolean
 }) {
   const id = useId()
-  const shown = endOfDay !== undefined && t === endOfDay ? '24:00' : formatInputTime(t, tz)
+  const atEnd = endOfDay !== undefined && t === endOfDay
+  const shown = atEnd ? '12:00 am' : formatClock(t, tz)
   const [text, setText] = useState(shown)
   const [error, setError] = useState<string>()
-  const candidates = CLOCK.test(text.trim()) ? wallClockCandidates(date, text.trim(), tz) : []
-  const initialPick = Math.max(0, wallClockCandidates(date, shown, tz).indexOf(t))
+  // The typed text as an instant. A time without am/pm that reads either way (`2:30`) has two
+  // readings: the one that makes a valid range with the other field wins, and between two such
+  // (or two invalid ones) the one nearer the field's current time (`11:45` over `1:00 pm` is
+  // 11:45 am). In the end field midnight is the end of the day (an end at the start of the day is
+  // never valid), so `12 am` there means `24:00`.
+  const resolve = (v: string, choice: number): Reading | undefined => {
+    const minutes = isAmbiguousClock(v) ? (['am', 'pm'] as const).map((m) => parseClockText(v, m)) : [parseClockText(v)]
+    const readings = minutes
+      .filter((m): m is number => m !== null)
+      .map((m): Reading => {
+        const value = clockValue(endOfDay !== undefined && m === 0 ? 1440 : m)
+        const cs = wallClockCandidates(date, value, tz)
+        const at = cs[Math.min(choice, cs.length - 1)] ?? fromWallClock(date, value, tz)
+        if (value === '24:00' && endOfDay === undefined) return { value, at, error: 'The end of the day is only allowed for the end.' }
+        if (cs.length === 0) return { value, at, error: 'That time does not exist on this day (the clocks jump forward).' }
+        return { value, at, ok: accepts(at) }
+      })
+    const nearest = (rs: Reading[]) => rs.reduce<Reading | undefined>((a, r) => (!a || Math.abs(r.at - t) < Math.abs(a.at - t) ? r : a), undefined)
+    return nearest(readings.filter((r) => r.ok)) ?? nearest(readings)
+  }
+  const typed = resolve(text, 0)
+  const candidates = typed && !typed.error ? wallClockCandidates(date, typed.value, tz) : []
+  const initialPick = Math.max(0, wallClockCandidates(date, atEnd ? '24:00' : formatInputTime(t, tz), tz).indexOf(t))
   const [pick, setPick] = useState(initialPick)
   const commit = (choice = pick) => {
-    const v = text.trim()
-    if (v === shown && choice === initialPick) return
-    if (!CLOCK.test(v)) return setError('Use HH:MM, for example 09:30.')
-    if (v === '24:00' && endOfDay === undefined) return setError('24:00 is only allowed for the end.')
-    const cs = wallClockCandidates(date, v, tz)
-    if (cs.length === 0) return setError('That time does not exist on this day (the clocks jump forward).')
+    const r = resolve(text, choice)
+    if (!r) return setError('Enter a time such as 9:30 am.')
+    if (r.error) return setError(r.error)
     setError(undefined)
-    onCommit(cs[Math.min(choice, cs.length - 1)])
+    // Retyping the same time another way (`1 pm` over `1:00 pm`) changes nothing: no save, no undo step.
+    if (r.at !== t) onCommit(r.at)
+    else setText(shown)
   }
   const message = error ?? invalid
   return (
@@ -116,9 +150,8 @@ function TimeField({
         <input
           id={id}
           type="text"
-          inputMode="numeric"
           autoComplete="off"
-          placeholder="HH:MM"
+          placeholder="e.g. 9:30 am"
           value={text}
           disabled={disabled}
           aria-invalid={!!message || undefined}
@@ -161,8 +194,6 @@ function TimeField({
     </div>
   )
 }
-
-const CLOCK = /^\d{1,2}:\d{2}$/
 
 function DescriptionField({ value, disabled, onCommit }: { value: string; disabled: boolean; onCommit: (v: string) => void }) {
   // Keyed by the server value, so a change from elsewhere resets the draft.
@@ -423,7 +454,16 @@ function EntryPanel(p: SelectionPanelProps & { block: TLBlock; onRemember: OnRem
       </Switch>
       <fieldset className="grid grid-cols-2 gap-2">
         <legend className="mb-1 text-xs text-muted-foreground">Times ({tz})</legend>
-        <TimeField key={`s${range.start}`} label="Start" t={range.start} date={p.day.date} tz={tz} disabled={disabled} onCommit={(v) => commitTime('start', v)} />
+        <TimeField
+          key={`s${range.start}`}
+          label="Start"
+          t={range.start}
+          date={p.day.date}
+          tz={tz}
+          disabled={disabled}
+          accepts={(v) => v < range.end}
+          onCommit={(v) => commitTime('start', v)}
+        />
         <TimeField
           key={`e${range.end}`}
           label="End"
@@ -433,6 +473,7 @@ function EntryPanel(p: SelectionPanelProps & { block: TLBlock; onRemember: OnRem
           endOfDay={parseInstant(p.day.end)}
           disabled={disabled}
           invalid={rangeError}
+          accepts={(v) => v > range.start}
           onCommit={(v) => commitTime('end', v)}
         />
       </fieldset>
@@ -466,7 +507,7 @@ function EvidencePanel(p: SelectionPanelProps & { block: TLBlock; onRemember: On
         <Heading>{b.roleDescription[0].toUpperCase() + b.roleDescription.slice(1)}</Heading>
         <p className="mt-1">{b.title}</p>
         <p className="text-muted-foreground tabular-nums">
-          {b.kind === 'commit' ? formatRange(b.start, b.start, tz).split('–')[0] : `${formatRange(b.start, b.end, tz)} · ${formatDuration(b.end - b.start)}`}
+          {b.kind === 'commit' ? formatClockAt(b.start, tz) : `${formatRange(b.start, b.end, tz)} · ${formatDuration(b.end - b.start)}`}
         </p>
         {b.conflictIds.length > 0 && (
           <p className="mt-1 flex items-center gap-1 text-conflict">

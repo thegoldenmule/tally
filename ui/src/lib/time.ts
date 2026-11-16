@@ -6,15 +6,115 @@ import { format, getISOWeek, getISOWeekYear } from 'date-fns'
 // clocks; TZDate is used for calendar-date formatting.
 import { addDays, dayStart, localDateOf, parseDate, tzOffset, wallTime, type Instant, type LocalDate } from './intervals'
 
-/** `H:mm` in `tz`, e.g. `9:05`. */
-export function formatClock(t: Instant, tz: string): string {
+/** The wall-clock hour (0–23) and minute at `t` in `tz`. */
+function wallHM(t: Instant, tz: string): { h: number; m: number } {
   const w = new Date(wallTime(t, tz))
-  return `${w.getUTCHours()}:${String(w.getUTCMinutes()).padStart(2, '0')}`
+  return { h: w.getUTCHours(), m: w.getUTCMinutes() }
 }
 
-/** `HH:mm` in `tz`, the value format of `<input type="time">`. */
+/** `am` or `pm` for a 0–23 hour. */
+function meridiem(h: number): 'am' | 'pm' {
+  return h < 12 ? 'am' : 'pm'
+}
+
+/** The 12-hour clock hour (1–12) of a 0–23 hour. */
+function hour12(h: number): number {
+  return h % 12 === 0 ? 12 : h % 12
+}
+
+/** `h:mm` without the meridiem, e.g. `9:05` for 09:05 and 21:05. */
+function clockDigits(t: Instant, tz: string): string {
+  const { h, m } = wallHM(t, tz)
+  return `${hour12(h)}:${String(m).padStart(2, '0')}`
+}
+
+/** `h:mm am` in `tz`, e.g. `9:05 am`, `12:00 pm`, `12:30 am`. */
+export function formatClock(t: Instant, tz: string): string {
+  return `${clockDigits(t, tz)} ${meridiem(wallHM(t, tz).h)}`
+}
+
+/** A compact time-axis label: `6 am`, `12 pm`; `6:30 am` for a line not on the hour. */
+export function formatAxisHour(t: Instant, tz: string): string {
+  const { h, m } = wallHM(t, tz)
+  return m === 0 ? `${hour12(h)} ${meridiem(h)}` : formatClock(t, tz)
+}
+
+/**
+ * `HH:mm` (24-hour, zero-padded) in `tz`: the machine value behind typed time fields (what
+ * `wallClockCandidates` and the API take). Independent of the 12-hour display of `formatClock`.
+ */
 export function formatInputTime(t: Instant, tz: string): string {
-  return formatClock(t, tz).padStart(5, '0')
+  const { h, m } = wallHM(t, tz)
+  return clockValue(h * 60 + m)
+}
+
+const CLOCK_12 = /^(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s*(?:m\.?)?$/i
+const CLOCK_24 = /^(\d{1,2}):(\d{2})$/
+/** `H:MM` with an hour of 1 to 12 and no leading zero: am or pm? */
+const CLOCK_AMBIGUOUS = /^(?:[1-9]|1[0-2]):\d{2}$/
+/** The machine form: `HH:MM`, a two-digit hour, `24:00` allowed. */
+const CLOCK_VALUE = /^(\d{2}):(\d{2})$/
+
+/** `am` or `pm`. */
+export type Meridiem = 'am' | 'pm'
+
+/**
+ * Whether typed text is a time without am/pm that reads either way: `H:MM` with an hour of 1 to
+ * 12 and no leading zero (`2:30`, `10:00`, `12:15`). `0:30`, `09:30`, `13:00` and `24:00` are
+ * unambiguously 24-hour.
+ */
+export function isAmbiguousClock(text: string): boolean {
+  return CLOCK_AMBIGUOUS.test(text.trim())
+}
+
+/** Minutes since midnight of a 12-hour clock reading, or null when it is out of range. */
+function from12(h: number, min: number, m: Meridiem): number | null {
+  if (h < 1 || h > 12 || min > 59) return null
+  return (h % 12) * 60 + min + (m === 'pm' ? 720 : 0)
+}
+
+/**
+ * Minutes since midnight of a typed clock time, or null. Accepts the 12-hour form, any case, with
+ * or without a space or minutes (`9am`, `9:30 pm`, `9:30p`, `12 am`, `12:15 PM`), and the 24-hour
+ * form (`0:30`, `09:05`, `13:30`). `24:00` is 1440, the end of the day; whether a field allows it
+ * is the caller's call. An ambiguous `H:MM` (`2:30`, see `isAmbiguousClock`) is read with
+ * `meridiem` when one is given, and is null otherwise. A bare number (`9`) is always null.
+ */
+export function parseClockText(text: string, meridiem?: Meridiem): number | null {
+  const s = text.trim()
+  const m12 = CLOCK_12.exec(s)
+  if (m12) return from12(Number(m12[1]), m12[2] === undefined ? 0 : Number(m12[2]), m12[3].toLowerCase() === 'p' ? 'pm' : 'am')
+  const m24 = CLOCK_24.exec(s)
+  if (!m24) return null
+  const h = Number(m24[1])
+  const min = Number(m24[2])
+  if (CLOCK_AMBIGUOUS.test(s)) return meridiem ? from12(h, min, meridiem) : null
+  if (min > 59 || h > 24 || (h === 24 && min !== 0)) return null
+  return h * 60 + min
+}
+
+/** Whether the wall clock in `tz` reads am or pm at `t`. */
+export function meridiemAt(t: Instant, tz: string): Meridiem {
+  return meridiem(wallHM(t, tz).h)
+}
+
+/** `HH:MM` (24-hour, zero-padded; 1440 is `24:00`) for minutes since midnight: the machine form. */
+export function clockValue(minutes: number): string {
+  return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
+}
+
+/** `9:00 am` for minutes since midnight; 1440 (the end of the day) is `12:00 am`. */
+export function clockText(minutes: number): string {
+  const h = Math.floor(minutes / 60) % 24
+  return `${hour12(h)}:${String(minutes % 60).padStart(2, '0')} ${meridiem(h)}`
+}
+
+/** A machine `HH:MM` value (`24:00` allowed) as `9:00 am`; text that is not one is returned as it is. */
+export function clockValueText(value: string): string {
+  const m = CLOCK_VALUE.exec(value)
+  if (!m) return value
+  const min = Number(m[1]) * 60 + Number(m[2])
+  return Number(m[2]) > 59 || min > 1440 ? value : clockText(min)
 }
 
 /** Whether the wall-clock minute at `t` occurs twice on its local date (a fall-back hour). */
@@ -31,14 +131,26 @@ export function isRepeatedWallTime(t: Instant, tz: string): boolean {
 
 const repeatedCache = new Map<string, boolean>()
 
-/** `H:mm`, plus the zone abbreviation when that wall time occurs twice that day (`1:30 CST`). */
+/** `h:mm am`, plus the zone abbreviation when that wall time occurs twice that day (`1:30 am CST`). */
 export function formatClockAt(t: Instant, tz: string): string {
   return isRepeatedWallTime(t, tz) ? `${formatClock(t, tz)} ${zoneAbbrev(t, tz)}` : formatClock(t, tz)
 }
 
-/** `9:00–10:15` in `tz`; times in a repeated hour carry their zone abbreviation. */
+/**
+ * A clock range in `tz`: `9:00–10:15 am`, `11:30 am–1:00 pm`. The start drops its meridiem only
+ * when both ends share it within one stretch of it: under 12 hours apart, on the same local date,
+ * and neither in a repeated hour. So a whole day reads `12:00 am–12:00 am`, and times in a
+ * repeated hour carry their zone abbreviation (`1:30 am CDT–1:15 am CST`).
+ */
 export function formatRange(start: Instant, end: Instant, tz: string): string {
-  return `${formatClockAt(start, tz)}–${formatClockAt(end, tz)}`
+  const end12 = formatClockAt(end, tz)
+  const shared =
+    meridiemAt(start, tz) === meridiemAt(end, tz) &&
+    end - start < 12 * 3600e3 &&
+    localDateOf(start, tz) === localDateOf(end, tz) &&
+    !isRepeatedWallTime(start, tz) &&
+    !isRepeatedWallTime(end, tz)
+  return shared ? `${clockDigits(start, tz)}–${end12}` : `${formatClockAt(start, tz)}–${end12}`
 }
 
 /** The short zone name at `t`, e.g. `CDT`. */
@@ -132,13 +244,13 @@ export function todayLocal(now: Instant = Date.now()): LocalDate {
 }
 
 /**
- * `2026-11-03 17:45 GMT+5:45`: a timestamp in `tz` (the settings zone), for logs and system
+ * `2026-11-03 5:45 pm GMT+5:45`: a timestamp in `tz` (the settings zone), for logs and system
  * screens. A string that is not an instant is returned as it is.
  */
 export function formatDateTime(iso: string, tz: string): string {
   const t = Date.parse(iso)
   if (Number.isNaN(t)) return iso
-  return `${localDateOf(t, tz)} ${formatInputTime(t, tz)} ${zoneAbbrev(t, tz)}`
+  return `${localDateOf(t, tz)} ${formatClock(t, tz)} ${zoneAbbrev(t, tz)}`
 }
 
 /** ISO week `YYYY-Www` of a local date. */
