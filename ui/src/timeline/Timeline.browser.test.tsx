@@ -284,11 +284,11 @@ describe('project lanes', () => {
   it('gives every kind of block a hover title, apart from its accessible name', () => {
     const titleOf = (sel: string) => host.querySelector<HTMLElement>(sel)!.title
     const meeting = host.querySelector<HTMLElement>('[data-kind="meeting"]')!
-    expect(meeting.title).toMatch(/^.+\n\d{1,2}:\d{2}–\d{1,2}:\d{2}$/)
+    expect(meeting.title).toMatch(/^.+\n\d{1,2}:\d{2}( [ap]m)?–\d{1,2}:\d{2} [ap]m$/)
     expect(meeting.title).not.toBe(meeting.getAttribute('aria-label'))
     expect(titleOf('[data-kind="commit"]')).toBe('25c21fd ABC-123: use a fake clock in TestCheckout')
-    expect(titleOf('[data-block-id="proposal:p-1"]')).toMatch(/\n\d{1,2}:\d{2}–\d{1,2}:\d{2}$/)
-    expect(titleOf(`[data-block-id="${ENTRY}"]`)).toMatch(/\n\d{1,2}:\d{2}–\d{1,2}:\d{2}$/)
+    expect(titleOf('[data-block-id="proposal:p-1"]')).toMatch(/\n\d{1,2}:\d{2}( [ap]m)?–\d{1,2}:\d{2} [ap]m$/)
+    expect(titleOf(`[data-block-id="${ENTRY}"]`)).toMatch(/\n\d{1,2}:\d{2}( [ap]m)?–\d{1,2}:\d{2} [ap]m$/)
     expect(titleOf('[data-kind="span"]')).toMatch(/^acme-api\nBranch: feature\/ABC-123\n/)
   })
 })
