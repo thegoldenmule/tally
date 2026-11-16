@@ -184,7 +184,7 @@ function DescriptionField({ value, disabled, onCommit }: { value: string; disabl
 /** Evidence overlapping a range, from the lanes (for entries, which carry no evidence of their own). */
 function evidenceFor(range: Interval, lanes: TLLane[]): TLBlock[] {
   return lanes
-    .filter((l) => l.kind === 'calendar' || l.kind === 'claude' || l.kind === 'commits')
+    .filter((l) => l.kind === 'calendar' || l.kind === 'project')
     .flatMap((l) =>
       l.blocks.filter((b) =>
         b.kind === 'commit' ? b.start >= range.start && b.start < range.end : !b.muted && overlaps(range, { start: b.start, end: b.end }),
@@ -222,13 +222,18 @@ function evidenceKind(k: Evidence['kind']) {
   return k === 'turn' ? 'Claude turn' : k === 'meeting' ? 'Meeting' : 'Commit'
 }
 
-/** Builds a rule matching the strongest evidence of a block, or undefined when none fits. */
+/**
+ * Builds a rule matching the strongest evidence of a block, or undefined when none fits. The
+ * longest Claude turn wins: its attribution key gives a `dir` rule for `dir:<path>` and a `repo`
+ * rule otherwise (a project lane can merge several keys, so the turn's own key is used).
+ */
 export function ruleFrom(evidence: TLBlock[], projectId: string, taskId?: string): RuleBody | undefined {
-  const turnLanes = evidence.filter((b) => b.kind === 'turn')
+  const turns = evidence.filter((b) => b.kind === 'turn' && b.sourceKey)
   const longest = (bs: TLBlock[]) => bs.reduce((a, b) => (b.end - b.start > a.end - a.start ? b : a))
-  if (turnLanes.length) {
-    const repoId = longest(turnLanes).laneId.replace(/^claude:/, '')
-    return { enabled: true, priority: 100, match: { kind: 'repo', value: repoId }, then: { project_id: projectId, task_id: taskId } }
+  if (turns.length) {
+    const key = longest(turns).sourceKey!
+    const match = key.startsWith('dir:') ? { kind: 'dir' as const, value: key.slice(4) } : { kind: 'repo' as const, value: key }
+    return { enabled: true, priority: 100, match, then: { project_id: projectId, task_id: taskId } }
   }
   const meetings = evidence.filter((b) => b.kind === 'meeting')
   if (meetings.length) {
