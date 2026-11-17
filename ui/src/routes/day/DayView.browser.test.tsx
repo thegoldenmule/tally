@@ -630,3 +630,127 @@ describe('Remember this', () => {
     expect(posted).toBe(false)
   })
 })
+
+describe('layout: the panel under a full-width timeline', () => {
+  const area = () => page.getByTestId('timeline-area').element()
+  const panel = () => page.getByTestId('selection-panel').element()
+  const tracks = () => getComputedStyle(panel().querySelector('[data-testid="panel-columns"]')!).gridTemplateColumns.split(' ').length
+
+  async function selectEntry() {
+    const el = block(`entry:${ENTRY}`)!
+    act(() => el.focus({ preventScroll: true }))
+    await userEvent.keyboard(' ') // Space selects
+    await expect.element(page.getByRole('complementary', { name: 'Selection' }).getByText('Time entry')).toBeInTheDocument()
+  }
+
+  /**
+   * A window just tall enough for the timeline, so the panel starts below it, and room to scroll
+   * past the panel (in the app, a page whose panel is short cannot scroll far).
+   */
+  async function shortWindow() {
+    await page.viewport(1400, Math.ceil(area().getBoundingClientRect().bottom + window.scrollY) + 80)
+    const spacer = document.createElement('div')
+    spacer.style.height = '2000px'
+    document.body.append(spacer)
+    onTestFinished(async () => {
+      spacer.remove()
+      window.scrollTo(0, 0)
+      await page.viewport(414, 896)
+    })
+    window.scrollTo(0, 0)
+  }
+
+  it('puts the panel below the timeline, which spans the full width', async () => {
+    await loaded()
+    const a = area().getBoundingClientRect()
+    const p = panel().getBoundingClientRect()
+    const h = host.getBoundingClientRect()
+    expect(p.top).toBeGreaterThanOrEqual(a.bottom - 0.5)
+    expect(a.left).toBeCloseTo(h.left, 0)
+    expect(a.width).toBeCloseTo(h.width, 0)
+    expect(p.width).toBeCloseTo(h.width, 0)
+    // The timeline fills the area inside its padding.
+    expect(page.getByTestId('timeline').element().getBoundingClientRect().width).toBeGreaterThanOrEqual(a.width - 32 - 0.5)
+    // Nothing selected: the day summary beside the conflict cards.
+    expect(panel().textContent).toContain('Day summary')
+    expect(tracks()).toBe(2)
+    const summary = page.getByText('Day summary').element().getBoundingClientRect()
+    const conflicts = drawer().element().getBoundingClientRect()
+    expect(conflicts.left).toBeGreaterThan(summary.right)
+    expect(Math.abs(conflicts.top - summary.top)).toBeLessThan(40)
+  })
+
+  it('selecting a block shows its details in the panel below, in columns, without scrolling the page', async () => {
+    await loaded()
+    const y = window.scrollY
+    await selectEntry()
+    const p = page.getByRole('complementary', { name: 'Selection' })
+    await expect.element(p.getByLabelText('Start', { exact: true })).toHaveValue('1:00 pm')
+    await expect.element(p.getByRole('list', { name: 'Evidence' })).toBeInTheDocument()
+    expect(panel().getBoundingClientRect().top).toBeGreaterThanOrEqual(area().getBoundingClientRect().bottom - 0.5)
+    expect(tracks()).toBe(3)
+    expect(window.scrollY).toBe(y)
+  })
+
+  it('is one column at a narrow width', async () => {
+    host.style.width = '600px'
+    await loaded()
+    expect(tracks()).toBe(1)
+    await selectEntry()
+    expect(tracks()).toBe(1)
+    const cols = Array.from(panel().querySelectorAll('[data-testid="panel-column"]')).map((c) => c.getBoundingClientRect())
+    expect(cols.length).toBe(3)
+    for (let i = 1; i < cols.length; i++) {
+      expect(cols[i].left).toBeCloseTo(cols[0].left, 0)
+      expect(cols[i].top).toBeGreaterThanOrEqual(cols[i - 1].bottom)
+    }
+  })
+
+  it('offers "Details below" while the selected block\'s details are out of sight, and it scrolls them into view', async () => {
+    await loaded()
+    await shortWindow()
+    await expect.element(page.getByTestId('details-cue')).not.toBeInTheDocument() // nothing selected
+    await selectEntry()
+    await expect.element(page.getByTestId('details-cue')).toBeVisible()
+    expect(window.scrollY).toBe(0) // selecting never scrolls
+    await userEvent.click(page.getByTestId('details-cue'))
+    await vi.waitFor(() => expect(panel().getBoundingClientRect().top).toBeLessThan(window.innerHeight - 96))
+    await expect.element(page.getByTestId('details-cue')).not.toBeInTheDocument()
+  })
+
+  it('focus moving into the panel scrolls it into view', async () => {
+    await loaded()
+    await shortWindow()
+    await selectEntry()
+    await expect.element(page.getByTestId('details-cue')).toBeVisible()
+    // Tab from the timeline lands on the project picker, the panel's first control.
+    await userEvent.tab()
+    expect(document.activeElement).toBe(page.getByTestId('project-picker').element())
+    // The whole panel fits in this window: all of it is shown.
+    await vi.waitFor(() => {
+      const r = panel().getBoundingClientRect()
+      expect(r.height).toBeLessThan(window.innerHeight)
+      expect(r.top).toBeGreaterThanOrEqual(-0.5)
+      expect(r.bottom).toBeLessThanOrEqual(window.innerHeight + 0.5)
+    })
+    await expect.element(page.getByTestId('details-cue')).not.toBeInTheDocument()
+  })
+
+  it('a panel taller than the window scrolls to its top when focus moves in', async () => {
+    host.style.width = '600px' // one column: taller than the window
+    await loaded()
+    await shortWindow()
+    await selectEntry()
+    await userEvent.tab()
+    const picker = page.getByTestId('project-picker').element()
+    expect(document.activeElement).toBe(picker)
+    // Its heading and the focused picker both show, not just the picker wherever the browser puts it.
+    await vi.waitFor(() => {
+      const r = panel().getBoundingClientRect()
+      expect(r.height).toBeGreaterThan(window.innerHeight)
+      expect(r.top).toBeGreaterThanOrEqual(-0.5)
+      expect(r.top).toBeLessThanOrEqual(16.5) // its scroll margin
+      expect(picker.getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight)
+    })
+  })
+})
