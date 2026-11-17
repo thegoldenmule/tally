@@ -137,13 +137,15 @@ export function DayHeader(p: DayHeaderProps) {
           </SelectContent>
         </Select>
         {/* The spacer, which holds review mode's summary. It is always there, empty outside review
-            mode, and always reserves 12rem: where the row has less room it wraps to a line of its
-            own in every state, so turning review mode on never re-wraps the row and the summary
-            always has room to be read. It grows into whatever else the row leaves and cuts the
-            text with an ellipsis, the full text on hover. */}
+            mode, and always reserves 8rem (enough for "3 gaps and 2 conflicts left", little enough
+            that the row stays one line at 1024px): where the row has less room the slot wraps in
+            every state, so turning review mode on never re-wraps the row, and the summary always
+            has room to be read. It grows into whatever else the row leaves and cuts the text with
+            an ellipsis, the full text on hover. */}
         <p
-          className="h-7 min-w-48 flex-[1_1_12rem] truncate text-sm leading-7 text-muted-foreground"
+          className="h-7 min-w-32 flex-[1_1_8rem] truncate text-sm leading-7 text-muted-foreground"
           role={p.review ? 'status' : undefined}
+          data-summary-slot
           title={summary || undefined}
           data-testid={p.review ? 'review-summary' : undefined}
         >

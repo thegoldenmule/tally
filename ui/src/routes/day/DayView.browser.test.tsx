@@ -234,14 +234,15 @@ describe('review mode', () => {
     expect(block('proposal:p-2')).not.toBeNull() // low confidence, in a conflict
     expect(block('proposal:p-5')).not.toBeNull()
     const gaps = day().gaps.length
-    const summary = page.getByRole('status').filter({ hasText: 'Review mode' })
-    await vi.waitFor(() => expect(summary.element().textContent).toContain(`${gaps} gaps, 2 conflicts and 2 low-confidence suggestions left`))
+    const summary = page.getByTestId('review-summary')
+    expect(summary.element().getAttribute('role')).toBe('status')
+    await expect.element(summary).toHaveTextContent(`${gaps} gaps, 2 conflicts and 2 low-confidence suggestions left`)
     // No bar of its own: no "Approve anyway", no "Exit review". The header's Approve day approves.
     expect(page.getByRole('button', { name: /Approve anyway|Exit review/ }).elements()).toHaveLength(0)
     await userEvent.click(page.getByRole('button', { name: 'Approve day' }))
     await vi.waitFor(() => expect(day().status).toBe('approved'))
     await expect.element(page.getByTestId('day-status')).toHaveTextContent('Approved')
-    await expect.element(summary).toHaveTextContent('Review mode. This day is approved.')
+    await expect.element(summary).toHaveTextContent('This day is approved')
     // The toggle turns it off, and the summary goes with it.
     await userEvent.click(page.getByTestId('review-toggle'))
     expect(reviewChanges).toEqual([true, false])
@@ -722,11 +723,11 @@ describe('layout: the panel under a full-width timeline', () => {
     await expect.element(page.getByTestId('day-status')).toHaveTextContent('Approved')
     at('approved')
     await userEvent.click(page.getByTestId('review-toggle'))
-    await expect.element(page.getByTestId('review-summary')).toHaveTextContent('Review mode. This day is approved.')
+    await expect.element(page.getByTestId('review-summary')).toHaveTextContent('This day is approved')
     at('review mode, approved')
     await userEvent.click(page.getByRole('button', { name: 'Reopen day' }))
     await expect.element(page.getByTestId('day-status')).toHaveTextContent('Open')
-    await vi.waitFor(() => expect(page.getByTestId('review-summary').element().textContent).toMatch(/ left\.$/))
+    await vi.waitFor(() => expect(page.getByTestId('review-summary').element().textContent).toMatch(/ left$/))
     at('review mode, reopened')
     await userEvent.click(page.getByTestId('review-toggle'))
     await expect.element(page.getByTestId('review-summary')).not.toBeInTheDocument()

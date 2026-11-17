@@ -73,7 +73,9 @@ const header = () => host.firstElementChild as HTMLElement
 const summary = () => header().querySelector<HTMLElement>('[data-testid="review-summary"]')
 const show = (over: Partial<DayHeaderProps>) => act(() => setProps(props(over)))
 
-const MIN_SUMMARY_PX = 160
+/** The room the summary's slot always reserves: its `min-w-32` (8rem), checked against the CSS below. */
+const MIN_SUMMARY_PX = 128
+const slot = () => header().querySelector<HTMLElement>('[data-summary-slot]')!
 
 type Box = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>
 const overlaps = (a: Box, b: Box) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5
@@ -136,6 +138,29 @@ describe('DayHeader layout', () => {
     ['review mode while saving', { review: true, unresolved: many, pending: true, settling: true }],
     ['approved and busy', { day: approvedDay, actions: { ...actions, busy: true } }],
   ]
+
+  it("the summary's slot reserves the same room in every state", () => {
+    show({})
+    expect(getComputedStyle(slot()).minWidth).toBe(`${MIN_SUMMARY_PX}px`)
+    show({ review: true, unresolved: many })
+    expect(slot()).toBe(summary())
+    expect(getComputedStyle(slot()).minWidth).toBe(`${MIN_SUMMARY_PX}px`)
+  })
+
+  // The reserved room must not cost a line where the controls fit: at common laptop and desktop
+  // widths the header is its two rows of controls, each on one line.
+  it.each([1024, 1280, 1440])('is two single-line rows of controls at %ipx', (width) => {
+    host.style.width = `${width}px`
+    for (const over of [{}, { review: true, unresolved: many }]) {
+      show(over)
+      const rows = Array.from(header().children) as HTMLElement[]
+      expect(rows).toHaveLength(2)
+      for (const row of rows) {
+        const tallest = Math.max(...Array.from(row.children, (c) => (c as HTMLElement).getBoundingClientRect().height))
+        expect(row.getBoundingClientRect().height).toBeCloseTo(tallest, 0)
+      }
+    }
+  })
 
   // Every width from a 320px phone to a wide window, so a re-wrap at any one is caught.
   const widths = Array.from({ length: Math.floor((1440 - 320) / 8) + 1 }, (_, i) => 320 + i * 8)
