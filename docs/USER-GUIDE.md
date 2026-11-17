@@ -93,9 +93,9 @@ The web UI shows clock times on a 12-hour clock with am/pm: `9:05 am`, `12:00 pm
 
 ### Details panel
 
-The details panel sits under the timeline, which takes the full width of the window. Its sections sit side by side where the window is wide enough (two or three columns) and stack in one column in a narrow window (under about 768 px).
+The details panel sits under the timeline, which takes the full width of the window. Its sections sit side by side when the panel has room: the panel's content (the window's width less 32 px of padding) needs 768 px for two columns and 1024 px for three, so about an 800 px window for two and 1056 px for three. Narrower, they stack in one column.
 
-Selecting a block shows its details in the panel without scrolling the page. When the panel is out of sight below the timeline, a small **Details below** button appears at the bottom of the window while something is selected; click it to scroll the panel into view. From the keyboard, Tab from the timeline goes straight into the panel; if the panel was out of sight, the page scrolls to show it (all of it when it fits, else its top). The same happens when a new entry's project picker takes the focus.
+Selecting a block shows its details in the panel without scrolling the page. When the panel is out of sight below the timeline, a small **Details below** button appears at the bottom left of the window while something is selected; click it to scroll the panel into view and move the focus to the panel's heading. From the keyboard, Tab from the last lane (Timesheet) goes into the panel; if the panel was out of sight, the page scrolls to show it (all of it when it fits, else its top). The same happens when a new entry's project picker takes the focus. Clicking a control in a panel that only peeks into view does not scroll the page. If the panel gets shorter while the page is scrolled to its end (for example Escape clears the selection), it keeps its height so the page does not jump, and gives it back as you scroll up.
 
 - **With nothing selected:** a day summary (time by project) beside the **conflicts drawer** (below).
 - **With an entry selected:** project and task pickers, the description, a Billable switch, start and end times in the day's time zone, the evidence that explains the block, and **Remember this** (below).
