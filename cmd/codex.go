@@ -290,7 +290,7 @@ func installCodex(ctx context.Context, w io.Writer, p runtime.Paths, mode claude
 		}
 		yes, err := ask(q)
 		if err != nil || !yes {
-			fmt.Fprintf(w, "Left Codex's MCP server named %s as it is.\n", codexcli.ServerName)
+			fmt.Fprintf(w, "Left Codex's MCP server named %s as it is; `tally codex mcp on --replace` replaces it.\n", codexcli.ServerName)
 			return
 		}
 	}
