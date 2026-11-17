@@ -9,11 +9,14 @@ import { problemText } from '@/components/form'
 import { toast } from '@/lib/toast'
 import type { DayCommands } from '@/timeline/commands'
 
-/** The outcome of the last export, shown under the header. */
+/** The outcome of an export (its path is in the export's toast). */
 export interface ExportOutcome {
   artifact: string
   reused: boolean
 }
+
+/** How long the export's toast, with the file's path, stays (ms). */
+export const EXPORT_TOAST_TIMEOUT = 15_000
 
 /** What {@link useDayActions} offers. */
 export interface DayActions {
@@ -21,7 +24,6 @@ export interface DayActions {
   reopen(): Promise<boolean>
   exportDay(format?: 'csv' | 'json'): Promise<ExportOutcome | undefined>
   busy: boolean
-  exported: ExportOutcome | null
 }
 
 /**
@@ -32,7 +34,6 @@ export interface DayActions {
 export function useDayActions(date: string, entriesHash: string | undefined, commands: Pick<DayCommands, 'reopen'>): DayActions {
   const qc = useQueryClient()
   const [busy, setBusy] = useState(false)
-  const [exported, setExported] = useState<ExportOutcome | null>(null)
   const refresh = () => qc.invalidateQueries({ predicate: isPathQuery('/api/days/{date}', { date }) })
   const weeks = () => qc.invalidateQueries({ predicate: isPathQuery('/api/weeks/{isoWeek}') })
 
@@ -46,7 +47,6 @@ export function useDayActions(date: string, entriesHash: string | undefined, com
       if (response.ok) {
         toast('Day approved.', 'success')
         announce('Day approved.', 'polite')
-        setExported(null)
       } else if (response.status === 409) {
         toast('The day changed since you reviewed it. The latest version is shown: check it again, then approve.', 'warning')
         announce('Not approved: the day changed. The latest version is shown.', 'polite')
@@ -65,10 +65,7 @@ export function useDayActions(date: string, entriesHash: string | undefined, com
     setBusy(true)
     try {
       const ok = await commands.reopen()
-      if (ok) {
-        setExported(null)
-        await weeks()
-      }
+      if (ok) await weeks()
       return ok
     } finally {
       setBusy(false)
@@ -84,9 +81,9 @@ export function useDayActions(date: string, entriesHash: string | undefined, com
         return undefined
       }
       const out = { artifact: data.artifact, reused: data.reused }
-      setExported(out)
       const msg = data.reused ? `Already exported: ${data.artifact}` : `Exported to ${data.artifact}`
-      toast(msg, 'success')
+      // Long enough to read (or copy) the path, now that the toast is its only place.
+      toast(msg, 'success', EXPORT_TOAST_TIMEOUT)
       announce(data.reused ? 'The day was already exported; the same file is shown.' : 'Day exported.', 'polite')
       return out
     } catch {
@@ -97,5 +94,5 @@ export function useDayActions(date: string, entriesHash: string | undefined, com
     }
   }
 
-  return { approve, reopen, exportDay, busy, exported }
+  return { approve, reopen, exportDay, busy }
 }
