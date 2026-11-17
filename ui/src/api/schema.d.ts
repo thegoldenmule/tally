@@ -1151,6 +1151,12 @@ export interface components {
             /** @description Local start time, HH:MM */
             start: string;
         };
+        CodexSettings: {
+            /** @description Read Codex CLI session files (<codex home>/sessions) as activity */
+            enabled: boolean;
+            /** @description Codex home to read instead of $CODEX_HOME or ~/.codex; empty = default */
+            home: string;
+        };
         CommandResult: {
             /** @description Groups the appended events; pass to /api/undo */
             correlation_id: string;
@@ -1782,6 +1788,7 @@ export interface components {
             backups: components["schemas"]["BackupSettings"];
             /** @description Calendar poll interval (5m–1h) */
             calendar_poll: string;
+            codex: components["schemas"]["CodexSettings"];
             /** @description Count tentative meetings (low confidence) */
             count_tentative: boolean;
             /** @description Template for proposal descriptions (PLAN.md §6.5) */
@@ -1832,6 +1839,7 @@ export interface components {
             backups: components["schemas"]["BackupSettings"];
             /** @description Calendar poll interval (5m–1h) */
             calendar_poll: string;
+            codex: components["schemas"]["CodexSettings"];
             /** @description Count tentative meetings (low confidence) */
             count_tentative: boolean;
             /** @description Template for proposal descriptions (PLAN.md §6.5) */
