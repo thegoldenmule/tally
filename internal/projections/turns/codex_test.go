@@ -15,8 +15,8 @@ import (
 )
 
 const (
-	codexRoot         = "019a2b3c-0000-7000-8000-000000000001"
-	codexHelperThread = "019a2b3c-0000-7000-8000-000000000002"
+	codexRoot     = "019a2b3c-0000-7000-8000-000000000001"
+	codexHelperID = "019a2b3c-0000-7000-8000-000000000002"
 )
 
 var codexT0 = time.Date(2026, 11, 2, 15, 0, 0, 0, time.UTC)
@@ -44,8 +44,8 @@ func inRepo(cwd, root string) func(*events.CodexRolloutSeenV1) {
 
 func helperOf(turn string, more ...func(*events.CodexRolloutSeenV1)) func(*events.CodexRolloutSeenV1) {
 	return func(v *events.CodexRolloutSeenV1) {
-		v.ThreadID, v.ParentThreadID, v.ThreadSource, v.ParentTurnID = codexHelperThread, codexRoot, "subagent", turn
-		v.RolloutPath = "/Users/me/.codex/sessions/2026/11/02/rollout-" + codexHelperThread + ".jsonl"
+		v.ThreadID, v.ParentThreadID, v.ThreadSource, v.ParentTurnID = codexHelperID, codexRoot, "subagent", turn
+		v.RolloutPath = "/Users/me/.codex/sessions/2026/11/02/rollout-" + codexHelperID + ".jsonl"
 		for _, m := range more {
 			m(v)
 		}
