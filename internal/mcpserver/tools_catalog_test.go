@@ -88,7 +88,7 @@ func TestSuggestRule(t *testing.T) {
 		if r.Then.Project == nil || r.Then.Project.Code != "ACME-API" || r.Then.Task == nil || r.Then.Task.Code != "DEV" {
 			t.Fatalf("then %+v", r.Then)
 		}
-		if out.BasedOn.Kind != "claude" || out.BasedOn.LaneKey != repoAcmeAPI || out.BasedOn.Label != "acme-api" || out.BasedOn.Minutes != 20 ||
+		if out.BasedOn.Kind != "agent" || out.BasedOn.LaneKey != repoAcmeAPI || out.BasedOn.Label != "acme-api" || out.BasedOn.Minutes != 20 ||
 			!strings.HasSuffix(out.BasedOn.Start, "-06:00") {
 			t.Fatalf("based_on %+v", out.BasedOn)
 		}
@@ -191,7 +191,7 @@ func TestSuggestRuleDir(t *testing.T) {
 		r.Then.Project.ID != "prj-internal" || r.Then.Task.ID != "tsk-internal-notes" {
 		t.Fatalf("rule %+v", out.Rule)
 	}
-	if out.BasedOn.Kind != "claude" || out.BasedOn.LaneKey != "dir:/Users/me/notes" {
+	if out.BasedOn.Kind != "agent" || out.BasedOn.LaneKey != "dir:/Users/me/notes" {
 		t.Fatalf("based_on %+v", out.BasedOn)
 	}
 	if out.DuplicateOf == nil || out.DuplicateOf.ID != ruleNotesDir {
