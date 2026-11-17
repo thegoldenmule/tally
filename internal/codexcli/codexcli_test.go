@@ -381,7 +381,10 @@ func TestCheckShimArgs(t *testing.T) {
 	if err := checkShimArgs(`C:\npm\codex.cmd`, ok); err != nil {
 		t.Errorf("plain args refused: %v", err)
 	}
-	for _, bad := range []string{`C:\a&b\tally`, `C:\100%\tally`, `C:\x^y`, `C:\a|b`, `C:\a>b`, `C:\a<b`, `C:\a"b`, `C:\wow!\tally`, `C:\a(b)`, "a\nb"} {
+	if err := checkShimArgs(`C:\npm\codex.cmd`, []string{"--data-dir", `C:\Users\Jo (Work)\AppData\Local\tally`}); err != nil {
+		t.Errorf("parentheses refused: %v", err)
+	}
+	for _, bad := range []string{`C:\a&b\tally`, `C:\100%\tally`, `C:\x^y`, `C:\a|b`, `C:\a>b`, `C:\a<b`, `C:\a"b`, `C:\wow!\tally`, "a\nb"} {
 		if err := checkShimArgs(`C:\npm\CODEX.CMD`, []string{"mcp", "--data-dir", bad}); err == nil {
 			t.Errorf("%q passed through a .cmd shim", bad)
 		}
