@@ -56,6 +56,78 @@ func TestEmptyAgentIsClaude(t *testing.T) {
 	}
 }
 
+// TestMeetingConflictNamesAgent: the multitasking detail names the agents
+// that were prompted during the meeting (plan §3.5).
+func TestMeetingConflictNamesAgent(t *testing.T) {
+	day := model.MustParseLocalDate("2026-11-03")
+	s := model.DefaultSettings(model.UpdateSourceOff)
+	standup := meeting("standup", "Standup", "2026-11-03T15:05:00Z", "2026-11-03T15:30:00Z", nil)
+	session := func(a model.Agent, sid string, shift time.Duration) model.Inputs {
+		in := agentInputs(a)
+		for i := range in.Turns {
+			in.Turns[i].SessionID = sid
+			in.Turns[i].PromptAt = in.Turns[i].PromptAt.Add(shift)
+		}
+		for i := range in.Interactions {
+			in.Interactions[i].SessionID = sid
+			in.Interactions[i].At = in.Interactions[i].At.Add(shift)
+		}
+		return in
+	}
+	detail := func(in model.Inputs) string {
+		in.Meetings = []model.CalendarOccurrence{standup}
+		dm := Propose(day, time.UTC, in, s)
+		for _, c := range dm.Conflicts {
+			if c.Kind == model.ConflictMultitasking {
+				return c.Detail
+			}
+		}
+		t.Fatalf("no multitasking conflict in %+v", dm.Conflicts)
+		return ""
+	}
+	codex := session(model.AgentCodex, "x", 10*time.Minute)
+	if got := detail(codex); got != "Prompted Codex during a meeting" {
+		t.Errorf("codex: %q", got)
+	}
+	if got := detail(session("", "c", 10*time.Minute)); got != "Prompted Claude during a meeting" {
+		t.Errorf("claude: %q", got)
+	}
+	both := session(model.AgentClaude, "c", 12*time.Minute)
+	both.Turns = append(both.Turns, codex.Turns...)
+	both.Interactions = append(both.Interactions, codex.Interactions...)
+	if got := detail(both); got != "Prompted Claude and Codex during a meeting" {
+		t.Errorf("both: %q", got)
+	}
+}
+
+// TestInterruptedEndsLikeStop: a Codex turn_aborted (EndKind interrupted)
+// closes the turn at its EndedAt exactly like a Stop.
+func TestInterruptedEndsLikeStop(t *testing.T) {
+	day := model.MustParseLocalDate("2026-11-03")
+	s := model.DefaultSettings(model.UpdateSourceOff)
+	stop, cut := agentInputs(model.AgentCodex), agentInputs(model.AgentCodex)
+	cut.Turns[0].EndKind = model.TurnEndInterrupted
+	a, b := Propose(day, time.UTC, stop, s), Propose(day, time.UTC, cut, s)
+	if len(a.Lanes.Agents) != 1 || len(b.Lanes.Agents) != 1 || len(a.Lanes.Agents[0].Blocks) != len(b.Lanes.Agents[0].Blocks) {
+		t.Fatalf("lanes %+v / %+v", a.Lanes.Agents, b.Lanes.Agents)
+	}
+	for i, x := range a.Lanes.Agents[0].Blocks {
+		y := b.Lanes.Agents[0].Blocks[i]
+		if !x.Start.Equal(y.Start) || !x.End.Equal(y.End) {
+			t.Errorf("block %d: stop %v–%v, interrupted %v–%v", i, x.Start, x.End, y.Start, y.End)
+		}
+	}
+	if len(a.Proposals) != len(b.Proposals) || len(a.Conflicts) != len(b.Conflicts) {
+		t.Fatalf("proposals %d/%d conflicts %d/%d", len(a.Proposals), len(b.Proposals), len(a.Conflicts), len(b.Conflicts))
+	}
+	for i := range a.Proposals {
+		if !a.Proposals[i].Start.Equal(b.Proposals[i].Start) || !a.Proposals[i].End.Equal(b.Proposals[i].End) ||
+			a.Proposals[i].Confidence != b.Proposals[i].Confidence {
+			t.Errorf("proposal %d differs: %+v / %+v", i, a.Proposals[i], b.Proposals[i])
+		}
+	}
+}
+
 func TestAgentOrClaude(t *testing.T) {
 	for in, want := range map[model.Agent]model.Agent{"": model.AgentClaude, model.AgentClaude: model.AgentClaude, model.AgentCodex: model.AgentCodex} {
 		if got := in.OrClaude(); got != want {
