@@ -128,6 +128,7 @@ Versions were checked on 2026-11-02. Agents may add only these dependencies with
 | Secrets | `github.com/zalando/go-keyring` (headless Linux falls back to a 0600 file, §7.3) | v0.2.8 |
 | OAuth (Phase 6) | `golang.org/x/oauth2` | v0.37.0 |
 | MCP server (`tally mcp`; CCR MCP-1, import only `.../mcp`) | `github.com/modelcontextprotocol/go-sdk` | v1.8.0 |
+| zstd for compressed Codex session files (CCR CODEX-2, import only `.../zstd`) | `github.com/klauspost/compress` | v1.20.3 |
 | Releases | GoReleaser (tool) | v2.19.0 |
 | Task runner | go-task (`task`) | v3 latest |
 | Lint | `go vet`, `staticcheck` | latest |
