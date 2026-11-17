@@ -99,10 +99,10 @@ export function ProjectsView() {
       <p className="text-sm text-muted-foreground">
         Clients, projects and tasks you can book time to. Rules map evidence to a project; external ids tell an exporter how to find each one on the other side.
       </p>
-      {/* The text is inside the switch (its label), so clicking it toggles; it sits beside the track. */}
-      <div className="h-5">
+      {/* The text is the switch's label, so clicking it toggles. */}
+      <div>
         <Switch size="sm" isSelected={showArchived} onChange={setShowArchived}>
-          <span className="absolute left-full ml-2 text-sm whitespace-nowrap">Show archived</span>
+          <span className="text-sm whitespace-nowrap">Show archived</span>
         </Switch>
       </div>
 

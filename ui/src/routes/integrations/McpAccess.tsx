@@ -19,11 +19,10 @@ export function McpAccess({ enabled, busy, onChange }: McpAccessProps) {
       <h2 id="mcp-title" className="font-heading text-base font-semibold">
         Claude MCP access
       </h2>
-      {/* The text is the switch's label (inside it), so clicking it toggles. The track is 32px wide,
-          so the text is positioned beside it, and wraps to two lines on a phone (hence min-h-10). */}
-      <div className="mt-3 min-h-10 sm:min-h-5">
+      {/* The text is the switch's label, so clicking it toggles. */}
+      <div className="mt-3">
         <Switch isSelected={enabled ?? false} isDisabled={enabled === undefined || busy} onChange={onChange} aria-describedby="mcp-privacy">
-          <span className="absolute top-0 left-full ml-3 w-[calc(100vw-9rem)] max-w-md text-sm leading-[18px]">Claude can read and edit your timesheet (MCP)</span>
+          <span className="text-sm">Claude can read and edit your timesheet (MCP)</span>
         </Switch>
       </div>
       <p id="mcp-privacy" className="mt-2 text-sm text-muted-foreground" data-testid="mcp-privacy">

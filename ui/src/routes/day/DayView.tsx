@@ -6,7 +6,6 @@ import { announce } from '@react-aria/live-announcer'
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
 import { $api } from '@/api/client'
 import type { Gap, GridMinutes } from '@/api/types'
-import { Button } from '@/components/ui/button'
 import { HelpDialog } from '@/timeline/HelpDialog'
 import { SelectionPanel } from '@/timeline/SelectionPanel'
 import { Timeline } from '@/timeline/Timeline'
@@ -23,7 +22,6 @@ import { DetailsCue } from './DetailsCue'
 import { GapPopover } from './GapPopover'
 import { usePanelHold, usePanelReveal } from './panelReveal'
 import { problemOf } from './problem'
-import { ReviewBar } from './ReviewBar'
 
 /** Extension points for WP L (gaps, conflicts, review). */
 export interface DayViewSlots {
@@ -199,25 +197,11 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
         unresolved={unresolved!}
       />
       <div className="flex min-h-0 flex-1 flex-col" data-panel-below={reveal.below}>
-        {/* The review bar and the approved banner stay put while the timeline scrolls sideways. */}
-        {(review || readOnly) && (
-          <div className="px-4 pt-3">
-            {review && <ReviewBar day={day} unresolved={unresolved!} actions={actions} pending={settling} onExit={() => setReview(false)} />}
-            {readOnly && (
-              <div className="mb-2 flex items-center gap-2 text-sm text-muted-foreground" data-testid="approved-banner">
-                <span>This day is approved. Reopen it to make changes.</span>
-                <Button size="sm" variant="outline" isDisabled={actions.busy} onPress={() => void actions.reopen()}>
-                  Reopen day
-                </Button>
-              </div>
-            )}
-          </div>
-        )}
         {/* The full width of the page. Not a scroller: the timeline scrolls itself sideways (its
             lane names sticky), at any width and either zoom. */}
         <section
           aria-label={`Timeline for ${day.date}`}
-          className={`min-w-0 px-4 pb-3 ${review || readOnly ? '' : 'pt-3'}`}
+          className="min-w-0 px-4 pt-3 pb-3"
           data-testid="timeline-area"
         >
           <Timeline
