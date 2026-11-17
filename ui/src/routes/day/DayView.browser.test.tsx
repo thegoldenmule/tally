@@ -696,6 +696,15 @@ describe('layout: the panel under a full-width timeline', () => {
     expect(Math.abs(conflicts.top - summary.top)).toBeLessThan(40)
   })
 
+  it('sets the panel off from the timeline with a 2px rule', async () => {
+    await loaded()
+    const s = getComputedStyle(panel())
+    expect(parseFloat(s.borderTopWidth)).toBeGreaterThanOrEqual(2)
+    expect(s.borderTopStyle).toBe('solid')
+    // Stronger than the hairline borders elsewhere (the header's bottom rule).
+    expect(s.borderTopColor).not.toBe(getComputedStyle(page.getByTestId('day-title').element().closest('.border-b')!).borderBottomColor)
+  })
+
   it.each([1400, 390])('keeps the timeline in place through a save, approve, reopen, review mode and an export at %ipx', async (width) => {
     host.style.width = `${width}px`
     await loaded()

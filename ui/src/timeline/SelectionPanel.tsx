@@ -46,7 +46,7 @@ export function SelectionPanel({ onPanel, minHeight, ...p }: SelectionPanelProps
   // replaces or deselects the block must not close it mid-edit.
   const [remembering, setRemembering] = useState<RuleBody | null>(null)
   return (
-    <aside ref={onPanel} aria-label="Selection" className="@container flex-1 scroll-mt-4 border-t bg-background p-4 text-sm" style={minHeight === undefined ? undefined : { minHeight }} data-testid="selection-panel">
+    <aside ref={onPanel} aria-label="Selection" className="@container flex-1 scroll-mt-4 border-t-2 border-foreground/20 bg-background p-4 text-sm" style={minHeight === undefined ? undefined : { minHeight }} data-testid="selection-panel">
       {sel.length > 1 ? (
         <MultiPanel {...p} />
       ) : block?.kind === 'entry' ? (
