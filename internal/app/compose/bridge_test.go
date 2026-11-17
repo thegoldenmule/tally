@@ -110,6 +110,45 @@ func at(date string, h int) time.Time {
 
 func ptr[T any](v T) *T { return &v }
 
+// Codex lines refresh the days around their exact time (At, not
+// OccurredAt); only lines read live (source rollout) send live.changed.
+func TestBridgeCodexLines(t *testing.T) {
+	r := newBridgeRig(t, false)
+	line := func(seq int64, src events.Source, at time.Time) []events.Envelope {
+		dr, err := events.NewDraft(events.CodexStream("root"), events.CodexRolloutSeenV1{Kind: events.CodexKindActivity,
+			ThreadID: "root", RootThreadID: "root", At: at, RolloutPath: "/x.jsonl"}, events.Meta{Source: src})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []events.Envelope{{Seq: seq, Stream: dr.Stream, Type: dr.Type, TypeVersion: dr.TypeVersion, Source: src,
+			OccurredAt: at.Add(72 * time.Hour), Data: dr.Data}}
+	}
+	drain := func() (days []string, liveMsg bool) {
+		for {
+			select {
+			case e := <-r.ch:
+				switch d := e.Data.(type) {
+				case apitypes.DayChangedEvent:
+					days = append(days, d.Date.String())
+				case apitypes.LiveChangedEvent:
+					liveMsg = true
+				}
+			default:
+				slices.Sort(days)
+				return slices.Compact(days), liveMsg
+			}
+		}
+	}
+	r.b.Handle(bctx, line(10, events.SourceRollout, at("2026-11-05", 12)))
+	if days, liveMsg := drain(); !slices.Equal(days, []string{"2026-11-05"}) || !liveMsg {
+		t.Fatalf("rollout: day.changed %v, live.changed %v", days, liveMsg)
+	}
+	r.b.Handle(bctx, line(11, events.SourceBackfill, at("2026-11-03", 12)))
+	if days, liveMsg := drain(); !slices.Equal(days, []string{"2026-11-03"}) || liveMsg {
+		t.Fatalf("backfill: day.changed %v, live.changed %v", days, liveMsg)
+	}
+}
+
 // V1-1: the store reports concurrent commits in any order; the older one's
 // day.changed must still go out.
 func TestBridgeOutOfOrderCommits(t *testing.T) {

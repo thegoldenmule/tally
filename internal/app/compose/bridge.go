@@ -252,6 +252,16 @@ func (b *Bridge) Handle(ctx context.Context, envs []events.Envelope) {
 			// A hook event can extend a turn that started up to `reach`
 			// earlier, or bridge to the day after within idle_threshold.
 			addRange(e.OccurredAt.Add(-reach), e.OccurredAt)
+		case e.Type == events.TypeCodexRolloutSeen:
+			// A Codex line fills turns like a hook event, at its exact
+			// time. Lines the reader reads live (source rollout) are a
+			// live signal; the first import of a file (backfill) is not.
+			at := e.OccurredAt
+			if p, err := events.DecodeAs[events.CodexRolloutSeenV1](events.Default, e); err == nil && !p.At.IsZero() {
+				at = p.At
+			}
+			liveMsg = liveMsg || e.Source != events.SourceBackfill
+			addRange(at.Add(-reach), at)
 		case e.Type == events.TypeClaudeTranscriptSeen:
 			// Backfilled lines fill turns like hook events (WP K), but say
 			// nothing about what is live now.
