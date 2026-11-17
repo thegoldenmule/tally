@@ -56,6 +56,7 @@ export function makeHandlers(db: MockDb) {
     http.post<never, RuleBody>('/api/rules', async ({ request }) => reply(db.createRule(await request.json()))),
     http.get<never, never, Settings>('/api/settings', () => HttpResponse.json(db.settings)),
     http.get<never, never, LiveModel>('/api/live', () => HttpResponse.json({ now: new Date().toISOString(), sessions: [] })),
+    ...db.codex.handlers(),
 
     http.post<never, CreateEntryBody>('/api/entries', async ({ request }) => reply(db.createEntry(await request.json()))),
     http.post<never, DeleteBody>('/api/entries/delete', async ({ request }) => {

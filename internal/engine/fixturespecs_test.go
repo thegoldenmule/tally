@@ -405,5 +405,101 @@ func fixtureSpecs() []genSpec {
 				}
 			},
 		},
+		// Codex scenarios (wp/codex-projections): Codex lines in codex/, see
+		// fixturecodex_test.go.
+		{
+			name: "codex-alone", date: "2026-11-03", tz: ct,
+			desc: "Codex only (session files, no hooks). An interactive Codex session in acme-api: a turn with a helper thread (its turn counts as a subagent, its commands as heartbeats and tools) and a command in a subdirectory (second segment); a turn whose own cwd line moves it to acme-web and that the user interrupts (turn_aborted: ends like a Stop); a turn after an idle gap that inherits acme-web and has no end (closed by the last heartbeat + 1 min). Then a codex exec session in /Users/me/notes (unattended).",
+			events: func(b *builder) {
+				a := b.codexSession("a", apiRoot, "codex-tui")
+				b.at("15:00:00").codexStart(a)
+				b.at("15:01:00").codexTurn(a)
+				b.at("15:01:00.400").codexPrompt(a)
+				b.at("15:03:10").codexThink(a)
+				b.at("15:05:20").codexCmd(a, apiRoot)
+				h := b.codexHelper(a, "a-helper")
+				b.at("15:06:00").codexStart(h)
+				b.at("15:06:01").codexTurn(h)
+				b.at("15:09:30").codexCmd(h, apiRoot)
+				b.at("15:14:00").codexCmd(h, apiRoot+"/internal")
+				b.at("15:15:00").codexDone(h)
+				b.at("15:17:40").codexCmd(a, apiRoot+"/internal")
+				b.at("15:22:00").codexDone(a)
+				b.at("15:26:00").codexTurn(a)
+				b.at("15:26:00.200").codexCd(a, webRoot)
+				b.at("15:26:00.500").codexPrompt(a)
+				b.at("15:31:00").codexCmd(a, webRoot)
+				b.at("15:38:00").codexThink(a)
+				b.at("15:40:30").codexAbort(a)
+				b.at("16:30:00").codexTurn(a)
+				b.at("16:30:01").codexPrompt(a)
+				b.at("16:41:00").codexCmd(a, webRoot)
+				e := b.codexSession("e", notesDir, "codex_exec")
+				b.at("18:00:00").codexStart(e)
+				b.at("18:00:01").codexTurn(e)
+				b.at("18:00:02").codexPrompt(e)
+				b.at("18:03:00").codexCmd(e, notesDir)
+				b.at("18:04:30").codexDone(e)
+			},
+			extra: extraFile{Rules: []model.Rule{apiRule("codex-alone"), webRule("codex-alone")},
+				Commits: []model.Commit{commit(apiRoot, "2026-11-03T15:21:00Z", "ABC-123: retry the export job", "internal/export.go")}},
+		},
+		{
+			name: "claude-codex-overlap", date: "2026-11-03", tz: ct,
+			desc: "A Claude Code session in acme-api and a Codex session in acme-web at the same time: the cross-session attention sweep splits the overlap between the two agents like two Claude sessions (parallel_attribution = last_prompt). Each block carries its agent.",
+			events: func(b *builder) {
+				c := b.session("c", apiRoot, false)
+				b.at("15:00:00").start(c, "startup")
+				b.at("15:02:00").prompt(c)
+				b.at("15:10:00").tool(c, apiRoot+"/handler.go")
+				b.at("15:25:00").tool(c, "")
+				b.at("15:31:00").stop(c)
+				b.at("15:40:00").prompt(c)
+				b.at("15:52:00").tool(c, apiRoot+"/handler_test.go")
+				b.at("16:05:00").stop(c)
+				b.at("16:20:00").end(c, "prompt_input_exit")
+				x := b.codexSession("x", webRoot, "codex-tui")
+				b.at("15:12:00").codexStart(x)
+				b.at("15:15:00").codexTurn(x)
+				b.at("15:15:00.300").codexPrompt(x)
+				b.at("15:22:00").codexCmd(x, webRoot)
+				b.at("15:34:00").codexCmd(x, webRoot)
+				b.at("15:36:00").codexDone(x)
+				b.at("15:45:00").codexTurn(x)
+				b.at("15:45:00.250").codexPrompt(x)
+				b.at("15:58:00").codexCmd(x, webRoot)
+				b.at("16:02:00").codexDone(x)
+			},
+			extra: extraFile{Rules: []model.Rule{apiRule("overlap"), webRule("overlap")},
+				Commits: []model.Commit{
+					commit(apiRoot, "2026-11-03T16:04:00Z", "ABC-123: validate the handler input", "handler.go", "handler_test.go"),
+					commit(webRoot, "2026-11-03T16:01:00Z", "Show the export status", "src/export.tsx"),
+				}},
+		},
+		{
+			name: "codex-meeting", date: "2026-11-03", tz: ct,
+			desc: "Codex work in acme-api around an accepted 09:30–09:45 standup, with a Codex prompt at 09:36 during it: the meeting wins the overlap (meeting_over_claude) and the multitasking conflict reads \"Prompted Codex during a meeting\". A calendar_title_regex rule maps the standup.",
+			events: func(b *builder) {
+				a := b.codexSession("a", apiRoot, "codex-tui")
+				b.at("15:00:00").codexStart(a)
+				b.at("15:02:00").codexTurn(a)
+				b.at("15:02:00.300").codexPrompt(a)
+				b.at("15:12:00").codexCmd(a, apiRoot)
+				b.at("15:24:00").codexDone(a)
+				b.at("15:36:00").codexTurn(a)
+				b.at("15:36:00.300").codexPrompt(a)
+				b.at("15:41:00").codexCmd(a, apiRoot)
+				b.at("15:48:00").codexDone(a)
+				b.at("16:00:00").codexTurn(a)
+				b.at("16:00:00.300").codexPrompt(a)
+				b.at("16:12:00").codexCmd(a, apiRoot)
+				b.at("16:25:00").codexDone(a)
+			},
+			extra: extraFile{
+				Rules: []model.Rule{apiRule("codex-meeting"),
+					rule("codex-meeting/standup", 200, model.MatchCalendarTitleRegex, "(?i)standup", "prj-internal", "tsk-internal-standup")},
+				Meetings: []model.CalendarOccurrence{meeting("standup-9f3c", "Standup", "2026-11-03T15:30:00Z", "2026-11-03T15:45:00Z", nil)},
+			},
+		},
 	}
 }

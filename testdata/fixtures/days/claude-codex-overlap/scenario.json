@@ -1,0 +1,15 @@
+{
+  "name": "claude-codex-overlap",
+  "description": "A Claude Code session in acme-api and a Codex session in acme-web at the same time: the cross-session attention sweep splits the overlap between the two agents like two Claude sessions (parallel_attribution = last_prompt). Each block carries its agent.",
+  "date": "2026-11-03",
+  "timezone": "America/Chicago",
+  "settings": {
+    "identity": {
+      "emails": [
+        "me@example.com"
+      ]
+    },
+    "timezone": "America/Chicago"
+  },
+  "expected": "golden"
+}

@@ -32,6 +32,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/thegoldenmule/tally/internal/app/doctorchecks"
+	"github.com/thegoldenmule/tally/internal/codexcli"
 	"github.com/thegoldenmule/tally/internal/runtime/doctor"
 )
 
@@ -51,7 +52,8 @@ var doctorCmd = &cobra.Command{
 	Short: "Diagnose the installation",
 	Long: "Diagnose the installation: data directory, auth token, daemon, lock, autostart,\n" +
 		"installed binary and PATH, spool backlog, logs, clock and time zone, database schema\n" +
-		"and integrity, settings, ingest counters, calendar secrets and the Claude plugin.\n" +
+		"and integrity, settings, ingest counters, calendar secrets, the Claude plugin, and the\n" +
+		"Codex session reader and MCP registration.\n" +
 		"--bundle writes a local zip with the report and logs; nothing is uploaded.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -89,6 +91,11 @@ var doctorCmd = &cobra.Command{
 
 func init() {
 	rootCmd.AddCommand(doctorCmd)
+	// codex_mcp asks the same codex client as `tally codex`, for the data
+	// dir being checked (tests replace it, so no real codex runs). The
+	// daemon's System page runs this too, so it reads the same Codex home
+	// as the Integrations panel.
+	doctorchecks.CodexClient = func(env doctor.Env) *codexcli.Client { return newCodexClient(env.Paths) }
 	addDataDirFlag(doctorCmd, &doctorDataDir)
 	doctorCmd.Flags().BoolVar(&doctorJSON, "json", false, "print the report as JSON")
 	doctorCmd.Flags().StringVar(&doctorBundle, "bundle", "", "also write a zip with the report and logs to this path")

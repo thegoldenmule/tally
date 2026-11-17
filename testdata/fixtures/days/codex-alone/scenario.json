@@ -1,0 +1,15 @@
+{
+  "name": "codex-alone",
+  "description": "Codex only (session files, no hooks). An interactive Codex session in acme-api: a turn with a helper thread (its turn counts as a subagent, its commands as heartbeats and tools) and a command in a subdirectory (second segment); a turn whose own cwd line moves it to acme-web and that the user interrupts (turn_aborted: ends like a Stop); a turn after an idle gap that inherits acme-web and has no end (closed by the last heartbeat + 1 min). Then a codex exec session in /Users/me/notes (unattended).",
+  "date": "2026-11-03",
+  "timezone": "America/Chicago",
+  "settings": {
+    "identity": {
+      "emails": [
+        "me@example.com"
+      ]
+    },
+    "timezone": "America/Chicago"
+  },
+  "expected": "golden"
+}

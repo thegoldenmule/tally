@@ -145,7 +145,7 @@ func (q *Queries) ListCommitsAuthoredBetween(ctx context.Context, arg ListCommit
 const listPromptFactsByPromptID = `-- name: ListPromptFactsByPromptID :many
 
 SELECT event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch, attended,
-       file_paths_json
+       file_paths_json, agent
 FROM turn_facts
 WHERE prompt_id = ?1 AND hook_event IN ('UserPromptSubmit', 'transcript.prompt')
 ORDER BY at, session_id, event_id
@@ -176,6 +176,7 @@ func (q *Queries) ListPromptFactsByPromptID(ctx context.Context, promptID string
 			&i.Branch,
 			&i.Attended,
 			&i.FilePathsJson,
+			&i.Agent,
 		); err != nil {
 			return nil, err
 		}

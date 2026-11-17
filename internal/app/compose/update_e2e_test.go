@@ -33,8 +33,8 @@ import (
 // migration) and an ephemeral signing key trusted through the TrustedKeys
 // ldflag. vN+1 is published to a file:// source; a running vN daemon on a
 // fixture database applies it over the API. The daemons get a scratch
-// HOME, CLAUDE_CONFIG_DIR and no claude CLI on PATH, and no supervisor, so
-// the restart is update.Takeover.
+// HOME, CLAUDE_CONFIG_DIR and CODEX_HOME, no claude CLI on PATH, and no
+// supervisor, so the restart is update.Takeover.
 
 const (
 	vN    = "1.0.0"
@@ -142,9 +142,10 @@ func newRig(t *testing.T, extraEnv ...string) *updateRig {
 	r.env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		k, _, _ := strings.Cut(strings.ToUpper(kv), "=")
 		return k == "HOME" || k == "USERPROFILE" || k == "PATH" || k == "TALLY_SUPERVISOR" || k == "TALLY_PORT" ||
-			k == runtime.EnvDataDir || strings.HasPrefix(k, "CLAUDE")
+			k == runtime.EnvDataDir || strings.HasPrefix(k, "CLAUDE") || strings.HasPrefix(k, "CODEX")
 	})
 	r.env = append(r.env, "HOME="+r.home, "USERPROFILE="+r.home, "CLAUDE_CONFIG_DIR="+filepath.Join(r.home, ".claude"),
+		"CODEX_HOME="+filepath.Join(r.home, ".codex"),
 		"PATH="+path, "TALLY_E2E_HEALTHY_AFTER=1s", "TALLY_E2E_TAKEOVER_TIMEOUT=15s")
 	r.env = append(r.env, extraEnv...)
 	t.Cleanup(r.stopAll)

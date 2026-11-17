@@ -16,6 +16,7 @@ import type {
 } from '@/api/types'
 import { MINUTE, duration, intersect, overlaps, parseDuration, parseInstant, subtract, union, type Instant, type Interval } from '@/lib/intervals'
 import { formatClock, formatDuration, formatRange } from '@/lib/time'
+import { agentName, agentsOf, agentsText, type Agent } from '@/lib/agents'
 import { joinSpans, mergeSpans } from './geometry'
 import {
   baseName,
@@ -33,13 +34,13 @@ import {
 } from './projectLanes'
 
 /**
- * Lane kinds, top to bottom. A project lane holds one project's Claude activity, as spans; its
- * commits are evidence of those spans, not drawn.
+ * Lane kinds, top to bottom. A project lane holds one project's coding-agent activity (Claude,
+ * Codex or both), as spans; its commits are evidence of those spans, not drawn.
  */
 export type LaneKind = 'calendar' | 'project' | 'suggested' | 'timesheet'
 
 /**
- * What a block stands for. A `span` is a project lane's stretch of Claude activity with one
+ * What a block stands for. A `span` is a project lane's stretch of agent activity with one
  * mapping: its turns merged, short pauses and counted (attention) pauses between them included. A
  * `turn` is one of those turns and a `commit` one of the lane's commits; both are evidence of a
  * span (`TLBlock.turns`, `TLBlock.commits`), never drawn on their own.
@@ -69,6 +70,11 @@ export interface TLBlock {
   hover: string
   /** A span's turns: every turn that overlaps it, whatever its mapping, in start order. */
   turns?: TLBlock[]
+  /**
+   * The coding agents behind a turn or span (its turns' `agent`), in display order: the block's
+   * agent badge. A span can hold both when Claude and Codex worked in one project at once.
+   */
+  agents?: Agent[]
   /** A span's commits: the lane's commits made during it, in time order. */
   commits?: TLBlock[]
   /**
@@ -114,8 +120,8 @@ export interface TLLane {
   label: string
   /** The lane's accessible name when it differs from `label`, e.g. "Claude activity in acme-api". */
   a11yLabel?: string
-  /** A project lane's header glyph: Claude activity. */
-  badge?: 'claude'
+  /** A project lane's header glyphs: the agents with activity in it (Claude, Codex or both). */
+  agents?: Agent[]
   /** Header tooltip: the folders behind a project lane, one per line. */
   detail?: string
   /** Focusable blocks in time order. */
@@ -176,7 +182,7 @@ function idleThreshold(day: DayModel): number {
  * logs its main repo's history too), and a copy from outside a worktree wins.
  */
 function onePerSha(cs: readonly CommitMarker[], day: DayModel, repos: readonly RepoRef[] | undefined): CommitMarker[] {
-  const inWorktree = (c: CommitMarker) => isWorktree(commitRepoRoot(c, day.lanes.claude, repos) ?? '')
+  const inWorktree = (c: CommitMarker) => isWorktree(commitRepoRoot(c, day.lanes.agents, repos) ?? '')
   const bySha = new Map<string, CommitMarker>()
   for (const c of cs) {
     const prev = bySha.get(c.sha)
@@ -194,7 +200,7 @@ export function dayCommits(day: DayModel, cat: Catalog): TLBlock[] {
   return onePerSha(day.lanes.commits, day, cat.repos)
     .map((c) => {
       const at = t(c.at)
-      const lane = day.lanes.claude.find((l) => l.key === c.repo_id)
+      const lane = day.lanes.agents.find((l) => l.key === c.repo_id)
       const repo = cat.repos?.find((r) => r.id === c.repo_id)
       const name = lane ? laneProjectName(lane) : repo ? repoProjectName(repo) : undefined
       return {
@@ -269,31 +275,31 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
   // 2. One lane per repo or folder with Claude activity, Claude Code worktrees folded in: its
   // activity (merged across the attribution keys in that folder) as spans, with the folder's
   // commits as their evidence. Commits in a folder without Claude activity have no lane.
-  type Group = { name: string; root?: string; claude: ActivityLane[]; commits: CommitMarker[]; repoRoots: string[] }
+  type Group = { name: string; root?: string; agents: ActivityLane[]; commits: CommitMarker[]; repoRoots: string[] }
   const groups = new Map<string, Group>()
-  for (const lane of day.lanes.claude) {
+  for (const lane of day.lanes.agents) {
     const key = laneGroupKey(lane)
     let g = groups.get(key)
-    if (!g) groups.set(key, (g = { name: laneProjectName(lane), root: laneRoot(lane) ? key : undefined, claude: [], commits: [], repoRoots: [] }))
-    g.claude.push(lane)
+    if (!g) groups.set(key, (g = { name: laneProjectName(lane), root: laneRoot(lane) ? key : undefined, agents: [], commits: [], repoRoots: [] }))
+    g.agents.push(lane)
   }
   const repos = cat.repos
-  const rootOf = (c: CommitMarker) => commitRepoRoot(c, day.lanes.claude, repos)
+  const rootOf = (c: CommitMarker) => commitRepoRoot(c, day.lanes.agents, repos)
   for (const c of day.lanes.commits) {
     // A commit whose repo is unknown (or still loading), or in a folder without Claude activity, is left out.
-    const place = commitPlace(c, day.lanes.claude, repos)
+    const place = commitPlace(c, day.lanes.agents, repos)
     const g = place ? groups.get(place.group) : undefined
     if (!g) continue
     g.commits.push(c)
     const root = rootOf(c)
-    if (root && !g.claude.some((l) => l.key === c.repo_id) && !g.repoRoots.includes(normPath(root))) g.repoRoots.push(normPath(root))
+    if (root && !g.agents.some((l) => l.key === c.repo_id) && !g.repoRoots.includes(normPath(root))) g.repoRoots.push(normPath(root))
   }
   const labels = disambiguate(new Map([...groups].map(([k, g]) => [k, { name: g.name, root: g.root }])))
   ;[...groups].forEach(([key, g], i) => {
     const id = `project:${key}`
     const name = labels.get(key) ?? g.name
     const colour = i % 6
-    const turns: TLBlock[] = g.claude.flatMap((lane) => {
+    const turns: TLBlock[] = g.agents.flatMap((lane) => {
       const worktree = lane.repo_root ?? dirOfKey(lane.key)
       const where = worktree && isWorktree(worktree) ? `${name} (worktree ${baseName(worktree)})` : name
       // A turn cut at a cwd change can leave two blocks of one prompt in a lane: the later ones
@@ -305,8 +311,9 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
           const start = t(b.start)
           const end = t(b.end)
           const conflictIds = conflictsFor((c) => c.session_ids.includes(b.session_id) && overlaps(iv(c), { start, end }))
+          const agent = agentName(b.agent)
           const label = [
-            `Claude turn in ${where}${b.branch ? ` on ${b.branch}` : ''}`,
+            `${agent} turn in ${where}${b.branch ? ` on ${b.branch}` : ''}`,
             formatRange(start, end, tz),
             b.capped ? 'capped at the unattended limit' : '',
             `maps to ${keyLabel(b.key, cat)}`,
@@ -327,7 +334,8 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
             title: b.branch ?? name,
             label,
             hover: label,
-            roleDescription: 'Claude turn',
+            roleDescription: `${agent} turn`,
+            agents: agentsOf([b.agent]),
             key: b.key,
             conflictIds,
             variant: b.capped ? 'capped' : undefined,
@@ -336,7 +344,7 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
           }
         })
     })
-    const attention = g.claude.flatMap((lane) => lane.blocks.filter((b) => b.kind === 'attention'))
+    const attention = g.agents.flatMap((lane) => lane.blocks.filter((b) => b.kind === 'attention'))
     const commits: TLBlock[] = onePerSha(g.commits, day, repos).map((c) => {
       const at = t(c.at)
       return {
@@ -358,13 +366,14 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
     })
     commits.sort(byStart)
     const spans = spanBlocks(turns, attention, commits, { name, laneId: id, colour, idle }, day.conflicts, cat, tz)
-    const paths = [...new Set([...g.claude.map((l) => laneRoot(l) ?? l.label), ...g.repoRoots])]
+    const paths = [...new Set([...g.agents.map((l) => laneRoot(l) ?? l.label), ...g.repoRoots])]
+    const laneAgents = agentsOf(g.agents.flatMap((l) => l.blocks.filter((b) => b.kind === 'turn').map((b) => b.agent)))
     lanes.push({
       id,
       kind: 'project',
       label: name,
-      a11yLabel: `Claude activity in ${name}`,
-      badge: 'claude',
+      a11yLabel: `${agentsText(laneAgents)} activity in ${name}`,
+      agents: laneAgents,
       detail: paths.join('\n'),
       colour,
       chips: [],
@@ -628,8 +637,11 @@ function spanBlocks(
     const commitText = mine.length ? plural(mine.length, 'commit') : ''
     const range = formatRange(start, end, tz)
     const mapsText = key ? `maps to ${keyLabel(key, cat)}` : `split between ${listText(maps.map((m) => keyLabel(keys.get(m), cat)))}`
+    // Badged by who owns the span's time, not by every turn that overlaps it.
+    const agents = agentsOf(parts.flatMap((s) => ownerOf(s).owners).flatMap((b) => b.agents ?? []))
+    const who = agentsText(agents)
     const label = [
-      `Claude activity in ${name}${branches.length ? ` on ${listText(branches)}` : ''}`,
+      `${who} activity in ${name}${branches.length ? ` on ${listText(branches)}` : ''}`,
       range,
       count,
       activeText,
@@ -656,7 +668,8 @@ function spanBlocks(
       title: branches.join(', ') || name,
       label,
       hover: hover.filter(Boolean).join('\n'),
-      roleDescription: 'Claude activity',
+      roleDescription: `${who} activity`,
+      agents,
       key,
       conflictIds,
       variant: capped ? 'capped' : undefined,

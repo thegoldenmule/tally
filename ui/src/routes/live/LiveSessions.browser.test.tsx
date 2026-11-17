@@ -31,6 +31,7 @@ describe('LiveSessions', () => {
           sessions={[
             {
               session_id: 's1',
+              agent: 'claude',
               surface: 'cli',
               attended: true,
               cwd: '/work/acme-api',
@@ -44,6 +45,7 @@ describe('LiveSessions', () => {
             },
             {
               session_id: 's2',
+              agent: 'claude',
               surface: 'sdk-cli',
               attended: false,
               cwd: '/work/scratch',
@@ -73,7 +75,7 @@ describe('LiveSessions', () => {
 
   it('shows the session start in the settings zone, not the browser zone (WP P5-time)', () => {
     const session = {
-      session_id: 's1', surface: 'cli', attended: true, cwd: '/w', started_at: '2026-11-03T12:00:00Z',
+      session_id: 's1', agent: 'claude' as const, surface: 'cli', attended: true, cwd: '/w', started_at: '2026-11-03T12:00:00Z',
       last_seen_at: '2026-11-03T12:00:00Z', last_hook_event: 'Stop', plugin_version: '0.3.0',
     }
     act(() => root.render(<LiveSessions sessions={[session]} now={now} tz="Asia/Kathmandu" />))
@@ -82,8 +84,37 @@ describe('LiveSessions', () => {
     expect(host.querySelector('[data-testid=session-started]')!.textContent).toBe('2026-11-04 2:00 am GMT+14')
   })
 
+  it('names the agent of each session in text, and gives a Codex session no plugin version', () => {
+    const base = { surface: 'cli', attended: true, cwd: '/work/acme-api', repo_name: 'acme-api', started_at: '2026-11-03T09:00:00Z', last_seen_at: '2026-11-03T10:04:30Z' }
+    act(() =>
+      root.render(
+        <LiveSessions
+          now={now}
+          currentPluginVersion="0.3.0"
+          sessions={[
+            { ...base, session_id: 's1', agent: 'claude', last_hook_event: 'PostToolUse', plugin_version: '0.3.0' },
+            // Codex sessions carry no plugin version, and their last event is a session-file line kind.
+            { ...base, session_id: '019a0000-c0de', agent: 'codex', surface: 'codex-tui', last_hook_event: 'turn_completed', plugin_version: '' },
+          ]}
+        />,
+      ),
+    )
+    const claude = host.querySelector('[data-session="s1"]')!
+    const codex = host.querySelector('[data-session="019a0000-c0de"]')!
+    expect(claude.querySelector('[data-testid=session-agent]')!.textContent).toBe('Agent: Claude')
+    expect(codex.querySelector('[data-testid=session-agent]')!.textContent).toBe('Agent: Codex')
+    expect(codex.getAttribute('data-agent')).toBe('codex')
+    expect(codex.textContent).toContain('Last event')
+    expect(codex.textContent).not.toContain('Last hook event')
+    expect(codex.textContent).toContain('turn_completed')
+    expect(codex.textContent).toContain('Codex session files')
+    expect(codex.textContent).not.toContain('Plugin version')
+    expect(codex.textContent).not.toContain('older than')
+    expect(claude.textContent).toContain('Plugin version')
+  })
+
   it('says so when no session is open', () => {
     act(() => root.render(<LiveSessions sessions={[]} now={now} />))
-    expect(host.textContent).toContain('No Claude sessions are open')
+    expect(host.textContent).toContain('No Claude or Codex sessions are open')
   })
 })

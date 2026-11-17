@@ -24,62 +24,63 @@ SELECT CAST(COUNT(*) AS INTEGER) AS n FROM blobs;
 
 -- name: GetSession :one
 SELECT session_id, started_at, ended_at, end_reason, last_seen_at, surface, attended,
-       first_cwd, transcript_path, plugin_version_last
+       first_cwd, transcript_path, plugin_version_last, agent
 FROM sessions WHERE session_id = sqlc.arg(session_id);
 
 -- name: UpsertSession :exec
 INSERT INTO sessions (session_id, started_at, ended_at, end_reason, last_seen_at, surface, attended,
-                      first_cwd, transcript_path, plugin_version_last)
+                      first_cwd, transcript_path, plugin_version_last, agent)
 VALUES (sqlc.arg(session_id), sqlc.arg(started_at), sqlc.narg(ended_at), sqlc.arg(end_reason),
         sqlc.arg(last_seen_at), sqlc.arg(surface), sqlc.narg(attended), sqlc.arg(first_cwd),
-        sqlc.arg(transcript_path), sqlc.arg(plugin_version_last))
+        sqlc.arg(transcript_path), sqlc.arg(plugin_version_last), sqlc.arg(agent))
 ON CONFLICT (session_id) DO UPDATE SET
   started_at = excluded.started_at, ended_at = excluded.ended_at, end_reason = excluded.end_reason,
   last_seen_at = excluded.last_seen_at, surface = excluded.surface, attended = excluded.attended,
   first_cwd = excluded.first_cwd, transcript_path = excluded.transcript_path,
-  plugin_version_last = excluded.plugin_version_last;
+  plugin_version_last = excluded.plugin_version_last, agent = excluded.agent;
 
 -- name: ListSessionsSeenAfter :many
 SELECT session_id, started_at, ended_at, end_reason, last_seen_at, surface, attended,
-       first_cwd, transcript_path, plugin_version_last
+       first_cwd, transcript_path, plugin_version_last, agent
 FROM sessions WHERE last_seen_at >= sqlc.arg(since) ORDER BY started_at, session_id;
 
 -- ---------------------------------------------------------------- turns
 
 -- name: GetTurn :one
 SELECT session_id, prompt_id, started_at, ended_at, end_kind, last_heartbeat_at, repo_id, branch,
-       attended, tool_count, subagent_count, file_paths_json, cwd_changes_json, source
+       attended, tool_count, subagent_count, file_paths_json, cwd_changes_json, source, agent
 FROM turns WHERE session_id = sqlc.arg(session_id) AND prompt_id = sqlc.arg(prompt_id);
 
 -- name: UpsertTurn :exec
 INSERT INTO turns (session_id, prompt_id, started_at, ended_at, end_kind, last_heartbeat_at, repo_id,
-                   branch, attended, tool_count, subagent_count, file_paths_json, cwd_changes_json, source)
+                   branch, attended, tool_count, subagent_count, file_paths_json, cwd_changes_json, source,
+                   agent)
 VALUES (sqlc.arg(session_id), sqlc.arg(prompt_id), sqlc.arg(started_at), sqlc.narg(ended_at),
         sqlc.arg(end_kind), sqlc.arg(last_heartbeat_at), sqlc.arg(repo_id), sqlc.arg(branch),
         sqlc.arg(attended), sqlc.arg(tool_count), sqlc.arg(subagent_count), sqlc.arg(file_paths_json),
-        sqlc.arg(cwd_changes_json), sqlc.arg(source))
+        sqlc.arg(cwd_changes_json), sqlc.arg(source), sqlc.arg(agent))
 ON CONFLICT (session_id, prompt_id) DO UPDATE SET
   started_at = excluded.started_at, ended_at = excluded.ended_at, end_kind = excluded.end_kind,
   last_heartbeat_at = excluded.last_heartbeat_at, repo_id = excluded.repo_id, branch = excluded.branch,
   attended = excluded.attended, tool_count = excluded.tool_count, subagent_count = excluded.subagent_count,
   file_paths_json = excluded.file_paths_json, cwd_changes_json = excluded.cwd_changes_json,
-  source = excluded.source;
+  source = excluded.source, agent = excluded.agent;
 
 -- name: ListTurnsStartedBetween :many
 SELECT session_id, prompt_id, started_at, ended_at, end_kind, last_heartbeat_at, repo_id, branch,
-       attended, tool_count, subagent_count, file_paths_json, cwd_changes_json, source
+       attended, tool_count, subagent_count, file_paths_json, cwd_changes_json, source, agent
 FROM turns
 WHERE started_at >= sqlc.arg(from_at) AND started_at < sqlc.arg(to_at)
 ORDER BY started_at, session_id, prompt_id;
 
 -- name: InsertInteraction :exec
-INSERT INTO interactions (event_id, session_id, at, kind, detail, prompt_id, cwd, repo_id)
+INSERT INTO interactions (event_id, session_id, at, kind, detail, prompt_id, cwd, repo_id, agent)
 VALUES (sqlc.arg(event_id), sqlc.arg(session_id), sqlc.arg(at), sqlc.arg(kind), sqlc.arg(detail),
-        sqlc.arg(prompt_id), sqlc.arg(cwd), sqlc.arg(repo_id))
+        sqlc.arg(prompt_id), sqlc.arg(cwd), sqlc.arg(repo_id), sqlc.arg(agent))
 ON CONFLICT (event_id) DO NOTHING;
 
 -- name: ListInteractionsBetween :many
-SELECT event_id, session_id, at, kind, detail, prompt_id, cwd, repo_id
+SELECT event_id, session_id, at, kind, detail, prompt_id, cwd, repo_id, agent
 FROM interactions
 WHERE at >= sqlc.arg(from_at) AND at < sqlc.arg(to_at)
 ORDER BY at, session_id, event_id;
@@ -284,15 +285,15 @@ UPDATE rules SET version = sqlc.arg(version) WHERE id = sqlc.arg(id);
 
 -- name: InsertTurnFact :exec
 INSERT INTO turn_facts (event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch,
-                        attended, file_paths_json)
+                        attended, file_paths_json, agent)
 VALUES (sqlc.arg(event_id), sqlc.arg(session_id), sqlc.arg(prompt_id), sqlc.arg(at), sqlc.arg(hook_event),
         sqlc.arg(cwd), sqlc.arg(repo_id), sqlc.arg(repo_root), sqlc.arg(branch), sqlc.arg(attended),
-        sqlc.arg(file_paths_json))
+        sqlc.arg(file_paths_json), sqlc.arg(agent))
 ON CONFLICT (event_id) DO NOTHING;
 
 -- name: ListTurnFacts :many
 SELECT event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch, attended,
-       file_paths_json
+       file_paths_json, agent
 FROM turn_facts
 WHERE session_id = sqlc.arg(session_id) AND prompt_id = sqlc.arg(prompt_id)
 ORDER BY at, event_id;

@@ -17,6 +17,11 @@ components:
     ActivityBlock:
       additionalProperties: false
       properties:
+        agent:
+          enum:
+            - claude
+            - codex
+          type: string
         branch:
           type: string
         capped:
@@ -46,6 +51,7 @@ components:
       required:
         - kind
         - session_id
+        - agent
         - start
         - end
         - capped
@@ -355,6 +361,159 @@ components:
       required:
         - start
         - end
+      type: object
+    CodexIntegration:
+      additionalProperties: false
+      properties:
+        mcp:
+          $ref: "#/components/schemas/CodexMCP"
+        reader:
+          $ref: "#/components/schemas/CodexReader"
+      required:
+        - reader
+        - mcp
+      type: object
+    CodexMCP:
+      additionalProperties: false
+      properties:
+        args:
+          description: The arguments tally registers
+          items:
+            type: string
+          type: array
+        cli:
+          description: The codex executable
+          type: string
+        command:
+          description: The binary tally registers
+          type: string
+        current:
+          description: The command line of Codex's entry named tally
+          type: string
+        error:
+          description: Why the registration could not be read
+          type: string
+        ours:
+          description: Codex's entry runs this install's data directory (maybe from another tally binary)
+          type: boolean
+        server_enabled:
+          description: Codex's own enabled flag of its entry named tally
+          type: boolean
+        state:
+          description: unknown when the codex CLI could not be asked (see error)
+          enum:
+            - registered
+            - not_registered
+            - other
+            - codex_not_found
+            - unknown
+          type: string
+        summary:
+          description: One line, as tally status prints it
+          type: string
+      required:
+        - state
+        - ours
+        - server_enabled
+        - command
+        - args
+        - summary
+      type: object
+    CodexMCPBody:
+      additionalProperties: false
+      properties:
+        action:
+          description: register runs codex mcp add tally -- <tally> mcp --data-dir <data>; unregister runs codex mcp remove tally
+          enum:
+            - register
+            - unregister
+          type: string
+        replace:
+          description: Also replace or remove a server named tally that is not this install's (after the user confirmed)
+          type: boolean
+      required:
+        - action
+      type: object
+    CodexReader:
+      additionalProperties: false
+      properties:
+        enabled:
+          description: The codex.enabled setting
+          type: boolean
+        errors:
+          description: Files that could not be read since start
+          format: int64
+          type: integer
+        events:
+          description: Events appended since start
+          format: int64
+          type: integer
+        files:
+          description: Session files in the last full scan
+          format: int64
+          type: integer
+        home:
+          description: The Codex home the reader reads
+          type: string
+        home_found:
+          description: Whether the home has a sessions/ or archived_sessions/ directory
+          type: boolean
+        last_activity:
+          description: The newest Codex activity seen
+          format: date-time
+          type: string
+        last_error:
+          description: The last file error (file name and error only)
+          type: string
+        last_pass:
+          description: When the last full scan finished
+          format: date-time
+          type: string
+        newest_cli_version:
+          description: The highest cli_version in the session files
+          type: string
+        passes:
+          description: Full scans since start
+          format: int64
+          type: integer
+        running:
+          description: Whether this daemon runs the reader service
+          type: boolean
+        tested_cli_version:
+          description: The newest Codex version tally has fixtures for
+          type: string
+        threads:
+          description: Threads (session files) with bookkeeping
+          format: int64
+          type: integer
+        version_untested:
+          description: "newest_cli_version is past tested_cli_version: the files are read best-effort"
+          type: boolean
+      required:
+        - enabled
+        - running
+        - home
+        - home_found
+        - passes
+        - files
+        - threads
+        - events
+        - errors
+        - tested_cli_version
+        - version_untested
+      type: object
+    CodexSettings:
+      additionalProperties: false
+      properties:
+        enabled:
+          description: Read Codex CLI session files (<codex home>/sessions) as activity
+          type: boolean
+        home:
+          description: Codex home to read instead of $CODEX_HOME or ~/.codex; empty = default
+          type: string
+      required:
+        - enabled
+        - home
       type: object
     CommandResult:
       additionalProperties: false
@@ -800,6 +959,7 @@ components:
           enum:
             - hook
             - backfill
+            - rollout
             - calendar
             - git
             - user
@@ -1053,13 +1213,13 @@ components:
     Lanes:
       additionalProperties: false
       properties:
+        agents:
+          items:
+            $ref: "#/components/schemas/ActivityLane"
+          type: array
         calendar:
           items:
             $ref: "#/components/schemas/MeetingBlock"
-          type: array
-        claude:
-          items:
-            $ref: "#/components/schemas/ActivityLane"
           type: array
         commits:
           items:
@@ -1067,7 +1227,7 @@ components:
           type: array
       required:
         - calendar
-        - claude
+        - agents
         - commits
       type: object
     LastEvent:
@@ -1111,6 +1271,11 @@ components:
     LiveSession:
       additionalProperties: false
       properties:
+        agent:
+          enum:
+            - claude
+            - codex
+          type: string
         attended:
           type: boolean
         branch:
@@ -1139,6 +1304,7 @@ components:
           type: string
       required:
         - session_id
+        - agent
         - surface
         - attended
         - cwd
@@ -1869,6 +2035,8 @@ components:
         calendar_poll:
           description: Calendar poll interval (5m–1h)
           type: string
+        codex:
+          $ref: "#/components/schemas/CodexSettings"
         count_tentative:
           description: Count tentative meetings (low confidence)
           type: boolean
@@ -1966,6 +2134,7 @@ components:
         - server
         - backups
         - mcp
+        - codex
       type: object
     SettingsBody:
       additionalProperties: false
@@ -1975,6 +2144,8 @@ components:
         calendar_poll:
           description: Calendar poll interval (5m–1h)
           type: string
+        codex:
+          $ref: "#/components/schemas/CodexSettings"
         count_tentative:
           description: Count tentative meetings (low confidence)
           type: boolean
@@ -2076,6 +2247,7 @@ components:
         - server
         - backups
         - mcp
+        - codex
       type: object
     ShiftEntriesBody:
       additionalProperties: false
@@ -4372,6 +4544,68 @@ paths:
                 $ref: "#/components/schemas/ErrorModel"
           description: Internal Server Error
       summary: Uninstall the Claude plugin
+      tags:
+        - integrations
+  /api/integrations/codex:
+    get:
+      operationId: getCodexIntegration
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CodexIntegration"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      summary: Codex session reader status and MCP registration (docs/CODEX-PLAN.md §3.6)
+      tags:
+        - integrations
+  /api/integrations/codex/mcp:
+    post:
+      operationId: setCodexMCP
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CodexMCPBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CodexIntegration"
+          description: OK
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Unprocessable Entity
+        "424":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Failed Dependency
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Internal Server Error
+      summary: Register or remove tally's MCP server in Codex (codex mcp add|remove)
       tags:
         - integrations
   /api/live:

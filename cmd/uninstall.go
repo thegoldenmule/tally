@@ -22,6 +22,7 @@ THE SOFTWARE.
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -39,7 +40,8 @@ var uninstallCmd = &cobra.Command{
 	Use:   "uninstall",
 	Short: "Reverse install",
 	Long: "Reverse `tally install`: uninstall the Claude Code plugin first (so hooks never point at a\n" +
-		"missing binary), remove autostart, stop the daemon, undo the PATH setup and delete\n" +
+		"missing binary), remove tally's MCP server from Codex, remove autostart, stop the daemon,\n" +
+		"undo the PATH setup and delete\n" +
 		"<data>/bin. --purge-data also deletes the data directory (all events and settings).",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -60,6 +62,7 @@ var uninstallCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		in.CodexUninstall = func(ctx context.Context) { uninstallCodex(ctx, cmd.OutOrStdout(), p) }
 		return in.Uninstall(contextOf(cmd), uninstallPurge)
 	},
 }

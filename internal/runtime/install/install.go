@@ -15,11 +15,12 @@
 //  4. render the Claude plugin (steps 4 and 5 hold claude-plugin.lock; the
 //     install question is asked before it is taken);
 //  5. install it into Claude Code if the user agrees (or --claude/--no-claude),
-//     then print the one-line MCP notice;
+//     then print the one-line MCP notice; then register tally's MCP server
+//     with Codex when its CLI is on PATH (--no-codex skips it);
 //  6. print the UI URL and open it.
 //
 // Uninstall reverses it, uninstalling the Claude plugin first so hooks never
-// point at a missing binary.
+// point at a missing binary, then removing the Codex registration.
 package install
 
 import (
@@ -96,6 +97,16 @@ type Installer struct {
 	// taken after MCPOff, which waits for that re-render. An error (another
 	// plugin action keeps the lock) skips both steps with a warning.
 	LockPlugin func(ctx context.Context) (unlock func(), err error)
+
+	// Codex, when set, registers tally's MCP server with Codex after the
+	// plugin step (docs/CODEX-PLAN.md §3.6). It prints its own lines and
+	// never fails the install: a missing codex CLI is one informational
+	// line, a failed registration a warning. Nil skips it (--no-codex).
+	Codex func(ctx context.Context)
+	// CodexUninstall, when set, removes tally's MCP server from Codex on
+	// uninstall, right after the Claude plugin and while the binary it runs
+	// still exists. Like Codex it prints its own lines and never fails.
+	CodexUninstall func(ctx context.Context)
 
 	// RemoveLater deletes dir after this process exits (Windows cannot
 	// delete a running executable). Nil removes immediately.
@@ -227,6 +238,9 @@ func (in *Installer) Install(ctx context.Context) error {
 			in.printf("%s\n", line)
 		}
 	}
+	if in.Codex != nil {
+		in.Codex(ctx)
+	}
 
 	// 6. UI.
 	in.printf("tally is running at %s\n", url)
@@ -255,6 +269,9 @@ func (in *Installer) Uninstall(ctx context.Context, purge bool) error {
 		return fmt.Errorf("uninstall the Claude plugin (nothing else was removed): %w", err)
 	default:
 		in.printf("Uninstalled the Claude plugin (Claude Code keeps its cache under ~/.claude/plugins/cache/%s).\n", claudeplugin.MarketplaceName)
+	}
+	if in.CodexUninstall != nil {
+		in.CodexUninstall(ctx)
 	}
 
 	// 2. Autostart (this also stops a supervised daemon).

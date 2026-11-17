@@ -23,12 +23,12 @@ func init() { registrars = append(registrars, (*Server).registerReadTools) }
 func (s *Server) registerReadTools(srv *mcp.Server) {
 	addTool(s, srv, toolSpec{name: "status", title: "tally status", tier: tierR, ungated: true,
 		description: "Versions, time zone, today's date and ISO week, the snap grid, and whether MCP access is on. " +
-			"Works even when MCP access is off. version_skew means this server is older or newer than the daemon: start a new Claude session."},
+			"Works even when MCP access is off. version_skew means this server is older or newer than the daemon: start a new Claude Code or Codex session."},
 		s.status)
 	addTool(s, srv, toolSpec{name: "get_day", title: "Get a day", tier: tierR,
 		description: "One day of the timesheet: entries, suggestions (engine proposals, not yet on the timesheet; project null means it needs one), " +
 			"gaps, gap marks, conflicts, totals, the review status and the count of unresolved items. " +
-			"detail full adds meetings, Claude activity per repo and branch, commits and evidence refs."},
+			"detail full adds meetings, coding-agent activity (Claude Code, Codex) per repo, branch and agent, commits and evidence refs."},
 		s.getDay)
 	addTool(s, srv, toolSpec{name: "get_week", title: "Get a week", tier: tierR,
 		description: "An ISO week, Monday to Sunday: each day's status, entry minutes, unresolved count and per-project minutes, plus the week's totals."},
@@ -86,7 +86,7 @@ func (s *Server) status(ctx context.Context, _ statusIn) (any, error) {
 	if h.Version != "" && s.opts.Version != "" && h.Version != s.opts.Version {
 		out.VersionSkew = true
 		out.Advice = strings.TrimSpace(out.Advice + " This MCP server (" + s.opts.Version + ") differs from the daemon (" + h.Version +
-			"), usually after an update: start a new Claude session to pick up the new server.")
+			"), usually after an update: start a new Claude Code or Codex session to pick up the new server.")
 	}
 	return out, nil
 }
@@ -95,10 +95,10 @@ func (s *Server) status(ctx context.Context, _ statusIn) (any, error) {
 
 type getDayIn struct {
 	Date   string `json:"date,omitempty" jsonschema:"Local day, YYYY-MM-DD (default: today)"`
-	Detail string `json:"detail,omitempty" jsonschema:"summary (default) or full; full adds meetings, Claude activity, commits and evidence refs"`
+	Detail string `json:"detail,omitempty" jsonschema:"summary (default) or full; full adds meetings, coding-agent activity, commits and evidence refs"`
 }
 
-// fullCap caps the items full mode adds (meetings, Claude activity, commits).
+// fullCap caps the items full mode adds (meetings, agent activity, commits).
 const fullCap = 200
 
 type projectTotalOut struct {
@@ -134,10 +134,13 @@ type meetingOut struct {
 	Task    *ref   `json:"task,omitempty"`
 }
 
-type claudeOut struct {
+// agentOut is one lane's coding-agent activity on one branch with one
+// agent (claude or codex).
+type agentOut struct {
 	LaneKey string `json:"lane_key"`
 	Label   string `json:"label"`
 	Branch  string `json:"branch,omitempty"`
+	Agent   string `json:"agent"`
 	Turns   int    `json:"turns"`
 	Minutes int64  `json:"minutes"`
 	Start   string `json:"start"`
@@ -171,7 +174,7 @@ type dayOut struct {
 	IgnoredConflictIDs     []string `json:"ignored_conflict_ids,omitempty"`
 	// Full mode only.
 	Meetings  []meetingOut `json:"meetings,omitempty"`
-	Claude    []claudeOut  `json:"claude,omitempty"`
+	Agents    []agentOut   `json:"agents,omitempty"`
 	Commits   []commitOut  `json:"commits,omitempty"`
 	Truncated bool         `json:"truncated,omitempty"`
 }
@@ -286,13 +289,13 @@ func shapeDay(dm model.DayModel, sh shaper, full bool) dayOut {
 			Project: sh.cat.projectRef(m.Key.ProjectID), Task: sh.cat.taskRef(m.Key.TaskID)})
 	}
 	labels := map[string]string{}
-	for _, l := range dm.Lanes.Claude {
+	for _, l := range dm.Lanes.Agents {
 		labels[l.Key] = l.Label
-		for _, c := range claudeActivity(l, sh) {
+		for _, c := range agentActivity(l, sh) {
 			if !take() {
 				break
 			}
-			out.Claude = append(out.Claude, c)
+			out.Agents = append(out.Agents, c)
 		}
 	}
 	for _, c := range dm.Lanes.Commits {
@@ -338,23 +341,30 @@ func totalIDs(ts []model.ProjectTotal) []string {
 	return ids
 }
 
-// claudeActivity summarises one Claude lane per branch (in order of first
-// appearance): turns counts the turn blocks, minutes the attention the
-// engine attributed to the lane (weighted by its split share).
-func claudeActivity(l model.ActivityLane, sh shaper) []claudeOut {
+// agentActivity summarises one agent lane per branch and agent (in order
+// of first appearance): turns counts the turn blocks, minutes the
+// attention the engine attributed to the lane (weighted by its split
+// share). Claude and Codex work in one repo share the lane, so each item
+// names its agent.
+func agentActivity(l model.ActivityLane, sh shaper) []agentOut {
 	type acc struct {
-		out        claudeOut
+		out        agentOut
 		start, end time.Time
 		secs       float64
 	}
-	var order []string
-	byBranch := map[string]*acc{}
+	type key struct {
+		branch string
+		agent  model.Agent
+	}
+	var order []key
+	byKey := map[key]*acc{}
 	for _, b := range l.Blocks {
-		a := byBranch[b.Branch]
+		k := key{b.Branch, b.Agent.OrClaude()}
+		a := byKey[k]
 		if a == nil {
-			a = &acc{out: claudeOut{LaneKey: l.Key, Label: l.Label, Branch: b.Branch}, start: b.Start, end: b.End}
-			byBranch[b.Branch] = a
-			order = append(order, b.Branch)
+			a = &acc{out: agentOut{LaneKey: l.Key, Label: l.Label, Branch: b.Branch, Agent: string(k.agent)}, start: b.Start, end: b.End}
+			byKey[k] = a
+			order = append(order, k)
 		}
 		if b.Start.Before(a.start) {
 			a.start = b.Start
@@ -369,9 +379,9 @@ func claudeActivity(l model.ActivityLane, sh shaper) []claudeOut {
 			a.secs += b.End.Sub(b.Start).Seconds() * b.Weight
 		}
 	}
-	out := make([]claudeOut, 0, len(order))
-	for _, br := range order {
-		a := byBranch[br]
+	out := make([]agentOut, 0, len(order))
+	for _, k := range order {
+		a := byKey[k]
 		a.out.Minutes = minutesOf(int64(a.secs + 0.5))
 		a.out.Start, a.out.End = sh.t(a.start), sh.t(a.end)
 		out = append(out, a.out)

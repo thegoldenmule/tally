@@ -17,7 +17,7 @@ type meetingInfo struct {
 	tentative bool
 	m         *mapping
 	inDay     intervals.Interval
-	// prompts are the sessions that prompted Claude during the meeting.
+	// prompts are the sessions that prompted a coding agent during the meeting.
 	prompts []string
 }
 
