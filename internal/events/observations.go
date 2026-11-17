@@ -182,6 +182,13 @@ type CodexRolloutSeenV1 struct {
 	RolloutPath   string `json:"rollout_path" doc:"session file the line came from"`
 }
 
+// IsHelper reports whether the line comes from a helper (subagent) thread
+// rather than the session's root thread.
+func (c CodexRolloutSeenV1) IsHelper() bool {
+	return c.ParentThreadID != "" || c.ThreadSource == "subagent" ||
+		(c.ThreadID != "" && c.ThreadID != c.RootThreadID)
+}
+
 // RepoDiscoveredV1 is emitted when ingest first sees a repo_root.
 type RepoDiscoveredV1 struct {
 	Root      string `json:"root"`
