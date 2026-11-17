@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -346,6 +348,10 @@ func (r *Reader) run(ctx context.Context, done chan struct{}) {
 			if !r.enabled(ctx) {
 				wt.close()
 				clear(pending)
+				// Files written while reading is off are history when it is back on.
+				r.passMu.Lock()
+				r.primed = ""
+				r.passMu.Unlock()
 				r.mu.Lock()
 				r.stats.Enabled = false
 				r.mu.Unlock()
@@ -532,13 +538,22 @@ func (r *Reader) readOne(ctx context.Context, f sessionFile, offsets map[string]
 		}
 	}
 	if err != nil && ctx.Err() == nil {
-		if !safego.IsPanic(err) && !errors.As(err, new(storeError)) {
+		if rememberFailure(err) {
 			r.failed[f.Path] = failedFile{Size: f.Size, MTime: f.MTime}
 		}
 		ps.Errors++
 		ps.LastError = fmt.Sprintf("%s: %v", filepath.Base(f.Path), err)
 		r.opts.Logger.Warn("codex: session file", "file", filepath.Base(f.Path), "err", err)
 	}
+}
+
+// rememberFailure reports whether err is about the file's content (a bad
+// .zst frame, a window over the limit), which the same bytes would hit
+// again. Store errors, panics and file system errors (permissions, too
+// many open files, I/O) may pass, so the file is retried on every pass.
+func rememberFailure(err error) bool {
+	return !safego.IsPanic(err) && !errors.As(err, new(storeError)) &&
+		!errors.As(err, new(*fs.PathError)) && !errors.As(err, new(syscall.Errno))
 }
 
 // finish adds a run's counters to the totals; full marks a full scan.
