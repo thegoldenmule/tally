@@ -10,6 +10,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/gofrs/flock"
 )
 
 // fakeCodex is a [Runner] over an in-memory server table that answers like
@@ -352,5 +355,84 @@ func TestLookCLI(t *testing.T) {
 	ds := wellKnownCLIPaths("darwin", "/h", func(k string) string { return map[string]string{"CODEX_INSTALL_DIR": "/custom"}[k] })
 	if ds[0] != filepath.Join("/custom", "codex") {
 		t.Errorf("CODEX_INSTALL_DIR first: %q", ds)
+	}
+}
+
+func TestExecRunnerKillsGrandchildren(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("process groups are Unix-only")
+	}
+	// A wrapper that backgrounds a long-lived child holding stdout, like
+	// npm's node wrapper around the native codex binary.
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := execRunner(ctx, os.Environ(), t.TempDir(), "/bin/sh", "-c", "sleep 30 & sleep 30")
+	if err == nil {
+		t.Fatal("a killed codex reported success")
+	}
+	if d := time.Since(start); d > waitDelay {
+		t.Fatalf("execRunner returned %s after the deadline; want well within %s", d, waitDelay)
+	}
+}
+
+func TestCheckShimArgs(t *testing.T) {
+	ok := []string{"mcp", "add", "tally", "--", `C:\Users\Jo Doe\AppData\Local\tally\bin\tally.exe`, "mcp", "--data-dir", `C:\Users\Jo Doe\AppData\Local\tally`}
+	if err := checkShimArgs(`C:\npm\codex.cmd`, ok); err != nil {
+		t.Errorf("plain args refused: %v", err)
+	}
+	for _, bad := range []string{`C:\a&b\tally`, `C:\100%\tally`, `C:\x^y`, `C:\a|b`, `C:\a>b`, `C:\a<b`, `C:\a"b`, `C:\wow!\tally`, `C:\a(b)`, "a\nb"} {
+		if err := checkShimArgs(`C:\npm\CODEX.CMD`, []string{"mcp", "--data-dir", bad}); err == nil {
+			t.Errorf("%q passed through a .cmd shim", bad)
+		}
+		if err := checkShimArgs(`C:\npm\codex.bat`, []string{bad}); err == nil {
+			t.Errorf("%q passed through a .bat shim", bad)
+		}
+		if err := checkShimArgs(`C:\Codex\bin\codex.exe`, []string{bad}); err != nil {
+			t.Errorf("%q refused for codex.exe: %v", bad, err)
+		}
+	}
+}
+
+func TestLockSerialisesChanges(t *testing.T) {
+	f := &fakeCodex{}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockFile := LockPath(filepath.Join(t.TempDir(), "data")) // the data dir does not exist yet
+	c := New(Config{CLI: self, Run: f.run, Dir: t.TempDir(), LockFile: lockFile})
+	ctx := context.Background()
+	bin := filepath.Join(t.TempDir(), "tally")
+	if err := c.AddMCP(ctx, "tally", bin, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Another process (here: another handle on the file) holds the lock:
+	// add and remove wait, and run nothing while they cannot get it.
+	held := flock.New(lockFile)
+	if ok, err := held.TryLock(); err != nil || !ok {
+		t.Fatalf("lock: %v %v", ok, err)
+	}
+	n := len(f.calls)
+	short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	if err := c.RemoveMCP(short, "tally"); err == nil {
+		t.Error("remove ran under a held lock")
+	}
+	if err := c.AddMCP(short, "tally", bin, nil); err == nil {
+		t.Error("add ran under a held lock")
+	}
+	if len(f.calls) != n {
+		t.Fatalf("codex ran under a held lock: %q", f.calls[n:])
+	}
+	if err := held.Unlock(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RemoveMCP(ctx, "tally"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(f.calls[len(f.calls)-1], []string{"mcp", "remove", "tally"}) {
+		t.Errorf("calls %q", f.calls)
 	}
 }
