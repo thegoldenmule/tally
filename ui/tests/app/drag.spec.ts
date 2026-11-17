@@ -47,16 +47,16 @@ test('mouse resize snaps to the grid, and Alt gives 1-minute precision', async (
 
 test('click-drag on the empty timesheet creates an entry and focuses the project picker', async ({ page }) => {
   const y = await laneY(page, 'timesheet')
-  await page.mouse.move(await xAt(page, '2026-11-02T22:05:00Z'), y)
+  await page.mouse.move(await xAt(page, '2026-11-02T21:05:00Z'), y)
   await page.mouse.down()
-  await page.mouse.move(await xAt(page, '2026-11-02T22:50:00Z'), y, { steps: 8 })
-  await expect(page.getByTestId('create-preview')).toHaveText('4:00–5:00 pm')
+  await page.mouse.move(await xAt(page, '2026-11-02T21:50:00Z'), y, { steps: 8 })
+  await expect(page.getByTestId('create-preview')).toHaveText('3:00–4:00 pm')
   await page.mouse.up()
-  await expectServerEntry(page, '2026-11-02T22:00:00Z', '2026-11-02T23:00:00Z')
+  await expectServerEntry(page, '2026-11-02T21:00:00Z', '2026-11-02T22:00:00Z')
   await expect(page.getByTestId('project-picker')).toBeFocused()
   await page.keyboard.press('Enter')
   await page.getByRole('option', { name: 'Acme Web' }).click()
-  await expect.poll(async () => (await serverEntries(page)).find((e) => e.start === '2026-11-02T22:00:00Z')?.project_id).toBe('prj-acme-web')
+  await expect.poll(async () => (await serverEntries(page)).find((e) => e.start === '2026-11-02T21:00:00Z')?.project_id).toBe('prj-acme-web')
 })
 
 test('dropping a meeting on the timesheet creates an entry with its mapped project', async ({ page }) => {
