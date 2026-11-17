@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -113,9 +114,27 @@ func TestDefaultSettingsValid(t *testing.T) {
 	if !s.MCP.Enabled {
 		t.Fatal("mcp.enabled defaults to false; MCP-PLAN.md §13 decision 1 says true")
 	}
+	if !s.Codex.Enabled || s.Codex.Home != "" {
+		t.Fatalf("codex defaults %+v; CODEX-PLAN.md §3.6 says enabled with the default home", s.Codex)
+	}
 	gh := DefaultSettings("github://thegoldenmule/tally")
 	if err := gh.Validate(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// codex.home is empty (the default home) or an absolute local path.
+func TestCodexHomeValidation(t *testing.T) {
+	abs, err := filepath.Abs("codex-home")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for home, ok := range map[string]bool{"": true, abs: true, "relative/dir": false, `\\server\share\codex`: false, "//server/share/codex": false} {
+		s := DefaultSettings("")
+		s.Codex.Home = home
+		if err := s.Validate(); (err == nil) != ok {
+			t.Errorf("codex.home %q: %v, want ok=%v", home, err, ok)
+		}
 	}
 }
 

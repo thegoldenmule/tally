@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -121,6 +122,18 @@ type MCPSettings struct {
 	Enabled bool `json:"enabled" doc:"Let Claude read and edit the timesheet through MCP (tally mcp)"`
 }
 
+// CodexSettings configures the Codex session-file reader, the
+// codex-sessions service (docs/CODEX-PLAN.md §3.1, §3.6).
+type CodexSettings struct {
+	// Enabled reads Codex CLI session files as activity. On by default:
+	// the reader needs no install step and stores text like the Claude
+	// hooks do (prompt_retention_days).
+	Enabled bool `json:"enabled" doc:"Read Codex CLI session files (<codex home>/sessions) as activity"`
+	// Home replaces $CODEX_HOME (else ~/.codex) as the Codex home whose
+	// sessions/ and archived_sessions/ are read. Empty means the default.
+	Home string `json:"home" doc:"Codex home to read instead of $CODEX_HOME or ~/.codex; empty = default"`
+}
+
 // Settings holds every user setting in PLAN.md Appendix B. The JSON shape
 // nests dotted keys: "update.source" is {"update": {"source": …}}. The
 // settings.changed event uses the dotted key names listed in [SettingKeys].
@@ -147,6 +160,7 @@ type Settings struct {
 	Server              ServerSettings      `json:"server"`
 	Backups             BackupSettings      `json:"backups"`
 	MCP                 MCPSettings         `json:"mcp"`
+	Codex               CodexSettings       `json:"codex"`
 }
 
 // DefaultWorkHours is Mon–Fri 08:00–18:00.
@@ -189,6 +203,7 @@ func DefaultSettings(updateSource string) Settings {
 		Server:  ServerSettings{PreferredPort: 47615},
 		Backups: BackupSettings{DailyKeep: 7},
 		MCP:     MCPSettings{Enabled: true},
+		Codex:   CodexSettings{Enabled: true},
 	}
 }
 
@@ -200,7 +215,7 @@ var SettingKeys = []string{
 	"work_hours", "timezone", "review_time", "ticket_regex", "identity.emails",
 	"description_template", "prompt_retention_days", "calendar_poll", "git_scan",
 	"update.source", "update.channel", "update.check_interval", "server.preferred_port",
-	"backups.daily_keep", "mcp.enabled",
+	"backups.daily_keep", "mcp.enabled", "codex.enabled", "codex.home",
 }
 
 // Validate checks every setting against the ranges in Appendix B and returns
@@ -293,6 +308,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Backups.DailyKeep < 1 || s.Backups.DailyKeep > 60 {
 		bad("backups.daily_keep", "%d is outside 1–60", s.Backups.DailyKeep)
+	}
+	if h := s.Codex.Home; h != "" && (!filepath.IsAbs(h) || strings.HasPrefix(h, `\\`) || strings.HasPrefix(h, "//")) {
+		bad("codex.home", "%q must be an absolute local path, or empty for $CODEX_HOME or ~/.codex", h)
 	}
 	return errors.Join(errs...)
 }
