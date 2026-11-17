@@ -410,7 +410,10 @@ describe('textless blocks', () => {
     const e = day.entries[0]
     const needs = { ...e, id: 'needs-project', project_id: undefined, task_id: undefined, start: '2026-11-02T21:00:00Z', end: '2026-11-02T21:30:00Z' }
     const agents = day.lanes.agents.map((l, i) => (i === 0 ? { ...l, blocks: l.blocks.map((b) => (b.kind === 'turn' ? { ...b, capped: true } : b)) } : l))
-    return { ...day, entries: [...day.entries, needs], lanes: { ...day.lanes, agents } }
+    // A declined 8-minute meeting: a few pixels wide at 24 h, narrower than the strike's 4px insets.
+    const m = day.lanes.calendar.find((x) => !x.counted)!
+    const sliver = { ...m, occurrence_key: `${m.occurrence_key}-sliver`, title: 'Sliver', start: '2026-11-02T23:30:00Z', end: '2026-11-02T23:38:00Z' }
+    return { ...day, entries: [...day.entries, needs], lanes: { ...day.lanes, agents, calendar: [...day.lanes.calendar, sliver] } }
   }
   const blocks = () => Array.from(host.querySelectorAll<HTMLElement>('[data-block-id]'))
   const block = (sel: string) => host.querySelector<HTMLElement>(sel)!
@@ -494,6 +497,19 @@ describe('textless blocks', () => {
     pointer('pointerup', tracks(), xOf('2026-11-02T20:30:00Z'), y)
     await vi.waitFor(() => expect(commands.setRange).toHaveBeenCalled())
     expect(readout()).toBeNull()
+    // Two selected entries moving together: their count and the range they span together.
+    const needs = block(`[data-block-id="${NEEDS}"]`)
+    selection = selectionReducer(selection, { type: 'set', ids: [ENTRY, NEEDS] })
+    render()
+    const r3 = el.getBoundingClientRect()
+    pointer('pointerdown', el, r3.left + r3.width / 2, y)
+    for (let i = 1; i <= 8; i++) pointer('pointermove', tracks(), r3.left + r3.width / 2 + ((xOf('2026-11-02T20:30:00Z') - r3.left - r3.width / 2) * i) / 8, y)
+    expect(readout()!.textContent).toBe('2 entries · 2:00–4:30 pm')
+    expect(readout()!.getBoundingClientRect().left).toBeCloseTo(el.getBoundingClientRect().left, 0)
+    expect(needs.innerText).toBe('')
+    pointer('pointerup', tracks(), xOf('2026-11-02T20:30:00Z'), y)
+    await vi.waitFor(() => expect(commands.move).toHaveBeenCalledTimes(2))
+    expect(readout()).toBeNull()
     // A keyboard grab and an arrow.
     act(() => el.focus())
     await userEvent.keyboard('{Enter}')
@@ -507,12 +523,20 @@ describe('textless blocks', () => {
     const meetings = blocks().filter((b) => b.dataset.kind === 'meeting')
     const muted = meetings.filter((b) => /not counted/.test(b.getAttribute('aria-label')!))
     expect(muted.length).toBeGreaterThan(0)
+    const sliver = muted.find((b) => b.getAttribute('aria-label')!.startsWith('Meeting: Sliver,'))!
+    // Its padding keeps it 14px wide; without it, it is as narrow as its 2 minutes.
+    sliver.style.padding = '0'
+    expect(sliver.getBoundingClientRect().width).toBeLessThan(8)
     for (const m of muted) {
       expect(m.classList).toContain('tl-strike')
-      expect(getComputedStyle(m).backgroundImage).toMatch(/linear-gradient/)
+      const line = getComputedStyle(m, '::after')
+      // Drawn on every muted meeting, the narrowest too: a line inside it, wider than nothing.
+      expect(parseFloat(line.width), m.getAttribute('aria-label')!).toBeGreaterThan(0)
+      expect(parseFloat(line.width)).toBeLessThan(m.getBoundingClientRect().width)
+      expect(parseFloat(line.height)).toBe(1.5)
       expect(getComputedStyle(m).textDecorationLine).toBe('none')
     }
-    for (const m of meetings.filter((b) => !muted.includes(b))) expect(getComputedStyle(m).backgroundImage).toBe('none')
+    for (const m of meetings.filter((b) => !muted.includes(b))) expect(getComputedStyle(m, '::after').content).toBe('none')
   })
 })
 

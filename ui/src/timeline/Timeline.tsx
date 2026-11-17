@@ -1047,12 +1047,13 @@ export function Timeline(props: TimelineProps) {
 
   // The block being moved or resized (by pointer, or grabbed with the keyboard) and its range as it
   // stands: blocks carry no text, so its times show in a readout above it until the gesture ends.
-  const moving: { blockId: string; range: Interval } | undefined = grab
-    ? { blockId: grab.blockId, range: grab.range }
+  // Several entries moving together show their count and the range they span together.
+  const moving: { blockId: string; range: Interval; count: number } | undefined = grab
+    ? { blockId: grab.blockId, range: grab.range, count: 1 }
     : preview?.mode === 'move'
-      ? Object.entries(preview.ranges).map(([blockId, range]) => ({ blockId, range }))[0]
+      ? movingTogether(preview.ranges)
       : preview?.mode === 'resize-start' || preview?.mode === 'resize-end'
-        ? { blockId: preview.id, range: preview.range }
+        ? { blockId: preview.id, range: preview.range, count: 1 }
         : undefined
 
   // A keyboard move (grab and arrows, arrows on several selected entries, G) can carry the focused
@@ -1231,7 +1232,7 @@ export function Timeline(props: TimelineProps) {
                   }
                 }}
                 readOnly={!!readOnly}
-                readout={moving && lane.blocks.some((b) => b.id === moving.blockId) ? moving.range : undefined}
+                readout={moving && lane.blocks.some((b) => b.id === moving.blockId) ? moving : undefined}
                 createPreview={lane.id === 'timesheet' && preview?.mode === 'create' ? preview.range : undefined}
                 dropPreview={lane.id === 'timesheet' && preview?.mode === 'drop' && preview.over ? preview.range : undefined}
                 tz={tz}
@@ -1368,8 +1369,8 @@ interface LaneTrackProps {
   onFocusBlock: (b: TLBlock) => void
   onBlurBlock: (b: TLBlock) => void
   readOnly: boolean
-  /** The range of a block in this lane being moved or resized, for its time readout. */
-  readout?: Interval
+  /** The range of the block (or blocks) in this lane being moved or resized, for the time readout. */
+  readout?: { range: Interval; count: number }
   createPreview?: Interval
   dropPreview?: Interval
   tz: string
@@ -1422,7 +1423,7 @@ function LaneTrack(p: LaneTrackProps) {
           readOnly={p.readOnly}
         />
       ))}
-      {p.readout && <TimeReadout range={p.readout} view={view} tz={p.tz} />}
+      {p.readout && <TimeReadout range={p.readout.range} count={p.readout.count} view={view} tz={p.tz} />}
       {p.createPreview && <Ghost range={p.createPreview} view={view} testId="create-preview" tz={p.tz} />}
       {p.dropPreview && <Ghost range={p.dropPreview} view={view} testId="drop-preview" tz={p.tz} />}
     </div>
@@ -1520,7 +1521,8 @@ function LaneBadge({ agent }: { agent: Agent }) {
  * The times of a block being moved or resized, in a small label above it (blocks carry no text).
  * aria-hidden: a keyboard grab announces its range, and the block's name gives it once saved.
  */
-function TimeReadout({ range, view, tz }: { range: Interval; view: Interval; tz: string }) {
+function TimeReadout({ range, count, view, tz }: { range: Interval; count: number; view: Interval; tz: string }) {
+  const when = formatRange(range.start, range.end, tz)
   return (
     <div
       aria-hidden
@@ -1528,9 +1530,18 @@ function TimeReadout({ range, view, tz }: { range: Interval; view: Interval; tz:
       className="pointer-events-none absolute bottom-full z-20 mb-0.5 rounded-sm bg-foreground px-1 text-[11px] whitespace-nowrap text-background tabular-nums shadow-sm"
       style={{ left: `${pct(range.start, view)}%` }}
     >
-      {formatRange(range.start, range.end, tz)}
+      {count > 1 ? `${count} entries · ${when}` : when}
     </div>
   )
+}
+
+/** Entries moving together: the pressed one (first), their count and the range they span. */
+function movingTogether(ranges: Record<string, Interval>): { blockId: string; range: Interval; count: number } | undefined {
+  const all = Object.entries(ranges)
+  if (all.length === 0) return undefined
+  const start = Math.min(...all.map(([, r]) => r.start))
+  const end = Math.max(...all.map(([, r]) => r.end))
+  return { blockId: all[0][0], range: { start, end }, count: all.length }
 }
 
 function Ghost({ range, view, testId, tz }: { range: Interval; view: Interval; testId: string; tz: string }) {
