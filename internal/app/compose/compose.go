@@ -49,11 +49,13 @@ import (
 	"github.com/thegoldenmule/tally/internal/api/sources"
 	"github.com/thegoldenmule/tally/internal/api/sources/calsvc"
 	"github.com/thegoldenmule/tally/internal/api/system"
+	"github.com/thegoldenmule/tally/internal/api/system/codexsvc"
 	"github.com/thegoldenmule/tally/internal/app"
 	"github.com/thegoldenmule/tally/internal/app/daymodel"
 	"github.com/thegoldenmule/tally/internal/app/projectors"
 	"github.com/thegoldenmule/tally/internal/app/safego"
 	"github.com/thegoldenmule/tally/internal/claudeplugin"
+	"github.com/thegoldenmule/tally/internal/codexcli"
 	catcmd "github.com/thegoldenmule/tally/internal/commands/catalog"
 	daycmd "github.com/thegoldenmule/tally/internal/commands/day"
 	"github.com/thegoldenmule/tally/internal/events"
@@ -94,7 +96,8 @@ type Options struct {
 	// <data>/claude-config-test, and unless ClaudeCLI is set, the CLI is a
 	// path that does not exist. It isolates the Codex reader the same way:
 	// unless the codex.home setting names one, the Codex home is
-	// <data>/codex-home-test, never $CODEX_HOME or ~/.codex.
+	// <data>/codex-home-test, never $CODEX_HOME or ~/.codex, and the codex
+	// CLI behind the Integrations page is a path that does not exist.
 	IsolateClaude bool
 	// SkipServices builds no background services (tests that drive the
 	// ingester themselves). The store, projections and API are still wired.
@@ -358,6 +361,15 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 		return time.Local
 	}
 	secrets := calendar.NewSecretStore(p.DataDir)
+	// The Codex home the reader reads: codex.home, else $CODEX_HOME or
+	// ~/.codex; under IsolateClaude a scratch folder in the data dir.
+	codexHome := func(ctx context.Context) string {
+		home := settingsNow(ctx).Codex.Home
+		if home == "" && o.IsolateClaude {
+			return filepath.Join(p.DataDir, "codex-home-test")
+		}
+		return codex.DefaultHome(home)
+	}
 	services := app.NewRegistry()
 	if !o.SkipServices {
 		dm.Ingester = claude.New(claude.Options{Store: d, Spool: p.Spool, Logger: log,
@@ -387,14 +399,8 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 		// Codex session files (docs/CODEX-PLAN.md §3.1): codex.enabled,
 		// codex.home, and text under prompt_retention_days like the hooks.
 		dm.Codex = codex.New(codex.Options{Store: d, Read: d.ReadDB(), Write: d.WriteDB(), Logger: log, Now: now,
-			Enabled: func(ctx context.Context) bool { return settingsNow(ctx).Codex.Enabled },
-			Home: func(ctx context.Context) string {
-				home := settingsNow(ctx).Codex.Home
-				if home == "" && o.IsolateClaude {
-					return filepath.Join(p.DataDir, "codex-home-test")
-				}
-				return codex.DefaultHome(home)
-			},
+			Enabled:       func(ctx context.Context) bool { return settingsNow(ctx).Codex.Enabled },
+			Home:          codexHome,
 			RetentionDays: func(ctx context.Context) int { return settingsNow(ctx).PromptRetentionDays }})
 		dm.Scanner = gitsrc.New(gitsrc.Options{Appender: d, Read: d.ReadDB(), Logger: log, Now: now, Emails: identityEmails,
 			Interval: func() time.Duration { c, cancel := bg(); defer cancel(); return settingsNow(c).GitScan.Std() }})
@@ -427,6 +433,20 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 		cals.Poller = dm.Poller
 	}
 
+	// The Integrations page's Codex panel (docs/CODEX-PLAN.md §3.7). Under
+	// IsolateClaude the codex CLI is a path that does not exist, so tests
+	// never find or run the developer's codex.
+	codexCfg := codexcli.Config{}
+	if o.IsolateClaude {
+		codexCfg.CLI = filepath.Join(p.DataDir, "no-codex-cli-in-tests")
+	}
+	codexSvc := &codexsvc.Service{CLI: codexcli.New(codexCfg), DataDir: p.DataDir, Home: codexHome,
+		Enabled: func(ctx context.Context) bool { return settingsNow(ctx).Codex.Enabled },
+		Exe:     func() string { return cmp.Or(o.Exe, InvokedExe()) }}
+	if dm.Codex != nil {
+		codexSvc.Reader = dm.Codex
+	}
+
 	var doctorFn func(context.Context) (system.DoctorReport, error)
 	if o.Doctor != nil {
 		doctorFn = func(ctx context.Context) (system.DoctorReport, error) { return o.Doctor(ctx, p, env.Version) }
@@ -440,7 +460,7 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 				ExportDir: filepath.Join(p.DataDir, "exports"), Now: now}},
 			Live: live.Deps{Hub: hub, Live: func(ctx context.Context) (model.LiveModel, error) { return builder.Live(ctx, d) }},
 			System: system.Deps{
-				Updates: updates{dm.Updates}, Plugin: plugin, Store: d, Settings: builder.Settings, UpdateSource: source, Paths: p,
+				Updates: updates{dm.Updates}, Plugin: plugin, Codex: codexSvc, Store: d, Settings: builder.Settings, UpdateSource: source, Paths: p,
 				Build:     system.Build{Version: env.Version, Commit: o.Commit, Date: o.BuildDate},
 				StartedAt: now().UTC(), Now: now, Doctor: doctorFn,
 			},
