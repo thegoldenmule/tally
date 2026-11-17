@@ -1,5 +1,5 @@
 // What a directory rule also matches (the UI's copy of the MCP server's dirReach,
-// internal/mcpserver/remember.go). A dir rule matches all Claude activity at or below its folder,
+// internal/mcpserver/remember.go). A dir rule matches all coding-agent activity at or below its folder,
 // repositories included (engine MatchDir). Drafted from a lane like dir:/Users/me (Claude run
 // from ~), it would also match every repo under ~: at the activity priority it ties with their
 // repo rules, leaving that time unmapped, and it takes over the repos without a rule. So a broad
@@ -61,7 +61,7 @@ export function isBroad(r: DirReach): boolean {
 
 /** What else the rule matches, in the MCP server's words. */
 export function describeReach(r: DirReach): string {
-  let s = `A directory rule on ${r.dir} matches all Claude activity at or below it, repositories included`
+  let s = `A directory rule on ${r.dir} matches all coding-agent activity at or below it, repositories included`
   if (r.root) s += ' (it is a file system root)'
   else if (r.home) s += ' (it covers the home directory)'
   if (r.repos.length > 0) {

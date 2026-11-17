@@ -130,12 +130,24 @@ describe('CodexPanel', () => {
     await page.getByRole('button', { name: "Replace with tally's" }).click()
     const group = page.getByRole('group', { name: "Confirm replacing Codex's server" })
     await expect.element(group).toBeVisible()
+    // Focus moves into the confirm (onto Cancel, so a second Enter cannot replace), and back on Cancel.
+    await expect.element(page.getByRole('button', { name: 'Cancel' })).toHaveFocus()
     expect(onMcp).not.toHaveBeenCalled()
     await page.getByRole('button', { name: 'Cancel' }).click()
     expect(onMcp).not.toHaveBeenCalled()
+    await expect.element(page.getByRole('button', { name: "Replace with tally's" })).toHaveFocus()
     await page.getByRole('button', { name: "Replace with tally's" }).click()
     await page.getByRole('button', { name: 'Replace it' }).click()
     expect(onMcp).toHaveBeenCalledWith('register', true)
+  })
+
+  it('closes an open confirm when a refetch shows the foreign entry is gone', async () => {
+    const { onMcp } = mount({ status: codexStatus({ mcp: { state: 'other', ours: false, current: '/opt/other/server --stdio', summary: 'other' } }) })
+    await page.getByRole('button', { name: 'Remove it' }).click()
+    await expect.element(page.getByRole('group', { name: "Confirm replacing Codex's server" })).toBeVisible()
+    mount({ onMcp, status: codexStatus() })
+    expect(page.getByRole('group', { name: "Confirm replacing Codex's server" }).query()).toBeNull()
+    expect(onMcp).not.toHaveBeenCalled()
   })
 
   it('registers over an older tally command without asking', async () => {

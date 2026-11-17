@@ -637,7 +637,8 @@ function spanBlocks(
     const commitText = mine.length ? plural(mine.length, 'commit') : ''
     const range = formatRange(start, end, tz)
     const mapsText = key ? `maps to ${keyLabel(key, cat)}` : `split between ${listText(maps.map((m) => keyLabel(keys.get(m), cat)))}`
-    const agents = agentsOf(items.flatMap((b) => b.agents ?? []))
+    // Badged by who owns the span's time, not by every turn that overlaps it.
+    const agents = agentsOf(parts.flatMap((s) => ownerOf(s).owners).flatMap((b) => b.agents ?? []))
     const who = agentsText(agents)
     const label = [
       `${who} activity in ${name}${branches.length ? ` on ${listText(branches)}` : ''}`,

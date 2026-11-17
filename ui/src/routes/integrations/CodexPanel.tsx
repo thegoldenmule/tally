@@ -1,7 +1,7 @@
 // The Codex integration (docs/CODEX-PLAN.md §3.6, §3.7): the session-file reader's switch (the
 // codex.enabled setting) and status, and tally's MCP server registration in Codex. Presentational:
 // IntegrationsView reads GET /api/integrations/codex and the settings, and runs the actions.
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { components } from '@/api/schema'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -63,9 +63,23 @@ export function CodexPanel(p: CodexPanelProps) {
   const { status: s, busy } = p
   const tz = p.tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone
   const [confirm, setConfirm] = useState<CodexMcpAction | undefined>()
+  // The trigger that opened the last confirm, focused again when the confirm is cancelled.
+  const [returnTo, setReturnTo] = useState<CodexMcpAction | undefined>()
   const r = s?.reader
   const m = s?.mcp
   const foreign = m?.state === 'other' && !m.ours
+  // A confirm describes a foreign entry; close it if a refetch shows the entry is gone or ours.
+  useEffect(() => {
+    if (!foreign) setConfirm(undefined)
+  }, [foreign])
+  const ask = (a: CodexMcpAction) => {
+    setReturnTo(undefined)
+    setConfirm(a)
+  }
+  const cancel = () => {
+    setReturnTo(confirm)
+    setConfirm(undefined)
+  }
   const noCli = m?.state === 'codex_not_found'
   // Register fixes an older tally command too; a foreign entry needs a confirmed replace.
   const canRegister = !!m && (m.state === 'not_registered' || (m.state === 'other' && m.ours))
@@ -203,17 +217,17 @@ export function CodexPanel(p: CodexPanelProps) {
                 >
                   {confirm === 'register' ? 'Replace it' : 'Remove it'}
                 </Button>
-                <Button variant="ghost" onPress={() => setConfirm(undefined)}>
+                <Button variant="ghost" autoFocus onPress={cancel}>
                   Cancel
                 </Button>
               </div>
             </div>
           ) : foreign ? (
             <>
-              <Button isDisabled={busy !== undefined} onPress={() => setConfirm('register')}>
+              <Button autoFocus={returnTo === 'register'} isDisabled={busy !== undefined} onPress={() => ask('register')}>
                 Replace with tally&apos;s
               </Button>
-              <Button variant="outline" isDisabled={busy !== undefined} onPress={() => setConfirm('unregister')}>
+              <Button variant="outline" autoFocus={returnTo === 'unregister'} isDisabled={busy !== undefined} onPress={() => ask('unregister')}>
                 Remove it
               </Button>
             </>
