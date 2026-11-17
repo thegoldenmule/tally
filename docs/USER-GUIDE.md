@@ -87,13 +87,17 @@ Every action works from the keyboard. Each lane is one tab stop. The Suggested l
 | Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z | Undo, redo |
 | ? | Shortcut list |
 
-The side panel's start and end fields are the non-drag alternative for changing times. Results are announced in a polite live region for screen readers, and each block has a full label such as "acme-api, 9:00–10:15 am, overlaps Standup".
+The details panel's start and end fields are the non-drag alternative for changing times. Results are announced in a polite live region for screen readers, and each block has a full label such as "acme-api, 9:00–10:15 am, overlaps Standup".
 
-The web UI shows clock times on a 12-hour clock with am/pm: `9:05 am`, `12:00 pm`, and a range as `9:00–10:15 am` (the first am/pm is left out when both ends share it, less than 12 hours apart on the same day) or `11:30 am–1:00 pm`. In the hour that repeats when the clocks go back, a time also carries its zone, as in `1:30 am CST`. Typed times (the side panel's start and end, and the time settings) show the same 12-hour form and accept it loosely, in any case, with or without a space or minutes (`9am`, `9:30 pm`, `9:30p`, `12 am`); 24-hour `13:30` and `09:30` also work. A time without am/pm whose hour is 1 to 12 with no leading zero, such as `2:30` or a two-digit `10:00` to `12:59`, could be either, so: the side panel takes the reading that makes a valid range with the other field, and if both do, the one nearer the time already in the field (`2:30` over `1:00 pm` is 2:30 pm, `11:45` over `1:00 pm` is 11:45 am); the settings ask you to add am or pm. In an end field, `12 am` (or `24:00`) is the end of the day. When the clocks go back, a time in the repeated hour gets a CDT/CST-style choice beside the field.
+The web UI shows clock times on a 12-hour clock with am/pm: `9:05 am`, `12:00 pm`, and a range as `9:00–10:15 am` (the first am/pm is left out when both ends share it, less than 12 hours apart on the same day) or `11:30 am–1:00 pm`. In the hour that repeats when the clocks go back, a time also carries its zone, as in `1:30 am CST`. Typed times (the details panel's start and end, and the time settings) show the same 12-hour form and accept it loosely, in any case, with or without a space or minutes (`9am`, `9:30 pm`, `9:30p`, `12 am`); 24-hour `13:30` and `09:30` also work. A time without am/pm whose hour is 1 to 12 with no leading zero, such as `2:30` or a two-digit `10:00` to `12:59`, could be either, so: the details panel takes the reading that makes a valid range with the other field, and if both do, the one nearer the time already in the field (`2:30` over `1:00 pm` is 2:30 pm, `11:45` over `1:00 pm` is 11:45 am); the settings ask you to add am or pm. In an end field, `12 am` (or `24:00`) is the end of the day. When the clocks go back, a time in the repeated hour gets a CDT/CST-style choice beside the field.
 
-### Side panel
+### Details panel
 
-- **With nothing selected:** a day summary (time by project) and the **conflicts drawer** (below).
+The details panel sits under the timeline, which takes the full width of the window. Its sections sit side by side where the window is wide enough (two or three columns) and stack in one column in a narrow window (under about 768 px).
+
+Selecting a block shows its details in the panel without scrolling the page. When the panel is out of sight below the timeline, a small **Details below** button appears at the bottom of the window while something is selected; click it to scroll the panel into view. From the keyboard, Tab from the timeline goes straight into the panel; if the panel was out of sight, the page scrolls to show it (all of it when it fits, else its top). The same happens when a new entry's project picker takes the focus.
+
+- **With nothing selected:** a day summary (time by project) beside the **conflicts drawer** (below).
 - **With an entry selected:** project and task pickers, the description, a Billable switch, start and end times in the day's time zone, the evidence that explains the block, and **Remember this** (below).
 - **With a suggestion, meeting or bar of Claude activity selected:** what it maps to and with what confidence, and buttons to accept or dismiss a suggestion. A suggestion's evidence list shows the exact minutes each turn, meeting and commit contributed. A bar (or piece of one) shows its active minutes and lists every turn that overlaps it, with its folder (or worktree), branch and full time range, and how many minutes of it fall inside the bar, then the commits made during it (short hash, subject and time).
 - **With several entries selected:** Snap to grid and Delete.
@@ -113,7 +117,7 @@ Each choice fills exactly the gap and is one undoable step. Break, Personal and 
 
 ### Conflicts drawer
 
-One card per conflict, with the parties and the actions **Give to A**, **Give to B**, **Split evenly** and **Ignore**. Button names say what they do, such as "Give 9:30–10:00 am to Team standup". The kinds are:
+One card per conflict (as many cards side by side as the panel has room for), with the parties and the actions **Give to A**, **Give to B**, **Split evenly** and **Ignore**. Button names say what they do, such as "Give 9:30–10:00 am to Team standup". The kinds are:
 
 | Kind (as shown) | Meaning |
 |---|---|
