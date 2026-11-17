@@ -34,20 +34,49 @@ export function viewWindow(day: DayModel): Interval {
 /** {@link WORKDAY} on this day as instants, clipped to the day. */
 export function workdayWindow(day: DayModel): Interval {
   const bounds = viewWindow(day)
-  const w = {
-    start: fromWallClock(day.date, WORKDAY.start, day.timezone),
-    end: fromWallClock(day.date, WORKDAY.end, day.timezone),
-  }
+  const w = { start: fromWallClock(day.date, WORKDAY.start, day.timezone), end: fromWallClock(day.date, WORKDAY.end, day.timezone) }
   return intersect([w], [bounds])[0] ?? bounds
 }
 
+/** The narrowest the workday is drawn at `work` zoom, px: on a very narrow screen it overflows instead. */
+export const MIN_WORKDAY_PX = 360
+
 /**
  * The track's width in px when `visiblePx` of it can be seen at once: the visible width itself at
- * `day` zoom; at `work` zoom, wide enough that `focus` fills the visible width.
+ * `day` zoom; at `work` zoom, wide enough that `focus` fills the visible width less `marginPx` at
+ * each end (so its edges stay clear of the drag auto-scroll zones), and never narrower than
+ * {@link MIN_WORKDAY_PX}.
  */
-export function trackWidth(view: Interval, focus: Interval, visiblePx: number, zoom: Zoom): number {
+export function trackWidth(view: Interval, focus: Interval, visiblePx: number, zoom: Zoom, marginPx = 0): number {
   if (zoom === 'day' || focus.end <= focus.start) return visiblePx
-  return (visiblePx * (view.end - view.start)) / (focus.end - focus.start)
+  const workdayPx = Math.max(visiblePx - 2 * marginPx, MIN_WORKDAY_PX)
+  return (workdayPx * (view.end - view.start)) / (focus.end - focus.start)
+}
+
+/**
+ * The horizontal scroll (px) `work` zoom opens a day at, for a track `trackPx` wide of which
+ * `visiblePx` shows. The workday's start sits `marginPx` inside the left edge, unless:
+ * - the day is today and now is outside the workday: now shows, `marginPx` inside the left edge
+ *   before it, or inside the right edge after it;
+ * - otherwise, no block (`blocks`) touches the workday but some exist: the first block shows.
+ */
+export function openingScroll(o: {
+  view: Interval
+  focus: Interval
+  now: Instant
+  blocks: readonly Interval[]
+  trackPx: number
+  visiblePx: number
+  marginPx: number
+}): number {
+  const x = (t: Instant) => scrollFor(t, o.view, o.trackPx)
+  const today = o.now >= o.view.start && o.now < o.view.end
+  let px = x(o.focus.start) - o.marginPx
+  if (today && o.now >= o.focus.end) px = x(o.now) - (o.visiblePx - o.marginPx)
+  else if (today && o.now < o.focus.start) px = x(o.now) - o.marginPx
+  else if (o.blocks.length && !o.blocks.some((b) => b.end > o.focus.start && b.start < o.focus.end))
+    px = x(Math.min(...o.blocks.map((b) => b.start))) - o.marginPx
+  return Math.max(0, px)
 }
 
 /** The horizontal scroll (px) that puts `t` at the left edge of a track `widthPx` wide showing `view`. */
