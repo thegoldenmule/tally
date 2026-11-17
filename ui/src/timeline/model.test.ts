@@ -8,7 +8,7 @@ import { parseInstant } from '@/lib/intervals'
 import { scenarios } from '@/mocks/fixtures'
 import { buildLanes, type Catalog, type TLBlock } from './model'
 import type { RepoRef } from './projectLanes'
-import { evidenceFor, proposalEvidence, ruleFrom, withTurns } from './SelectionPanel'
+import { evidenceFor, proposalEvidence, ruleFrom, withTurns } from './evidence'
 
 const TREX = '/Users/x/projects/oci/trex-pilot'
 const WT4 = `${TREX}/.claude/worktrees/lmt-4`
