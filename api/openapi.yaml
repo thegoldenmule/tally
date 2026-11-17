@@ -362,6 +362,19 @@ components:
         - start
         - end
       type: object
+    CodexSettings:
+      additionalProperties: false
+      properties:
+        enabled:
+          description: Read Codex CLI session files (<codex home>/sessions) as activity
+          type: boolean
+        home:
+          description: Codex home to read instead of $CODEX_HOME or ~/.codex; empty = default
+          type: string
+      required:
+        - enabled
+        - home
+      type: object
     CommandResult:
       additionalProperties: false
       properties:
@@ -1882,6 +1895,8 @@ components:
         calendar_poll:
           description: Calendar poll interval (5m–1h)
           type: string
+        codex:
+          $ref: "#/components/schemas/CodexSettings"
         count_tentative:
           description: Count tentative meetings (low confidence)
           type: boolean
@@ -1979,6 +1994,7 @@ components:
         - server
         - backups
         - mcp
+        - codex
       type: object
     SettingsBody:
       additionalProperties: false
@@ -1988,6 +2004,8 @@ components:
         calendar_poll:
           description: Calendar poll interval (5m–1h)
           type: string
+        codex:
+          $ref: "#/components/schemas/CodexSettings"
         count_tentative:
           description: Count tentative meetings (low confidence)
           type: boolean
@@ -2089,6 +2107,7 @@ components:
         - server
         - backups
         - mcp
+        - codex
       type: object
     ShiftEntriesBody:
       additionalProperties: false

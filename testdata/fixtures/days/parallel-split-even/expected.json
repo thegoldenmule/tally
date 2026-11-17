@@ -524,6 +524,10 @@
     },
     "mcp": {
       "enabled": true
+    },
+    "codex": {
+      "enabled": true,
+      "home": ""
     }
   }
 }

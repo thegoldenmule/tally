@@ -121,9 +121,10 @@ describe('every Appendix B range', () => {
   it('covers every key except work_hours', () => {
     const keys = new Set(cases.map((c) => c[0]))
     for (const f of FIELDS) if (f.kind !== 'bool') expect(keys.has(f.key), f.key).toBe(true)
-    // Appendix B has 24 keys: work_hours has its own editor, and mcp.enabled is the Integrations page's switch (MCP-PLAN.md §3).
-    expect(FIELDS.length + 2).toBe(24)
-    expect(FIELDS.some((f) => f.key === 'mcp.enabled')).toBe(false)
+    // Appendix B has 26 keys: work_hours has its own editor, mcp.enabled is the Integrations page's switch (MCP-PLAN.md §3),
+    // and codex.enabled and codex.home belong to the Integrations page's Codex panel (CODEX-PLAN.md §3.7).
+    expect(FIELDS.length + 4).toBe(26)
+    expect(FIELDS.some((f) => f.key === 'mcp.enabled' || f.key.startsWith('codex.'))).toBe(false)
   })
 })
 
