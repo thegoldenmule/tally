@@ -11,7 +11,13 @@ export interface ToastContent {
 /** The single toast queue for the tab. */
 export const toastQueue = new ToastQueue<ToastContent>({ maxVisibleToasts: 4 })
 
-/** Shows a toast; errors stay until dismissed, others time out after 6 s. */
-export function toast(message: string, level: ToastContent['level'] = 'info'): string {
-  return toastQueue.add({ level, message }, level === 'error' ? undefined : { timeout: 6000 })
+/** How long a toast stays by default (ms). */
+export const TOAST_TIMEOUT = 6000
+
+/**
+ * Shows a toast; errors stay until dismissed, others time out after `timeout` ms (6 s by default;
+ * pass longer for a message worth reading closely or copying, such as a file path).
+ */
+export function toast(message: string, level: ToastContent['level'] = 'info', timeout = TOAST_TIMEOUT): string {
+  return toastQueue.add({ level, message }, level === 'error' ? undefined : { timeout })
 }

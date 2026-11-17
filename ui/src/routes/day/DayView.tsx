@@ -178,7 +178,6 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
       <DayHeader
         day={day}
         hiddenProposals={hidden}
-        catalog={catalog}
         zoom={zoom}
         onZoom={setZoom}
         grid={grid}
