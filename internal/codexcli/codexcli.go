@@ -34,6 +34,13 @@ import (
 // usual install locations.
 var ErrCLINotFound = errors.New("codexcli: codex CLI not found on PATH")
 
+// TestedVersion is the newest Codex CLI version tally was checked against:
+// the session-file fixtures (testdata/fixtures/codex) and the `codex mcp`
+// syntax above. Session files from a newer cli_version are read
+// best-effort, and the doctor and the Integrations page say so (compare
+// with codex.CompareVersions).
+const TestedVersion = "0.169.0"
+
 // Runner runs the codex executable with args, env and working directory and
 // returns stdout. A non-zero exit is an error that carries stderr.
 type Runner func(ctx context.Context, env []string, dir, exe string, args ...string) ([]byte, error)

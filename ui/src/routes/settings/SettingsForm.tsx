@@ -67,7 +67,7 @@ function FieldRow({
       <select id={id} className={selectClass} value={value} aria-invalid={error ? true : undefined} aria-describedby={describedBy} onChange={(e) => onChange(e.target.value)}>
         {def.options?.map((o) => (
           <option key={o} value={o}>
-            {o}
+            {def.optionLabels?.[o] ?? o}
           </option>
         ))}
       </select>

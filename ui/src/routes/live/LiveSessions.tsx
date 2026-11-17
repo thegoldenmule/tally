@@ -1,8 +1,10 @@
-// What is being tracked right now (PLAN.md §8.1 `#/live`): open sessions with repo, branch, the
-// running turn's timer, the last hook event and the plugin version each session runs.
+// What is being tracked right now (PLAN.md §8.1 `#/live`): open sessions with their agent (Claude
+// or Codex), repo, branch, the running turn's timer, the last event and, for Claude, the plugin
+// version each session runs.
 import { useEffect, useState } from 'react'
 import type { LiveModel } from '@/api/types'
 import { Badge } from '@/components/ui/badge'
+import { agentName } from '@/lib/agents'
 import { formatDateTime } from '@/lib/time'
 
 type Session = LiveModel['sessions'][number]
@@ -12,7 +14,7 @@ export interface LiveSessionsProps {
   sessions: Session[]
   /** The current time in ms (the screen ticks it once a second). */
   now: number
-  /** The daemon's plugin version; sessions on another one are flagged as old. */
+  /** The daemon's plugin version; Claude sessions on another one are flagged as old. */
   currentPluginVersion?: string
   /** The settings zone, for clock times (default: the browser's). */
   tz?: string
@@ -44,7 +46,7 @@ export function LiveSessions({ sessions, now, currentPluginVersion, tz = Intl.Da
   if (sessions.length === 0) {
     return (
       <p className="rounded-xl border p-4 text-sm text-muted-foreground" role="status">
-        No Claude sessions are open. Start one and it appears here within a moment.
+        No Claude or Codex sessions are open. Start one and it appears here within a moment.
       </p>
     )
   }
@@ -52,10 +54,16 @@ export function LiveSessions({ sessions, now, currentPluginVersion, tz = Intl.Da
     <ul className="flex flex-col gap-3" aria-label="Open sessions">
       {sessions.map((s) => {
         const turn = s.current_turn
-        const old = currentPluginVersion !== undefined && s.plugin_version !== '' && s.plugin_version !== currentPluginVersion
+        // Codex is read from its session files: no hooks, no plugin.
+        const codex = s.agent === 'codex'
+        const old = !codex && currentPluginVersion !== undefined && s.plugin_version !== '' && s.plugin_version !== currentPluginVersion
         return (
-          <li key={s.session_id} className="rounded-xl border p-4" data-session={s.session_id}>
+          <li key={s.session_id} className="rounded-xl border p-4" data-session={s.session_id} data-agent={s.agent}>
             <div className="flex flex-wrap items-center gap-2">
+              <Badge data-testid="session-agent">
+                <span className="sr-only">Agent: </span>
+                {agentName(s.agent)}
+              </Badge>
               <h2 className="font-heading text-base font-semibold">{s.repo_name ?? s.cwd}</h2>
               {s.branch && <Badge variant="secondary">{s.branch}</Badge>}
               <Badge variant="outline">{s.surface}</Badge>
@@ -82,7 +90,7 @@ export function LiveSessions({ sessions, now, currentPluginVersion, tz = Intl.Da
                 </dd>
               </div>
               <div>
-                <dt className="text-muted-foreground">Last hook event</dt>
+                <dt className="text-muted-foreground">{codex ? 'Last event' : 'Last hook event'}</dt>
                 <dd>
                   {s.last_hook_event} <span className="text-muted-foreground">{formatAgo(now - Date.parse(s.last_seen_at))}</span>
                 </dd>
@@ -91,17 +99,24 @@ export function LiveSessions({ sessions, now, currentPluginVersion, tz = Intl.Da
                 <dt className="text-muted-foreground">Session started</dt>
                 <dd data-testid="session-started">{formatDateTime(s.started_at, tz)}</dd>
               </div>
-              <div>
-                <dt className="text-muted-foreground">Plugin version</dt>
-                <dd>
-                  {s.plugin_version || 'unknown'}
-                  {old && (
-                    <Badge className="ml-2" variant="outline">
-                      older than the daemon&apos;s {currentPluginVersion}; restart this session
-                    </Badge>
-                  )}
-                </dd>
-              </div>
+              {codex ? (
+                <div>
+                  <dt className="text-muted-foreground">Recorded from</dt>
+                  <dd>Codex session files</dd>
+                </div>
+              ) : (
+                <div>
+                  <dt className="text-muted-foreground">Plugin version</dt>
+                  <dd>
+                    {s.plugin_version || 'unknown'}
+                    {old && (
+                      <Badge className="ml-2" variant="outline">
+                        older than the daemon&apos;s {currentPluginVersion}; restart this session
+                      </Badge>
+                    )}
+                  </dd>
+                </div>
+              )}
             </dl>
           </li>
         )

@@ -83,7 +83,12 @@ export default defineConfig({
         `go run ../internal/app/scenario/stagecmd -scenario single-repo -data-dir "${process.env.E2E_DATA_DIR}"` +
         ` && go run -tags tally_e2e .. daemon --port ${daemonPort} --data-dir "${process.env.E2E_DATA_DIR}"`,
       url: `${daemonURL}/`,
-      env: { CLAUDE_CONFIG_DIR: path.join(process.env.E2E_DATA_DIR, 'claude-config'), TALLY_E2E_MOCK_KEYRING: '1' },
+      env: {
+        CLAUDE_CONFIG_DIR: path.join(process.env.E2E_DATA_DIR, 'claude-config'),
+        // The Codex reader reads a scratch Codex home, never the developer's ~/.codex sessions.
+        CODEX_HOME: path.join(process.env.E2E_DATA_DIR, 'codex-home'),
+        TALLY_E2E_MOCK_KEYRING: '1',
+      },
       reuseExistingServer: false,
       timeout: 180_000,
     },
