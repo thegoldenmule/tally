@@ -36,6 +36,9 @@
 //
 // Both directions are recomputed, so a hook prompt ingested after its
 // transcript line still replaces the backfilled turn.
+//
+// Codex (docs/CODEX-PLAN.md §3.4): codex.rollout_seen lines become facts
+// and turns with agent codex and source rollout; codex.go has the rules.
 package turns
 
 import (
@@ -109,12 +112,13 @@ func New() Projector { return Projector{} }
 func (Projector) Name() string { return Name }
 
 // SchemaVersion implements projections.Projector. Version 2 (WP K) adds
-// claude.transcript_seen, so existing databases rebuild.
-func (Projector) SchemaVersion() int { return 2 }
+// claude.transcript_seen, version 3 (wp/codex-projections) adds
+// codex.rollout_seen, so existing databases rebuild.
+func (Projector) SchemaVersion() int { return 3 }
 
 // Handles implements projections.Projector.
 func (Projector) Handles() []string {
-	return []string{events.TypeClaudeHook, events.TypeClaudeTranscriptSeen}
+	return []string{events.TypeClaudeHook, events.TypeClaudeTranscriptSeen, events.TypeCodexRolloutSeen}
 }
 
 // Tables implements projections.Projector.
@@ -129,6 +133,9 @@ func (p Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) e
 	q := projections.Queries(ctx, tx)
 	if tr, ok := v.(events.ClaudeTranscriptSeenV1); ok {
 		return transcript(ctx, q, env, tr)
+	}
+	if c, ok := v.(events.CodexRolloutSeenV1); ok {
+		return p.codex(ctx, q, env, c)
 	}
 	h, ok := v.(events.ClaudeHookV1)
 	if !ok {
