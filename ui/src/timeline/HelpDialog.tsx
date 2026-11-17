@@ -76,7 +76,7 @@ export function HelpDialog({ isOpen, onOpenChange }: HelpDialogProps) {
     <Dialog isOpen={isOpen} onOpenChange={onOpenChange} className="sm:max-w-2xl">
       <DialogHeader>
         <DialogTitle>Keyboard shortcuts</DialogTitle>
-        <DialogDescription>Every timeline action works from the keyboard. The start and end fields in the side panel edit times without dragging.</DialogDescription>
+        <DialogDescription>Every timeline action works from the keyboard. The start and end fields in the panel below the timeline edit times without dragging.</DialogDescription>
       </DialogHeader>
       <div className="grid max-h-[70vh] gap-4 overflow-y-auto sm:grid-cols-2">
         {SHORTCUTS.map((g) => (

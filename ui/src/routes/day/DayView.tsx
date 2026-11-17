@@ -1,6 +1,7 @@
 // The day view: header, timeline and selection panel over one DayModel (PLAN.md §8.2). WP H owns
 // it from Phase 4; WP L fills the slots below (gap popover, conflicts drawer, review filter) with
-// its defaults, which a caller may still override.
+// its defaults, which a caller may still override. The timeline takes the page's full width and
+// the selection panel sits under it (see DetailsCue for how the two stay usable together).
 import { announce } from '@react-aria/live-announcer'
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
 import { $api } from '@/api/client'
@@ -18,7 +19,9 @@ import { emptySelection, selectionReducer } from '@/timeline/selection'
 import { ConflictsDrawer } from './ConflictsDrawer'
 import { DayHeader } from './DayHeader'
 import { useDayActions } from './dayActions'
+import { DetailsCue } from './DetailsCue'
 import { GapPopover } from './GapPopover'
+import { usePanelReveal } from './panelReveal'
 import { problemOf } from './problem'
 import { ReviewBar } from './ReviewBar'
 
@@ -26,7 +29,7 @@ import { ReviewBar } from './ReviewBar'
 export interface DayViewSlots {
   /** Quick-fill popover for a clicked gap. */
   renderGapPopover?: (gap: Gap, close: () => void) => ReactNode
-  /** The conflicts drawer, shown in the side panel when nothing is selected. */
+  /** The conflicts drawer, shown in the panel under the timeline when nothing is selected. */
   conflictsDrawer?: ReactNode
   /** Review mode's filter; defaults to {@link reviewFilter} when `review` is on. */
   reviewFilter?: BlockFilter
@@ -75,6 +78,8 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
   const [zoom, setZoom] = useState<Zoom>('work')
   const [helpOpen, setHelpOpen] = useState(false)
   const pickerRef = useRef<HTMLButtonElement>(null)
+  const [panel, setPanel] = useState<HTMLElement | null>(null)
+  const panelBelow = usePanelReveal(panel)
   const now = useNow(30_000)
   const actions = useDayActions(date, dayQ.data?.entries_hash, commands)
 
@@ -192,8 +197,9 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
         onReview={setReview}
         unresolved={unresolved!}
       />
-      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <section aria-label={`Timeline for ${day.date}`} className="min-w-0 flex-1 overflow-x-auto px-4 py-3">
+      <div className="flex min-h-0 flex-1 flex-col">
+        {/* Full width; min-w-0 lets the timeline manage its own horizontal overflow. */}
+        <section aria-label={`Timeline for ${day.date}`} className="w-full min-w-0 overflow-x-auto px-4 py-3" data-testid="timeline-area">
           {review && <ReviewBar day={day} unresolved={unresolved!} actions={actions} pending={settling} onExit={() => setReview(false)} />}
           {readOnly && (
             <div className="mb-2 flex items-center gap-2 text-sm text-muted-foreground" data-testid="approved-banner">
@@ -220,12 +226,14 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
               slots?.renderGapPopover ?? ((gap, close) => <GapPopover gap={gap} day={day} catalog={catalog} commands={commands} close={close} />)
             }
             onEntryCreated={() => {
-              announce('Entry created. Choose a project in the side panel.', 'polite')
+              announce('Entry created. Choose a project in the panel below the timeline.', 'polite')
               setTimeout(() => pickerRef.current?.focus(), 0)
             }}
           />
         </section>
+        <DetailsCue panel={panel} show={panelBelow && selection.selected.length > 0} />
         <SelectionPanel
+          onPanel={setPanel}
           day={day}
           entries={entries}
           lanes={lanes}
