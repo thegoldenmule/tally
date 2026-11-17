@@ -73,7 +73,7 @@ func newService(t *testing.T, f *fakeCodex) (*codexsvc.Service, string) {
 }
 
 func TestUntested(t *testing.T) {
-	for v, want := range map[string]bool{"": false, "0.168.2": false, codexcli.TestedVersion: false, "0.169.1": true, "0.170.0": true, "1.0.0": true} {
+	for v, want := range map[string]bool{"": false, "0.168.2": false, codexcli.TestedVersion: false, codexcli.TestedVersion + "-alpha.3": false, "0.169.1-alpha.1": true, "0.169.1": true, "0.170.0": true, "1.0.0": true} {
 		if got := codexsvc.Untested(v); got != want {
 			t.Errorf("Untested(%q) = %v", v, got)
 		}

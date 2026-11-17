@@ -830,7 +830,29 @@ func TestCompareVersions(t *testing.T) {
 	for _, c := range []struct {
 		a, b string
 		want int
-	}{{"0.169.0", "0.40.0", 1}, {"0.40.0", "0.169.0", -1}, {"0.169.0", "0.169.0", 0}, {"", "0.1.0", -1}, {"0.1.0", "", 1}, {"0.170.0-alpha.1", "0.169.0", 1}, {"0.169", "0.169.1", -1}} {
+	}{
+		{"0.169.0", "0.40.0", 1},
+		{"0.40.0", "0.169.0", -1},
+		{"0.169.0", "0.169.0", 0},
+		{"", "0.1.0", -1},
+		{"0.1.0", "", 1},
+		{"0.170.0-alpha.1", "0.169.0", 1},
+		{"0.169", "0.169.1", -1},
+		// A pre-release sorts before its release (semver §11).
+		{"0.169.0-alpha.3", "0.169.0", -1},
+		{"0.169.0", "0.169.0-alpha.3", 1},
+		{"0.169.0-beta.1", "0.169.1", -1},
+		{"0.169.0-alpha.3", "0.168.9", 1},
+		// Between pre-releases: identifiers in order, numbers numerically,
+		// a number below text, a prefix below the longer list.
+		{"0.169.0-alpha.3", "0.169.0-alpha.10", -1},
+		{"0.169.0-alpha", "0.169.0-alpha.1", -1},
+		{"0.169.0-alpha.1", "0.169.0-beta", -1},
+		{"0.169.0-1", "0.169.0-alpha", -1},
+		{"0.169.0-rc.1", "0.169.0-rc.1", 0},
+		// Build metadata does not count.
+		{"0.169.0+build.5", "0.169.0", 0},
+	} {
 		if got := CompareVersions(c.a, c.b); got != c.want {
 			t.Errorf("%s vs %s = %d, want %d", c.a, c.b, got, c.want)
 		}
