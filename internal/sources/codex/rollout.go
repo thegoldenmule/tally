@@ -134,10 +134,14 @@ const (
 )
 
 // knownLineTypes are line types the reader recognises, mapped or not;
-// anything else counts as unknown in the stats.
+// anything else counts as unknown in the stats. token_usage_record and
+// inter_agent_communication_metadata are top-level line types in real
+// 0.169.0 files (about one line in seven of a session), not event_msg
+// types; they carry nothing the reader maps.
 var knownLineTypes = map[string]bool{
 	lineSessionMeta: true, lineTurnContext: true, lineEventMsg: true,
 	"response_item": true, "world_state": true, "compacted": true,
+	"token_usage_record": true, "inter_agent_communication_metadata": true,
 }
 
 // lineOut is what one line produces: the event, its id and the free text
