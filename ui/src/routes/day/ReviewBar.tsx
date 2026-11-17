@@ -14,26 +14,36 @@ export interface ReviewBarProps {
   onExit: () => void
 }
 
-/** Shown above the timeline in review mode. */
+/**
+ * Review mode's line in the day header. One line of fixed height whatever the summary says (the
+ * summary is cut to fit, its full text on hover and announced politely, and both Approve labels
+ * share a width), so resolving an item never moves the timeline.
+ */
 export function ReviewBar({ day, unresolved, actions, pending, onExit }: ReviewBarProps) {
   const approved = day.status === 'approved'
   const done = unresolved.count === 0
+  const summary = approved
+    ? 'Review mode. This day is approved.'
+    : done
+      ? 'Review mode. Nothing left to resolve: the day is ready to approve.'
+      : `Review mode: only unresolved items are shown. ${describeUnresolved(unresolved)} left.`
   return (
-    <div role="region" aria-label="Review" className="mb-2 flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm" data-testid="review-bar">
-      <ClipboardCheckIcon aria-hidden className="size-4 text-muted-foreground" />
-      <p className="min-w-0 flex-1" aria-live="polite" data-testid="review-summary">
-        {approved
-          ? 'Review mode. This day is approved.'
-          : done
-            ? 'Review mode. Nothing left to resolve: the day is ready to approve.'
-            : `Review mode: only unresolved items are shown. ${describeUnresolved(unresolved)} left.`}
+    <div
+      role="region"
+      aria-label="Review"
+      className="flex h-8 min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-md border bg-muted/40 pr-0.5 pl-2 text-sm whitespace-nowrap"
+      data-testid="review-bar"
+    >
+      <ClipboardCheckIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+      <p className="min-w-10 flex-1 truncate" aria-live="polite" title={summary} data-testid="review-summary">
+        {summary}
       </p>
       {!approved && (
-        <Button size="sm" variant={done ? 'default' : 'outline'} isDisabled={actions.busy || pending} onPress={() => void actions.approve()}>
+        <Button size="xs" variant={done ? 'default' : 'outline'} className="min-w-28 shrink-0" isDisabled={actions.busy || pending} onPress={() => void actions.approve()}>
           {done ? 'Approve day' : 'Approve anyway'}
         </Button>
       )}
-      <Button size="sm" variant="ghost" onPress={onExit}>
+      <Button size="xs" variant="ghost" className="shrink-0" onPress={onExit}>
         Exit review
       </Button>
     </div>
