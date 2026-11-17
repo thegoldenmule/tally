@@ -84,9 +84,8 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
       projects: projectsQ.data ?? [],
       tasks: tasksQ.data ?? [],
       repos: Array.isArray(reposQ.data) ? reposQ.data : undefined,
-      reposPending: reposQ.isPending,
     }),
-    [projectsQ.data, tasksQ.data, reposQ.data, reposQ.isPending],
+    [projectsQ.data, tasksQ.data, reposQ.data],
   )
   const entries = useMemo(() => (day ? applyOps(day.entries, ops, resolveId) : []), [day, ops])
   const hidden = useMemo(() => hiddenProposals(ops), [ops])
