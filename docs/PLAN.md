@@ -574,17 +574,20 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
 ## 8. Web UI
 
 ### 8.1 Screens (TanStack Router, hash history)
+The top bar has Day, Week and Live, then a Settings gear (current on every `#/settings/*` route) and the theme switch; every other screen is a section of Settings.
+
 | Route | Purpose |
 |---|---|
 | `#/day/:date` (home = today) | The timeline editor (§8.2) and review |
 | `#/week/:isoWeek` | Days × projects totals, day status chips, unresolved counts; click through to a day |
 | `#/live` | What is being tracked right now: open Claude and Codex sessions with an agent badge, repo, branch, turn timer, last hook event, plugin version per Claude session |
-| `#/projects` | Clients, projects and tasks catalog (with `external_refs` for later). Internal non-billable work (admin, learning) is ordinary projects with `billable=false`. Archive is reversible: "Show archived" lists archived items with an Unarchive action |
-| `#/rules` | Rule list, priority ordering, test a rule against a past day |
-| `#/sources` | Calendars (add ICS, file or CalDAV; test; sync now) and repos (discovered; ignore toggle) |
-| `#/integrations` | Claude plugin status and actions (§11.4), transcript retention, backfill coverage; the Codex card (reader switch and status, MCP registration; CODEX-PLAN.md §3.7) |
-| `#/settings` | Grid, thresholds, work hours, time zone, retention, update channel |
-| `#/system` | Version, update available, release notes, install/rollback, data dir, DB size, backups, event log viewer (`/api/events`), `doctor` output |
+| `#/settings` | The Settings area: a side list of the sections below (`nav` "Settings"; a wrapping row above the page below `md`), plus the Playground (`#/dev/playground`) in development builds. The top bar's gear opens it; `#/settings` itself redirects to `#/settings/preferences`. The sections' older top-level routes (`#/projects`, `#/rules`, `#/sources`, `#/integrations`, `#/system`) redirect, replacing the history entry, to `#/settings/<section>` |
+| `#/settings/preferences` | Grid, thresholds, work hours, time zone, retention, update channel |
+| `#/settings/projects` | Clients, projects and tasks catalog (with `external_refs` for later). Internal non-billable work (admin, learning) is ordinary projects with `billable=false`. Archive is reversible: "Show archived" lists archived items with an Unarchive action |
+| `#/settings/rules` | Rule list, priority ordering, test a rule against a past day |
+| `#/settings/sources` | Calendars (add ICS, file or CalDAV; test; sync now) and repos (discovered; ignore toggle) |
+| `#/settings/integrations` | Claude plugin status and actions (§11.4), transcript retention, backfill coverage; the Codex card (reader switch and status, MCP registration; CODEX-PLAN.md §3.7) |
+| `#/settings/system` | Version, update available, release notes, install/rollback, data dir, DB size, backups, event log viewer (`/api/events`), `doctor` output |
 
 ### 8.2 Day timeline editor
 
