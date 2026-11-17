@@ -5,7 +5,7 @@ import type { DayModel, Entry } from '@/api/types'
 import { formatInstant as f, parseInstant as t } from '@/lib/intervals'
 import { mergeResult } from './commands'
 import * as ops from './entryOps'
-import { mergeSpans, packRows, scrollFor, trackWidth, viewWindow, workdayLabel, workdayWindow } from './geometry'
+import { MIN_WORKDAY_PX, mergeSpans, openingScroll, packRows, scrollFor, trackWidth, viewWindow, workdayLabel, workdayWindow } from './geometry'
 import { applyOps, hiddenProposals, type PendingOp } from './overlay'
 import { DRAG_THRESHOLD, beginPress, endPress, updatePress } from './pointer'
 import { emptySelection, selectedOf, selectionReducer } from './selection'
@@ -241,6 +241,27 @@ describe('geometry', () => {
     expect(trackWidth(view, focus, 900, 'day')).toBe(900)
     // 8 am is 8 h into the day: a third of a 2400 px track.
     expect(scrollFor(focus.start, view, 2400)).toBe(800)
+    // A margin at each end: 836 px for the workday; never under MIN_WORKDAY_PX.
+    expect(trackWidth(view, focus, 900, 'work', 32)).toBeCloseTo((836 * 24) / 9)
+    expect(trackWidth(view, focus, 300, 'work', 32)).toBe((MIN_WORKDAY_PX * 24) / 9)
+  })
+
+  it('opens at 8 am, at now on today outside the workday, or at the first block when none is in it', () => {
+    const view = iv('2026-11-02T06:00:00Z', '2026-11-03T06:00:00Z')
+    const focus = iv('2026-11-02T14:00:00Z', '2026-11-02T23:00:00Z')
+    const base = { view, focus, trackPx: 2400, visiblePx: 900, marginPx: 32, blocks: [iv('2026-11-02T19:00:00Z', '2026-11-02T20:00:00Z')] }
+    const px = (iso: string) => scrollFor(t(iso), view, 2400)
+    expect(openingScroll({ ...base, now: t('2026-11-02T16:30:00Z') })).toBe(px('2026-11-02T14:00:00Z') - 32)
+    // Today after 5 pm: now 32 px inside the right edge; before 8 am: 32 px inside the left.
+    expect(openingScroll({ ...base, now: t('2026-11-03T02:00:00Z') })).toBe(px('2026-11-03T02:00:00Z') - (900 - 32))
+    expect(openingScroll({ ...base, now: t('2026-11-02T12:00:00Z') })).toBe(px('2026-11-02T12:00:00Z') - 32)
+    // Another day whose blocks all lie outside 8 am–5 pm: the first block.
+    const offHours = [iv('2026-11-03T01:00:00Z', '2026-11-03T02:00:00Z'), iv('2026-11-02T12:00:00Z', '2026-11-02T13:00:00Z')]
+    expect(openingScroll({ ...base, now: t('2026-11-05T12:00:00Z'), blocks: offHours })).toBe(px('2026-11-02T12:00:00Z') - 32)
+    // A block touching the workday, or none at all: 8 am.
+    expect(openingScroll({ ...base, now: t('2026-11-05T12:00:00Z'), blocks: [...offHours, iv('2026-11-02T22:30:00Z', '2026-11-02T23:30:00Z')] })).toBe(px('2026-11-02T14:00:00Z') - 32)
+    expect(openingScroll({ ...base, now: t('2026-11-05T12:00:00Z'), blocks: [] })).toBe(px('2026-11-02T14:00:00Z') - 32)
+    expect(openingScroll({ ...base, now: t('2026-11-02T06:10:00Z') })).toBe(0)
   })
 })
 
