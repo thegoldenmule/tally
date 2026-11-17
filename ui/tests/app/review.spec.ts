@@ -28,11 +28,11 @@ test.describe('review_time badge', () => {
 
 test('review mode is a URL parameter: ?review=1 filters, the toggle turns it off', async ({ page }) => {
   await page.goto('/?scenario=sample:meeting-overlap#/day/2026-11-02?review=1')
-  await expect(page.getByTestId('review-bar')).toBeVisible({ timeout: FIRST_LOAD_TIMEOUT })
+  await expect(page.getByTestId('review-summary')).toContainText('left', { timeout: FIRST_LOAD_TIMEOUT })
   await expect(page.getByTestId('review-toggle')).toHaveAttribute('aria-pressed', 'true')
   await expect(page.locator('[data-block-id="entry:01M6F4DGR04RE2FNA6Z78Y6YCF"]')).toHaveCount(0)
   await page.getByTestId('review-toggle').click()
-  await expect(page.getByTestId('review-bar')).toHaveCount(0)
+  await expect(page.getByTestId('review-summary')).toHaveCount(0)
   await expect(page).not.toHaveURL(/review=/)
   await expect(page.locator('[data-block-id="entry:01M6F4DGR04RE2FNA6Z78Y6YCF"]')).toHaveCount(1)
   await page.getByTestId('review-toggle').click()

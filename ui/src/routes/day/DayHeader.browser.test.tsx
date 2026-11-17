@@ -1,5 +1,5 @@
 // Vitest browser mode: the day header keeps one height whatever the day's state, at every width,
-// so a save, an approve, a review count or an export never moves the timeline below it.
+// so a save, an approve, a review count or review mode's summary never moves the timeline below it.
 import { Outlet, RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router'
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -9,7 +9,7 @@ import '@/index.css'
 import type { DayModel } from '@/api/types'
 import { scenarios } from '@/mocks/fixtures'
 import type { DayCommands } from '@/timeline/commands'
-import type { Unresolved } from '@/timeline/review'
+import { reviewSummary, type Unresolved } from '@/timeline/review'
 import { DayHeader, type DayHeaderProps } from './DayHeader'
 import type { DayActions } from './dayActions'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -17,13 +17,12 @@ import type { DayActions } from './dayActions'
 const sample = scenarios['sample:meeting-overlap']
 const base: DayModel = sample.day
 const none: Unresolved = { gaps: [], conflicts: [], needsProject: [], lowConfidence: [], count: 0 }
-const actions: DayActions = { approve: async () => true, reopen: async () => true, exportDay: async () => undefined, busy: false, exported: null }
+const actions: DayActions = { approve: async () => true, reopen: async () => true, exportDay: async () => undefined, busy: false }
 const commands = { canUndo: false, canRedo: false, undo: async () => {}, redo: async () => {}, accept: async () => {} } as unknown as DayCommands
 
 const props = (over: Partial<DayHeaderProps> = {}): DayHeaderProps => ({
   day: base,
   hiddenProposals: new Set(),
-  catalog: { projects: sample.catalog.projects, tasks: sample.catalog.tasks },
   zoom: 'work',
   onZoom: () => {},
   grid: 15,
@@ -71,36 +70,52 @@ afterEach(() => {
 })
 
 const header = () => host.firstElementChild as HTMLElement
+const summary = () => header().querySelector<HTMLElement>('[data-testid="review-summary"]')
 const show = (over: Partial<DayHeaderProps>) => act(() => setProps(props(over)))
 
+type Box = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>
+const overlaps = (a: Box, b: Box) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5
+
 /**
- * What the status line's fixed height and clipping could hide: a button cut off or covered by
- * its neighbour, or text squeezed to nothing.
+ * What a fixed footprint could hide: a control cut off by the header's edge or covered by a
+ * neighbour, or review mode's summary running past the header, onto a control or onto a second
+ * line. (The summary may be cut with an ellipsis, never pushed.)
  */
-function statusLineProblems(): string[] {
+function headerProblems(review: boolean): string[] {
   const out: string[] = []
-  const line = host.querySelector<HTMLElement>('[data-testid="status-line"]')!
-  const box = line.getBoundingClientRect()
-  for (const b of Array.from(line.querySelectorAll<HTMLElement>('button'))) {
-    const r = b.getBoundingClientRect()
-    const name = b.textContent
+  const h = header()
+  if (h.querySelector('[data-testid="status-line"]')) out.push('has a status line under the controls')
+  const box = h.getBoundingClientRect()
+  const controls = Array.from(h.querySelectorAll<HTMLElement>('button, a'))
+  for (const c of controls) {
+    const r = c.getBoundingClientRect()
+    const name = c.getAttribute('aria-label') ?? c.textContent
     if (r.left < box.left - 0.5 || r.right > box.right + 0.5) out.push(`${name} is cut off`)
     // A disabled button lets pointer events through (pointer-events: none), so the hit is then
     // what is under it: the button's own container is fine, a neighbour on top of it is not.
     const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
-    if (!hit || !(b.contains(hit) || hit.contains(b))) out.push(`${name} is covered`)
+    if (!hit || !(c.contains(hit) || hit.contains(c))) out.push(`${name} is covered`)
   }
-  // Text may be cut with an ellipsis, but never pushed past the line's edge.
-  for (const el of Array.from(line.querySelectorAll<HTMLElement>('[data-testid], [data-testid="approved-banner"] span'))) {
-    if (el.offsetParent === null) continue
-    const r = el.getBoundingClientRect()
-    if (r.left < box.left - 0.5 || r.right > box.right + 0.5) out.push(`${el.dataset.testid ?? el.textContent} runs past the line`)
+  const s = summary()
+  if (!review) {
+    if (s) out.push('shows a review summary out of review mode')
+    return out
+  }
+  if (!s) return [...out, 'has no review summary']
+  const r = s.getBoundingClientRect()
+  if (r.left < box.left - 0.5 || r.right > box.right + 0.5) out.push('the summary runs past the header')
+  if (s.scrollHeight > s.clientHeight + 0.5 || r.height > 28.5) out.push('the summary wraps')
+  const style = getComputedStyle(s)
+  if (style.overflowX !== 'hidden' || style.textOverflow !== 'ellipsis' || style.whiteSpace !== 'nowrap') out.push('the summary is not cut with an ellipsis')
+  for (const c of [...controls, h.querySelector<HTMLElement>('[data-testid="day-saving"]')!]) {
+    if (overlaps(r, c.getBoundingClientRect())) out.push(`the summary overlaps ${c.getAttribute('aria-label') ?? c.textContent}`)
   }
   return out
 }
 
 describe('DayHeader layout', () => {
   const count = (n: number): Unresolved => ({ ...none, count: n })
+  const many = { ...count(40), gaps: Array(12).fill({}), conflicts: Array(9).fill({}), needsProject: Array(7).fill({}), lowConfidence: Array(12).fill({}) } as never
   const approvedDay: DayModel = { ...base, status: 'approved' }
   const states: [string, Partial<DayHeaderProps>][] = [
     ['saving', { pending: true, settling: true }],
@@ -108,39 +123,14 @@ describe('DayHeader layout', () => {
     ['ready for review', { readyForReview: true }],
     ['ready and approved', { readyForReview: true, day: approvedDay }],
     ...[1, 9, 10, 99, 100, 120].map((n): [string, Partial<DayHeaderProps>] => [`review count ${n}`, { unresolved: count(n) }]),
-    ['review mode', { review: true, unresolved: count(3) }],
-    ['review mode, long summary', { review: true, unresolved: { ...count(40), gaps: Array(12).fill({}), conflicts: Array(9).fill({}), needsProject: Array(7).fill({}), lowConfidence: Array(12).fill({}) } as never }],
+    ['review mode', { review: true, unresolved: { ...count(3), gaps: Array(3).fill({}) } as never }],
+    ['review mode, long summary', { review: true, unresolved: many }],
     ['review mode, nothing left', { review: true, unresolved: count(0) }],
     ['review mode, approved', { review: true, day: approvedDay }],
+    ['review mode, ready and approved', { review: true, readyForReview: true, day: approvedDay, unresolved: many }],
     ['busy', { actions: { ...actions, busy: true } }],
-    ['review mode while saving', { review: true, unresolved: count(3), pending: true, settling: true }],
+    ['review mode while saving', { review: true, unresolved: many, pending: true, settling: true }],
     ['approved and busy', { day: approvedDay, actions: { ...actions, busy: true } }],
-    [
-      'approved after an export',
-      { day: approvedDay, actions: { ...actions, exported: { artifact: `/Users/someone/exports/${'z'.repeat(60)}.csv`, reused: false } as never } },
-    ],
-    [
-      'review mode after an export',
-      { review: true, unresolved: count(3), actions: { ...actions, exported: { artifact: `/Users/someone/exports/${'y'.repeat(60)}.csv`, reused: true } as never } },
-    ],
-    [
-      'exported to a long path',
-      { actions: { ...actions, exported: { artifact: `/Users/someone/Library/Application Support/tally/exports/${'x'.repeat(80)}.csv`, reused: false } as never } },
-    ],
-    [
-      'many per-project totals',
-      {
-        day: {
-          ...base,
-          totals: {
-            ...base.totals,
-            proposed_seconds: 36000,
-            gap_seconds: 7200,
-            by_project: Array.from({ length: 12 }, (_, i) => ({ ...base.totals.by_project[0], project_id: `p${i}`, entry_seconds: 3600 * (i + 1) })),
-          },
-        },
-      },
-    ],
   ]
 
   // Every width from a 320px phone to a wide window, so a re-wrap at any one is caught.
@@ -154,13 +144,43 @@ describe('DayHeader layout', () => {
       // Reading offsetHeight lays the page out synchronously: no frame to wait for.
       const want = header().offsetHeight
       if (header().scrollWidth > header().clientWidth) failures.push(`${width}px: overflows sideways`)
+      failures.push(...headerProblems(false).map((x) => `${width}px: ${x}`))
       for (const [name, over] of states) {
         show(over)
         if (header().offsetHeight !== want) failures.push(`${width}px ${name}: ${header().offsetHeight} != ${want}`)
         if (header().scrollWidth > header().clientWidth) failures.push(`${width}px ${name}: overflows sideways`)
-        failures.push(...statusLineProblems().map((x) => `${width}px ${name}: ${x}`))
+        failures.push(...headerProblems(!!over.review).map((x) => `${width}px ${name}: ${x}`))
       }
     }
     expect(failures).toEqual([])
+  })
+
+  it("review mode's summary is a status line in the controls' row, the full text on hover", () => {
+    host.style.width = '1280px'
+    show({ review: true, unresolved: many })
+    const s = summary()!
+    const text = reviewSummary(many, false)
+    expect(s.getAttribute('role')).toBe('status')
+    expect(s.textContent).toBe(text)
+    expect(s.title).toBe(text)
+    // In the row with Review and Approve, not on a line of its own.
+    const toggle = header().querySelector('[data-testid="review-toggle"]')!.getBoundingClientRect()
+    const r = s.getBoundingClientRect()
+    expect(Math.abs(r.top + r.height / 2 - (toggle.top + toggle.height / 2))).toBeLessThan(1)
+    // A wide header leaves it room to say something.
+    expect(r.width).toBeGreaterThan(200)
+    // The long summary does not fit: it is cut, not wrapped.
+    expect(s.scrollWidth).toBeGreaterThan(s.clientWidth)
+  })
+
+  it('approved: the Approved badge, Reopen day in the controls row, no notice or totals', () => {
+    show({ day: { ...base, status: 'approved' } })
+    expect(header().querySelector('[data-testid="day-status"]')!.textContent).toBe('Approved')
+    const buttons = Array.from(header().querySelectorAll('button')).map((b) => b.textContent)
+    // One Reopen, where Approve was.
+    expect(buttons.filter((b) => b === 'Reopen day')).toHaveLength(1)
+    expect(buttons).not.toContain('Approve day')
+    expect(header().querySelector('[data-testid="approved-banner"], [data-testid="day-total"]')).toBeNull()
+    expect(header().textContent).not.toMatch(/tracked|Reopen it to make changes/)
   })
 })

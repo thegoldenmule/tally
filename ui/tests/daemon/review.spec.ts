@@ -137,7 +137,6 @@ test('review mode shows what is left, then approves and exports the day', async 
   await createEntry(page, `${date}T13:00:00Z`, `${date}T17:00:00Z`, { project_id: project.id }) // 8:00–12:00 CDT
   await createEntry(page, `${date}T17:00:00Z`, `${date}T18:00:00Z`) // 12:00–13:00, no project
   await openDay(page, date, true)
-  const bar = page.getByTestId('review-bar')
   await expect(page.getByTestId('review-summary')).toContainText('1 gap and 1 entry without a project left')
   // Only unresolved items are shown: the entry with a project is hidden.
   await expect(page.locator('[data-kind="entry"]')).toHaveCount(1)
@@ -151,12 +150,13 @@ test('review mode shows what is left, then approves and exports the day', async 
   await page.getByRole('option', { name: project.name }).first().click()
   await expect(page.getByTestId('review-summary')).toContainText('Nothing left to resolve')
 
-  await bar.getByRole('button', { name: 'Approve day' }).click()
+  await page.getByRole('button', { name: 'Approve day' }).click()
   await expect(page.getByTestId('day-status')).toHaveText('Approved')
   await expect.poll(async () => (await day(page, date)).status).toBe('approved')
 
+  // The file's path is in the export's toast (the header has no line for it).
   await page.getByRole('button', { name: 'Export' }).click()
-  await expect(page.getByTestId('export-path')).toContainText(`tally-${date}_${date}`)
+  await expect(page.getByText(new RegExp(`^Exported to .*tally-${date}_${date}`))).toBeVisible()
   await page.getByRole('button', { name: 'Export' }).click()
-  await expect(page.getByTestId('export-path')).toContainText('Already exported')
+  await expect(page.getByText(new RegExp(`^Already exported: .*tally-${date}_${date}`))).toBeVisible()
 })

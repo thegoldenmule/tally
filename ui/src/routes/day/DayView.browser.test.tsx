@@ -213,7 +213,7 @@ describe('conflicts drawer', () => {
   it('on an approved day only Ignore is enabled', async () => {
     await loaded()
     await userEvent.click(page.getByRole('button', { name: 'Approve day' }))
-    await expect.element(page.getByTestId('approved-banner')).toBeVisible()
+    await expect.element(page.getByTestId('day-status')).toHaveTextContent('Approved')
     await expect.element(page.getByRole('button', { name: 'Give 9:30–10:00 am to Team standup' })).toBeDisabled()
     await expect.element(page.getByRole('button', { name: 'Split 9:30–10:00 am evenly' })).toBeDisabled()
     await expect.element(page.getByRole('button', { name: 'Ignore the conflict at 9:30–10:00 am' })).toBeEnabled()
@@ -221,30 +221,36 @@ describe('conflicts drawer', () => {
 })
 
 describe('review mode', () => {
-  it('the toggle filters the timeline to unresolved items and offers Approve day', async () => {
+  it('the toggle filters the timeline to unresolved items, sums them up in the header, and turns it off', async () => {
     await loaded()
     expect(block(`entry:${ENTRY}`)).not.toBeNull()
     expect(block('proposal:p-4')).not.toBeNull()
     await userEvent.click(page.getByTestId('review-toggle'))
     expect(reviewChanges).toEqual([true])
-    await expect.element(page.getByTestId('review-bar')).toBeVisible()
+    await expect.element(page.getByTestId('review-summary')).toBeVisible()
     // The entry has a project and no conflict; p-4 is high confidence: both hidden.
     expect(block(`entry:${ENTRY}`)).toBeNull()
     expect(block('proposal:p-4')).toBeNull()
     expect(block('proposal:p-2')).not.toBeNull() // low confidence, in a conflict
     expect(block('proposal:p-5')).not.toBeNull()
     const gaps = day().gaps.length
-    expect(page.getByTestId('review-summary').element().textContent).toContain(`${gaps} gaps, 2 conflicts and 2 low-confidence suggestions left`)
-    await userEvent.click(page.getByTestId('review-bar').getByRole('button', { name: 'Approve anyway' }))
+    const summary = page.getByRole('status').filter({ hasText: 'Review mode' })
+    await vi.waitFor(() => expect(summary.element().textContent).toContain(`${gaps} gaps, 2 conflicts and 2 low-confidence suggestions left`))
+    // No bar of its own: no "Approve anyway", no "Exit review". The header's Approve day approves.
+    expect(page.getByRole('button', { name: /Approve anyway|Exit review/ }).elements()).toHaveLength(0)
+    await userEvent.click(page.getByRole('button', { name: 'Approve day' }))
     await vi.waitFor(() => expect(day().status).toBe('approved'))
     await expect.element(page.getByTestId('day-status')).toHaveTextContent('Approved')
-    await userEvent.click(page.getByTestId('review-bar').getByRole('button', { name: 'Exit review' }))
+    await expect.element(summary).toHaveTextContent('Review mode. This day is approved.')
+    // The toggle turns it off, and the summary goes with it.
+    await userEvent.click(page.getByTestId('review-toggle'))
     expect(reviewChanges).toEqual([true, false])
+    await expect.element(page.getByTestId('review-summary')).not.toBeInTheDocument()
   })
 })
 
 describe('header actions', () => {
-  it('approves with the reviewed entries_hash, reopens, and exports', async () => {
+  it('approves with the reviewed entries_hash, reopens, and exports with the path in a 15 s toast', async () => {
     let approveBody: unknown
     worker.use(
       http.post('/api/days/:date/approve', async ({ request }) => {
@@ -257,10 +263,13 @@ describe('header actions', () => {
     await userEvent.click(page.getByRole('button', { name: 'Approve day' }))
     await expect.element(page.getByTestId('day-status')).toHaveTextContent('Approved')
     expect(approveBody).toEqual({ entries_hash: hash })
-    await userEvent.click(page.getByTestId('approved-banner').getByRole('button', { name: 'Reopen day' }))
+    await userEvent.click(page.getByRole('button', { name: 'Reopen day' }))
     await expect.element(page.getByTestId('day-status')).toHaveTextContent('Open')
     await userEvent.click(page.getByRole('button', { name: 'Export' }))
-    await expect.element(page.getByTestId('export-path')).toHaveTextContent('Exported to exports/mock.csv')
+    await expect.element(page.getByText('Exported to exports/mock.csv')).toBeVisible()
+    // The toast is the path's only place: it stays longer than the usual 6 s.
+    expect(toastQueue.visibleToasts.find((t) => t.content.message === 'Exported to exports/mock.csv')?.timeout).toBe(15_000)
+    expect(page.getByTestId('export-path').elements()).toHaveLength(0)
   })
 
   it('a stale entries_hash (409) refetches the day and says so', async () => {
@@ -289,7 +298,7 @@ describe('header actions', () => {
     await userEvent.click(page.getByRole('button', { name: 'Approve day' }))
     await expect.element(page.getByText('2026-11-02 is in the future; approve it once it has begun.')).toBeVisible()
     await userEvent.click(page.getByRole('button', { name: 'Export' }))
-    await expect.element(page.getByTestId('export-path')).toHaveTextContent('Already exported: /data/exports/day.csv')
+    await expect.element(page.getByText('Already exported: /data/exports/day.csv')).toBeVisible()
   })
 })
 
@@ -408,7 +417,7 @@ describe('Accept all in the Suggested lane header', () => {
     const { bodies } = recordAccepts()
     await loaded()
     await userEvent.click(page.getByTestId('review-toggle'))
-    await expect.element(page.getByTestId('review-bar')).toBeVisible()
+    await expect.element(page.getByTestId('review-summary')).toBeVisible()
     const shown = Array.from(page.getByTestId('timeline').element().querySelectorAll<HTMLElement>('[data-lane-id="suggested"][data-kind="proposal"]')).map(
       (el) => el.dataset.blockId!.slice('proposal:'.length),
     )
@@ -459,7 +468,7 @@ describe('Accept all in the Suggested lane header', () => {
     await loaded()
     await expect.element(laneAcceptAll()).toBeEnabled()
     await userEvent.click(page.getByRole('button', { name: 'Approve day' }))
-    await expect.element(page.getByTestId('approved-banner')).toBeVisible()
+    await expect.element(page.getByTestId('day-status')).toHaveTextContent('Approved')
     await expect.element(laneAcceptAll()).toBeDisabled()
     await expect.element(toolbarAcceptAll()).toBeDisabled()
     expect(bodies).toEqual([])
@@ -701,27 +710,28 @@ describe('layout: the panel under a full-width timeline', () => {
     await vi.waitFor(() => expect(day().entries[0].version).toBeGreaterThan(1))
     at('saved')
     await userEvent.click(page.getByRole('button', { name: 'Approve day' }))
-    await expect.element(page.getByTestId('approved-banner')).toBeVisible()
+    await expect.element(page.getByTestId('day-status')).toHaveTextContent('Approved')
     at('approved')
-    await userEvent.click(page.getByTestId('approved-banner').getByRole('button', { name: 'Reopen day' }))
-    await expect.element(page.getByTestId('day-status')).toHaveTextContent('Open')
-    at('reopened')
     await userEvent.click(page.getByTestId('review-toggle'))
-    await expect.element(page.getByTestId('review-bar')).toBeVisible()
-    at('review mode')
-    await userEvent.click(page.getByTestId('review-bar').getByRole('button', { name: 'Exit review' }))
+    await expect.element(page.getByTestId('review-summary')).toHaveTextContent('Review mode. This day is approved.')
+    at('review mode, approved')
+    await userEvent.click(page.getByRole('button', { name: 'Reopen day' }))
+    await expect.element(page.getByTestId('day-status')).toHaveTextContent('Open')
+    await vi.waitFor(() => expect(page.getByTestId('review-summary').element().textContent).toMatch(/ left\.$/))
+    at('review mode, reopened')
+    await userEvent.click(page.getByTestId('review-toggle'))
+    await expect.element(page.getByTestId('review-summary')).not.toBeInTheDocument()
     at('review mode off')
     await userEvent.click(page.getByRole('button', { name: 'Export' }))
-    // In a narrow header the path is hidden (a toast confirms the export), so wait for it to exist.
-    await expect.element(page.getByTestId('export-path')).toBeInTheDocument()
+    await expect.element(page.getByText('Exported to exports/mock.csv')).toBeVisible()
     at('exported')
     expect(tops.filter(([, y]) => y !== want)).toEqual([])
   })
 
-  it('the review bar sits outside the timeline area, so it does not scroll sideways with it', async () => {
+  it("review mode's summary sits outside the timeline area, so it does not scroll sideways with it", async () => {
     await loaded()
     await userEvent.click(page.getByTestId('review-toggle'))
-    const bar = page.getByTestId('review-bar').element()
+    const bar = page.getByTestId('review-summary').element()
     expect(bar.closest('[data-testid="timeline-area"]')).toBeNull()
     expect(bar.getBoundingClientRect().bottom).toBeLessThanOrEqual(area().getBoundingClientRect().top + 0.5)
   })
