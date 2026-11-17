@@ -18,6 +18,8 @@ export interface FieldDef {
   /** The allowed range or options, shown beside the field. */
   range: string
   options?: readonly string[]
+  /** Display text of options whose stored value reads poorly (the value is still what is saved). */
+  optionLabels?: Readonly<Record<string, string>>
   /** Numbers; durations in seconds. */
   min?: number
   max?: number
@@ -37,8 +39,10 @@ export const FIELDS: readonly FieldDef[] = [
   { key: 'tail_after_stop', label: 'Tail after stop', group: 'Grid and inference', kind: 'duration', min: 0, max: 15 * D, help: 'Time after Stop counted as engaged.', range: '0 to 15m' },
   { key: 'idle_threshold', label: 'Idle threshold', group: 'Grid and inference', kind: 'duration', min: 2 * D, max: 60 * D, help: 'Gaps shorter than this between turns are bridged.', range: '2m to 60m' },
   { key: 'max_unattended_turn', label: 'Longest unattended turn', group: 'Grid and inference', kind: 'duration', min: 5 * D, max: 4 * H, help: "Cap on a single turn's length.", range: '5m to 4h' },
-  { key: 'parallel_attribution', label: 'Parallel sessions', group: 'Grid and inference', kind: 'enum', options: ['last_prompt', 'split_even', 'longest'], help: 'Who gets overlapping Claude time.', range: 'last_prompt, split_even or longest' },
-  { key: 'meeting_precedence', label: 'Meeting precedence', group: 'Grid and inference', kind: 'enum', options: ['meeting_over_claude', 'claude_over_meeting', 'conflict'], help: 'What wins when a meeting overlaps Claude time.', range: 'meeting_over_claude, claude_over_meeting or conflict' },
+  { key: 'parallel_attribution', label: 'Parallel sessions', group: 'Grid and inference', kind: 'enum', options: ['last_prompt', 'split_even', 'longest'], help: 'Who gets overlapping coding-agent time (Claude, Codex).', range: 'last_prompt, split_even or longest' },
+  // The stored values keep their Claude names (docs/CODEX-PLAN.md §3.5); they apply to every agent.
+  { key: 'meeting_precedence', label: 'Meeting precedence', group: 'Grid and inference', kind: 'enum', options: ['meeting_over_claude', 'claude_over_meeting', 'conflict'],
+    optionLabels: { meeting_over_claude: 'Meeting over agent', claude_over_meeting: 'Agent over meeting' }, help: 'What wins when a meeting overlaps coding-agent time (Claude, Codex).', range: 'meeting over agent, agent over meeting or conflict' },
   { key: 'count_tentative', label: 'Count tentative meetings', group: 'Grid and inference', kind: 'bool', help: 'Tentative meetings count, with low confidence.', range: 'on or off' },
 
   { key: 'timezone', label: 'Time zone', group: 'Work week', kind: 'text', help: 'An IANA zone name, or "system" for the OS zone.', range: 'IANA name or system' },
