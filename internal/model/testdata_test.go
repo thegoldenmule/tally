@@ -172,18 +172,71 @@ func TestDayFixtures(t *testing.T) {
 	}
 }
 
+// codexFile is a codex/NNN.json record of a day scenario: one
+// codex.rollout_seen event (internal/engine/fixturecodex_test.go). Only the
+// fields these checks read are decoded.
+type codexFile struct {
+	ID         string    `json:"id"`
+	OccurredAt time.Time `json:"occurred_at"`
+	Source     string    `json:"source"`
+	Data       struct {
+		Kind           string    `json:"kind"`
+		RootThreadID   string    `json:"root_thread_id"`
+		ParentThreadID string    `json:"parent_thread_id"`
+		Trigger        string    `json:"trigger"`
+		At             time.Time `json:"at"`
+	} `json:"data"`
+}
+
+// checkCodex checks a scenario's Codex lines: ids unique, ULID time == at,
+// at == occurred_at, a root thread id on each, in time order. It returns
+// the number of user turns (root turn_started with trigger user or none).
+func checkCodex(t *testing.T, dir string) (files, turns int) {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(dir, "codex", "*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(paths)
+	var prev time.Time
+	ids := map[string]bool{}
+	for _, f := range paths {
+		var c codexFile
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(data, &c); err != nil {
+			t.Fatalf("%s: %v", filepath.Base(f), err)
+		}
+		if c.Data.At.Before(prev) || c.Data.RootThreadID == "" || ids[c.ID] || !c.Data.At.Equal(c.OccurredAt) || c.Source != "rollout" {
+			t.Errorf("codex/%s: bad record %+v", filepath.Base(f), c)
+		}
+		prev, ids[c.ID] = c.Data.At, true
+		if ms, ok := ulidMillis(c.ID); !ok || ms != c.Data.At.UnixMilli() {
+			t.Errorf("codex/%s: ULID time %d != at %d", filepath.Base(f), ms, c.Data.At.UnixMilli())
+		}
+		if c.Data.Kind == "turn_started" && c.Data.ParentThreadID == "" && (c.Data.Trigger == "" || c.Data.Trigger == "user") {
+			turns++
+		}
+	}
+	return len(paths), turns
+}
+
 // checkSpool parses every spool record of a scenario and checks ordering, id
-// uniqueness, ULID time == received_at, and one turn per UserPromptSubmit.
+// uniqueness, ULID time == received_at, and one turn per UserPromptSubmit
+// (plus one per Codex user turn). A scenario may have Codex lines only.
 func checkSpool(t *testing.T, dir string, turns int) {
 	t.Helper()
+	codexFiles, codexTurns := checkCodex(t, dir)
 	files, err := filepath.Glob(filepath.Join(dir, "spool", "*.json"))
-	if err != nil || len(files) == 0 {
+	if err != nil || len(files)+codexFiles == 0 {
 		t.Fatalf("no spool records (%v)", err)
 	}
 	slices.Sort(files)
 	var prev time.Time
 	ids := map[string]bool{}
-	prompts := 0
+	prompts := codexTurns
 	for _, f := range files {
 		data, err := os.ReadFile(f)
 		if err != nil {

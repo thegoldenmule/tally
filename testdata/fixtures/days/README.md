@@ -22,6 +22,7 @@ types, valid settings, valid spool records).
 |---|---|
 | `scenario.json` | `{"name", "description", "date", "timezone", "settings", "expected"}` (below) |
 | `spool/NNN.json` | C1 spool records (`internal/spool`), one per hook event, in time order (`001.json`, `002.json`, …). Each passes `spool.Parse`. |
+| `codex/NNN.json` | Optional (the Codex scenarios). One `codex.rollout_seen` event each, as the Codex session-file reader appends it: `{"id", "occurred_at", "source": "rollout", "data": CodexRolloutSeenV1}`, in time order. A Codex-only scenario has no `spool/`. See "How inputs.json is derived from codex/". |
 | `extra.json` | Non-hook inputs: `{"meetings": CalendarOccurrence[], "commits": Commit[], "entries": Entry[], "gap_marks": GapMark[], "rules": Rule[], "catalog": Catalog, "suspended": Interval[]}` (types in `internal/model`) |
 | `inputs.json` | The `model.Inputs` the engine receives: turns, interactions and repos derived from `spool/`, plus every field of `extra.json` copied verbatim, plus `status`. |
 | `daymodel.sample.json` | An **illustrative** `model.DayModel` (not a golden) for UI mocks. See below. |
@@ -78,6 +79,32 @@ godoc): the matching Stop/StopFailure if there is one, otherwise the **earliest*
   `remote_url` = `https://example.com/acme/<name>.git`, `user_email` = `me@example.com` (what
   `repo.discovered` would carry), `first_seen`/`last_seen` = first/last record in that repo, `ignored: false`.
 - `status` is `"open"`; no day is approved in these scenarios.
+
+## How inputs.json is derived from `codex/`
+
+The Codex rules of the turns projection (`internal/projections/turns/codex.go`, docs/CODEX-PLAN.md §3.4), for
+well-formed files read in order. `internal/engine/fixturecodex_test.go` (`deriveCodex`) implements them, and
+`TestDeriveMatchesFixtures` checks them; `internal/app/daymodel` and `internal/app/compose` check that the real
+projectors give the same inputs from the same events. Times are each line's `at`, in `(at, id)` order. A helper line
+has `parent_thread_id` (thread source `subagent`).
+
+- **Turn:** one per root-thread `turn_started` with `trigger` `user` or none, keyed by `(root_thread_id, turn_id)`,
+  with `agent: "codex"` and `source: "rollout"`. Helper threads never make turns.
+  - `prompt_at` = the turn's first `prompt` line, else its `turn_started`.
+  - `ended_at` / `end_kind` = its `turn_completed` (`"stop"`) or `turn_aborted` (`"interrupted"`).
+  - `last_heartbeat_at` = the latest `activity` or helper line of the turn before it ended; `prompt_at` if none. A
+    helper line joins the root turn named by its `parent_turn_id` (a helper's `turn_started`), else the root turn
+    open at its time.
+  - `tool_count` = the turn's `activity` lines with a `cwd` (commands), root and helper; `subagent_count` = the
+    helper `session` lines (one per helper thread).
+  - `segments`: the first one, at `prompt_at`, is the turn's own `cwd` line when it comes before the turn's first
+    root `activity`, else the latest root `session` or `cwd` line before the turn. Each later root command whose
+    `cwd` differs starts a new segment at its time. Helper lines never change segments.
+  - `attended` = false when the session's `originator` names exec (`codex_exec`); `file_paths` = `[]`.
+- **Interactions:** `session_start` (`detail` `"startup"`) at each root `session` line, and one `prompt` per turn at
+  `prompt_at` with the first segment's `cwd` and `repo_id`, all with `agent: "codex"`. No `session_end` or
+  `idle_prompt`: Codex writes neither.
+- **Repos:** every line with a `repo_root` widens that repo's `first_seen`/`last_seen` like a spool record.
 
 ## How the spool records were built
 
@@ -143,5 +170,10 @@ WP C scenarios (`America/Chicago`; settings beyond `timezone` and `identity.emai
 | `meeting-conflict` | The `meeting-overlap` spool and extras [`meeting_precedence` conflict]: the overlapping cells get no proposal; `multitasking`. |
 | `rules-config` | A `dir` rule outside any repository with a `description_template`, a higher-priority `path_glob` rule (billable overridden) over a `repo` rule, a disabled rule, and a `repo` + `branch_regex` tie at the same priority: a configuration error, so `needs_project` whose detail starts with `rule_tie:` and whose candidates are the tied rules. |
 | `dismissed-ignored-suspended` | A `system.suspended` interval inside a turn, a dismissed proposal (its time is a gap), and two overlapping entry pairs (`overlap`), one of them ignored. |
+| `codex-alone` | Codex only (`codex/`, no `spool/`): a turn with a helper thread (one subagent, its commands as tools and heartbeats) and a command in a subdirectory; a turn moved to acme-web by its own `cwd` line and interrupted (`turn_aborted`, ends like a Stop); a turn after an idle gap that inherits acme-web and has no end; a `codex_exec` session in `/Users/me/notes` (unattended, `needs_project`). |
+| `claude-codex-overlap` | A Claude session in acme-api and a Codex session in acme-web at the same time: the attention sweep splits them like two Claude sessions; blocks carry their agent. |
+| `codex-meeting` | Codex prompts around an accepted standup, one during it: `multitasking` with "Prompted Codex during a meeting"; a `calendar_title_regex` rule maps the standup. |
+
+The Codex scenarios (wp/codex-projections) are generated the same way, from `builder.codex*` calls in the specs.
 
 Rule `match.value` for `kind: "repo"` is the repo id (`RepoIDForRoot(root)`), not the path.

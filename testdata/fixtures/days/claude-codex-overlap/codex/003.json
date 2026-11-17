@@ -1,0 +1,16 @@
+{
+  "id": "01M6GZMNJCF987929EVRPS46R0",
+  "occurred_at": "2026-11-03T15:15:00.3Z",
+  "source": "rollout",
+  "data": {
+    "kind": "prompt",
+    "thread_id": "019abb21-6fb4-7016-8de1-fced716a70fe",
+    "root_thread_id": "019abb21-6fb4-7016-8de1-fced716a70fe",
+    "turn_id": "019a7194-11d7-7398-8f6e-40a7c30a51f6",
+    "at": "2026-11-03T15:15:00.3Z",
+    "originator": "codex-tui",
+    "thread_source": "user",
+    "cli_version": "0.169.0",
+    "rollout_path": "/Users/me/.codex/sessions/2026/11/03/rollout-2026-11-03T15-15-00-019abb21-6fb4-7016-8de1-fced716a70fe.jsonl"
+  }
+}
