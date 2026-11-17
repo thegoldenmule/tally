@@ -1,18 +1,19 @@
 // The custom day timeline (PLAN.md §8.2, Appendix A.3): lanes of evidence above the editable
 // timesheet lane, one pointer state machine with setPointerCapture, and a full keyboard model.
 import { announce } from '@react-aria/live-announcer'
-import { CheckCheckIcon, CheckIcon, SquareCodeIcon, SquareTerminalIcon, TimerOffIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
+import { CheckCheckIcon, CircleHelpIcon, SquareCodeIcon, SquareTerminalIcon, TimerOffIcon, TriangleAlertIcon } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useKeyboard } from 'react-aria'
-import { Button as AriaButton, Dialog as AriaDialog, Menu, Popover } from 'react-aria-components'
+import { Dialog as AriaDialog, Menu, Popover } from 'react-aria-components'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu'
-import type { DayModel, Entry, Gap, GridMinutes, Proposal } from '@/api/types'
+import type { DayModel, Entry, Gap, GapMark, GridMinutes, Proposal } from '@/api/types'
 import { overlaps, parseInstant, type Instant, type Interval } from '@/lib/intervals'
 import { formatClock, formatDuration, formatRange } from '@/lib/time'
 import { agentName, type Agent } from '@/lib/agents'
 import { canAcceptAll, type BaseVersions, type DayCommands } from './commands'
+import { GAP_MARK_ICONS } from './gapMarkIcons'
 import { entryInterval, snapRange, splitPoint, stepMove, stepResize, nextEntry, type SnapContext } from './entryOps'
 import { axisLines, openingScroll, packRows, pct, scrollFor, timeAt, trackWidth, viewWindow, workdayWindow, type Zoom } from './geometry'
 import { buildLanes, entryIdOf, findBlock, proposalIdOf, type BlockFilter, type Catalog, type TLBlock, type TLLane } from './model'
@@ -1044,6 +1045,17 @@ export function Timeline(props: TimelineProps) {
     return { start: b.start, end: b.end }
   }
 
+  // The block being moved or resized (by pointer, or grabbed with the keyboard) and its range as it
+  // stands: blocks carry no text, so its times show in a readout above it until the gesture ends.
+  // Several entries moving together show their count and the range they span together.
+  const moving: { blockId: string; range: Interval; count: number } | undefined = grab
+    ? { blockId: grab.blockId, range: grab.range, count: 1 }
+    : preview?.mode === 'move'
+      ? movingTogether(preview.ranges)
+      : preview?.mode === 'resize-start' || preview?.mode === 'resize-end'
+        ? { blockId: preview.id, range: preview.range, count: 1 }
+        : undefined
+
   // A keyboard move (grab and arrows, arrows on several selected entries, G) can carry the focused
   // block out of sight: follow it, once, when its range changes. Only those keys set `followFocus`,
   // so a range changed by anything else (a live span growing, an edit from the CLI) never pulls the
@@ -1219,9 +1231,8 @@ export function Timeline(props: TimelineProps) {
                     announce('Move cancelled.', 'polite')
                   }
                 }}
-                onAccept={(p) => !readOnly && void commands.accept([p.id])}
-                onDismiss={(p) => !readOnly && void commands.dismiss([p.id])}
                 readOnly={!!readOnly}
+                readout={moving && lane.blocks.some((b) => b.id === moving.blockId) ? moving : undefined}
                 createPreview={lane.id === 'timesheet' && preview?.mode === 'create' ? preview.range : undefined}
                 dropPreview={lane.id === 'timesheet' && preview?.mode === 'drop' && preview.over ? preview.range : undefined}
                 tz={tz}
@@ -1357,9 +1368,9 @@ interface LaneTrackProps {
   setBlockEl: (id: string, el: HTMLElement | null) => void
   onFocusBlock: (b: TLBlock) => void
   onBlurBlock: (b: TLBlock) => void
-  onAccept: (p: Proposal) => void
-  onDismiss: (p: Proposal) => void
   readOnly: boolean
+  /** The range of the block (or blocks) in this lane being moved or resized, for the time readout. */
+  readout?: { range: Interval; count: number }
   createPreview?: Interval
   dropPreview?: Interval
   tz: string
@@ -1409,12 +1420,10 @@ function LaneTrack(p: LaneTrackProps) {
           setEl={(el) => p.setBlockEl(b.id, el)}
           onFocus={() => p.onFocusBlock(b)}
           onBlur={() => p.onBlurBlock(b)}
-          onAccept={p.onAccept}
-          onDismiss={p.onDismiss}
           readOnly={p.readOnly}
-          tz={p.tz}
         />
       ))}
+      {p.readout && <TimeReadout range={p.readout.range} count={p.readout.count} view={view} tz={p.tz} />}
       {p.createPreview && <Ghost range={p.createPreview} view={view} testId="create-preview" tz={p.tz} />}
       {p.dropPreview && <Ghost range={p.dropPreview} view={view} testId="drop-preview" tz={p.tz} />}
     </div>
@@ -1509,20 +1518,30 @@ function LaneBadge({ agent }: { agent: Agent }) {
 }
 
 /**
- * A span's agent badge: the agent's name in small capitals at the start of the bar, so the agent
- * is text, not colour. aria-hidden: the block's accessible name already starts with it ("Codex
- * activity in …").
+ * The times of a block being moved or resized, in a small label above it (blocks carry no text).
+ * aria-hidden: a keyboard grab announces its range, and the block's name gives it once saved.
  */
-function AgentBadge({ agents }: { agents: readonly Agent[] }) {
+function TimeReadout({ range, count, view, tz }: { range: Interval; count: number; view: Interval; tz: string }) {
+  const when = formatRange(range.start, range.end, tz)
   return (
-    <span
+    <div
       aria-hidden
-      data-agent-badge={agents.join(' ')}
-      className="shrink-0 rounded-[3px] bg-[color-mix(in_oklch,var(--repo)_30%,transparent)] px-1 text-[9px] leading-[14px] font-semibold tracking-wide text-[color-mix(in_oklch,var(--repo)_65%,var(--foreground))] uppercase"
+      data-testid="time-readout"
+      className="pointer-events-none absolute bottom-full z-20 mb-0.5 rounded-sm bg-foreground px-1 text-[11px] whitespace-nowrap text-background tabular-nums shadow-sm"
+      style={{ left: `${pct(range.start, view)}%` }}
     >
-      {agents.map(agentName).join(' + ')}
-    </span>
+      {count > 1 ? `${count} entries · ${when}` : when}
+    </div>
   )
+}
+
+/** Entries moving together: the pressed one (first), their count and the range they span. */
+function movingTogether(ranges: Record<string, Interval>): { blockId: string; range: Interval; count: number } | undefined {
+  const all = Object.entries(ranges)
+  if (all.length === 0) return undefined
+  const start = Math.min(...all.map(([, r]) => r.start))
+  const end = Math.max(...all.map(([, r]) => r.end))
+  return { blockId: all[0][0], range: { start, end }, count: all.length }
 }
 
 function Ghost({ range, view, testId, tz }: { range: Interval; view: Interval; testId: string; tz: string }) {
@@ -1549,12 +1568,15 @@ interface BlockViewProps {
   setEl: (el: HTMLElement | null) => void
   onFocus: () => void
   onBlur: () => void
-  onAccept: (p: Proposal) => void
-  onDismiss: (p: Proposal) => void
   readOnly: boolean
-  tz: string
 }
 
+/**
+ * One block on a lane. Blocks carry no text (PLAN.md §8.2): what a block is lives in its accessible
+ * name and hover, and its state shows as shape and icons, never colour alone: a conflict's outline,
+ * hatch and warning icon; a capped span's timer icon; an entry that needs a project's dashed border
+ * and question mark; a marked gap's kind icon; a meeting that does not count's strike line.
+ */
 function BlockView(p: BlockViewProps) {
   const { block: b, range, view } = p
   const left = pct(range.start, view)
@@ -1595,20 +1617,19 @@ function BlockView(p: BlockViewProps) {
 
   if (b.kind === 'gap') {
     return (
-      <div {...common} className={cn('tl-hatch absolute inset-y-1 rounded-sm text-[10px] text-muted-foreground', ring)} style={{ left: pos.left, width: pos.width }}>
-        <span className="sr-only">{b.title}</span>
-      </div>
+      <div {...common} className={cn('tl-hatch absolute inset-y-1 rounded-sm', ring)} style={{ left: pos.left, width: pos.width }} />
     )
   }
 
-  const timeText = formatRange(range.start, range.end, p.tz)
+  const needsProject = b.kind === 'entry' && b.variant === 'needs-project'
+  const MarkIcon = b.kind === 'gapmark' ? GAP_MARK_ICONS[b.variant as GapMark['kind']] : undefined
+  // Icons only, decorative: the accessible name says the same in words.
   const body = (
     <>
       {conflict && <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0 text-conflict" data-testid="conflict-icon" />}
-      {b.kind === 'span' && b.agents && b.agents.length > 0 && <AgentBadge agents={b.agents} />}
-      {b.kind === 'span' && b.variant === 'capped' && <TimerOffIcon aria-hidden className="size-3 shrink-0" />}
-      <span className="truncate font-medium">{b.title}</span>
-      <span className="truncate opacity-80 tabular-nums">{timeText}</span>
+      {needsProject && <CircleHelpIcon aria-hidden className="size-3.5 shrink-0" data-testid="needs-project-icon" />}
+      {MarkIcon && <MarkIcon aria-hidden className="size-3.5 shrink-0" data-testid="gap-mark-icon" />}
+      {b.kind === 'span' && b.variant === 'capped' && <TimerOffIcon aria-hidden className="size-3 shrink-0" data-testid="capped-icon" />}
     </>
   )
 
@@ -1619,8 +1640,8 @@ function BlockView(p: BlockViewProps) {
       <div
         {...common}
         className={cn(
-          'group absolute z-10 flex cursor-grab items-center gap-1 overflow-hidden rounded-md bg-entry px-1.5 text-[11px] text-entry-foreground shadow-sm active:cursor-grabbing',
-          b.variant === 'needs-project' && 'bg-muted-foreground',
+          'group absolute z-10 flex cursor-grab items-center gap-1 overflow-hidden rounded-md bg-entry px-1.5 text-entry-foreground shadow-sm active:cursor-grabbing',
+          needsProject && 'bg-muted-foreground',
           p.grabbed && 'ring-2 ring-offset-2 ring-primary',
           p.readOnly && 'cursor-default',
           conflictCls,
@@ -1629,6 +1650,10 @@ function BlockView(p: BlockViewProps) {
         style={pos}
       >
         {conflict && <span aria-hidden className="tl-conflict-hatch pointer-events-none absolute inset-0" />}
+        {/* Drawn over the block rather than as its border, so the resize edges keep the outer pixels. */}
+        {needsProject && (
+          <span aria-hidden data-testid="needs-project-border" className="pointer-events-none absolute inset-0 rounded-md border-2 border-dashed border-entry-foreground/80" />
+        )}
         {!p.readOnly && <span data-edge="start" aria-hidden className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize hover:bg-white/30" />}
         <span className="relative flex min-w-0 items-center gap-1">{body}</span>
         {!p.readOnly && <span data-edge="end" aria-hidden className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize hover:bg-white/30" />}
@@ -1637,13 +1662,12 @@ function BlockView(p: BlockViewProps) {
   }
 
   if (b.kind === 'proposal') {
-    const prop = b.ref as Proposal
     const border = b.variant === 'high' ? 'border-solid' : b.variant === 'medium' ? 'border-dashed' : 'border-dotted'
     return (
       <div
         {...common}
         className={cn(
-          'absolute z-10 flex cursor-grab items-center gap-1 overflow-hidden rounded-md border-2 border-entry/70 bg-entry/10 px-1 text-[11px]',
+          'absolute z-10 flex cursor-grab items-center gap-1 overflow-hidden rounded-md border-2 border-entry/70 bg-entry/10 px-1',
           border,
           conflictCls,
           ring,
@@ -1651,27 +1675,7 @@ function BlockView(p: BlockViewProps) {
         style={pos}
       >
         {conflict && <span aria-hidden className="tl-conflict-hatch pointer-events-none absolute inset-0" />}
-        <span className="relative flex min-w-0 flex-1 items-center gap-1">{body}</span>
-        {!p.readOnly && (
-          <span className="relative flex shrink-0 gap-0.5" data-no-drag>
-            <AriaButton
-              excludeFromTabOrder
-              aria-label={`Accept suggestion: ${b.title}, ${timeText}`}
-              className="rounded p-0.5 hover:bg-entry/20"
-              onPress={() => p.onAccept(prop)}
-            >
-              <CheckIcon aria-hidden className="size-3.5" />
-            </AriaButton>
-            <AriaButton
-              excludeFromTabOrder
-              aria-label={`Dismiss suggestion: ${b.title}, ${timeText}`}
-              className="rounded p-0.5 hover:bg-entry/20"
-              onPress={() => p.onDismiss(prop)}
-            >
-              <XIcon aria-hidden className="size-3.5" />
-            </AriaButton>
-          </span>
-        )}
+        <span className="relative flex min-w-0 items-center gap-1">{body}</span>
       </div>
     )
   }
@@ -1680,7 +1684,7 @@ function BlockView(p: BlockViewProps) {
     return (
       <div
         {...common}
-        className={cn('absolute z-0 flex items-center gap-1 overflow-hidden rounded-md border border-dashed bg-muted px-1.5 text-[11px] text-muted-foreground', ring)}
+        className={cn('absolute z-0 flex items-center gap-1 overflow-hidden rounded-md border border-dashed bg-muted px-1.5 text-muted-foreground', ring)}
         style={pos}
       >
         {body}
@@ -1693,7 +1697,7 @@ function BlockView(p: BlockViewProps) {
   // instead of the accent edge, so the run reads as one bar.
   const meetingCls =
     b.kind === 'meeting'
-      ? cn('border bg-secondary text-secondary-foreground', b.muted && 'border-dashed opacity-50 line-through', b.variant === 'tentative' && 'border-dashed')
+      ? cn('border bg-secondary text-secondary-foreground', b.muted && 'tl-strike border-dashed opacity-50', b.variant === 'tentative' && 'border-dashed')
       : cn(
           'border-[var(--repo)] bg-[color-mix(in_oklch,var(--repo)_28%,var(--background))] text-foreground',
           b.joined?.before ? 'rounded-l-none border-l' : 'border-l-4',
@@ -1702,7 +1706,7 @@ function BlockView(p: BlockViewProps) {
   return (
     <div
       {...common}
-      className={cn('absolute z-10 flex cursor-grab items-center gap-1 overflow-hidden rounded-md px-1.5 text-[11px]', meetingCls, conflictCls, ring)}
+      className={cn('absolute z-10 flex cursor-grab items-center gap-1 overflow-hidden rounded-md px-1.5', meetingCls, conflictCls, ring)}
       style={pos}
     >
       {conflict && <span aria-hidden className="tl-conflict-hatch pointer-events-none absolute inset-0" />}

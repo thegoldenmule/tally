@@ -2,8 +2,7 @@
 // mark it as a break, personal or non-billable time, or leave it unknown. Whatever is chosen
 // fills exactly the gap; each choice is one command and so one undo step.
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { CoffeeIcon, HelpCircleIcon, UserIcon, WalletIcon } from 'lucide-react'
-import { useId, useMemo, useState, type ReactNode } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { isPathQuery } from '@/api/queryKeys'
 import type { DayModel, Gap, GapMark, ProjectKey } from '@/api/types'
 import { NativeSelect } from '@/components/form'
@@ -11,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { parseInstant } from '@/lib/intervals'
 import { formatDuration, formatRange } from '@/lib/time'
 import type { DayCommands } from '@/timeline/commands'
+import { GAP_MARK_ICONS } from '@/timeline/gapMarkIcons'
 import { gapMarkText, keyLabel, type Catalog } from '@/timeline/model'
 import { recentKeys } from './dayItems'
 
@@ -21,12 +21,7 @@ function cachedDays(qc: QueryClient): DayModel[] {
     .filter((d): d is DayModel => !!d)
 }
 
-const MARKS: { kind: GapMark['kind']; icon: ReactNode }[] = [
-  { kind: 'break', icon: <CoffeeIcon aria-hidden /> },
-  { kind: 'personal', icon: <UserIcon aria-hidden /> },
-  { kind: 'non_billable', icon: <WalletIcon aria-hidden /> },
-  { kind: 'unknown_ack', icon: <HelpCircleIcon aria-hidden /> },
-]
+const MARKS: GapMark['kind'][] = ['break', 'personal', 'non_billable', 'unknown_ack']
 
 /** Props of {@link GapPopover}. */
 export interface GapPopoverProps {
@@ -106,12 +101,15 @@ export function GapPopover({ gap, day, catalog, commands, close }: GapPopoverPro
         </form>
       )}
       <section aria-label="Mark the gap" className="grid grid-cols-2 gap-1 border-t pt-2">
-        {MARKS.map((m) => (
-          <Button key={m.kind} variant="ghost" size="sm" className="justify-start" onPress={() => mark(m.kind)}>
-            {m.icon}
-            {m.kind === 'unknown_ack' ? 'Leave unknown' : gapMarkText(m.kind)}
-          </Button>
-        ))}
+        {MARKS.map((kind) => {
+          const Icon = GAP_MARK_ICONS[kind]
+          return (
+            <Button key={kind} variant="ghost" size="sm" className="justify-start" onPress={() => mark(kind)}>
+              <Icon aria-hidden />
+              {kind === 'unknown_ack' ? 'Leave unknown' : gapMarkText(kind)}
+            </Button>
+          )
+        })}
       </section>
     </div>
   )

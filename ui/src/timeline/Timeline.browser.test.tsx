@@ -1,7 +1,9 @@
 // Vitest browser mode (real Chromium layout): the Timeline's pointer pipeline from DOM events to
 // commands, without the app, router or mocks around it.
 import { act } from 'react'
+import { CoffeeIcon } from 'lucide-react'
 import { createRoot, type Root } from 'react-dom/client'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 import '@/index.css'
@@ -287,8 +289,8 @@ describe('project lanes', () => {
     expect(bar.left).toBeCloseTo(xOf('2026-11-02T15:38:00Z'), 0)
     expect(bar.right).toBeCloseTo(xOf('2026-11-02T17:30:00Z'), 0)
     expect(bar.height).toBe(track.clientHeight - 6)
-    expect(bars[0].getAttribute('aria-roledescription')).toBe('Claude activity')
-    expect(bars[0].getAttribute('aria-label')).toMatch(/^Claude activity in acme-api on feature\/ABC-123, wt-0, .* and wt-5, .*, 8 turns, /)
+    expect(bars[0].getAttribute('aria-roledescription')).toBe('activity')
+    expect(bars[0].getAttribute('aria-label')).toMatch(/^Activity in acme-api on feature\/ABC-123, wt-0, .* and wt-5, .*, 8 turns, /)
     expect(bars[0].title.split('\n')).toEqual([
       'acme-api',
       'Branches: feature/ABC-123, wt-0, wt-1, wt-2, wt-3, wt-4, wt-5',
@@ -361,13 +363,13 @@ describe('project lanes', () => {
   })
 })
 
-describe('agent badges (Claude and Codex)', () => {
+describe('agent glyphs (Claude and Codex)', () => {
   // The golden day with a Claude session in acme-api and a Codex session in acme-web at once.
   const overlap: DayModel = scenarios['claude-codex-overlap'].day
   const laneOf = (name: string) => host.querySelector<HTMLElement>(`[role=group][aria-label$=" activity in ${name}"]`)!
   const headerOf = (lane: HTMLElement) => host.querySelector<HTMLElement>(`[data-testid="lane-header-${lane.dataset.laneId}"]`)!
 
-  it('badges each lane and span with its agent, in text as well as a glyph', () => {
+  it('names each lane after its agent with a header glyph; its spans carry no badge and name no agent', () => {
     now = parseInstant('2026-11-03T18:00:00Z')
     render(overlap)
     const web = laneOf('acme-web')
@@ -377,16 +379,14 @@ describe('agent badges (Claude and Codex)', () => {
     expect(Array.from(headerOf(web).querySelectorAll('[data-badge]')).map((b) => b.getAttribute('data-badge'))).toEqual(['codex'])
     expect(Array.from(headerOf(api).querySelectorAll('[data-badge]')).map((b) => b.getAttribute('data-badge'))).toEqual(['claude'])
 
-    const webSpans = Array.from(web.querySelectorAll<HTMLElement>('[data-kind="span"]'))
-    expect(webSpans.length).toBeGreaterThan(0)
-    for (const s of webSpans) {
-      expect(s.getAttribute('aria-roledescription')).toBe('Codex activity')
-      expect(s.getAttribute('aria-label')).toMatch(/^Codex activity in acme-web/)
-      expect(s.querySelector('[data-agent-badge]')!.textContent).toBe('Codex')
+    const spans = [web, api].flatMap((l) => Array.from(l.querySelectorAll<HTMLElement>('[data-kind="span"]')))
+    expect(spans.length).toBeGreaterThan(1)
+    for (const s of spans) {
+      expect(s.getAttribute('aria-roledescription')).toBe('activity')
+      expect(s.getAttribute('aria-label')).toMatch(/^Activity in acme-(web|api)/)
+      expect(s.innerText).toBe('')
     }
-    const apiSpan = api.querySelector<HTMLElement>('[data-kind="span"]')!
-    expect(apiSpan.querySelector('[data-agent-badge]')!.textContent).toBe('Claude')
-    expect(apiSpan.getAttribute('aria-label')).toMatch(/^Claude activity in acme-api/)
+    expect(host.querySelector('[data-agent-badge]')).toBeNull()
   })
 
   it('gives a lane holding both agents both glyphs and a name with both', () => {
@@ -398,9 +398,147 @@ describe('agent badges (Claude and Codex)', () => {
     const web = laneOf('acme-web')
     expect(web.getAttribute('aria-label')).toBe('Claude and Codex activity in acme-web')
     expect(Array.from(headerOf(web).querySelectorAll('[data-badge]')).map((b) => b.getAttribute('data-badge'))).toEqual(['claude', 'codex'])
-    const badges = Array.from(web.querySelectorAll('[data-agent-badge]')).map((b) => b.textContent)
-    expect(badges.some((t) => t?.includes('Claude'))).toBe(true)
-    expect(badges.some((t) => t?.includes('Codex'))).toBe(true)
+  })
+})
+
+describe('textless blocks', () => {
+  // The sample day plus an entry that needs a project and a span with a capped turn, so every kind
+  // and state of block is on the track: meetings (one not counted), spans, suggestions, entries,
+  // a gap mark, gaps and conflicts.
+  const NEEDS = 'entry:needs-project'
+  function richDay(): DayModel {
+    const e = day.entries[0]
+    const needs = { ...e, id: 'needs-project', project_id: undefined, task_id: undefined, start: '2026-11-02T21:00:00Z', end: '2026-11-02T21:30:00Z' }
+    const agents = day.lanes.agents.map((l, i) => (i === 0 ? { ...l, blocks: l.blocks.map((b) => (b.kind === 'turn' ? { ...b, capped: true } : b)) } : l))
+    // A declined 8-minute meeting: a few pixels wide at 24 h, narrower than the strike's 4px insets.
+    const m = day.lanes.calendar.find((x) => !x.counted)!
+    const sliver = { ...m, occurrence_key: `${m.occurrence_key}-sliver`, title: 'Sliver', start: '2026-11-02T23:30:00Z', end: '2026-11-02T23:38:00Z' }
+    return { ...day, entries: [...day.entries, needs], lanes: { ...day.lanes, agents, calendar: [...day.lanes.calendar, sliver] } }
+  }
+  const blocks = () => Array.from(host.querySelectorAll<HTMLElement>('[data-block-id]'))
+  const block = (sel: string) => host.querySelector<HTMLElement>(sel)!
+
+  beforeEach(() => {
+    zoom = 'day'
+    render(richDay())
+  })
+
+  it('shows no text on any block, and every block keeps its accessible name', () => {
+    const kinds = new Set(blocks().map((b) => b.dataset.kind))
+    expect([...kinds].sort()).toEqual(['entry', 'gap', 'gapmark', 'meeting', 'proposal', 'span'])
+    for (const b of blocks()) {
+      expect(b.innerText, b.dataset.blockId).toBe('')
+      expect(b.getAttribute('aria-label'), b.dataset.blockId).toMatch(/\w/)
+      expect(b.getAttribute('aria-roledescription'), b.dataset.blockId).toMatch(/\w/)
+    }
+    // Suggestions have no inline accept or dismiss buttons: A, the context menu and the panel do it.
+    expect(host.querySelectorAll('[data-kind="proposal"] button, [data-kind="proposal"] [role=button]')).toHaveLength(0)
+    // Without text, a conflict is still marked by an outline, a hatch and an icon, not colour alone.
+    const conflicted = blocks().filter((b) => b.dataset.conflict !== undefined)
+    expect(conflicted.length).toBeGreaterThan(0)
+    for (const b of conflicted) {
+      expect(getComputedStyle(b).outlineStyle).toBe('solid')
+      expect(b.querySelector('.tl-conflict-hatch')).not.toBeNull()
+      expect(b.querySelector('[data-testid="conflict-icon"]')).not.toBeNull()
+      expect(b.getAttribute('aria-label')).toMatch(/has (a|\d+) conflicts?/)
+    }
+  })
+
+  it('draws an entry that needs a project with a dashed border and a question mark', () => {
+    const needs = block(`[data-block-id="${NEEDS}"]`)
+    expect(needs.dataset.variant).toBe('needs-project')
+    const border = needs.querySelector<HTMLElement>('[data-testid="needs-project-border"]')!
+    expect(getComputedStyle(border).borderStyle).toBe('dashed')
+    expect(border.getBoundingClientRect().width).toBe(needs.getBoundingClientRect().width)
+    expect(needs.querySelector('[data-testid="needs-project-icon"]')).not.toBeNull()
+    // The dashed border is drawn over the block, not as its border, so the resize edges still reach
+    // the block's outer pixels.
+    const end = needs.querySelector<HTMLElement>('[data-edge="end"]')!.getBoundingClientRect()
+    expect(end.right).toBe(needs.getBoundingClientRect().right)
+    const other = block(`[data-block-id="${ENTRY}"]`)
+    expect(other.querySelector('[data-testid="needs-project-border"]')).toBeNull()
+    expect(other.querySelector('[data-testid="needs-project-icon"]')).toBeNull()
+  })
+
+  it('gives a marked gap its kind’s icon and a capped span its timer icon', () => {
+    const mark = block('[data-kind="gapmark"]')
+    expect(mark.dataset.variant).toBe('break')
+    // The break's coffee cup, as on the gap popover's Break button.
+    const coffee = document.createElement('div')
+    coffee.innerHTML = renderToStaticMarkup(<CoffeeIcon />)
+    expect(mark.querySelector('[data-testid="gap-mark-icon"]')!.innerHTML).toBe(coffee.firstElementChild!.innerHTML)
+    expect(block('[data-kind="span"][data-variant="capped"]').querySelector('[data-testid="capped-icon"]')).not.toBeNull()
+  })
+
+  it('shows a moving or resized block’s times in a readout above it, only while the gesture lasts', async () => {
+    const readout = () => host.querySelector<HTMLElement>('[data-testid="time-readout"]')
+    const el = block(`[data-block-id="${ENTRY}"]`)
+    expect(readout()).toBeNull()
+    // Pointer move: 1:00–2:00 pm dragged by an hour.
+    const r = el.getBoundingClientRect()
+    const y = r.top + r.height / 2
+    pointer('pointerdown', el, r.left + r.width / 2, y)
+    for (let i = 1; i <= 8; i++) pointer('pointermove', tracks(), r.left + r.width / 2 + ((xOf('2026-11-02T20:30:00Z') - r.left - r.width / 2) * i) / 8, y)
+    expect(readout()!.textContent).toBe('2:00–3:00 pm')
+    expect(el.innerText).toBe('')
+    const rr = readout()!.getBoundingClientRect()
+    const er = el.getBoundingClientRect()
+    expect(rr.bottom).toBeLessThanOrEqual(er.top)
+    expect(rr.left).toBeCloseTo(er.left, 0)
+    pointer('pointerup', tracks(), xOf('2026-11-02T20:30:00Z'), y)
+    await vi.waitFor(() => expect(commands.move).toHaveBeenCalled())
+    expect(readout()).toBeNull()
+    // Resize by the end edge.
+    const edge = el.querySelector('[data-edge="end"]')!
+    const er2 = edge.getBoundingClientRect()
+    pointer('pointerdown', edge, er2.left + 2, y)
+    for (let i = 1; i <= 8; i++) pointer('pointermove', tracks(), er2.left + 2 + ((xOf('2026-11-02T20:30:00Z') - er2.left - 2) * i) / 8, y)
+    expect(readout()!.textContent).toBe('1:00–2:30 pm')
+    pointer('pointerup', tracks(), xOf('2026-11-02T20:30:00Z'), y)
+    await vi.waitFor(() => expect(commands.setRange).toHaveBeenCalled())
+    expect(readout()).toBeNull()
+    // Two selected entries moving together: their count and the range they span together.
+    const needs = block(`[data-block-id="${NEEDS}"]`)
+    selection = selectionReducer(selection, { type: 'set', ids: [ENTRY, NEEDS] })
+    render()
+    const r3 = el.getBoundingClientRect()
+    pointer('pointerdown', el, r3.left + r3.width / 2, y)
+    for (let i = 1; i <= 8; i++) pointer('pointermove', tracks(), r3.left + r3.width / 2 + ((xOf('2026-11-02T20:30:00Z') - r3.left - r3.width / 2) * i) / 8, y)
+    expect(readout()!.textContent).toBe('2 entries · 2:00–4:30 pm')
+    expect(readout()!.getBoundingClientRect().left).toBeCloseTo(el.getBoundingClientRect().left, 0)
+    expect(needs.innerText).toBe('')
+    pointer('pointerup', tracks(), xOf('2026-11-02T20:30:00Z'), y)
+    await vi.waitFor(() => expect(commands.move).toHaveBeenCalledTimes(2))
+    expect(readout()).toBeNull()
+    // A keyboard grab and an arrow.
+    act(() => el.focus())
+    await userEvent.keyboard('{Enter}')
+    await userEvent.keyboard('{ArrowRight}')
+    expect(readout()!.textContent).toBe('1:15–2:15 pm')
+    await userEvent.keyboard('{Escape}')
+    expect(readout()).toBeNull()
+  })
+
+  it('strikes a meeting that does not count through with a drawn line, not text decoration', () => {
+    const meetings = blocks().filter((b) => b.dataset.kind === 'meeting')
+    const muted = meetings.filter((b) => /not counted/.test(b.getAttribute('aria-label')!))
+    expect(muted.length).toBeGreaterThan(0)
+    const sliver = muted.find((b) => b.getAttribute('aria-label')!.startsWith('Meeting: Sliver,'))!
+    // Its padding keeps it 14px wide; without it, it is as narrow as its 2 minutes.
+    sliver.style.padding = '0'
+    expect(sliver.getBoundingClientRect().width).toBeLessThan(8)
+    for (const m of muted) {
+      expect(m.classList).toContain('tl-strike')
+      const line = getComputedStyle(m, '::after')
+      // Drawn on every muted meeting, the narrowest too: a line inside it, wider than nothing.
+      expect(parseFloat(line.width), m.getAttribute('aria-label')!).toBeGreaterThan(0)
+      expect(parseFloat(line.width)).toBeLessThan(m.getBoundingClientRect().width)
+      // A border, not a background, so forced-colors (high contrast) mode keeps it.
+      expect(line.borderTopStyle).toBe('solid')
+      expect(parseFloat(line.borderTopWidth)).toBeGreaterThanOrEqual(1)
+      expect(getComputedStyle(m).textDecorationLine).toBe('none')
+    }
+    for (const m of meetings.filter((b) => !muted.includes(b))) expect(getComputedStyle(m, '::after').content).toBe('none')
   })
 })
 
