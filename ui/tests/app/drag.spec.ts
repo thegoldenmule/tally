@@ -46,6 +46,7 @@ test('mouse resize snaps to the grid, and Alt gives 1-minute precision', async (
 })
 
 test('click-drag on the empty timesheet creates an entry and focuses the project picker', async ({ page }) => {
+  // 4:05 → 4:50 pm, near 5 pm and the right edge: the drag must not scroll the day away.
   const y = await laneY(page, 'timesheet')
   await page.mouse.move(await xAt(page, '2026-11-02T22:05:00Z'), y)
   await page.mouse.down()
@@ -57,6 +58,22 @@ test('click-drag on the empty timesheet creates an entry and focuses the project
   await page.keyboard.press('Enter')
   await page.getByRole('option', { name: 'Acme Web' }).click()
   await expect.poll(async () => (await serverEntries(page)).find((e) => e.start === '2026-11-02T22:00:00Z')?.project_id).toBe('prj-acme-web')
+})
+
+test('resizing an entry to end at 5 pm, and holding there, does not scroll the day', async ({ page }) => {
+  const entry = fixtureEntry(page)
+  const box = (await entry.boundingBox())!
+  const y = box.y + box.height / 2
+  const scrollLeft = () => page.getByTestId('timeline-scroller').evaluate((el) => el.scrollLeft)
+  const before = await scrollLeft()
+  await page.mouse.move(box.x + box.width - 2, y)
+  await page.mouse.down()
+  await page.mouse.move(await xAt(page, '2026-11-02T23:00:00Z'), y, { steps: 10 })
+  await page.waitForTimeout(600)
+  await expect(page.getByTestId('timeline')).toContainText('1:00–5:00 pm')
+  await page.mouse.up()
+  await expectServerEntry(page, '2026-11-02T19:00:00Z', '2026-11-02T23:00:00Z')
+  expect(await scrollLeft()).toBe(before)
 })
 
 test('dropping a meeting on the timesheet creates an entry with its mapped project', async ({ page }) => {

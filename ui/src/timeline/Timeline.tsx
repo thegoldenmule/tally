@@ -13,7 +13,7 @@ import { overlaps, parseInstant, type Instant, type Interval } from '@/lib/inter
 import { formatClock, formatDuration, formatRange } from '@/lib/time'
 import { canAcceptAll, type BaseVersions, type DayCommands } from './commands'
 import { entryInterval, snapRange, splitPoint, stepMove, stepResize, nextEntry, type SnapContext } from './entryOps'
-import { axisLines, packRows, pct, timeAt, viewWindow, type Zoom } from './geometry'
+import { axisLines, openingScroll, packRows, pct, scrollFor, timeAt, trackWidth, viewWindow, workdayWindow, type Zoom } from './geometry'
 import { buildLanes, entryIdOf, findBlock, proposalIdOf, type BlockFilter, type Catalog, type TLBlock, type TLLane } from './model'
 import { beginPress, endPress, updatePress, type Outcome, type Press, type Preview } from './pointer'
 import { resolveId } from './overlay'
@@ -79,6 +79,22 @@ const SECTION_GAP_PX = 20
 /** Room a lane header keeps around its content (its border box minus content), at least. */
 const HEADER_AIR_PX = 4
 
+/** A drag this close (px) to the visible track's left or right edge scrolls the track. */
+const AUTO_SCROLL_EDGE_PX = 24
+/** The fastest auto-scroll, px per frame (reached at the edge itself). */
+const AUTO_SCROLL_MAX_PX = 16
+/** The narrowest the track gets at `day` zoom, rem (with the 9rem lane names, the old 44rem minimum). */
+const DAY_MIN_TRACK_REM = 35
+/** Drag auto-scroll arms only after the pointer has stayed this long (ms) in an edge zone. */
+const AUTO_SCROLL_DELAY_MS = 250
+/**
+ * Room kept at each end of the workday at `work` zoom, px: twice the auto-scroll zone, so a drag to
+ * 8 am or 5 pm does not scroll, and the off-screen cue at the right end clears the 5 pm label.
+ */
+const WORKDAY_MARGIN_PX = 2 * AUTO_SCROLL_EDGE_PX
+/** Room kept between a block scrolled into view and the visible track's edge. */
+const REVEAL_PAD_PX = 12
+
 /** The DOM id of a lane's header label (lane ids can hold any project name). */
 function laneLabelId(lane: TLLane): string {
   return `lane-label-${encodeURIComponent(lane.id)}`
@@ -98,6 +114,14 @@ interface Grab {
   range: Interval
   /** The entry's version when it was grabbed (sent as expected_version). */
   version: number
+}
+
+/** A box in client (viewport) coordinates. */
+interface ClientBox {
+  left: number
+  top: number
+  width: number
+  height: number
 }
 
 interface MenuState {
@@ -140,10 +164,11 @@ export function Timeline(props: TimelineProps) {
     () => (filter ? allLanes.map((l) => ({ ...l, blocks: l.blocks.filter((b) => filter(b, day)) })) : allLanes),
     [allLanes, filter, day],
   )
-  const view = useMemo(
-    () => viewWindow(day, zoom, lanes.flatMap((l) => l.blocks.filter((b) => b.kind !== 'gap').map((b) => ({ start: b.start, end: b.end })))),
-    [day, zoom, lanes],
-  )
+  // The track always covers the whole day; zoom only sets its scale (geometry.ts). Both are
+  // memoised by value, so a refetch of the same day keeps them (and the scroll) as they are.
+  const { start: dayStart, end: dayEnd, date: dayDate } = day
+  const view = useMemo(() => viewWindow({ start: dayStart, end: dayEnd }), [dayStart, dayEnd])
+  const focus = useMemo(() => workdayWindow({ date: dayDate, timezone: tz, start: dayStart, end: dayEnd }), [dayDate, tz, dayStart, dayEnd])
   const axis = useMemo(() => axisLines(view, tz, gridMinutes), [view, tz, gridMinutes])
   // Packed rows and heights per lane, shared by the lane headers and the tracks.
   const layout = useMemo(() => new Map(lanes.map((l) => [l.id, { rows: laneRows(l), height: laneHeight(l) }] as const)), [lanes])
@@ -175,12 +200,176 @@ export function Timeline(props: TimelineProps) {
     return () => ro.disconnect()
   }, [lanes])
 
+  // ------------------------------------------------------------------------------------------
+  // Horizontal scroll. The lane headers stay put (sticky) while the axis and tracks scroll under
+  // them. At `work` zoom the track is wider than what can be seen, scaled so that WORKDAY fills the
+  // visible width; at `day` zoom it fits. Pointer maths needs nothing extra: the tracks' client
+  // rect moves with the scroll, so timeAt(clientX, rect) stays right.
+
+  const scrollerRef = useRef<HTMLDivElement>(null)
+  /** The scroller's inner width and the header column's width, px (0 until measured). */
+  const [box, setBox] = useState({ width: 0, header: 0 })
+  useLayoutEffect(() => {
+    const sc = scrollerRef.current
+    const col = headerColRef.current
+    if (!sc || !col) return
+    const measure = () => {
+      const next = { width: sc.clientWidth, header: col.offsetWidth }
+      setBox((prev) => (prev.width === next.width && prev.header === next.header ? prev : next))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(measure)
+    ro.observe(sc)
+    ro.observe(col)
+    return () => ro.disconnect()
+  }, [])
+  const visiblePx = Math.max(0, box.width - box.header)
+  const trackPx = trackWidth(view, focus, visiblePx, zoom, WORKDAY_MARGIN_PX)
+  const scrolls = zoom === 'work' && visiblePx > 0
+  /**
+   * The track's width at `day` zoom: the visible width, but never under 35rem (the header column is
+   * 9rem, so a rem is its width / 9), so the whole day stays legible; narrower, the timeline's own
+   * scroller scrolls it.
+   */
+  const dayTrackPx = Math.max(visiblePx, (box.header * DAY_MIN_TRACK_REM) / 9)
+  const timeOfPx = (px: number) => view.start + (px / trackPx) * (view.end - view.start)
+
+  /** The instant at the visible track's left edge, kept across resizes. */
+  const leftAt = useRef<Instant | null>(null)
+  /**
+   * The blocks (gaps aside) wholly before and after what shows at scroll offset `px`: a block that
+   * reaches into sight is not out of it.
+   */
+  const offscreen = useCallback(
+    (px: number) => {
+      if (!scrolls || trackPx <= 0) return { before: [], after: [] }
+      const at = (x: number) => view.start + (x / trackPx) * (view.end - view.start)
+      const from = at(px)
+      const to = at(px + visiblePx)
+      const all = lanes.flatMap((l) => l.blocks.filter((b) => b.kind !== 'gap'))
+      return { before: all.filter((b) => b.end <= from).sort((a, b) => a.end - b.end), after: all.filter((b) => b.start >= to).sort((a, b) => a.start - b.start) }
+    },
+    [scrolls, trackPx, view, visiblePx, lanes],
+  )
+  /** The off-screen cue counts; state changes only when a count does, so a scroll re-renders nothing else. */
+  const [cueCounts, setCueCounts] = useState({ before: 0, after: 0 })
+  const updateCues = useCallback(
+    (px: number) => {
+      const o = offscreen(px)
+      setCueCounts((prev) => (prev.before === o.before.length && prev.after === o.after.length ? prev : { before: o.before.length, after: o.after.length }))
+    },
+    [offscreen],
+  )
+  /** The day and zoom the track was last opened for (openingScroll). */
+  const scrolledFor = useRef<string | null>(null)
+  /** The track width the scroll was last set for (a resize re-applies the left-edge time). */
+  const scaledFor = useRef(0)
+  // Where a day opens: read once per day and zoom, not on every refresh (the effect reads them through this ref).
+  const opening = useRef({ now, blocks: [] as Interval[] })
+  useLayoutEffect(() => {
+    opening.current = { now, blocks: lanes.flatMap((l) => l.blocks.filter((b) => b.kind !== 'gap').map((b) => ({ start: b.start, end: b.end }))) }
+  })
+  useLayoutEffect(() => {
+    const sc = scrollerRef.current
+    if (!sc) return
+    if (!scrolls) {
+      scrolledFor.current = null
+      return
+    }
+    // A new day or a switch to `work` zoom opens where openingScroll says; a resize keeps what was at the left edge.
+    // A refresh of the same day changes nothing here: only a new scale moves the scroll.
+    const key = `${view.start}|${zoom}`
+    if (scrolledFor.current === key && leftAt.current !== null) {
+      if (scaledFor.current !== trackPx) sc.scrollLeft = scrollFor(leftAt.current, view, trackPx)
+    } else {
+      const { now: at, blocks } = opening.current
+      sc.scrollLeft = openingScroll({ view, focus, now: at, blocks, trackPx, visiblePx, marginPx: WORKDAY_MARGIN_PX })
+      scrolledFor.current = key
+    }
+    scaledFor.current = trackPx
+    leftAt.current = view.start + (sc.scrollLeft / trackPx) * (view.end - view.start)
+  }, [scrolls, trackPx, view, focus, zoom, visiblePx])
+  // The cue counts for the scroll just set (before the first scroll event and paint), and again
+  // whenever the blocks or the scale change.
+  useLayoutEffect(() => {
+    updateCues(scrollerRef.current?.scrollLeft ?? 0)
+  }, [updateCues])
+  /** The last pointer x over the tracks while not pressing, so a scroll can re-read the time under it (S splits there). */
+  const hoverX = useRef<number | null>(null)
+  const onScroll = () => {
+    const sc = scrollerRef.current
+    if (!sc || !scrolls || trackPx <= 0) return
+    leftAt.current = timeOfPx(sc.scrollLeft)
+    updateCues(sc.scrollLeft)
+    if (hoverX.current !== null) cursorRef.current = tAt(hoverX.current)
+  }
+
+  /**
+   * The visible part of the track in client x: right of the sticky headers, left of the scroller's
+   * edge, and inside any scrolling ancestor (a narrow page can scroll the whole timeline too).
+   */
+  const visibleX = useCallback(() => {
+    const sc = scrollerRef.current
+    const col = headerColRef.current
+    if (!sc || !col) return undefined
+    const r = sc.getBoundingClientRect()
+    let left = col.getBoundingClientRect().right
+    let right = r.left + sc.clientLeft + sc.clientWidth
+    for (let el = sc.parentElement; el && el !== document.body; el = el.parentElement) {
+      if (getComputedStyle(el).overflowX === 'visible') continue
+      const a = el.getBoundingClientRect()
+      left = Math.max(left, a.left + el.clientLeft)
+      right = Math.min(right, a.left + el.clientLeft + el.clientWidth)
+    }
+    right = Math.min(right, document.documentElement.clientWidth)
+    return { left, right: Math.max(left, right) }
+  }, [])
+
+  /**
+   * Scrolls the track so the element shows: all of it, or its start when it is wider than the
+   * visible track. `onlyIfHidden`: leave it when any of it shows (a click on a block at the edge
+   * must not move the track under the pointer).
+   */
+  const reveal = useCallback(
+    (el: HTMLElement | undefined, onlyIfHidden: boolean) => {
+      const sc = scrollerRef.current
+      const vis = visibleX()
+      if (!el || !sc || !vis || sc.scrollWidth <= sc.clientWidth) return
+      const r = el.getBoundingClientRect()
+      if (onlyIfHidden && r.right > vis.left && r.left < vis.right) return
+      const from = vis.left + REVEAL_PAD_PX
+      const to = vis.right - REVEAL_PAD_PX
+      let d = 0
+      if (r.left < from) d = r.left - from
+      else if (r.right > to) d = Math.min(r.right - to, r.left - from)
+      if (d) sc.scrollLeft += d
+    },
+    [visibleX],
+  )
+
+  /** A keyboard move of the focused block is under way: reveal it when its range next changes. */
+  const followFocus = useRef(false)
+  /** Whether the last input was the pointer (focus then only scrolls a block that is out of sight). */
+  const pointerInput = useRef(false)
+  useEffect(() => {
+    // Runs before the timeline's own key handling, which sets followFocus again for a move.
+    const onKey = () => {
+      pointerInput.current = false
+      followFocus.current = false
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
+
   const [rawFocusId, setFocusId] = useState<string | null>(null)
   const [laneMemory, setLaneMemory] = useState<Record<string, string>>({})
   const [grab, setGrab] = useState<Grab | null>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
   const [menu, setMenu] = useState<MenuState | null>(null)
-  const [gapPopover, setGapPopover] = useState<{ gap: Gap; blockId: string; anchor: { current: HTMLElement | null } } | null>(null)
+  /** The open quick-fill popover, anchored to the part of its gap in sight when it opened (a gap can run far off-screen). */
+  const [gapPopover, setGapPopover] = useState<{ gap: Gap; blockId: string; at: ClientBox } | null>(null)
+  const gapAnchorRef = useRef<HTMLDivElement>(null)
   const pressRef = useRef<Press | null>(null)
   /** Entry versions when the current press started (sent as expected_version). */
   const pressVersions = useRef<BaseVersions>({})
@@ -198,6 +387,26 @@ export function Timeline(props: TimelineProps) {
   // A focused block can vanish (deleted, merged, temporary id replaced): treat it as unfocused.
   const focusId = rawFocusId && findBlock(lanes, rawFocusId) ? rawFocusId : null
 
+  // A block selected from outside the timeline (the details panel below the timeline, a conflict, review) that is out of sight scrolls in.
+  const onlySelected = selection.selected.length === 1 ? selection.selected[0] : undefined
+  useEffect(() => {
+    if (onlySelected) reveal(blockRefs.current.get(onlySelected), true)
+  }, [onlySelected, reveal])
+
+  const openGapPopover = useCallback(
+    (b: TLBlock) => {
+      const r = blockRefs.current.get(b.id)?.getBoundingClientRect()
+      const vis = visibleX()
+      let at: ClientBox = r ? { left: r.left, top: r.top, width: r.width, height: r.height } : { left: 0, top: 0, width: 0, height: 0 }
+      if (r && vis && Math.min(r.right, vis.right) > Math.max(r.left, vis.left)) {
+        const left = Math.max(r.left, vis.left)
+        at = { ...at, left, width: Math.min(r.right, vis.right) - left }
+      }
+      setGapPopover({ gap: b.ref as Gap, blockId: b.id, at })
+    },
+    [visibleX, setGapPopover],
+  )
+
   useEffect(() => {
     const id = pendingFocus.current
     if (!id) return
@@ -213,7 +422,7 @@ export function Timeline(props: TimelineProps) {
     setFocusId(id)
     setLaneMemory((m) => (m[laneId] === id ? m : { ...m, [laneId]: id }))
     blockRefs.current.get(id)?.focus()
-  }, [])
+  }, [setFocusId, setLaneMemory])
 
   // A focused gap that the quick-fill popover filled (WP L) is replaced by the entry or gap mark
   // that starts where it did: move focus there instead of leaving it on <body>.
@@ -237,7 +446,13 @@ export function Timeline(props: TimelineProps) {
     if (!document.activeElement || document.activeElement === document.body) focusBlock(b.id, b.laneId)
   }, [lanes, rawFocusId, focusBlock])
 
-  const rect = () => tracksRef.current?.getBoundingClientRect() ?? { left: 0, width: 1, top: 0, height: 1 }
+  const rect = () =>
+    tracksRef.current?.getBoundingClientRect() ?? {
+      left: 0,
+      width: 1,
+      top: 0,
+      height: 1,
+    }
   const tAt = (clientX: number) => timeAt(clientX, rect(), view)
   const overTimesheet = (clientY: number) => {
     const r = laneRefs.current.get('timesheet')?.getBoundingClientRect()
@@ -286,7 +501,7 @@ export function Timeline(props: TimelineProps) {
           if (o.additive) onSelection({ type: 'toggle', id: b.id })
           else onSelection({ type: 'set', ids: [b.id] })
           focusBlock(b.id, b.laneId)
-          if (b.kind === 'gap' && props.renderGapPopover && !readOnly) setGapPopover({ gap: b.ref as Gap, blockId: b.id, anchor: { current: blockRefs.current.get(b.id) ?? null } })
+          if (b.kind === 'gap' && props.renderGapPopover && !readOnly) openGapPopover(b)
           return
         }
         case 'move': {
@@ -331,13 +546,15 @@ export function Timeline(props: TimelineProps) {
         }
       }
     },
-    [lanes, onSelection, focusBlock, commands, tz, createFrom, props, readOnly],
+    [lanes, onSelection, focusBlock, commands, tz, createFrom, props, readOnly, openGapPopover],
   )
 
   // ------------------------------------------------------------------------------------------
   // Pointer
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    pointerInput.current = true
+    followFocus.current = false
     if (e.button !== 0 || menu) return
     const target = e.target as HTMLElement
     if (target.closest('button, [data-no-drag]')) return
@@ -381,35 +598,98 @@ export function Timeline(props: TimelineProps) {
     e.preventDefault()
   }
 
-  const sample = (e: React.PointerEvent) => {
+  /** The pointer at client (x, y), in the tracks' own coordinates (which scroll with them) and time. */
+  const sampleAt = (clientX: number, clientY: number, alt: boolean) => {
     const r = rect()
-    return { x: e.clientX - r.left, y: e.clientY - r.top, t: tAt(e.clientX), alt: e.altKey, overTimesheet: overTimesheet(e.clientY) }
+    return { x: clientX - r.left, y: clientY - r.top, t: tAt(clientX), alt, overTimesheet: overTimesheet(clientY) }
   }
+  const sample = (e: React.PointerEvent) => sampleAt(e.clientX, e.clientY, e.altKey)
 
-  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    cursorRef.current = tAt(e.clientX)
+  const advance = (s: ReturnType<typeof sampleAt>) => {
     const press = pressRef.current
-    if (!press || press.pointerId !== e.pointerId) return
-    const { press: next, preview: pv } = updatePress(press, sample(e), ctx)
+    if (!press) return
+    const { press: next, preview: pv } = updatePress(press, s, ctx)
     pressRef.current = next
     if (pv) setPreview(pv)
   }
 
-  /** Ends the current press without committing it (Esc, pointercancel, lost capture). */
-  const cancelPress = useCallback((announceIt: boolean) => {
-    const press = pressRef.current
-    if (!press) return
-    pressRef.current = null
-    setPressing(false)
-    setPreview(null)
-    const el = tracksRef.current
-    try {
-      if (el?.hasPointerCapture(press.pointerId)) el.releasePointerCapture(press.pointerId)
-    } catch {
-      // The pointer is already gone.
+  // Auto-scroll: a drag held near the visible track's left or right edge scrolls the track, faster
+  // nearer the edge, and the drag follows the time now under the (still) pointer. It arms only
+  // once the pointer has been outside the edge zones during this drag and has then stayed in one
+  // for AUTO_SCROLL_DELAY_MS, so a drag that starts in a zone, or only passes through one, does
+  // not run the day away.
+  const lastPointer = useRef<{ x: number; y: number; alt: boolean } | null>(null)
+  const autoFrame = useRef(0)
+  /** `outside`: the pointer has left the edge zones during this press; `since`: when it then entered one (0: not in one). */
+  const autoArm = useRef({ outside: false, since: 0 })
+  const edgeSpeed = (clientX: number) => {
+    const sc = scrollerRef.current
+    const vis = visibleX()
+    if (!sc || !vis || sc.scrollWidth <= sc.clientWidth) return 0
+    const into = (edge: number) => Math.min(1, edge / AUTO_SCROLL_EDGE_PX)
+    if (clientX < vis.left + AUTO_SCROLL_EDGE_PX) return -Math.ceil(AUTO_SCROLL_MAX_PX * into(vis.left + AUTO_SCROLL_EDGE_PX - clientX))
+    if (clientX > vis.right - AUTO_SCROLL_EDGE_PX) return Math.ceil(AUTO_SCROLL_MAX_PX * into(clientX - (vis.right - AUTO_SCROLL_EDGE_PX)))
+    return 0
+  }
+  const autoScrollStep = useRef(() => {})
+  useEffect(() => {
+    autoScrollStep.current = () => {
+      autoFrame.current = 0
+      const sc = scrollerRef.current
+      const p = lastPointer.current
+      const arm = autoArm.current
+      if (!sc || !p || !pressRef.current?.started || !arm.since) return
+      const v = edgeSpeed(p.x)
+      if (!v) return
+      if (performance.now() - arm.since >= AUTO_SCROLL_DELAY_MS) {
+        const before = sc.scrollLeft
+        sc.scrollLeft += v
+        if (sc.scrollLeft === before) return
+        advance(sampleAt(p.x, p.y, p.alt))
+      }
+      autoFrame.current = requestAnimationFrame(() => autoScrollStep.current())
     }
-    if (announceIt) announce('Drag cancelled.', 'polite')
+  })
+  const stopAutoScroll = useCallback(() => {
+    if (autoFrame.current) cancelAnimationFrame(autoFrame.current)
+    autoFrame.current = 0
+    lastPointer.current = null
+    autoArm.current = { outside: false, since: 0 }
   }, [])
+
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    hoverX.current = e.clientX
+    cursorRef.current = tAt(e.clientX)
+    const press = pressRef.current
+    if (!press || press.pointerId !== e.pointerId) return
+    advance(sample(e))
+    lastPointer.current = { x: e.clientX, y: e.clientY, alt: e.altKey }
+    const arm = autoArm.current
+    if (!edgeSpeed(e.clientX)) autoArm.current = { outside: true, since: 0 }
+    else if (arm.outside && !arm.since) arm.since = performance.now()
+    if (pressRef.current?.started && autoArm.current.since && !autoFrame.current) autoFrame.current = requestAnimationFrame(() => autoScrollStep.current())
+  }
+
+  /** Ends the current press without committing it (Esc, pointercancel, lost capture). */
+  const cancelPress = useCallback(
+    (announceIt: boolean) => {
+      stopAutoScroll()
+      const press = pressRef.current
+      if (!press) return
+      pressRef.current = null
+      setPressing(false)
+      setPreview(null)
+      const el = tracksRef.current
+      try {
+        if (el?.hasPointerCapture(press.pointerId)) el.releasePointerCapture(press.pointerId)
+      } catch {
+        // The pointer is already gone.
+      }
+      if (announceIt) announce('Drag cancelled.', 'polite')
+    },
+    [stopAutoScroll, setPressing, setPreview],
+  )
+  useEffect(() => stopAutoScroll, [stopAutoScroll])
 
   // Esc cancels a drag wherever focus is: pointerdown keeps focus where it was, often outside
   // the timeline.
@@ -529,6 +809,7 @@ export function Timeline(props: TimelineProps) {
     if (grab) {
       const step = (dir: 1 | -1) => {
         const r = e.shiftKey ? stepResize(grab.range, 'end', dir, ctx) : e.altKey ? stepResize(grab.range, 'start', dir, ctx) : stepMove(grab.range, dir, ctx)
+        followFocus.current = true
         setGrab({ ...grab, range: r })
         announceGrabRange(r)
       }
@@ -588,6 +869,7 @@ export function Timeline(props: TimelineProps) {
       case 'ArrowRight': {
         const dir = e.key === 'ArrowLeft' ? -1 : 1
         if (multi && !mod && !readOnly) {
+          followFocus.current = true
           void commands.move(selectedEntryIds, dir * gridMinutes * 60_000, `Moved ${selectedEntryIds.length} entries ${dir < 0 ? 'earlier' : 'later'} by ${gridMinutes} minutes.`)
           return true
         }
@@ -630,7 +912,7 @@ export function Timeline(props: TimelineProps) {
         } else if (b.kind === 'meeting' || b.kind === 'span' || b.kind === 'proposal') {
           void createFrom(b)
         } else if (b.kind === 'gap') {
-          if (props.renderGapPopover) setGapPopover({ gap: b.ref as Gap, blockId: b.id, anchor: { current: blockRefs.current.get(b.id) ?? null } })
+          if (props.renderGapPopover) openGapPopover(b)
           else {
             void commands.create(snapRange({ start: b.start, end: b.end }, ctx)).then((id) => {
               if (id) {
@@ -673,7 +955,10 @@ export function Timeline(props: TimelineProps) {
         return true
       case 'g': {
         const ids = selectedEntryIds.length ? selectedEntryIds : b.kind === 'entry' ? [entryIdOf(b.id)!] : []
-        if (ids.length && !readOnly) void commands.snap(ids, gridMinutes, ctx)
+        if (ids.length && !readOnly) {
+          followFocus.current = true
+          void commands.snap(ids, gridMinutes, ctx)
+        }
         return true
       }
       case 'n':
@@ -692,7 +977,9 @@ export function Timeline(props: TimelineProps) {
     if (b.kind === 'gap' || b.kind === 'gapmark') return
     const el = blockRefs.current.get(b.id)
     const r = el?.getBoundingClientRect()
-    setMenu({ blockId: b.id, x: r ? r.left + 8 : 0, y: r ? r.bottom : 0 })
+    // At the block's start, or the visible track's left edge when the block starts out of sight.
+    const left = r ? Math.max(r.left, visibleX()?.left ?? r.left) : 0
+    setMenu({ blockId: b.id, x: left + 8, y: r ? r.bottom : 0 })
   }
 
   const { keyboardProps } = useKeyboard({
@@ -756,6 +1043,30 @@ export function Timeline(props: TimelineProps) {
     return { start: b.start, end: b.end }
   }
 
+  // A keyboard move (grab and arrows, arrows on several selected entries, G) can carry the focused
+  // block out of sight: follow it, once, when its range changes. Only those keys set `followFocus`,
+  // so a range changed by anything else (a live span growing, an edit from the CLI) never pulls the
+  // track back from where the user scrolled it. Pointer drags auto-scroll instead.
+  const focusBlockNow = focusId ? findBlock(lanes, focusId) : undefined
+  const focusRange = focusBlockNow ? rangeOf(focusBlockNow) : undefined
+  useLayoutEffect(() => {
+    if (!focusId || !followFocus.current) return
+    followFocus.current = false
+    const el = blockRefs.current.get(focusId)
+    if (el && el === document.activeElement) reveal(el, false)
+  }, [focusId, focusRange?.start, focusRange?.end, reveal])
+
+  /** Scrolls to the nearest block out of sight on one side (an off-screen cue's press). */
+  const revealNearest = (side: 'before' | 'after') => {
+    const sc = scrollerRef.current
+    if (!sc) return
+    const o = offscreen(sc.scrollLeft)[side]
+    const b = side === 'before' ? o[o.length - 1] : o[0]
+    if (!b) return
+    reveal(blockRefs.current.get(b.id), false)
+    updateCues(sc.scrollLeft)
+  }
+
   const tabStop = (lane: TLLane): string | undefined => {
     if (lane.blocks.length === 0) return undefined
     if (focusId && lane.blocks.some((b) => b.id === focusId)) return focusId
@@ -772,145 +1083,190 @@ export function Timeline(props: TimelineProps) {
   const menuBlock = menu ? findBlock(lanes, menu.blockId) : undefined
 
   return (
-    <div className="flex min-w-[44rem] flex-col gap-1 select-none" data-testid="timeline">
+    // Fits any width: the timeline's own scroller is its only horizontal scroller, at either zoom.
+    <div className="flex min-w-0 flex-col select-none" data-testid="timeline">
       <p id="tl-instructions" className="sr-only">
         Arrow keys move between blocks and lanes. Enter grabs an entry to move or resize it. S splits, M merges with the next
         entry, D duplicates, Delete removes, A accepts a suggestion, G snaps to the grid, N adds an entry. Control or Command Z
         undoes. Press question mark for all shortcuts.
       </p>
-      <div className="grid grid-cols-[9rem_minmax(0,1fr)]">
-        <div aria-hidden className="h-6" />
-        <TimeAxis hours={axis.hours} view={view} tz={tz} />
-      </div>
-      <div className="grid grid-cols-[9rem_minmax(0,1fr)]" style={{ '--tl-section-gap': `${sectionGap}px` } as React.CSSProperties}>
-        <div ref={headerColRef} className="flex flex-col">
-          {lanes.map((lane) => {
-            const output = isOutputLane(lane)
-            return (
-              <Fragment key={lane.id}>
-                {/* The output section starts at Suggested: this label is as tall as its track's top margin (--tl-section-gap). */}
-                {lane.kind === 'suggested' && (
-                  <div
-                    className="flex h-(--tl-section-gap) items-end pb-0.5 text-[0.625rem] font-semibold tracking-wide text-muted-foreground uppercase"
-                    data-testid="output-section-label"
-                  >
-                    <span data-header-content={SECTION_LABEL}>Your day</span>
-                  </div>
-                )}
-                <div
-                  className={cn(
-                    'flex flex-col justify-center border-b pr-2 text-xs',
-                    output
-                      ? cn('border-l-2 border-l-entry/70 bg-lane pl-2 font-semibold text-foreground', lane.kind === 'suggested' && 'border-t')
-                      : 'truncate font-medium text-muted-foreground',
-                    lane.colour !== undefined && `tl-repo-${lane.colour}`,
-                  )}
-                  style={{ height: laneHeightOf(lane) }}
-                  title={lane.detail}
-                  data-testid={`lane-header-${lane.id}`}
-                  data-section={output ? 'output' : 'evidence'}
-                >
-                  <div className="flex min-w-0 flex-col gap-0.5" data-header-content={lane.id}>
-                    <span id={laneLabelId(lane)} className="flex min-w-0 items-center gap-1">
-                      {lane.badge && <LaneBadge kind={lane.badge} />}
-                      <span className="truncate">{lane.label}</span>
-                    </span>
-                    {lane.chips.length > 0 && <span className="truncate font-normal">All day: {lane.chips.join(', ')}</span>}
-                    {lane.kind === 'suggested' && <AcceptShown day={day} lane={lane} hidden={hiddenProposals} filtered={!!filter} commands={commands} />}
-                  </div>
-                </div>
-              </Fragment>
-            )
-          })}
-        </div>
+      {/* One scroller for the axis and the lanes, so they scroll together; the lane headers (and the
+          corner above them) are sticky. Native focus scrolling keeps clear of them (scroll-padding),
+          and overscroll-x-contain keeps a sideways swipe at either end from navigating back. */}
+      <div className="relative">
+      {scrolls && cueCounts.before > 0 && (
+        <OffscreenCue side="before" count={cueCounts.before} onPress={() => revealNearest('before')} style={{ right: `calc(100% - ${box.header}px)` }} />
+      )}
+      {scrolls && cueCounts.after > 0 && <OffscreenCue side="after" count={cueCounts.after} onPress={() => revealNearest('after')} style={{ right: 0 }} />}
+      <div
+        ref={scrollerRef}
+        onScroll={onScroll}
+        className="overflow-x-auto overflow-y-hidden overscroll-x-contain"
+        style={{ scrollPaddingLeft: box.header }}
+        data-testid="timeline-scroller"
+        data-zoom={zoom}
+      >
         <div
-          ref={tracksRef}
-          className="relative touch-none overflow-x-clip"
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={(e) => finishPointer(e, false)}
-          onPointerCancel={(e) => finishPointer(e, true)}
-          onLostPointerCapture={(e) => {
-            if (pressRef.current?.pointerId === e.pointerId) finishPointer(e, true)
-          }}
-          onContextMenu={onContextMenu}
-          {...keyboardProps}
-          data-testid="timeline-tracks"
-          data-view-start={view.start}
-          data-view-end={view.end}
+          className={cn('grid gap-y-1 pb-1', scrolls && 'w-max')}
+          style={
+            {
+              gridTemplateColumns: `9rem ${scrolls ? `${trackPx}px` : `minmax(${DAY_MIN_TRACK_REM}rem,1fr)`}`,
+              '--tl-section-gap': `${sectionGap}px`,
+            } as React.CSSProperties
+          }
         >
-          {/* Grid lines */}
-          <div aria-hidden className="pointer-events-none absolute inset-0">
-            {axis.grid.map((g) => (
-              <div key={`g${g}`} className="absolute inset-y-0 border-l border-gridline/60" style={{ left: `${pct(g, view)}%` }} />
-            ))}
-            {axis.hours.map((h) => (
-              <div key={`h${h}`} className="absolute inset-y-0 border-l border-gridline" style={{ left: `${pct(h, view)}%` }} />
-            ))}
+          {/* Hides the labels scrolled past (the workday's margin keeps 8 am clear of it when the day opens). */}
+          <div aria-hidden className={cn('sticky left-0 z-30 h-6', scrolls && 'bg-background')} />
+          <TimeAxis hours={axis.hours} view={view} tz={tz} width={scrolls ? trackPx : dayTrackPx} />
+          <div ref={headerColRef} className="sticky left-0 z-30 flex flex-col bg-background" data-testid="lane-headers">
+            {lanes.map((lane) => {
+              const output = isOutputLane(lane)
+              return (
+                <Fragment key={lane.id}>
+                  {/* The output section starts at Suggested: this label is as tall as its track's top margin (--tl-section-gap). */}
+                  {lane.kind === 'suggested' && (
+                    <div
+                      className="flex h-(--tl-section-gap) items-end pb-0.5 text-[0.625rem] font-semibold tracking-wide text-muted-foreground uppercase"
+                      data-testid="output-section-label"
+                    >
+                      <span data-header-content={SECTION_LABEL}>Your day</span>
+                    </div>
+                  )}
+                  <div
+                    className={cn(
+                      'flex flex-col justify-center border-b pr-2 text-xs',
+                      output
+                        ? cn('border-l-2 border-l-entry/70 bg-lane pl-2 font-semibold text-foreground', lane.kind === 'suggested' && 'border-t')
+                        : 'truncate font-medium text-muted-foreground',
+                      lane.colour !== undefined && `tl-repo-${lane.colour}`,
+                    )}
+                    style={{ height: laneHeightOf(lane) }}
+                    title={lane.detail}
+                    data-testid={`lane-header-${lane.id}`}
+                    data-section={output ? 'output' : 'evidence'}
+                  >
+                    <div className="flex min-w-0 flex-col gap-0.5" data-header-content={lane.id}>
+                      <span id={laneLabelId(lane)} className="flex min-w-0 items-center gap-1">
+                        {lane.badge && <LaneBadge kind={lane.badge} />}
+                        <span className="truncate">{lane.label}</span>
+                      </span>
+                      {lane.chips.length > 0 && <span className="truncate font-normal">All day: {lane.chips.join(', ')}</span>}
+                      {lane.kind === 'suggested' && <AcceptShown day={day} lane={lane} hidden={hiddenProposals} filtered={!!filter} commands={commands} />}
+                    </div>
+                  </div>
+                </Fragment>
+              )
+            })}
           </div>
-          {lanes.map((lane) => (
-            <LaneTrack
-              key={lane.id}
-              lane={lane}
-              view={view}
-              height={laneHeightOf(lane)}
-              rows={layout.get(lane.id)!.rows}
-              tabStop={tabStop(lane)}
-              selected={selected}
-              grabbedId={grab?.blockId}
-              rangeOf={rangeOf}
-              setLaneEl={(el) => {
-                if (el) laneRefs.current.set(lane.id, el)
-                else laneRefs.current.delete(lane.id)
-              }}
-              setBlockEl={(id, el) => {
-                if (el) blockRefs.current.set(id, el)
-                else blockRefs.current.delete(id)
-              }}
-              onFocusBlock={(b) => {
-                setFocusId(b.id)
-                setLaneMemory((m) => (m[lane.id] === b.id ? m : { ...m, [lane.id]: b.id }))
-              }}
-              onBlurBlock={(b) => {
-                if (grab?.blockId === b.id) {
-                  setGrab(null)
-                  announce('Move cancelled.', 'polite')
-                }
-              }}
-              onAccept={(p) => !readOnly && void commands.accept([p.id])}
-              onDismiss={(p) => !readOnly && void commands.dismiss([p.id])}
-              readOnly={!!readOnly}
-              createPreview={lane.id === 'timesheet' && preview?.mode === 'create' ? preview.range : undefined}
-              dropPreview={lane.id === 'timesheet' && preview?.mode === 'drop' && preview.over ? preview.range : undefined}
-              tz={tz}
-            />
-          ))}
-          {preview?.mode === 'marquee' && (
-            <div
-              aria-hidden
-              data-testid="marquee"
-              className="pointer-events-none absolute border border-primary bg-primary/10"
-              style={{
-                left: Math.min(preview.x0, preview.x1),
-                top: Math.min(preview.y0, preview.y1),
-                width: Math.abs(preview.x1 - preview.x0),
-                height: Math.abs(preview.y1 - preview.y0),
-              }}
-            />
-          )}
-          {nowPct >= 0 && nowPct <= 100 && (
-            <div
-              data-testid="now-line"
-              aria-hidden
-              title={`Now ${formatClock(now, tz)}`}
-              className="pointer-events-none absolute inset-y-0 z-20 w-0 border-l-2 border-now"
-              style={{ left: `${nowPct}%` }}
-            >
-              <span className="absolute -top-1 -left-1 size-2 rounded-full bg-now" />
+          <div
+            ref={tracksRef}
+            className="relative touch-none overflow-x-clip"
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerLeave={() => {
+              hoverX.current = null
+            }}
+            onPointerUp={(e) => finishPointer(e, false)}
+            onPointerCancel={(e) => finishPointer(e, true)}
+            onLostPointerCapture={(e) => {
+              if (pressRef.current?.pointerId === e.pointerId) finishPointer(e, true)
+            }}
+            onContextMenu={onContextMenu}
+            {...keyboardProps}
+            data-testid="timeline-tracks"
+            data-view-start={view.start}
+            data-view-end={view.end}
+          >
+            {/* Grid lines */}
+            <div aria-hidden className="pointer-events-none absolute inset-0">
+              {axis.grid.map((g) => (
+                <div key={`g${g}`} className="absolute inset-y-0 border-l border-gridline/60" style={{ left: `${pct(g, view)}%` }} />
+              ))}
+              {axis.hours.map((h) => (
+                <div key={`h${h}`} className="absolute inset-y-0 border-l border-gridline" style={{ left: `${pct(h, view)}%` }} />
+              ))}
             </div>
-          )}
+            {lanes.map((lane) => (
+              <LaneTrack
+                key={lane.id}
+                lane={lane}
+                view={view}
+                height={laneHeightOf(lane)}
+                rows={layout.get(lane.id)!.rows}
+                tabStop={tabStop(lane)}
+                selected={selected}
+                grabbedId={grab?.blockId}
+                rangeOf={rangeOf}
+                setLaneEl={(el) => {
+                  if (el) laneRefs.current.set(lane.id, el)
+                  else laneRefs.current.delete(lane.id)
+                }}
+                setBlockEl={(id, el) => {
+                  if (el) blockRefs.current.set(id, el)
+                  else blockRefs.current.delete(id)
+                }}
+                onFocusBlock={(b) => {
+                  // Focus from the keyboard (arrows, Tab, a command) brings the block into sight;
+                  // after a click it only scrolls when the block is out of sight altogether.
+                  reveal(blockRefs.current.get(b.id), pointerInput.current)
+                  setFocusId(b.id)
+                  setLaneMemory((m) => (m[lane.id] === b.id ? m : { ...m, [lane.id]: b.id }))
+                }}
+                onBlurBlock={(b) => {
+                  if (grab?.blockId === b.id) {
+                    setGrab(null)
+                    announce('Move cancelled.', 'polite')
+                  }
+                }}
+                onAccept={(p) => !readOnly && void commands.accept([p.id])}
+                onDismiss={(p) => !readOnly && void commands.dismiss([p.id])}
+                readOnly={!!readOnly}
+                createPreview={lane.id === 'timesheet' && preview?.mode === 'create' ? preview.range : undefined}
+                dropPreview={lane.id === 'timesheet' && preview?.mode === 'drop' && preview.over ? preview.range : undefined}
+                tz={tz}
+              />
+            ))}
+            {preview?.mode === 'marquee' && (
+              <div
+                aria-hidden
+                data-testid="marquee"
+                className="pointer-events-none absolute border border-primary bg-primary/10"
+                style={{
+                  left: Math.min(preview.x0, preview.x1),
+                  top: Math.min(preview.y0, preview.y1),
+                  width: Math.abs(preview.x1 - preview.x0),
+                  height: Math.abs(preview.y1 - preview.y0),
+                }}
+              />
+            )}
+            {nowPct >= 0 && nowPct <= 100 && (
+              <div
+                data-testid="now-line"
+                aria-hidden
+                title={`Now ${formatClock(now, tz)}`}
+                className="pointer-events-none absolute inset-y-0 z-20 w-0 border-l-2 border-now"
+                style={{ left: `${nowPct}%` }}
+              >
+                <span className="absolute -top-1 -left-1 size-2 rounded-full bg-now" />
+              </div>
+            )}
+          </div>
         </div>
       </div>
+      </div>
+      {gapPopover && (
+        <div
+          ref={gapAnchorRef}
+          aria-hidden
+          className="pointer-events-none fixed"
+          style={{
+            left: gapPopover.at.left,
+            top: gapPopover.at.top,
+            width: gapPopover.at.width,
+            height: gapPopover.at.height,
+          }}
+        />
+      )}
       <div ref={menuAnchorRef} aria-hidden className="fixed size-0" style={{ left: menu?.x ?? 0, top: menu?.y ?? 0 }} />
       <Popover
         triggerRef={menuAnchorRef}
@@ -964,7 +1320,7 @@ export function Timeline(props: TimelineProps) {
       </Popover>
       {gapPopover && props.renderGapPopover && (
         <Popover
-          triggerRef={gapPopover.anchor}
+          triggerRef={gapAnchorRef}
           isOpen
           onOpenChange={(open) => {
             if (!open) {
@@ -1104,6 +1460,32 @@ function AcceptShown(p: { day: DayModel; lane: TLLane; hidden: ReadonlySet<strin
       <CheckCheckIcon aria-hidden />
       Accept {ids.length}
     </Button>
+  )
+}
+
+/**
+ * A count of blocks out of sight at one end of the scrolled track ("‹ 2", "3 ›"), in the axis
+ * row; a press scrolls to the nearest. Hidden from assistive technology and not a tab stop: the
+ * keyboard reaches every block with the arrow keys, which scroll it into view.
+ */
+function OffscreenCue(p: { side: 'before' | 'after'; count: number; onPress: () => void; style: React.CSSProperties }) {
+  const what = `${p.count} ${p.count === 1 ? 'block' : 'blocks'} ${p.side === 'before' ? 'earlier' : 'later'}`
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      aria-hidden
+      title={`${what}: show`}
+      data-testid={`offscreen-${p.side}`}
+      className="absolute top-0 z-40 flex h-6 cursor-pointer items-center gap-0.5 rounded-sm bg-background px-1 text-[11px] text-muted-foreground tabular-nums hover:bg-muted hover:text-foreground"
+      style={p.style}
+      // Not focusable by pointer either: focus (and a keyboard grab) stays where it was.
+      onPointerDown={(e) => e.preventDefault()}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={p.onPress}
+    >
+      {p.side === 'before' ? `‹ ${p.count}` : `${p.count} ›`}
+    </button>
   )
 }
 
