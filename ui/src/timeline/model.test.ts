@@ -624,7 +624,8 @@ describe('evidence for an entry', () => {
   const at = (hm: string) => `2026-11-02T${hm}:00Z`
   const day = withLanes(
     [{ key: 'r-api', label: 'acme-api', repo_root: '/src/acme-api', blocks: [turn(at('15:00'), at('15:30'), 's1')] }],
-    [commit('aaaaaaa1', 'r-api', at('15:10')), commit('ccccccc3', 'r-web', at('16:10')), commit('ccccccc3', 'r-web-wt', at('16:10')), commit('ddddddd4', 'r-web', at('18:00'))],
+    // Out of time order, and the worktree's copy of ccccccc3 first: the copy outside it must still win.
+    [commit('ddddddd4', 'r-web', at('16:40')), commit('ccccccc3', 'r-web-wt', at('16:10')), commit('ccccccc3', 'r-web', at('16:10')), commit('aaaaaaa1', 'r-api', at('15:10'))],
   )
   const repos: RepoRef[] = [
     { id: 'r-web', name: 'acme-web', root: '/src/acme-web' },
@@ -633,19 +634,20 @@ describe('evidence for an entry', () => {
   const cat = { ...catalog, repos }
   const lanes = buildLanes(day, day.entries, cat, new Set())
 
-  it('lists the day’s commits in its range once per sha, also from a repo with no Claude activity', () => {
+  it('lists the day’s commits in its range once per sha, in time order, also from a repo with no Claude activity', () => {
     const ev = evidenceFor({ start: parseInstant(at('15:00')), end: parseInstant(at('17:00')) }, lanes, day, cat)
     const commits = ev.filter((b) => b.kind === 'commit')
     expect(commits.map((b) => [b.id, b.sourceKey])).toEqual([
       ['commit:aaaaaaa1', 'r-api'],
       ['commit:ccccccc3', 'r-web'],
+      ['commit:ddddddd4', 'r-web'],
     ])
     expect(commits[1].label).toMatch(/^Commit ccccccc in acme-web: subject ccccccc3, /)
     expect(ev.some((b) => b.kind === 'turn')).toBe(true)
   })
 
   it('names an unknown repo’s commit without a repo', () => {
-    const ev = evidenceFor({ start: parseInstant(at('16:00')), end: parseInstant(at('17:00')) }, lanes, day, catalog)
+    const ev = evidenceFor({ start: parseInstant(at('16:00')), end: parseInstant(at('16:30')) }, lanes, day, catalog)
     expect(ev.map((b) => b.label)).toEqual([expect.stringMatching(/^Commit ccccccc: subject ccccccc3, /)])
   })
 })
