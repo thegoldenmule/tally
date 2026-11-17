@@ -47,7 +47,10 @@ export function usePanelReveal(panel: HTMLElement | null): boolean {
       const from = e.relatedTarget
       if (!belowRef.current || (from instanceof Node && panel.contains(from))) return
       belowRef.current = false
-      revealPanel(panel, e.target as Element)
+      // The browser scrolls the focused element into view after focusin; go after it (still
+      // before the next paint, so the page does not visibly move twice).
+      const target = e.target as Element
+      requestAnimationFrame(() => revealPanel(panel, target))
     }
     panel.addEventListener('focusin', onFocusIn)
     return () => {
