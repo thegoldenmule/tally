@@ -30,8 +30,8 @@
 - **Sessions projector** (version 2): one row per root thread id with `agent = 'codex'`. `started_at`/`first_cwd` come from the earliest line and `last_seen_at` from the latest. `surface` (originator) and `attended` come from the root session line. There is no `ended_at` (Codex writes no end) and no `transcript_path`, which lists Claude transcripts for the backfill.
 - **Repos projector** (version 2): a Codex line with a `repo_root` widens first/last seen at the line's `At` (`TouchRepo`).
 - **Engine:** the multitasking detail names the agents of the sessions involved: "Prompted Codex during a meeting", "Prompted Claude and Codex during a meeting", and "<agents> activity overlaps a meeting …" for the conflict-precedence variant. An `interrupted` turn closes at `EndedAt` exactly like a Stop (`TestInterruptedEndsLikeStop`); only `stop_failure` has special text. The unattended-cap text says "its interruption" or, for a Codex stop, "its completion".
-- **Bridge:** `codex.rollout_seen` refreshes the days around the line's `At` (the reach window, as for hooks). It sends `live.changed` unless the envelope source is `backfill`.
-- **Live view:** a Codex session gets `agent: codex`. `last_hook_event` is the newest line's kind; cwd, repo and branch come from the newest root-thread line with a cwd (last 64 events of `codex:<root>`). The current turn comes from the turns projection, between `turn_started` and its end. Sessions age out after `LiveHorizon` (no session end).
+- **Bridge:** `codex.rollout_seen` refreshes the days around the line's `At` (the reach window, as for hooks). A cwd line, a root session line and a root `turn_started` no user triggered also refresh up to the session's `last_seen_at`, since they recompute later turns (review fix; `datesFor` caps the range at 31 days). It sends `live.changed` unless the envelope source is `backfill`.
+- **Live view:** a Codex session gets `agent: codex`. `last_hook_event` is the newest line's kind; cwd, repo and branch come from the newest root-thread line with a cwd (last 64 events of `codex:<root>`); after a turn ends that is the thread's cwd, which the turn end carries, as a Claude Stop carries the session's. The current turn comes from the turns projection, between `turn_started` and its end. Sessions age out after `LiveHorizon` (no session end).
 - **Git nudge:** a Codex `turn_completed`/`turn_aborted` with source other than `backfill` and a repo (`RepoID`, else `RepoIDForRoot(RepoRoot)`) schedules a rescan like a Claude Stop.
 - **Golden days:** `codex-alone`, `claude-codex-overlap` and `codex-meeting`. They are generated from `builder.codex*` specs (`internal/engine/fixturecodex_test.go`) into `codex/NNN.json`, and `deriveCodex` is the reference for the README's new Codex rules. `scenario.Drafts` appends the lines, so the daymodel, compose and days API scenario tests run them through every projector and match the goldens byte for byte. Regenerating every scenario left the existing ones byte-identical.
 
@@ -76,7 +76,8 @@ Checked against `docs/handoffs/codex-reader.md` (`codex/reader`); it already doe
 - `RepoRoot` (and ideally `RepoID`) on events with a cwd. `RepoID` is computed from the root when absent.
 - A helper's `turn_started` carries `ParentTurnID` = the root turn. Other helper lines may omit it; they map to the root turn open at their time. A helper's own session line counts one subagent.
 - `Originator` on the session line at least (on every line is fine). An originator containing `exec` is unattended.
-- Source `backfill` for a file's first import, `rollout` after. Only `rollout` lines send `live.changed` or nudge git.
+- Source `backfill` for a file the reader's first full pass imports, `rollout` after (a file first seen later is `rollout` too). Only `rollout` lines send `live.changed` or nudge git.
+- Turn starts, ends and aborts carry the thread's current cwd and its repo (review fix), so a turn end can nudge git. The turns projector reads no cwd from these kinds.
 - Ordering is free: any order across files, and re-reads with the same event ids, give the same rows.
 
 ## 5. Deviations from the plan, and why
