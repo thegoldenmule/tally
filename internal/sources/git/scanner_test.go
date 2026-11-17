@@ -238,6 +238,8 @@ func TestScannerScansOnStop(t *testing.T) {
 
 // A Codex turn end read live in a known repo schedules a scan too (the
 // repo id may be left to the root); the first import of a file does not.
+// The reader stamps the thread's cwd and repo on turn ends
+// (internal/sources/codex TestTurnLinesCarryRepo), as these lines have.
 func TestScannerScansOnCodexTurnEnd(t *testing.T) {
 	for _, kind := range []events.CodexRolloutKind{events.CodexKindTurnCompleted, events.CodexKindTurnAborted} {
 		t.Run(string(kind), func(t *testing.T) {
