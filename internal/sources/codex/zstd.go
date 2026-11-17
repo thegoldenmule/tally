@@ -1,8 +1,8 @@
 // Package codex reads Codex CLI session files ($CODEX_HOME/sessions and
 // archived_sessions, rollout-*.jsonl and their .jsonl.zst copies) into
-// codex.rollout_seen events (docs/CODEX-PLAN.md §3.1). The reader itself is
-// wp/codex-reader; CCR CODEX-2 added this file's zstd helper first, so the
-// dependency is pinned and tested before the reader uses it.
+// codex.rollout_seen events (docs/CODEX-PLAN.md §3.1): [Reader] is the
+// codex-sessions app.Service, rollout.go the line decoder, home.go the
+// file discovery, and this file the zstd helper (CCR CODEX-2).
 package codex
 
 import (

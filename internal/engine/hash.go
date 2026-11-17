@@ -31,10 +31,13 @@ func InputsHash(day model.LocalDate, tz *time.Location, in model.Inputs, s model
 // stale, so an accept or approve in an open review tab would get a 409.
 // The outer MCP field hides the embedded one by its JSON name and is always
 // nil, so "mcp" is omitted and the rest encodes as it did before the
-// setting existed.
+// setting existed. The codex settings (whether and where the Codex session
+// files are read, docs/CODEX-PLAN.md §3.6) are left out the same way: they
+// change which inputs exist, not how the engine computes from them.
 type hashedSettings struct {
 	model.Settings
-	MCP *struct{} `json:"mcp,omitempty"`
+	MCP   *struct{} `json:"mcp,omitempty"`
+	Codex *struct{} `json:"codex,omitempty"`
 }
 
 // inputsHash is SHA-256 over a length-prefixed encoding of the engine

@@ -227,6 +227,17 @@ func TestDaemonLiveStreamAndErrors(t *testing.T) {
 	if diag.Ingester == nil || diag.Ingester.Ingested == 0 {
 		t.Fatalf("diagnostics %+v", diag)
 	}
+	// The Codex reader reports its counters, and under IsolateClaude reads
+	// a scratch Codex home, never the developer's ~/.codex.
+	for deadline := time.Now().Add(10 * time.Second); (diag.Codex == nil || diag.Codex.Passes == 0) && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+		if err := d.get("/control/diagnostics", &diag); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c := diag.Codex; c == nil || !c.Enabled || c.Passes == 0 || !strings.HasSuffix(c.Home, "codex-home-test") || c.HomeFound {
+		t.Fatalf("codex diagnostics %+v", c)
+	}
 }
 
 // TestDaemonDayWithoutTimezone: with the timezone setting left at "system"

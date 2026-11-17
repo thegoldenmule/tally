@@ -63,6 +63,7 @@ import (
 	"github.com/thegoldenmule/tally/internal/runtime/sleep"
 	"github.com/thegoldenmule/tally/internal/sources/calendar"
 	"github.com/thegoldenmule/tally/internal/sources/claude"
+	"github.com/thegoldenmule/tally/internal/sources/codex"
 	gitsrc "github.com/thegoldenmule/tally/internal/sources/git"
 	"github.com/thegoldenmule/tally/internal/store"
 	"github.com/thegoldenmule/tally/internal/store/migrations"
@@ -91,7 +92,9 @@ type Options struct {
 	// unless ClaudeConfigDir or $CLAUDE_CONFIG_DIR names one, the config
 	// directory (and so the fallback transcript root) is
 	// <data>/claude-config-test, and unless ClaudeCLI is set, the CLI is a
-	// path that does not exist.
+	// path that does not exist. It isolates the Codex reader the same way:
+	// unless the codex.home setting names one, the Codex home is
+	// <data>/codex-home-test, never $CODEX_HOME or ~/.codex.
 	IsolateClaude bool
 	// SkipServices builds no background services (tests that drive the
 	// ingester themselves). The store, projections and API are still wired.
@@ -123,6 +126,7 @@ type Daemon struct {
 	Ingester *claude.Ingester
 	Poller   *calendar.Poller
 	Backfill *claude.Backfill
+	Codex    *codex.Reader
 	Scanner  *gitsrc.Scanner
 	Updates  *update.Service
 }
@@ -380,6 +384,18 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 			// Learned roots must lie in Claude Code's projects directory:
 			// the daemon's (CLAUDE_CONFIG_DIR) or the default ~/.claude one.
 			AllowedRoots: func() []string { return claude.AllowedTranscriptRoots(cfgDir) }})
+		// Codex session files (docs/CODEX-PLAN.md §3.1): codex.enabled,
+		// codex.home, and text under prompt_retention_days like the hooks.
+		dm.Codex = codex.New(codex.Options{Store: d, Read: d.ReadDB(), Write: d.WriteDB(), Logger: log, Now: now,
+			Enabled: func(ctx context.Context) bool { return settingsNow(ctx).Codex.Enabled },
+			Home: func(ctx context.Context) string {
+				home := settingsNow(ctx).Codex.Home
+				if home == "" && o.IsolateClaude {
+					return filepath.Join(p.DataDir, "codex-home-test")
+				}
+				return codex.DefaultHome(home)
+			},
+			RetentionDays: func(ctx context.Context) int { return settingsNow(ctx).PromptRetentionDays }})
 		dm.Scanner = gitsrc.New(gitsrc.Options{Appender: d, Read: d.ReadDB(), Logger: log, Now: now, Emails: identityEmails,
 			Interval: func() time.Duration { c, cancel := bg(); defer cancel(); return settingsNow(c).GitScan.Std() }})
 		scanner.Store(dm.Scanner)
@@ -387,6 +403,7 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 			dm.Ingester,
 			dm.Poller,
 			dm.Backfill,
+			dm.Codex,
 			dm.Scanner,
 			&sleep.Detector{Appender: d, Logger: log},
 			&store.BackupService{DB: d, Dir: p.Backups, Logger: log,
@@ -465,6 +482,8 @@ type Diagnostics struct {
 	Sync      projections.SyncReport `json:"projection_sync"`
 	// Backfill counts transcript lines read, unknown lines included (WP K).
 	Backfill *claude.BackfillStats `json:"backfill,omitempty"`
+	// Codex is the Codex session-file reader's counters (CODEX-PLAN.md §3.6).
+	Codex *codex.Stats `json:"codex,omitempty"`
 	// Git is the git scanner's per-repo state, with skip reasons (WP K).
 	Git *gitsrc.Report `json:"git,omitempty"`
 	// Panics are the panics recovered in background services since start
@@ -489,6 +508,10 @@ func (dm *Daemon) diagnostics(context.Context) any {
 	if dm.Backfill != nil {
 		b := dm.Backfill.Totals()
 		out.Backfill = &b
+	}
+	if dm.Codex != nil {
+		c := dm.Codex.Totals()
+		out.Codex = &c
 	}
 	if dm.Scanner != nil {
 		r := dm.Scanner.Report()

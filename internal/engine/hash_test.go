@@ -146,19 +146,25 @@ func TestInputsHashIgnoresMCP(t *testing.T) {
 	if a, b := InputsHash(day, time.UTC, in, on), InputsHash(day, time.UTC, in, off); a != b {
 		t.Errorf("mcp.enabled changed the inputs hash: %s vs %s", a, b)
 	}
+	// The codex reader settings are left out the same way.
+	codex := on
+	codex.Codex = model.CodexSettings{Enabled: false, Home: "/elsewhere/.codex"}
+	if a, b := InputsHash(day, time.UTC, in, on), InputsHash(day, time.UTC, in, codex); a != b {
+		t.Errorf("codex settings changed the inputs hash: %s vs %s", a, b)
+	}
 	other := on
 	other.GridMinutes = 6
 	if InputsHash(day, time.UTC, in, on) == InputsHash(day, time.UTC, in, other) {
 		t.Error("grid_minutes no longer changes the inputs hash")
 	}
-	// The hashed JSON is the settings document without "mcp", in field order.
+	// The hashed JSON is the settings document without "mcp" and "codex", in field order.
 	got, err := json.Marshal(hashedSettings{Settings: on})
 	if err != nil {
 		t.Fatal(err)
 	}
 	full, _ := json.Marshal(on)
-	want := strings.Replace(string(full), `,"mcp":{"enabled":true}`, "", 1)
-	if string(got) != want || strings.Contains(string(got), `"mcp"`) {
+	want := strings.Replace(string(full), `,"mcp":{"enabled":true},"codex":{"enabled":true,"home":""}`, "", 1)
+	if string(got) != want || strings.Contains(string(got), `"mcp"`) || strings.Contains(string(got), `"codex"`) {
 		t.Errorf("hashed settings\n%s\nwant\n%s", got, want)
 	}
 }
