@@ -557,6 +557,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/integrations/codex": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Codex session reader status and MCP registration (docs/CODEX-PLAN.md §3.6) */
+        get: operations["getCodexIntegration"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/integrations/codex/mcp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Register or remove tally's MCP server in Codex (codex mcp add|remove) */
+        post: operations["setCodexMCP"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/live": {
         parameters: {
             query?: never;
@@ -1150,6 +1184,95 @@ export interface components {
             end: string;
             /** @description Local start time, HH:MM */
             start: string;
+        };
+        CodexIntegration: {
+            mcp: components["schemas"]["CodexMCP"];
+            reader: components["schemas"]["CodexReader"];
+        };
+        CodexMCP: {
+            /** @description The arguments tally registers */
+            args: string[];
+            /** @description The codex executable */
+            cli?: string;
+            /** @description The binary tally registers */
+            command: string;
+            /** @description The command line of Codex's entry named tally */
+            current?: string;
+            /** @description Why the registration could not be read */
+            error?: string;
+            /** @description Codex's entry runs this install's data directory (maybe from another tally binary) */
+            ours: boolean;
+            /** @description Codex's own enabled flag of its entry named tally */
+            server_enabled: boolean;
+            /**
+             * @description unknown when the codex CLI could not be asked (see error)
+             * @enum {string}
+             */
+            state: "registered" | "not_registered" | "other" | "codex_not_found" | "unknown";
+            /** @description One line, as tally status prints it */
+            summary: string;
+        };
+        CodexMCPBody: {
+            /**
+             * @description register runs codex mcp add tally -- <tally> mcp --data-dir <data>; unregister runs codex mcp remove tally
+             * @enum {string}
+             */
+            action: "register" | "unregister";
+            /** @description Also replace or remove a server named tally that is not this install's (after the user confirmed) */
+            replace?: boolean;
+        };
+        CodexReader: {
+            /** @description The codex.enabled setting */
+            enabled: boolean;
+            /**
+             * Format: int64
+             * @description Files that could not be read since start
+             */
+            errors: number;
+            /**
+             * Format: int64
+             * @description Events appended since start
+             */
+            events: number;
+            /**
+             * Format: int64
+             * @description Session files in the last full scan
+             */
+            files: number;
+            /** @description The Codex home the reader reads */
+            home: string;
+            /** @description Whether the home has a sessions/ or archived_sessions/ directory */
+            home_found: boolean;
+            /**
+             * Format: date-time
+             * @description The newest Codex activity seen
+             */
+            last_activity?: string;
+            /** @description The last file error (file name and error only) */
+            last_error?: string;
+            /**
+             * Format: date-time
+             * @description When the last full scan finished
+             */
+            last_pass?: string;
+            /** @description The highest cli_version in the session files */
+            newest_cli_version?: string;
+            /**
+             * Format: int64
+             * @description Full scans since start
+             */
+            passes: number;
+            /** @description Whether this daemon runs the reader service */
+            running: boolean;
+            /** @description The newest Codex version tally has fixtures for */
+            tested_cli_version: string;
+            /**
+             * Format: int64
+             * @description Threads (session files) with bookkeeping
+             */
+            threads: number;
+            /** @description newest_cli_version is past tested_cli_version: the files are read best-effort */
+            version_untested: boolean;
         };
         CodexSettings: {
             /** @description Read Codex CLI session files (<codex home>/sessions) as activity */
@@ -4513,6 +4636,95 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Failed Dependency */
+            424: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    getCodexIntegration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodexIntegration"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    setCodexMCP: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodexMCPBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodexIntegration"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

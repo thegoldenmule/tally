@@ -31,6 +31,10 @@ type Deps struct {
 	Updates Updater
 	// Plugin backs /api/integrations/claude* (the daemon's plugin manager).
 	Plugin claudeplugin.Manager
+	// Codex backs /api/integrations/codex* (the Codex reader's counters and
+	// the codex CLI wrapper, behind the composition root's adapter,
+	// internal/api/system/codexsvc).
+	Codex Codex
 	// Store backs the system operations and /api/events (store.DB).
 	Store Store
 	// Settings loads the effective settings (daymodel.Builder.Settings).
@@ -106,6 +110,11 @@ func Register(api huma.API, d Deps) {
 	huma.Register(api, huma.Operation{OperationID: "setTranscriptRetention", Method: http.MethodPost, Path: "/api/integrations/claude/retention", Tags: integ,
 		Summary: "Set Claude's cleanupPeriodDays (backs up settings.json)", Errors: []int{400, 422}}, h.setTranscriptRetention)
 
+	huma.Register(api, huma.Operation{OperationID: "getCodexIntegration", Method: http.MethodGet, Path: "/api/integrations/codex", Tags: integ,
+		Summary: "Codex session reader status and MCP registration (docs/CODEX-PLAN.md §3.6)"}, h.getCodexIntegration)
+	huma.Register(api, huma.Operation{OperationID: "setCodexMCP", Method: http.MethodPost, Path: "/api/integrations/codex/mcp", Tags: integ,
+		Summary: "Register or remove tally's MCP server in Codex (codex mcp add|remove)", Errors: []int{409, 424}}, h.setCodexMCP)
+
 	huma.Register(api, huma.Operation{OperationID: "getSystem", Method: http.MethodGet, Path: "/api/system", Tags: sys,
 		Summary: "Version, update status, data directory, database and backups"}, h.getSystem)
 	huma.Register(api, huma.Operation{OperationID: "checkUpdate", Method: http.MethodPost, Path: "/api/system/update/check", Tags: sys,
@@ -138,6 +147,8 @@ type handlers struct {
 	pluginMu sync.Mutex
 	// rebuildMu: one projection rebuild at a time.
 	rebuildMu sync.Mutex
+	// codexMu serialises the Codex MCP actions (a second click is a 409).
+	codexMu sync.Mutex
 }
 
 // ManualCommands are what the user runs themselves when the claude CLI is
