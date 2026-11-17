@@ -257,7 +257,7 @@ There are 25 tools in four tiers. As with any MCP tool, Claude Code asks for you
 | Tool | In plain words |
 |---|---|
 | `status` | tally's version and the server's, the time zone, today, the ISO week, the snap grid, and whether MCP is on. It works while MCP is off |
-| `get_day` | One day: entries, suggestions, gaps, gap marks, conflicts, totals, the status and the count of unresolved items. With `detail: full` it also lists meetings, Claude activity per repo and branch, and commits |
+| `get_day` | One day: entries, suggestions, gaps, gap marks, conflicts, totals, the status and the count of unresolved items. With `detail: full` it also lists meetings, Claude and Codex activity per repo, branch and agent, and commits |
 | `get_week` | One ISO week: each day's status, minutes, unresolved count and time per project |
 | `list_projects` | Clients, projects and tasks with their codes (archived ones on request) |
 | `list_rules` | Rules in priority order, ties, and the repos tally knows |
@@ -329,14 +329,14 @@ Dismissing, restoring, ignoring and showing again check the ids against the day 
 
 The chat version of [Remember this](#remember-this) takes two steps, and you confirm in between:
 
-1. Claude calls `suggest_rule` on an entry or a suggestion. tally drafts the rule from the evidence under it: the Claude activity that overlaps it most gives a repository rule, or a directory rule for work outside git; otherwise the counted meeting that overlaps it most gives a meeting-title rule. The draft maps to the item's project unless you name another one, and it says whether an identical rule already exists.
+1. Claude calls `suggest_rule` on an entry or a suggestion. tally drafts the rule from the evidence under it: the Claude or Codex activity that overlaps it most gives a repository rule, or a directory rule for work outside git; otherwise the counted meeting that overlaps it most gives a meeting-title rule. The draft maps to the item's project unless you name another one, and it says whether an identical rule already exists.
 2. Claude shows you the draft. Once you agree, it calls `create_rule` with it.
 
 Any rule can be tried before it changes anything: Claude creates it **disabled** with a past day to test on (`create_rule` with `enabled: false` and `test_on`), shows you what it would map, then enables it (`update_rule enabled: true`).
 
 #### Broad directory rules
 
-A directory rule matches all Claude activity at or below its folder, repos included. A rule on your home directory would tie with every repo rule under it (leaving that time unmapped) and take over repos that have no rule. So tally treats a directory rule as **broad** when it is `/` (or a drive root), your home directory or a folder above it, or a known repo's root or a folder above one, and it insists on the test-first flow:
+A directory rule matches all Claude and Codex activity at or below its folder, repos included. A rule on your home directory would tie with every repo rule under it (leaving that time unmapped) and take over repos that have no rule. So tally treats a directory rule as **broad** when it is `/` (or a drive root), your home directory or a folder above it, or a known repo's root or a folder above one, and it insists on the test-first flow:
 
 - `suggest_rule` drafts a broad directory rule disabled, with a day to test it on, and a `warning` that names the repos it would also match.
 - `create_rule` refuses to create a broad directory rule enabled, even with `test_on`; create it disabled, look at the matches, then enable it.
