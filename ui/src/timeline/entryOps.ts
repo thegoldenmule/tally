@@ -2,6 +2,8 @@
 // creates, splits, merges and shifts are computed here with intervals.ts for instant feedback, and
 // the same results are sent to the API.
 import type { Entry } from '@/api/types'
+import type { NewEntryFields } from './commands'
+import type { TLBlock } from './model'
 import { MINUTE, formatInstant, nextLine, parseInstant, prevLine, snap, split, type Instant, type Interval } from '@/lib/intervals'
 
 /** What snapping needs: the day's zone and grid, and whether Alt asked for 1-minute precision. */
@@ -163,4 +165,26 @@ export function snapEntries(entries: readonly Entry[], ids: ReadonlySet<string>,
 export function duplicateRange(e: Entry): Interval {
   const i = entryInterval(e)
   return { start: i.end, end: i.end + (i.end - i.start) }
+}
+
+/**
+ * The entry "Create entry" makes from a meeting or activity block: its range snapped to the grid,
+ * the project and task chosen (`chosen`, exactly as the picker shows them; the block's own
+ * mapping when omitted) and, for a meeting, its title as the description. Billable follows the
+ * block's mapping only while the project is the block's.
+ */
+export function entryFromBlock(
+  b: TLBlock,
+  ctx: SnapContext,
+  chosen: { project_id?: string; task_id?: string } = { project_id: b.key?.project_id || undefined, task_id: b.key?.task_id },
+): { range: Interval; fields: NewEntryFields } {
+  return {
+    range: snapRange({ start: b.start, end: b.end }, ctx),
+    fields: {
+      project_id: chosen.project_id,
+      task_id: chosen.task_id,
+      billable: chosen.project_id && chosen.project_id === b.key?.project_id ? b.key.billable : undefined,
+      description: b.kind === 'meeting' ? b.title : undefined,
+    },
+  }
 }
