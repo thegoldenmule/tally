@@ -63,7 +63,7 @@ const (
 	CalendarCalDAV  CalendarSourceKind = "caldav"
 )
 
-// CalendarSource is a configured calendar as shown on the Sources page. It
+// CalendarSource is a configured calendar as shown in Settings → Sources. It
 // never contains the secret (URL or password); only a keyring reference.
 type CalendarSource struct {
 	ID          string             `json:"id"`

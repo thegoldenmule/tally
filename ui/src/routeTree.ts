@@ -20,7 +20,15 @@ export const routeTree = rootRoute.addChildren([
   dayRoute,
   weekRoute,
   liveRoute,
-  settingsRoute.addChildren([settingsIndexRoute, preferencesRoute, projectsRoute, rulesRoute, sourcesRoute, integrationsRoute, systemRoute]),
+  settingsRoute.addChildren([
+    settingsIndexRoute,
+    preferencesRoute,
+    projectsRoute,
+    rulesRoute,
+    sourcesRoute,
+    integrationsRoute,
+    systemRoute,
+    playgroundRoute,
+  ]),
   ...movedRoutes,
-  playgroundRoute,
 ])

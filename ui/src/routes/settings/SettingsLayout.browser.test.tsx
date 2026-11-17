@@ -7,7 +7,7 @@ import { http, HttpResponse } from 'msw'
 import { setupWorker } from 'msw/browser'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 import '@/index.css'
 import type { DayModel } from '@/api/types'
@@ -35,11 +35,16 @@ beforeAll(async () => {
 })
 afterAll(() => worker.stop())
 
-afterEach(() => {
+// Some tests resize the window; every test starts from the same size, whatever ran before it.
+const DEFAULT_VIEWPORT = [1024, 768] as const
+beforeEach(() => page.viewport(...DEFAULT_VIEWPORT))
+
+afterEach(async () => {
   if (root) act(() => root!.unmount())
   host?.remove()
   root = undefined
   host = undefined
+  await page.viewport(...DEFAULT_VIEWPORT)
 })
 
 /** Mounts the app's route tree at `path`; returns its router. */
@@ -130,13 +135,35 @@ describe('the Settings area', () => {
     ['/sources', '/settings/sources', 'Sources'],
     ['/integrations', '/settings/integrations', 'Integrations'],
     ['/system', '/settings/system', 'System'],
+    ['/dev/playground', '/settings/playground', 'Playground'],
   ]
   it.each(moved)('sends the old %s to %s, in place of the old entry', async (from, to, name) => {
     const router = mount(from)
-    await expect.element(page.getByRole('heading', { level: 1, name })).toBeVisible()
+    await expect.element(page.getByRole('heading', { level: 1, name: name === 'Playground' ? 'Developer playground' : name })).toBeVisible()
     expect(router.state.location.pathname).toBe(to)
     expect(router.history.length).toBe(1)
     expect(sideList().getByRole('link', { name }).element().getAttribute('aria-current')).toBe('page')
+    expect(mainNav().getByRole('link', { name: 'Settings' }).element().getAttribute('aria-current')).toBe('page')
+  })
+
+  it.each([
+    ['/settings/', '/settings/preferences', 'Preferences'],
+    ['/settings/rules/', '/settings/rules', 'Rules'],
+  ])('takes %s with a trailing slash to its section', async (from, to, name) => {
+    const router = mount(from)
+    await expect.element(page.getByRole('heading', { level: 1, name })).toBeVisible()
+    expect(router.state.location.pathname.replace(/\/$/, '')).toBe(to)
+    expect(sideList().getByRole('link', { name }).element().getAttribute('aria-current')).toBe('page')
+  })
+
+  it('says when an address under #/settings/ is no section, and keeps the side list', async () => {
+    const router = mount('/settings/nope')
+    await expect.element(page.getByRole('heading', { level: 1, name: 'No such section' })).toBeVisible()
+    expect(page.getByText('#/settings/nope').element().tagName).toBe('CODE')
+    expect(router.state.location.pathname).toBe('/settings/nope')
+    expect(linkNames(sideList().element() as HTMLElement)).toEqual(['Preferences', 'Projects', 'Rules', 'Sources', 'Integrations', 'System', 'Playground'])
+    expect(sideList().element().querySelector('[aria-current="page"]')).toBeNull()
+    expect(mainNav().getByRole('link', { name: 'Settings' }).element().getAttribute('aria-current')).toBe('page')
   })
 
   it('replaces the entry when an old address is followed from inside the app', async () => {

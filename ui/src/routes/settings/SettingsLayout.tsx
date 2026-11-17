@@ -1,6 +1,6 @@
 // The Settings area (PLAN.md §8.1): a side list of its sections beside the section's page. From
 // `md` up the list is a column on the left; below that it wraps as a row above the page.
-import { Link, Outlet } from '@tanstack/react-router'
+import { Link, Outlet, useLocation } from '@tanstack/react-router'
 
 /** The Settings sections, in side-list order. */
 export const SETTINGS_SECTIONS = [
@@ -30,7 +30,7 @@ export function SettingsLayout() {
           ))}
           {import.meta.env.DEV && (
             <li>
-              <Link to="/dev/playground" className={itemClass}>
+              <Link to="/settings/playground" className={itemClass}>
                 Playground
               </Link>
             </li>
@@ -41,5 +41,20 @@ export function SettingsLayout() {
         <Outlet />
       </div>
     </div>
+  )
+}
+
+/** An address under `#/settings/` that is no section: said in the area, with the side list beside it. */
+export function UnknownSection() {
+  const { pathname } = useLocation()
+  return (
+    <section aria-labelledby="page-title" className="mx-auto w-full max-w-3xl p-6">
+      <h1 id="page-title" className="font-heading text-xl font-semibold">
+        No such section
+      </h1>
+      <p className="mt-1 text-sm text-muted-foreground">
+        <code>#{pathname}</code> is not a section of Settings. Choose one from the list.
+      </p>
+    </section>
   )
 }

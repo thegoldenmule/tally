@@ -98,7 +98,7 @@ type TranscriptInfo struct {
 	OldestAvailable   *model.LocalDate `json:"oldest_available,omitempty"`
 }
 
-// Status is the Integrations page model and `tally claude status --json`
+// Status is the model of Settings → Integrations and `tally claude status --json`
 // (PLAN.md §11.4). The JSON keys are snake_case.
 type Status struct {
 	ClaudeCLI             CLIInfo         `json:"claude_cli"`

@@ -39,7 +39,7 @@ var ErrCLINotFound = errors.New("codexcli: codex CLI not found on PATH")
 // TestedVersion is the newest Codex CLI version tally was checked against:
 // the session-file fixtures (testdata/fixtures/codex) and the `codex mcp`
 // syntax above. Session files from a newer cli_version are read
-// best-effort, and the doctor and the Integrations page say so (compare
+// best-effort, and the doctor and Settings → Integrations say so (compare
 // with codex.CompareVersions).
 const TestedVersion = "0.169.0"
 

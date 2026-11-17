@@ -611,7 +611,7 @@ The commands below are the user-facing ones; `tally <command> --help` shows ever
 | `tally claude mcp status` | `mcp: on\|off\|unknown, rendered: yes\|no`, the `.mcp.json` path when the file is rendered, and advice when the two disagree | |
 | `tally mcp` | The MCP server itself, over stdin and stdout. The plugin runs it; you only run it by hand for [another MCP client](#other-mcp-clients-works-unsupported). It starts the daemon when it is down | `--data-dir` |
 
-These run in your shell's environment (your PATH and `CLAUDE_CONFIG_DIR`). `tally claude status` also prints the MCP line, in its text output only: `--json` (and the Integrations page model) has no MCP fields yet, a known gap; use `tally claude mcp status`.
+These run in your shell's environment (your PATH and `CLAUDE_CONFIG_DIR`). `tally claude status` also prints the MCP line, in its text output only: `--json` (and the model behind Settings → Integrations) has no MCP fields yet, a known gap; use `tally claude mcp status`.
 
 **Codex**
 
