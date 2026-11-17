@@ -1,7 +1,7 @@
 // The custom day timeline (PLAN.md §8.2, Appendix A.3): lanes of evidence above the editable
 // timesheet lane, one pointer state machine with setPointerCapture, and a full keyboard model.
 import { announce } from '@react-aria/live-announcer'
-import { CheckCheckIcon, CheckIcon, SquareTerminalIcon, TimerOffIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
+import { CheckCheckIcon, CheckIcon, SquareCodeIcon, SquareTerminalIcon, TimerOffIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useKeyboard } from 'react-aria'
 import { Button as AriaButton, Dialog as AriaDialog, Menu, Popover } from 'react-aria-components'
@@ -11,6 +11,7 @@ import { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-m
 import type { DayModel, Entry, Gap, GridMinutes, Proposal } from '@/api/types'
 import { overlaps, parseInstant, type Instant, type Interval } from '@/lib/intervals'
 import { formatClock, formatDuration, formatRange } from '@/lib/time'
+import { agentName, type Agent } from '@/lib/agents'
 import { canAcceptAll, type BaseVersions, type DayCommands } from './commands'
 import { entryInterval, snapRange, splitPoint, stepMove, stepResize, nextEntry, type SnapContext } from './entryOps'
 import { axisLines, openingScroll, packRows, pct, scrollFor, timeAt, trackWidth, viewWindow, workdayWindow, type Zoom } from './geometry'
@@ -1147,7 +1148,7 @@ export function Timeline(props: TimelineProps) {
                   >
                     <div className="flex min-w-0 flex-col gap-0.5" data-header-content={lane.id}>
                       <span id={laneLabelId(lane)} className="flex min-w-0 items-center gap-1">
-                        {lane.badge && <LaneBadge kind={lane.badge} />}
+                        {lane.agents?.map((a) => <LaneBadge key={a} agent={a} />)}
                         <span className="truncate">{lane.label}</span>
                       </span>
                       {lane.chips.length > 0 && <span className="truncate font-normal">All day: {lane.chips.join(', ')}</span>}
@@ -1489,15 +1490,37 @@ function OffscreenCue(p: { side: 'before' | 'after'; count: number; onPress: () 
   )
 }
 
-/** A project lane's header glyph, tinted with the lane colour: Claude activity. */
-function LaneBadge({ kind }: { kind: 'claude' }) {
+/**
+ * A project lane's header glyph for one agent, tinted with the lane colour: a terminal for Claude,
+ * a code square for Codex. Decorative: the lane's accessible name says which agents worked in it.
+ */
+function LaneBadge({ agent }: { agent: Agent }) {
+  const Icon = agent === 'codex' ? SquareCodeIcon : SquareTerminalIcon
   return (
     <span
       aria-hidden
-      data-badge={kind}
+      data-badge={agent}
+      title={`${agentName(agent)} activity`}
       className="flex size-4 shrink-0 items-center justify-center rounded-sm bg-[color-mix(in_oklch,var(--repo)_22%,transparent)] text-[var(--repo)]"
     >
-      <SquareTerminalIcon className="size-3" strokeWidth={2.25} />
+      <Icon className="size-3" strokeWidth={2.25} />
+    </span>
+  )
+}
+
+/**
+ * A span's agent badge: the agent's name in small capitals at the start of the bar, so the agent
+ * is text, not colour. aria-hidden: the block's accessible name already starts with it ("Codex
+ * activity in …").
+ */
+function AgentBadge({ agents }: { agents: readonly Agent[] }) {
+  return (
+    <span
+      aria-hidden
+      data-agent-badge={agents.join(' ')}
+      className="shrink-0 rounded-[3px] bg-[color-mix(in_oklch,var(--repo)_30%,transparent)] px-1 text-[9px] leading-[14px] font-semibold tracking-wide text-[color-mix(in_oklch,var(--repo)_65%,var(--foreground))] uppercase"
+    >
+      {agents.map(agentName).join(' + ')}
     </span>
   )
 }
@@ -1582,6 +1605,7 @@ function BlockView(p: BlockViewProps) {
   const body = (
     <>
       {conflict && <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0 text-conflict" data-testid="conflict-icon" />}
+      {b.kind === 'span' && b.agents && b.agents.length > 0 && <AgentBadge agents={b.agents} />}
       {b.kind === 'span' && b.variant === 'capped' && <TimerOffIcon aria-hidden className="size-3 shrink-0" />}
       <span className="truncate font-medium">{b.title}</span>
       <span className="truncate opacity-80 tabular-nums">{timeText}</span>

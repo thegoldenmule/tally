@@ -361,6 +361,49 @@ describe('project lanes', () => {
   })
 })
 
+describe('agent badges (Claude and Codex)', () => {
+  // The golden day with a Claude session in acme-api and a Codex session in acme-web at once.
+  const overlap: DayModel = scenarios['claude-codex-overlap'].day
+  const laneOf = (name: string) => host.querySelector<HTMLElement>(`[role=group][aria-label$=" activity in ${name}"]`)!
+  const headerOf = (lane: HTMLElement) => host.querySelector<HTMLElement>(`[data-testid="lane-header-${lane.dataset.laneId}"]`)!
+
+  it('badges each lane and span with its agent, in text as well as a glyph', () => {
+    now = parseInstant('2026-11-03T18:00:00Z')
+    render(overlap)
+    const web = laneOf('acme-web')
+    const api = laneOf('acme-api')
+    expect(web.getAttribute('aria-label')).toBe('Codex activity in acme-web')
+    expect(api.getAttribute('aria-label')).toBe('Claude activity in acme-api')
+    expect(Array.from(headerOf(web).querySelectorAll('[data-badge]')).map((b) => b.getAttribute('data-badge'))).toEqual(['codex'])
+    expect(Array.from(headerOf(api).querySelectorAll('[data-badge]')).map((b) => b.getAttribute('data-badge'))).toEqual(['claude'])
+
+    const webSpans = Array.from(web.querySelectorAll<HTMLElement>('[data-kind="span"]'))
+    expect(webSpans.length).toBeGreaterThan(0)
+    for (const s of webSpans) {
+      expect(s.getAttribute('aria-roledescription')).toBe('Codex activity')
+      expect(s.getAttribute('aria-label')).toMatch(/^Codex activity in acme-web/)
+      expect(s.querySelector('[data-agent-badge]')!.textContent).toBe('Codex')
+    }
+    const apiSpan = api.querySelector<HTMLElement>('[data-kind="span"]')!
+    expect(apiSpan.querySelector('[data-agent-badge]')!.textContent).toBe('Claude')
+    expect(apiSpan.getAttribute('aria-label')).toMatch(/^Claude activity in acme-api/)
+  })
+
+  it('gives a lane holding both agents both glyphs and a name with both', () => {
+    now = parseInstant('2026-11-03T18:00:00Z')
+    const agents = overlap.lanes.agents.map((l) =>
+      l.label === 'acme-web' ? { ...l, blocks: l.blocks.map((b, i) => (b.kind === 'turn' && i === l.blocks.length - 1 ? { ...b, agent: 'claude' as const } : b)) } : l,
+    )
+    render({ ...overlap, lanes: { ...overlap.lanes, agents } })
+    const web = laneOf('acme-web')
+    expect(web.getAttribute('aria-label')).toBe('Claude and Codex activity in acme-web')
+    expect(Array.from(headerOf(web).querySelectorAll('[data-badge]')).map((b) => b.getAttribute('data-badge'))).toEqual(['claude', 'codex'])
+    const badges = Array.from(web.querySelectorAll('[data-agent-badge]')).map((b) => b.textContent)
+    expect(badges.some((t) => t?.includes('Claude'))).toBe(true)
+    expect(badges.some((t) => t?.includes('Codex'))).toBe(true)
+  })
+})
+
 describe('horizontal scroll', () => {
   // The fixture day is in Chicago (CST, UTC-6): 8 am is 14:00Z and 5 pm is 23:00Z. At 8 am–5 pm
   // the workday fills the visible track less a 48 px margin at each end (twice the 24 px

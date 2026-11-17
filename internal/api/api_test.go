@@ -38,6 +38,7 @@ var planOps = []string{
 	"GET /api/repos", "PATCH /api/repos/{id}",
 	"GET /api/integrations/claude", "POST /api/integrations/claude/install", "POST /api/integrations/claude/repair",
 	"POST /api/integrations/claude/uninstall", "POST /api/integrations/claude/retention",
+	"GET /api/integrations/codex", "POST /api/integrations/codex/mcp", // CODEX-PLAN.md §3.6, wp/codex-surface
 	"GET /api/system", "POST /api/system/update/check", "POST /api/system/update/apply", "POST /api/system/update/rollback",
 	"POST /api/system/rebuild", "POST /api/system/purge", "POST /api/system/backup",
 	"GET /api/events", "GET /api/system/doctor", // doctor: WP J, additive

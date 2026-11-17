@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thegoldenmule/tally/internal/api/system"
 	"github.com/thegoldenmule/tally/internal/app"
 	"github.com/thegoldenmule/tally/internal/app/compose"
 	"github.com/thegoldenmule/tally/internal/app/compose/composetest"
@@ -237,6 +238,16 @@ func TestDaemonLiveStreamAndErrors(t *testing.T) {
 	}
 	if c := diag.Codex; c == nil || !c.Enabled || c.Passes == 0 || !strings.HasSuffix(c.Home, "codex-home-test") || c.HomeFound {
 		t.Fatalf("codex diagnostics %+v", c)
+	}
+	// The Integrations Codex panel: the same reader, and (IsolateClaude) a
+	// codex CLI that does not exist, so no real codex runs.
+	var ci system.CodexIntegration
+	if err := d.get("/api/integrations/codex", &ci); err != nil {
+		t.Fatal(err)
+	}
+	if !ci.Reader.Enabled || !ci.Reader.Running || !strings.HasSuffix(ci.Reader.Home, "codex-home-test") || ci.Reader.TestedCLIVersion == "" ||
+		ci.MCP.State != "codex_not_found" || ci.MCP.CLI != "" {
+		t.Fatalf("codex integration %+v", ci)
 	}
 }
 

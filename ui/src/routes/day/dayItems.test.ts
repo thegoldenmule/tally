@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Conflict, DayModel, Entry } from '@/api/types'
 import { scenarios } from '@/mocks/fixtures'
-import { conflictKindText, conflictParties, recentKeys } from './dayItems'
+import { conflictAgentsText, conflictKindText, conflictParties, recentKeys } from './dayItems'
 
 const sample = scenarios['sample:meeting-overlap']
 const day: DayModel = sample.day
@@ -64,5 +64,19 @@ describe('conflictParties', () => {
     const c = day.conflicts.find((x) => x.kind === 'meeting_unmapped')!
     expect(conflictParties(c, day.entries, catalog, tz)).toEqual([])
     expect(conflictKindText(c.kind)).toBe('Meeting without a project')
+  })
+})
+
+describe('conflictAgentsText', () => {
+  it('names the agents of a multitasking conflict’s sessions', () => {
+    const codex = scenarios['codex-meeting'].day
+    const c = codex.conflicts.find((x) => x.kind === 'multitasking')!
+    expect(conflictKindText(c.kind, conflictAgentsText(c, codex))).toBe('Codex during a meeting')
+    const claude = scenarios['meeting-overlap'].day
+    const m = claude.conflicts.find((x) => x.kind === 'multitasking')!
+    expect(conflictKindText(m.kind, conflictAgentsText(m, claude))).toBe('Claude during a meeting')
+    const both = { lanes: { ...codex.lanes, agents: [...codex.lanes.agents, ...claude.lanes.agents] } }
+    expect(conflictAgentsText({ session_ids: [...c.session_ids, ...m.session_ids] }, both)).toBe('Claude and Codex')
+    expect(conflictAgentsText({ session_ids: ['unknown'] }, codex)).toBe('Claude')
   })
 })
