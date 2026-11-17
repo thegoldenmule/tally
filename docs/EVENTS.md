@@ -164,10 +164,10 @@ One relevant line of a Codex session file (session start, turn start/end/abort, 
 | `turn_id?` | string | turn_id of the line |
 | `parent_turn_id?` | string | task_started turn_attribution.parent_turn_id: maps helper activity to the root turn |
 | `at` | time | started_at / completed_at / item ms timestamps, else the line timestamp (UTC) |
-| `cwd?` | string | session_meta, turn_context or CommandExecution cwd |
+| `cwd?` | string | session_meta, turn_context or CommandExecution cwd; the thread's current cwd on turn start/end/abort |
 | `repo_root?` | string | git root of cwd (FindGit) |
 | `repo_id?` | string | model.RepoIDForRoot(repo_root) |
-| `branch?` | string | session_meta.git.branch, else FindGit(cwd) |
+| `branch?` | string | session_meta.git.branch for history in the session's cwd, else FindGit(cwd) |
 | `originator?` | string | session_meta.originator: codex-tui, codex_exec, … |
 | `thread_source?` | string | session_meta.thread_source: user\|subagent |
 | `cli_version?` | string | session_meta.cli_version |

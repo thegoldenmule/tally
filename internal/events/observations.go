@@ -144,8 +144,9 @@ const (
 // CodexRolloutSeenV1 is one relevant line of a Codex session file
 // ($CODEX_HOME/sessions/**/rollout-*.jsonl, or its .jsonl.zst), read by the
 // codex-sessions reader (docs/CODEX-PLAN.md §3.1, §3.2). Stream
-// "codex:<root_thread_id>" ([CodexStream]); envelope source backfill for the
-// first import and rollout afterwards. The event id is a hash of
+// "codex:<root_thread_id>" ([CodexStream]); envelope source backfill for a
+// file's first import in the reader's first full pass (history), rollout
+// otherwise (lines read live). The event id is a hash of
 // (thread_id, ordinal), or of (thread_id, line number, timestamp) when the
 // line has no ordinal, so a re-read appends nothing.
 //
@@ -163,12 +164,16 @@ type CodexRolloutSeenV1 struct {
 	TurnID         string `json:"turn_id,omitempty" doc:"turn_id of the line"`
 	ParentTurnID   string `json:"parent_turn_id,omitempty" doc:"task_started turn_attribution.parent_turn_id: maps helper activity to the root turn"`
 	// At is the exact instant: started_at, completed_at or the item's ms
-	// timestamps when the line has them, else the line timestamp.
-	At       time.Time `json:"at" doc:"started_at / completed_at / item ms timestamps, else the line timestamp (UTC)"`
-	Cwd      string    `json:"cwd,omitempty" doc:"session_meta, turn_context or CommandExecution cwd"`
-	RepoRoot string    `json:"repo_root,omitempty" doc:"git root of cwd (FindGit)"`
-	RepoID   string    `json:"repo_id,omitempty" doc:"model.RepoIDForRoot(repo_root)"`
-	Branch   string    `json:"branch,omitempty" doc:"session_meta.git.branch, else FindGit(cwd)"`
+	// timestamps when the line has them, else the line timestamp. The
+	// line timestamp also stands for a started_at or completed_at in the
+	// same second, as the more precise value.
+	At time.Time `json:"at" doc:"started_at / completed_at / item ms timestamps, else the line timestamp (UTC)"`
+	// Cwd is the line's own cwd; a turn start, end or abort carries the
+	// thread's current one.
+	Cwd      string `json:"cwd,omitempty" doc:"session_meta, turn_context or CommandExecution cwd; the thread's current cwd on turn start/end/abort"`
+	RepoRoot string `json:"repo_root,omitempty" doc:"git root of cwd (FindGit)"`
+	RepoID   string `json:"repo_id,omitempty" doc:"model.RepoIDForRoot(repo_root)"`
+	Branch   string `json:"branch,omitempty" doc:"session_meta.git.branch for history in the session's cwd, else FindGit(cwd)"`
 	// Provenance, from session_meta.
 	Originator   string `json:"originator,omitempty" doc:"session_meta.originator: codex-tui, codex_exec, …"`
 	ThreadSource string `json:"thread_source,omitempty" doc:"session_meta.thread_source: user|subagent"`
