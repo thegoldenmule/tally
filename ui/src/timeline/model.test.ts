@@ -8,7 +8,7 @@ import { parseInstant } from '@/lib/intervals'
 import { scenarios } from '@/mocks/fixtures'
 import { buildLanes, type Catalog, type TLBlock } from './model'
 import type { RepoRef } from './projectLanes'
-import { evidenceFor, proposalEvidence, ruleFrom, withTurns } from './SelectionPanel'
+import { evidenceFor, proposalEvidence, ruleFrom, withTurns } from './evidence'
 
 const TERN = '/Users/x/projects/work/tern-pilot'
 const WT4 = `${TERN}/.claude/worktrees/lmt-4`
