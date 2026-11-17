@@ -72,7 +72,7 @@ const (
 	// SkipNotLocal is a root that is not an absolute local path on this OS
 	// (relative, another OS's form, or a UNC share): git never runs there.
 	SkipNotLocal = "repository root is not a local absolute path"
-	SkipNoEmail  = "no author email known: add one under identity emails (Sources page) or set git config user.email"
+	SkipNoEmail  = "no author email known: add one under identity emails (Settings → Sources) or set git config user.email"
 )
 
 // Options configures a [Scanner].

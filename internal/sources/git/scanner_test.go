@@ -214,7 +214,7 @@ func TestScannerFindsOnlyTheUsersCommits(t *testing.T) {
 	if err := s0.ScanRepos(ctx, idNo); err != nil {
 		t.Fatal(err)
 	}
-	if r := s0.Report().Repos; len(r) != 1 || r[0].Skipped != git.SkipNoEmail {
+	if r := s0.Report().Repos; len(r) != 1 || r[0].Skipped != git.SkipNoEmail || !strings.Contains(r[0].Skipped, "Settings → Sources") {
 		t.Fatalf("no-email repo %+v", r)
 	}
 
