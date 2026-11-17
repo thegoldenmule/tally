@@ -53,8 +53,9 @@ test.describe('the axis at the narrowest timeline', () => {
 })
 
 test.describe('the axis on a fall-back day, one label per repeated hour', () => {
-  // Wide enough to label every hour, too narrow for two zoned labels an hour apart.
-  test.use({ viewport: { width: 1700, height: 900 } })
+  // Wide enough to label every hour, too narrow for two zoned labels an hour apart (the timeline
+  // spans the window's width, less its padding and the lane headers).
+  test.use({ viewport: { width: 1380, height: 900 } })
 
   test('draws one 1 am with both zones in its tooltip when the pair does not fit', async ({ page }) => {
     await openDay(page, '2026-11-01')

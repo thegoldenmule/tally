@@ -585,7 +585,7 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
   4. Timesheet: solid, editable entries. Gap regions are hatched within work hours.
 - **Output section:** Suggested and Timesheet are the output the user acts on; the lanes above are evidence. A "Your day" label in a gap above Suggested, a translucent entry-tinted background (`--lane`, so gridlines show through), a top and left rule and a semibold header set them apart. A lane header's content is measured: with larger text or text spacing the lane grows to fit it (header and track stay one height), and the gap grows with its label.
 - **Suggested header button:** "Accept all" (accessible name "Accept all suggestions") runs the toolbar's command, `accept('all')`, with the same enabled state (`canAcceptAll`: the day is open and offers a suggestion no pending accept or dismiss consumed). In review mode it accepts exactly the suggestions the lane shows, by id ("Accept 2", "Accept 2 shown suggestions"); the toolbar's button still accepts all. It is not a tab stop: the toolbar's button and `A` cover keyboard users.
-- **Right panel (selection):**
+- **Selection panel, under the timeline** (the timeline takes the page's full width; the panel's sections sit in one to three columns by the panel's width; with nothing selected, the day summary beside the conflicts drawer):
   - Project/task picker, description, billable toggle.
   - Start and end time inputs. These are the non-drag alternative required by WCAG 2.5.7.
   - The **evidence list**, explaining why a block is there.
