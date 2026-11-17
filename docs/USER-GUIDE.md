@@ -137,7 +137,7 @@ Give and split work on overlaps and on conflicts with candidate projects; for th
 
 ### Review mode
 
-The **Review** toggle (header) shows only unresolved blocks. "Unresolved" means gaps, conflicts (including needs-a-project), your entries that have no project, and low-confidence suggestions. While it is on, the header's second row says what is left ("3 gaps and 1 conflict left", or that the day is ready to approve); the line has its own room at any window width (in a narrow window the row is a line taller, review mode or not), and when it is cut short, hover for all of it. The toggle's count also shows how many items remain. Approve with the header's **Approve day**, whether or not items remain; press **Review** again to leave review mode. The mode is kept in the address as `?review=1`.
+The **Review** toggle (header) shows only unresolved blocks. "Unresolved" means gaps, conflicts (including needs-a-project), your entries that have no project, and low-confidence suggestions. While it is on, the header's second row says what is left ("3 gaps and 1 conflict left", "Nothing left to resolve: ready to approve", or "This day is approved"); the line has room of its own at any window width (in a window narrower than about 1000 px the row may wrap, review mode or not), and when it is cut short, hover for all of it. The toggle's count also shows how many items remain. Approve with the header's **Approve day**, whether or not items remain; press **Review** again to leave review mode. The mode is kept in the address as `?review=1`.
 
 ### Approve, reopen, export
 

@@ -65,12 +65,13 @@ export function describeUnresolved(u: Unresolved): string {
 
 /**
  * Review mode's one-line summary in the day header: the day is approved, nothing is left (ready to
- * approve), or what is left.
+ * approve), or what is left. Short, since its slot may be narrow; it sits beside the pressed Review
+ * toggle, so it need not say that review mode is on.
  */
 export function reviewSummary(u: Unresolved, approved: boolean): string {
-  if (approved) return 'Review mode. This day is approved.'
-  if (u.count === 0) return 'Review mode. Nothing left to resolve: the day is ready to approve.'
-  return `Review mode: only unresolved items are shown. ${describeUnresolved(u)} left.`
+  if (approved) return 'This day is approved'
+  if (u.count === 0) return 'Nothing left to resolve: ready to approve'
+  return `${describeUnresolved(u)} left`
 }
 
 function plural(n: number, word: string): string {

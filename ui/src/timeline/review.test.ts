@@ -51,12 +51,12 @@ describe('unresolvedItems', () => {
 
   it("review mode's summary: what is left, nothing left, or approved", () => {
     const left = { gaps: [day.gaps[0]], conflicts: day.conflicts, needsProject: [], lowConfidence: [], count: 3 }
-    expect(reviewSummary(left, false)).toBe('Review mode: only unresolved items are shown. 1 gap and 2 conflicts left.')
+    expect(reviewSummary(left, false)).toBe('1 gap and 2 conflicts left')
     const none = { gaps: [], conflicts: [], needsProject: [], lowConfidence: [], count: 0 }
-    expect(reviewSummary(none, false)).toBe('Review mode. Nothing left to resolve: the day is ready to approve.')
+    expect(reviewSummary(none, false)).toBe('Nothing left to resolve: ready to approve')
     // Approved wins over whatever is left.
-    expect(reviewSummary(left, true)).toBe('Review mode. This day is approved.')
-    expect(reviewSummary(none, true)).toBe('Review mode. This day is approved.')
+    expect(reviewSummary(left, true)).toBe('This day is approved')
+    expect(reviewSummary(none, true)).toBe('This day is approved')
   })
 })
 
