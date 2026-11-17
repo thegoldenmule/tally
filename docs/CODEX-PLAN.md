@@ -188,7 +188,7 @@ The turns projector writes Codex rows into the existing tables with `agent = 'co
 
 ### 3.7 UI
 
-- Activity blocks show an agent badge; "Claude turn" labels become "Claude turn" or "Codex turn" from the block's agent.
+- Activity blocks show an agent badge; "Claude turn" labels become "Claude turn" or "Codex turn" from the block's agent. **Superseded by the textless timeline (PLAN.md §8.2):** spans carry no badge and are named "Activity in …"; the lane header's glyphs and the lane's name ("Codex activity in …") say which agents worked there. Turn labels still name the agent.
 - The Live sessions view shows the agent per session.
 - Integrations gets a Codex panel next to Claude's: reader on or off, the status fields from §3.6, and the MCP registration button.
 - Worktree folding (`ui/src/timeline/projectLanes.ts:17`) folds `.claude/worktrees`; Codex's worktree layout is unknown and is a follow-up.

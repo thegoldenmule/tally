@@ -73,7 +73,7 @@ describe('buildLanes project lanes', () => {
     ])
     expect(span.colour).toBe(0)
     expect(span.title).toBe('trex-pilot')
-    expect(span.label).toMatch(/^Claude activity in trex-pilot, .*, 2 turns, 50 min active, 1 commit, maps to No project$/)
+    expect(span.label).toMatch(/^Activity in trex-pilot, .*, 2 turns, 50 min active, 1 commit, maps to No project$/)
     expect(span.turns![1].label).toMatch(/^Claude turn in trex-pilot \(worktree lmt-4\), /)
     // The attention lies under the span: no band.
     expect(trex.underlays).toEqual([])
@@ -239,9 +239,9 @@ describe('spans in a project lane', () => {
     expect(lane.blocks).toHaveLength(1)
     const [span] = lane.blocks
     expect(span.kind).toBe('span')
-    expect(span.roleDescription).toBe('Claude activity')
+    expect(span.roleDescription).toBe('activity')
     expect(span.title).toBe('main, feat')
-    expect(span.label).toMatch(/^Claude activity in trex-pilot on main and feat, .*, 2 turns, 1 h active, maps to /)
+    expect(span.label).toMatch(/^Activity in trex-pilot on main and feat, .*, 2 turns, 1 h active, maps to /)
     expect(span.hover.split('\n')).toEqual(['trex-pilot', 'Branches: main, feat', expect.stringMatching(/ · 2 turns · 1 h active$/), expect.stringMatching(/^Maps to /)])
     expect(span.key).toEqual(P1)
     expect(span.joined).toEqual({ before: false, after: false })
@@ -658,13 +658,13 @@ describe('evidence for an entry', () => {
 describe('buildLanes agents (Claude and Codex)', () => {
   const codex = (start: string, end: string, session: string): ActivityBlock => ({ ...turn(start, end, session), agent: 'codex' })
 
-  it('names a Codex-only lane, its spans and turns after Codex', () => {
+  it('names a Codex-only lane and its turns after Codex; its spans name no agent', () => {
     const [lane] = projectLanes(withLanes([dirLane(TREX, [codex('2026-11-02T15:00:00Z', '2026-11-02T15:30:00Z', 'c1')])], []))
     expect([lane.a11yLabel, lane.agents]).toEqual(['Codex activity in trex-pilot', ['codex']])
     const span = lane.blocks[0]
     expect(span.agents).toEqual(['codex'])
-    expect(span.roleDescription).toBe('Codex activity')
-    expect(span.label).toMatch(/^Codex activity in trex-pilot, /)
+    expect(span.roleDescription).toBe('activity')
+    expect(span.label).toMatch(/^Activity in trex-pilot, /)
     expect(span.turns!.map((b) => [b.roleDescription, b.agents])).toEqual([['Codex turn', ['codex']]])
     expect(span.turns![0].label).toMatch(/^Codex turn in trex-pilot, /)
   })
@@ -679,7 +679,7 @@ describe('buildLanes agents (Claude and Codex)', () => {
     expect([lane.a11yLabel, lane.agents]).toEqual(['Claude and Codex activity in trex-pilot', ['claude', 'codex']])
     expect(lane.blocks).toHaveLength(1)
     const span = lane.blocks[0]
-    expect([span.agents, span.roleDescription]).toEqual([['claude', 'codex'], 'Claude and Codex activity'])
+    expect([span.agents, span.roleDescription]).toEqual([['claude', 'codex'], 'activity'])
     expect(span.turns!.map((b) => b.roleDescription).sort()).toEqual(['Claude turn', 'Codex turn'])
   })
 
@@ -704,9 +704,9 @@ describe('buildLanes agents (Claude and Codex)', () => {
     )
     expect(lane.agents).toEqual(['claude', 'codex'])
     expect(lane.blocks.map((b) => [b.agents, b.roleDescription])).toEqual([
-      [['claude'], 'Claude activity'],
-      [['codex'], 'Codex activity'],
-      [['claude'], 'Claude activity'],
+      [['claude'], 'activity'],
+      [['codex'], 'activity'],
+      [['claude'], 'activity'],
     ])
   })
 
@@ -715,7 +715,7 @@ describe('buildLanes agents (Claude and Codex)', () => {
     expect([lane.a11yLabel, lane.agents, lane.blocks[0].roleDescription, lane.blocks[0].agents]).toEqual([
       'Claude activity in trex-pilot',
       ['claude'],
-      'Claude activity',
+      'activity',
       ['claude'],
     ])
   })

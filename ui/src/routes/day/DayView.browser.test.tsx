@@ -404,7 +404,8 @@ describe('Accept all in the Suggested lane header', () => {
     await loaded()
     const n = day().proposals.length
     const before = localEntries()
-    await userEvent.click(page.getByRole('button', { name: /^Dismiss suggestion: / }).first())
+    await userEvent.click(page.getByRole('button', { name: /^Suggested: / }).first(), { button: 'right' })
+    await userEvent.click(page.getByRole('menuitem', { name: 'Dismiss suggestion' }))
     await expect.element(laneAcceptAll()).toBeEnabled()
     await userEvent.click(laneAcceptAll())
     expect(localEntries()).toBe(before + n - 1)
