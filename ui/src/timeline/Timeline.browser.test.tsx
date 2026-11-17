@@ -708,6 +708,21 @@ describe('horizontal scroll', () => {
     expect(Math.abs(xOf('2026-11-02T14:00:00Z') - (visible().left + MARGIN))).toBeLessThan(1)
   })
 
+  it('at 24 h in a narrow container keeps the day legible and scrolls it itself', () => {
+    host.style.width = '500px'
+    zoom = 'day'
+    remount(day)
+    expect(host.querySelector<HTMLElement>('[data-testid="timeline"]')!.getBoundingClientRect().width).toBeLessThanOrEqual(500)
+    // The track keeps its 35rem minimum, in the timeline's own scroller, under sticky lane names.
+    expect(tracks().getBoundingClientRect().width).toBeCloseTo(35 * 16, 0)
+    expect(scroller().scrollWidth).toBeGreaterThan(scroller().clientWidth)
+    const header = host.querySelector<HTMLElement>('[data-testid="lane-header-timesheet"]')!
+    const at = header.getBoundingClientRect().left
+    act(() => void (scroller().scrollLeft = scroller().scrollWidth))
+    expect(header.getBoundingClientRect().left).toBe(at)
+    expect(xOf(day.end)).toBeCloseTo(visible().right, 0)
+  })
+
   it('fits a narrow container without a second scroller around it', () => {
     host.style.width = '600px'
     remount(day)

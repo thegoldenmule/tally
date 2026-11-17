@@ -83,6 +83,8 @@ const HEADER_AIR_PX = 4
 const AUTO_SCROLL_EDGE_PX = 24
 /** The fastest auto-scroll, px per frame (reached at the edge itself). */
 const AUTO_SCROLL_MAX_PX = 16
+/** The narrowest the track gets at `day` zoom, rem (with the 9rem lane names, the old 44rem minimum). */
+const DAY_MIN_TRACK_REM = 35
 /** Drag auto-scroll arms only after the pointer has stayed this long (ms) in an edge zone. */
 const AUTO_SCROLL_DELAY_MS = 250
 /**
@@ -225,6 +227,12 @@ export function Timeline(props: TimelineProps) {
   const visiblePx = Math.max(0, box.width - box.header)
   const trackPx = trackWidth(view, focus, visiblePx, zoom, WORKDAY_MARGIN_PX)
   const scrolls = zoom === 'work' && visiblePx > 0
+  /**
+   * The track's width at `day` zoom: the visible width, but never under 35rem (the header column is
+   * 9rem, so a rem is its width / 9), so the whole day stays legible; narrower, the timeline's own
+   * scroller scrolls it.
+   */
+  const dayTrackPx = Math.max(visiblePx, (box.header * DAY_MIN_TRACK_REM) / 9)
   const timeOfPx = (px: number) => view.start + (px / trackPx) * (view.end - view.start)
 
   /** The instant at the visible track's left edge, kept across resizes. */
@@ -1075,9 +1083,8 @@ export function Timeline(props: TimelineProps) {
   const menuBlock = menu ? findBlock(lanes, menu.blockId) : undefined
 
   return (
-    // At 24 h the whole day must stay legible, so the timeline keeps a minimum width (the page then
-    // scrolls it); at 8 am–5 pm it scrolls itself and fits any width.
-    <div className={cn('flex flex-col select-none', zoom === 'day' && 'min-w-[44rem]')} data-testid="timeline">
+    // Fits any width: the timeline's own scroller is its only horizontal scroller, at either zoom.
+    <div className="flex min-w-0 flex-col select-none" data-testid="timeline">
       <p id="tl-instructions" className="sr-only">
         Arrow keys move between blocks and lanes. Enter grabs an entry to move or resize it. S splits, M merges with the next
         entry, D duplicates, Delete removes, A accepts a suggestion, G snaps to the grid, N adds an entry. Control or Command Z
@@ -1103,14 +1110,14 @@ export function Timeline(props: TimelineProps) {
           className={cn('grid gap-y-1 pb-1', scrolls && 'w-max')}
           style={
             {
-              gridTemplateColumns: `9rem ${scrolls ? `${trackPx}px` : 'minmax(0,1fr)'}`,
+              gridTemplateColumns: `9rem ${scrolls ? `${trackPx}px` : `minmax(${DAY_MIN_TRACK_REM}rem,1fr)`}`,
               '--tl-section-gap': `${sectionGap}px`,
             } as React.CSSProperties
           }
         >
           {/* Hides the labels scrolled past (the workday's margin keeps 8 am clear of it when the day opens). */}
           <div aria-hidden className={cn('sticky left-0 z-30 h-6', scrolls && 'bg-background')} />
-          <TimeAxis hours={axis.hours} view={view} tz={tz} width={scrolls ? trackPx : visiblePx} />
+          <TimeAxis hours={axis.hours} view={view} tz={tz} width={scrolls ? trackPx : dayTrackPx} />
           <div ref={headerColRef} className="sticky left-0 z-30 flex flex-col bg-background" data-testid="lane-headers">
             {lanes.map((lane) => {
               const output = isOutputLane(lane)
