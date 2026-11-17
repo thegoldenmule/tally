@@ -68,6 +68,28 @@ func (g *gen) transcript() (string, any) {
 	}
 }
 
+// codex is a Codex session-file line (wp/codex-projections): root and
+// helper lines of two sessions over a few turn ids, user and other
+// triggers, with and without a parent turn, cwd and originator.
+func (g *gen) codex() (string, any) {
+	root := g.pick("c1", "c2")
+	c := events.CodexRolloutSeenV1{
+		Kind: events.CodexRolloutKind(g.pick("session", "turn_started", "turn_started", "turn_completed", "turn_aborted",
+			"cwd", "activity", "activity", "activity", "prompt")),
+		ThreadID: root, RootThreadID: root, TurnID: g.pick("", "t1", "t2", "t3"), At: g.at(),
+		Cwd: g.pick("", "/src/api", "/src/api/sub", "/src/web"), Trigger: g.pick("", "user", "user", "auto"),
+		Originator: g.pick("", "codex-tui", "codex_exec"), CommandBlob: g.pick("", "b1"), RolloutPath: "/x/" + root + ".jsonl",
+	}
+	if g.r.IntN(4) == 0 {
+		c.ThreadID, c.ParentThreadID, c.ThreadSource, c.ParentTurnID = root+"-h", root, "subagent", g.pick("", "t1", "t2")
+	}
+	if c.Cwd != "" && g.maybe() {
+		c.RepoRoot = g.pick("/src/api", "/src/web")
+		c.RepoID, c.Branch = model.RepoIDForRoot(c.RepoRoot), "main"
+	}
+	return events.CodexStream(root), c
+}
+
 func (g *gen) entry() (string, any) {
 	id := g.pick("e1", "e2", "e3")
 	s, e := g.at(), g.at()
@@ -203,10 +225,13 @@ func (g *gen) draft(t *testing.T) events.Draft {
 	case 0:
 		stream, data = g.hook()
 	case 1:
-		if g.maybe() {
+		switch g.r.IntN(3) {
+		case 0:
 			stream, data = g.hook()
-		} else {
+		case 1:
 			stream, data = g.transcript()
+		default:
+			stream, data = g.codex()
 		}
 	case 2:
 		stream, data = g.entry()

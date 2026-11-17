@@ -1,10 +1,13 @@
 // Package sessions is the sessions projector (PLAN.md §5.4): one row per
-// Claude Code session id seen in claude.hook events.
+// Claude Code session id seen in claude.hook events, and one per Codex
+// session (root thread id) seen in codex.rollout_seen events
+// (docs/CODEX-PLAN.md §3.4).
 package sessions
 
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"github.com/thegoldenmule/tally/internal/events"
@@ -26,11 +29,14 @@ func New() Projector { return Projector{} }
 // Name implements projections.Projector.
 func (Projector) Name() string { return Name }
 
-// SchemaVersion implements projections.Projector.
-func (Projector) SchemaVersion() int { return 1 }
+// SchemaVersion implements projections.Projector. Version 2
+// (wp/codex-projections) adds codex.rollout_seen.
+func (Projector) SchemaVersion() int { return 2 }
 
 // Handles implements projections.Projector.
-func (Projector) Handles() []string { return []string{events.TypeClaudeHook} }
+func (Projector) Handles() []string {
+	return []string{events.TypeClaudeHook, events.TypeCodexRolloutSeen}
+}
 
 // Tables implements projections.Projector.
 func (Projector) Tables() []string { return []string{"sessions"} }
@@ -43,6 +49,9 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 	v, err := pjutil.Decode(env)
 	if err != nil {
 		return err
+	}
+	if c, ok := v.(events.CodexRolloutSeenV1); ok {
+		return codex(ctx, projections.Queries(ctx, tx), env, c)
 	}
 	h, ok := v.(events.ClaudeHookV1)
 	if !ok || h.SessionID == "" {
@@ -104,6 +113,51 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 		} else if ended != nil && at.After(*ended) {
 			s.EndedAt, s.EndReason = sql.NullString{}, ""
 		}
+	}
+	return q.UpsertSession(ctx, db.UpsertSessionParams(s))
+}
+
+// codex applies one Codex line to its root thread's session (agent codex).
+// started_at and first_cwd come from the earliest line, last_seen_at from
+// the latest. surface (the originator) and attended come from the root
+// thread's session line, so they do not depend on ingest order. Codex
+// writes no session end, so ended_at stays empty: the Live view ages the
+// session out after LiveHorizon. transcript_path stays empty (it lists
+// Claude transcripts for the backfill).
+func codex(ctx context.Context, q *db.Queries, env events.Envelope, c events.CodexRolloutSeenV1) error {
+	if c.RootThreadID == "" {
+		return nil
+	}
+	at := c.At
+	if at.IsZero() {
+		at = env.OccurredAt
+	}
+	ts := pjutil.Time(at)
+	s, err := q.GetSession(ctx, c.RootThreadID)
+	switch {
+	case pjutil.NotFound(err):
+		s = db.Session{SessionID: c.RootThreadID, StartedAt: ts, LastSeenAt: ts, FirstCwd: c.Cwd}
+	case err != nil:
+		return err
+	}
+	s.Agent = string(model.AgentCodex)
+	root := c.ParentThreadID == "" && c.ThreadSource != "subagent" && (c.ThreadID == "" || c.ThreadID == c.RootThreadID)
+	sessionLine := c.Kind == events.CodexKindSession && root
+	if ts < s.StartedAt {
+		s.StartedAt = ts
+		if c.Cwd != "" {
+			s.FirstCwd = c.Cwd
+		}
+	}
+	if s.FirstCwd == "" {
+		s.FirstCwd = c.Cwd
+	}
+	if ts > s.LastSeenAt {
+		s.LastSeenAt = ts
+	}
+	if sessionLine && c.Originator != "" {
+		s.Surface = c.Originator
+		s.Attended = sql.NullInt64{Int64: pjutil.Int(!strings.Contains(strings.ToLower(c.Originator), "exec")), Valid: true}
 	}
 	return q.UpsertSession(ctx, db.UpsertSessionParams(s))
 }
