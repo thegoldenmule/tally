@@ -15,7 +15,7 @@ import type { DayCommands } from './commands'
 import { entryFromBlock, entryInterval, nextEntry, splitPoint, type SnapContext } from './entryOps'
 import { evidenceFor, evidenceItems, proposalEvidence, type EvidenceItem } from './evidence'
 import { DescriptionField, EvidenceList, ProjectPicker, RememberThis, TimeField, type OnRemember } from './fields'
-import { entryIdOf, entryProjectLabel, gapMarkText, keyLabel, proposalIdOf, type Catalog, type TLBlock, type TLLane } from './model'
+import { entryIdOf, entryProjectLabel, gapMarkText, keyLabel, listText, proposalIdOf, type Catalog, type TLBlock, type TLLane } from './model'
 
 /** How many evidence rows an entry's popover lists before "and N more". */
 export const EVIDENCE_CAP = 5
@@ -164,6 +164,8 @@ export function EntryDetails(p: BlockDetailsProps) {
   const tz = p.day.timezone
   const entry = p.entries.find((e) => e.id === entryIdOf(p.block.id))
   const [rangeError, setRangeError] = useState<string>()
+  const splitWhyId = useId()
+  const mergeWhyId = useId()
   if (!entry) return null
   const range = entryInterval(entry)
   const ctx = snapContext(p.day, p.gridMinutes)
@@ -261,10 +263,22 @@ export function EntryDetails(p: BlockDetailsProps) {
         onRemember={p.onRemember}
       />
       <div role="group" aria-label="Entry actions" className="flex flex-wrap gap-1.5 border-t pt-3">
-        <Button size="sm" variant="outline" isDisabled={p.readOnly || at === undefined} onPress={() => at !== undefined && void p.commands.split(entry.id, at)}>
+        <Button
+          size="sm"
+          variant="outline"
+          isDisabled={p.readOnly || at === undefined}
+          aria-describedby={!p.readOnly && at === undefined ? splitWhyId : undefined}
+          onPress={() => at !== undefined && void p.commands.split(entry.id, at)}
+        >
           Split
         </Button>
-        <Button size="sm" variant="outline" isDisabled={p.readOnly || !next} onPress={() => next && void p.commands.merge(entry.id, next.id)}>
+        <Button
+          size="sm"
+          variant="outline"
+          isDisabled={p.readOnly || !next}
+          aria-describedby={!p.readOnly && !next ? mergeWhyId : undefined}
+          onPress={() => next && void p.commands.merge(entry.id, next.id)}
+        >
           Merge with next
         </Button>
         <Button size="sm" variant="outline" isDisabled={p.readOnly} onPress={() => void p.commands.duplicate(entry.id)}>
@@ -281,6 +295,17 @@ export function EntryDetails(p: BlockDetailsProps) {
         >
           Delete
         </Button>
+        {/* Why Split or Merge is off, in the Timeline's words (not on an approved day: the note says why). */}
+        {!p.readOnly && at === undefined && (
+          <p id={splitWhyId} className="basis-full text-xs text-muted-foreground" data-testid="split-why">
+            This entry is too short to split.
+          </p>
+        )}
+        {!p.readOnly && !next && (
+          <p id={mergeWhyId} className="basis-full text-xs text-muted-foreground" data-testid="merge-why">
+            There is no later entry to merge with.
+          </p>
+        )}
       </div>
     </Body>
   )
@@ -358,7 +383,8 @@ function ClassifyAndCreate({ p, evidence }: { p: BlockDetailsProps; evidence: TL
   const [projectId, setProjectId] = useState(b.key?.project_id || undefined)
   const [taskId, setTaskId] = useState(b.key?.task_id)
   const create = async () => {
-    const { range, fields } = entryFromBlock(b, snapContext(p.day, p.gridMinutes), projectId, taskId)
+    // Exactly what the picker shows, as "Remember this" does.
+    const { range, fields } = entryFromBlock(b, snapContext(p.day, p.gridMinutes), { project_id: projectId, task_id: taskId })
     p.close()
     const id = await p.commands.create(range, fields)
     if (id) p.onCreated?.(id, b)
@@ -407,8 +433,17 @@ export function ActivityDetails(p: BlockDetailsProps) {
             <dd className="break-words">{branches.join(', ')}</dd>
           </>
         )}
-        <dt className="text-muted-foreground">Maps to</dt>
-        <dd>{b.key?.project_id ? keyLabel(b.key, p.catalog) : 'No single project (its time is shared)'}</dd>
+        {b.key || !b.maps?.length ? (
+          <>
+            <dt className="text-muted-foreground">Maps to</dt>
+            <dd>{keyLabel(b.key, p.catalog)}</dd>
+          </>
+        ) : (
+          <>
+            <dt className="text-muted-foreground">Split between</dt>
+            <dd>{listText(b.maps.map((k) => keyLabel(k, p.catalog)))}</dd>
+          </>
+        )}
       </dl>
       <ConflictLine block={b} day={p.day} />
       {commits.length > 0 && (
@@ -416,9 +451,13 @@ export function ActivityDetails(p: BlockDetailsProps) {
           <ul className="flex flex-col gap-1">
             {commits.slice(0, COMMIT_CAP).map((c) => {
               const m = c.ref as CommitMarker
+              const at = formatClockAt(c.start, tz)
+              // A long subject truncates; the sha and the time stay whole.
               return (
-                <li key={c.id} className="min-w-0 truncate text-xs" title={m.subject}>
-                  <code className="font-mono">{m.sha.slice(0, 7)}</code> {m.subject} <span className="text-muted-foreground tabular-nums">{formatClockAt(c.start, tz)}</span>
+                <li key={c.id} className="flex min-w-0 gap-1.5 text-xs" title={`${m.subject} · ${at}`}>
+                  <code className="shrink-0 font-mono">{m.sha.slice(0, 7)}</code>
+                  <span className="min-w-0 flex-1 truncate">{m.subject}</span>
+                  <span className="shrink-0 text-muted-foreground tabular-nums">{at}</span>
                 </li>
               )
             })}
