@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Name** | `tally`: binary `tally` (`tally.exe` on Windows), data directory `tally`, Claude plugin `tally@tally-local` |
-| **Updated** | 2026-11-13 (MCP catch-up, `docs/MCP-PLAN.md` §11) |
-| **Status** | Phases 0 to 5 merged; v0.1.0 is ready to be tagged by the owner (§12.5, `docs/RELEASING.md`). See the status notes in §15.3. The MCP server (`tally mcp`) has its own plan, `docs/MCP-PLAN.md`; its status is in §15.3 |
+| **Updated** | 2026-11-17 (Codex catch-up, `docs/CODEX-PLAN.md` §7 item 6); 2026-11-13 (MCP catch-up, `docs/MCP-PLAN.md` §11) |
+| **Status** | Phases 0 to 5 merged; v0.1.0 is ready to be tagged by the owner (§12.5, `docs/RELEASING.md`). See the status notes in §15.3. The MCP server (`tally mcp`) has its own plan, `docs/MCP-PLAN.md`, and so does Codex as a second coding-agent source, `docs/CODEX-PLAN.md`; their status is in §15.3 |
 | **Scope** | Everything except the Bizinta integration, which gets a seam (§18) and nothing more |
 | **Audience** | Implementing agents and their orchestrator |
 
@@ -23,8 +23,8 @@
 ## 1. Goals, non-goals, constraints
 
 ### Goals
-1. **Capture** Claude Code activity across every repo on the machine through user-scope hooks, without slowing Claude down.
-2. **Infer** a best-guess timesheet per day from Claude activity, calendar meetings, git commits and system sleep.
+1. **Capture** Claude Code activity across every repo on the machine through user-scope hooks, without slowing Claude down. Codex CLI activity is read from Codex's own session files, with no hooks (§7.6, CODEX-PLAN.md).
+2. **Infer** a best-guess timesheet per day from coding-agent activity (Claude Code, Codex), calendar meetings, git commits and system sleep.
 3. **Review** in a local web UI: lanes of evidence above an editable timesheet lane. Users drag, resize, split, merge and shift blocks that snap to a configurable grid (15 minutes by default), and fill gaps and resolve conflicts.
 4. **Approve** days and export approved entries (CSV and JSON now; Bizinta later).
 5. **Operate** as a single self-contained, self-updating binary on Windows, macOS and Linux, with a visible and repairable Claude hook install and version.
@@ -36,7 +36,7 @@
 - No cloud or web Claude sessions. User-level hooks cannot see them.
 - No OAuth calendar providers or macOS EventKit. These are Phase 6.
 - No LLM-written descriptions. `claude -p` would send work summaries to Anthropic, which breaks the local-only rule. Descriptions come from deterministic templates (§6.5); opt-in summaries are a Phase 6 item.
-  - **MCP is not this.** `tally mcp` (MCP-PLAN.md) lets the user's own Claude client read and edit the timesheet when the user asks it to. tally still calls no LLM: Claude Code sends the tool results to the user's model provider, as part of a conversation the user started. It is on with the Claude plugin and has an off switch (`mcp.enabled`, Appendix B).
+  - **MCP is not this.** `tally mcp` (MCP-PLAN.md) lets the user's own Claude client read and edit the timesheet when the user asks it to. tally still calls no LLM: Claude Code sends the tool results to the user's model provider, as part of a conversation the user started. It is on with the Claude plugin and has an off switch (`mcp.enabled`, Appendix B). `tally install` also registers it with Codex (`codex mcp add`) when the `codex` CLI is found; the same switch applies there (CODEX-PLAN.md §3.6).
 - No code-signing certificates (Apple Developer ID, Windows Azure Artifact Signing). Binaries are unsigned in v1 (§12.4). EventKit in Phase 6 will need Apple signing.
 
 ### Hard constraints
@@ -44,7 +44,8 @@
   - fetching calendar data from the user's own calendar provider;
   - fetching update artifacts from the configured update source.
   Both are enforced in code by an egress allowlist (§10.6).
-  - **MCP:** `tally mcp` adds no egress of its own (it talks only to the loopback API). What its tools return enters the user's Claude conversation, so Claude Code sends it to the user's model provider (MCP-PLAN.md §7). Blob text never does.
+  - **MCP:** `tally mcp` adds no egress of its own (it talks only to the loopback API). What its tools return enters the user's Claude (or Codex) conversation, so Claude Code (or Codex) sends it to the user's model provider (MCP-PLAN.md §7). Blob text never does.
+  - **Codex:** the session-file reader opens no network connection. tally runs the `codex` CLI only for `codex mcp get|list|add|remove` (CODEX-PLAN.md §3.6).
 - **No telemetry.** The UI loads nothing from a CDN.
 - **The hook never blocks or alters Claude.**
   - It is async on every event except `SessionStart` and `SessionEnd`. Those two are sync, and the hook must finish in well under 1.5 s (C0: async is allowed there, but an async hook still running when the process exits can be killed).
@@ -67,6 +68,7 @@ flowchart LR
   subgraph Daemon["tally daemon (127.0.0.1)"]
     ING[spool ingester] --> ES[("SQLite<br/>events (append-only)")]
     BF[transcript backfill] --> ES
+    CDX[Codex session reader] --> ES
     CAL[calendar poller] --> ES
     GIT[git scanner] --> ES
     SYS[sleep detector] --> ES
@@ -79,6 +81,7 @@ flowchart LR
     PLG[Claude plugin manager] -.-> ES
   end
   SP --> ING
+  CXF[("~/.codex/sessions/**")] -- "read only" --> CDX
   API <--> UI["Web UI (embedded SPA)<br/>timeline editor"]
   CAL -. "ICS / CalDAV (provider only)" .-> NET((network))
   UPD -. "signed releases" .-> NET
@@ -282,7 +285,7 @@ Unknown payload fields are kept on purpose, so new Claude Code fields are captur
 CREATE TABLE events (
   seq            INTEGER PRIMARY KEY AUTOINCREMENT,
   id             TEXT    NOT NULL UNIQUE,      -- ULID; idempotency key (spool id for hook events)
-  stream         TEXT    NOT NULL,             -- 'session:<uuid>', 'entry:<ulid>', 'day:2026-11-02', 'calendar:<src>', 'settings', 'system'
+  stream         TEXT    NOT NULL,             -- 'session:<uuid>', 'codex:<root thread>', 'entry:<ulid>', 'day:2026-11-02', 'calendar:<src>', 'settings', 'system'
   stream_version INTEGER NOT NULL,
   type           TEXT    NOT NULL,             -- e.g. 'claude.hook', 'entry.created'
   type_version   INTEGER NOT NULL DEFAULT 1,
@@ -337,6 +340,7 @@ CREATE TABLE projection_checkpoints (name TEXT PRIMARY KEY, last_seq INTEGER NOT
 |---|---|---|
 | `claude.hook` | `session:<id>` | Normalized fields (`hook_event`, `session_id`, `prompt_id`, `cwd`, `transcript_path`, `repo_root`, `repo_id`, `branch`, `detached`, `permission_mode`, `effort`, `model`, `tool_name`, `tool_use_id`, `file_paths[]`, `duration_ms`, `is_interrupt`, `agent_id`, `agent_type`, `agent_transcript_path`, `source`, `reason`, `notification_type`, `old_cwd`, `new_cwd`, `trigger`, `stop_error` (the `StopFailure` enum), `hook_version`, `plugin_version`, `received_at`, `entrypoint`, `attended`), plus blob **ids** `prompt_blob`/`command_blob`/`assistant_blob`/`error_blob`/`error_details_blob`/`compact_summary_blob`/`custom_instructions_blob` (one per spool `text` field) and `raw_blob` (the redacted `payload`, which has no free text). Field docs: `tally events types` |
 | `claude.transcript_seen` | `session:<id>` | Backfill: `uuid`, `timestamp`, `type`, `cwd`, `git_branch`, `entrypoint`, `version`. Deduplicated against hook events (§7.2) |
+| `codex.rollout_seen` | `codex:<root thread id>` | One relevant line of a Codex session file (§7.6, CODEX-PLAN.md §3.2; CCR CODEX-1): `kind` (`session`, `turn_started`, `turn_completed`, `turn_aborted`, `cwd`, `activity`, `prompt`), `thread_id`, `root_thread_id`, `parent_thread_id`, `turn_id`, `parent_turn_id`, `at`, `cwd`, `repo_root`, `repo_id`, `branch`, `originator`, `thread_source`, `cli_version`, `trigger`, `rollout_path`, plus blob **ids** `prompt_blob`/`command_blob`/`assistant_blob`. Envelope source `backfill` on a file's first import, `rollout` after; id `codex:` + a hash of the file key and the line's ordinal (or its line number and timestamp) |
 | `repo.discovered` | `repo:<repo_id>` | `root`, `remote_url` (from `.git/config`), `name`, `user_email` (from `git -C <root> config user.email`, which includes the global config) |
 | `repo.updated` | `repo:<repo_id>` | `ignored` (the user's ignore toggle, `PATCH /api/repos/{id}`). `repo_id` = `model.RepoIDForRoot(root)`: the first 16 hex characters of SHA-256 over the cleaned, slash-separated root |
 | `git.commit_seen` | `repo:<repo_id>` | `sha`, `author_time`, `committer_time`, `subject`, `files_changed`, `author_email` |
@@ -378,7 +382,7 @@ Package `internal/projections` (framework, owned by B). Each projector declares 
 `tally rebuild [--projection x]` does the same manually, with the daemon stopped or through `POST /api/system/rebuild`.
 
 **Where tables live.** Projection tables are created and changed **only by goose migrations**, because sqlc reads the schema from the migrations. Rebuild deletes rows; it never drops tables. File-level ownership keeps parallel tracks apart:
-- Each WP adds its own migration files, named `<timestamp>_<wp>_<name>.sql` (`goose create`, no `-s`), in `internal/store/migrations/`. The integrator renumbers them with `goose fix` into sequential `<NNNNN>_<wp>_<name>.sql` at merge; Phase 3 made the Phase 2 files `00002_f_calendar`, `00003_b_projections` and `00004_a_integration`. A migration is never renumbered after a release ships it. Implemented as: `00001_init`, `00002_f_calendar`, `00003_b_projections`, `00004_a_integration`, `00005_h_undo_index` (partial indexes on `events.correlation_id` and `causation_id` for undo/redo), `00006_k_sources` (the `commits` and `backfill_offsets` tables, below), `00007_f_allow_private` (`calendar_sources.allow_private`) and `00008_p5perf_prompt_fact_indexes` (partial indexes over prompt facts in `turn_facts`).
+- Each WP adds its own migration files, named `<timestamp>_<wp>_<name>.sql` (`goose create`, no `-s`), in `internal/store/migrations/`. The integrator renumbers them with `goose fix` into sequential `<NNNNN>_<wp>_<name>.sql` at merge; Phase 3 made the Phase 2 files `00002_f_calendar`, `00003_b_projections` and `00004_a_integration`. A migration is never renumbered after a release ships it. Implemented as: `00001_init`, `00002_f_calendar`, `00003_b_projections`, `00004_a_integration`, `00005_h_undo_index` (partial indexes on `events.correlation_id` and `causation_id` for undo/redo), `00006_k_sources` (the `commits` and `backfill_offsets` tables, below), `00007_f_allow_private` (`calendar_sources.allow_private`), `00008_p5perf_prompt_fact_indexes` (partial indexes over prompt facts in `turn_facts`) and `00009_codex_contracts` (an `agent` column, default `claude`, on `turns`, `turn_facts`, `interactions` and `sessions`, and the `codex_offsets` table; CCR CODEX-1).
 - Each WP keeps its own query file, `internal/store/queries/<wp>.sql`.
 - Each projector's Go code lives in its own package.
 - Trigger bodies need `-- +goose StatementBegin` / `-- +goose StatementEnd`.
@@ -386,7 +390,7 @@ Package `internal/projections` (framework, owned by B). Each projector declares 
 | Projection | Tables | Projector owner |
 |---|---|---|
 | sessions | `sessions(session_id, started_at, ended_at, last_seen_at, surface, first_cwd, plugin_version_last)` | B |
-| turns | `turns(session_id, prompt_id, started_at, ended_at NULL, end_kind, last_heartbeat_at, repo_id, branch, attended, tool_count, subagent_count, file_paths_json, cwd_changes_json, source)`. Facts only: `ended_at` is set only by a matching `Stop`/`StopFailure`; the engine closes the rest (§6.1 step 1) from the session's prompts, `SessionEnd` and `idle_prompt` interactions. **Implemented as:** a companion `turn_facts` table holds the hook and transcript events of each `(session_id, prompt_id)` and the `turns` row is recomputed from them, so the projection does not depend on ingest order; `interactions` holds the human-presence events. **Schema version 2** (WP K) adds the `transcript.prompt` and `transcript.heartbeat` facts: a transcript prompt starts a turn only when no hook `UserPromptSubmit` covers it (`source = backfill`), deduplicated by `promptId` first and by ±2 s on the same session otherwise. Appending a Stop or heartbeat that sorts after every fact of its turn updates the row incrementally (WP P5-perf); anything else recomputes | B, K |
+| turns | `turns(session_id, prompt_id, started_at, ended_at NULL, end_kind, last_heartbeat_at, repo_id, branch, attended, tool_count, subagent_count, file_paths_json, cwd_changes_json, source)`. Facts only: `ended_at` is set only by a matching `Stop`/`StopFailure`; the engine closes the rest (§6.1 step 1) from the session's prompts, `SessionEnd` and `idle_prompt` interactions. **Implemented as:** a companion `turn_facts` table holds the hook and transcript events of each `(session_id, prompt_id)` and the `turns` row is recomputed from them, so the projection does not depend on ingest order; `interactions` holds the human-presence events. **Schema version 2** (WP K) adds the `transcript.prompt` and `transcript.heartbeat` facts: a transcript prompt starts a turn only when no hook `UserPromptSubmit` covers it (`source = backfill`), deduplicated by `promptId` first and by ±2 s on the same session otherwise. Appending a Stop or heartbeat that sorts after every fact of its turn updates the row incrementally (WP P5-perf); anything else recomputes. **Schema version 3** (`wp/codex-projections`) adds Codex turns from `codex.rollout_seen` (`agent = 'codex'`, `source = rollout`, `end_kind` `stop` or `interrupted`; CODEX-PLAN.md §3.4, `docs/handoffs/codex-projections.md`) | B, K, Codex |
 | repos | `repos(id, root, remote_url, name, user_email, first_seen, last_seen, ignored)` | B |
 | entries | `entries(id, version, date, start, end, project_id, task_id, description, billable, origin, deleted)` | B (projector); H (command handlers) |
 | days | `days(date, status, approved_at, entries_hash)`, `gap_marks(gap_id, date, start, end, kind, deleted)` | B |
@@ -395,12 +399,13 @@ Package `internal/projections` (framework, owned by B). Each projector declares 
 | calendar | `calendar_sources(…)`, `calendar_events(occurrence_key, source_id, start, end, all_day, title, status, my_rsvp, transparency, organizer_is_me, attendee_count, meeting_url, hash)` | F |
 | commits | `commits(repo_id, sha, author_time, committer_time, subject, files_changed_json, author_email)`, primary key `(repo_id, sha)`, index on `author_time` (`00006_k_sources`) | K |
 | backfill | `backfill_offsets(path, offset, size, mtime, head_hash, prompt_id, scanned_at)` (`00006_k_sources`; bookkeeping, not event-derived, so a rebuild keeps it). `head_hash` is the SHA-256 of the first (up to 4 KiB) bytes read and detects a rewritten file that did not get shorter; `prompt_id` is the turn key of the last prompt read, so lines after the offset still join their turn | K |
+| codex | `codex_offsets(thread_id, path, offset, last_ordinal, size, mtime, head_hash, open_turn_id, scanned_at)` (`00009_codex_contracts`; bookkeeping, kept by a rebuild like `backfill_offsets`). `thread_id` is the key from the file name (`<thread>` or `<thread>_<rollout id>`) | Codex |
 | integration | `claude_integration(…)` (latest status snapshot) | A |
 
 Engine proposals are **not stored**. They are computed on demand (§6) and cached in memory, keyed by an inputs hash.
 
 ### 5.5 Privacy, retention, backups
-- Every spool `text` field (prompt, command, last_assistant_message, error, error_details, compact_summary, custom_instructions) lives in `blobs`, not in event data. Events reference blobs by a **random ULID id**, never a content hash (a hash in the append-only log would outlive the purge), and there is no dedupe. A blob's `created_at` is its event's `occurred_at`. `tally purge --kind prompt --before <date>` and `prompt_retention_days` (default 90; it purges **every** text kind) delete blobs by `created_at`. Events remain, and projections tolerate missing blobs. **Implemented as:** the redacted `hook_payload` blobs are purged with text retention too, `rollback-*` and `failed-*` backups are pruned with text retention and removed by `tally purge`, a purge runs a WAL checkpoint afterwards, `--before` may not be in the future, and the time of the last purge is kept in `<data>/purge-state.json` (reported as `last_purge` by `GET /api/system`).
+- Every spool `text` field (prompt, command, last_assistant_message, error, error_details, compact_summary, custom_instructions) lives in `blobs`, not in event data. The Codex reader stores a turn's prompt, each command and the last assistant message the same way, only for lines inside the retention window (CODEX-PLAN.md §3.3). Events reference blobs by a **random ULID id**, never a content hash (a hash in the append-only log would outlive the purge), and there is no dedupe. A blob's `created_at` is its event's `occurred_at`. `tally purge --kind prompt --before <date>` and `prompt_retention_days` (default 90; it purges **every** text kind) delete blobs by `created_at`. Events remain, and projections tolerate missing blobs. **Implemented as:** the redacted `hook_payload` blobs are purged with text retention too, `rollback-*` and `failed-*` backups are pruned with text retention and removed by `tally purge`, a purge runs a WAL checkpoint afterwards, `--before` may not be in the future, and the time of the last purge is kept in `<data>/purge-state.json` (reported as `last_purge` by `GET /api/system`).
 - Backups:
   - Daily `VACUUM INTO backups/daily-YYYY-MM-DD.db`, keeping 7.
   - `backups/pre-migrate-<schema_from>-<schema_to>.db` **whenever migrations are pending at startup**, however the binary got there (self-update, manual copy, reinstall).
@@ -558,6 +563,12 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
 - Do not compare against Go's monotonic clock. Whether it pauses during sleep differs by OS: on Windows it may include sleep time.
 - This works on all three OSes, but only while the daemon runs.
 
+### 7.6 Codex session files (package `internal/sources/codex`; separate plan: docs/CODEX-PLAN.md)
+- The `codex-sessions` service reads `<codex home>/sessions` and `archived_sessions` (`codex.home`, else `$CODEX_HOME`, else `~/.codex`), plain `.jsonl` and `.jsonl.zst`. fsnotify on today's and yesterday's folders (1 s debounce per file) plus a full rescan every 2 minutes. It needs no install step and is off while `codex.enabled` is false.
+- Each relevant line becomes a `codex.rollout_seen` event (§5.3); per-file cursors live in `codex_offsets` (§5.4). Helper threads add activity to their root turn and never make turns.
+- The turns, sessions and repos projectors write Codex rows with `agent = 'codex'`; the engine is agent-neutral (`Turn.Agent`, `ActivityBlock.Agent`, `Lanes.Agents`). A Codex turn end with source `rollout` nudges the git scan like a `Stop` (§7.4).
+- The format is internal to Codex: unknown line and item types are skipped and counted, and the doctor warns past `codexcli.TestedVersion` (0.169.0).
+
 ---
 
 ## 8. Web UI
@@ -567,11 +578,11 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
 |---|---|
 | `#/day/:date` (home = today) | The timeline editor (§8.2) and review |
 | `#/week/:isoWeek` | Days × projects totals, day status chips, unresolved counts; click through to a day |
-| `#/live` | What is being tracked right now: open sessions, repo, branch, turn timer, last hook event, plugin version per session |
+| `#/live` | What is being tracked right now: open Claude and Codex sessions with an agent badge, repo, branch, turn timer, last hook event, plugin version per Claude session |
 | `#/projects` | Clients, projects and tasks catalog (with `external_refs` for later). Internal non-billable work (admin, learning) is ordinary projects with `billable=false`. Archive is reversible: "Show archived" lists archived items with an Unarchive action |
 | `#/rules` | Rule list, priority ordering, test a rule against a past day |
 | `#/sources` | Calendars (add ICS, file or CalDAV; test; sync now) and repos (discovered; ignore toggle) |
-| `#/integrations` | Claude plugin status and actions (§11.4), transcript retention, backfill coverage |
+| `#/integrations` | Claude plugin status and actions (§11.4), transcript retention, backfill coverage; the Codex card (reader switch and status, MCP registration; CODEX-PLAN.md §3.7) |
 | `#/settings` | Grid, thresholds, work hours, time zone, retention, update channel |
 | `#/system` | Version, update available, release notes, install/rollback, data dir, DB size, backups, event log viewer (`/api/events`), `doctor` output |
 
@@ -581,7 +592,7 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
 - **Header:** date navigation, zoom ("8 am–5 pm" or "24 h", below), grid selector (5/6/10/15/30/60, matching Appendix B), day total and per-project totals, day status, buttons "Accept all suggestions", "Approve day"/"Reopen day" and "Export".
 - **Lanes, top to bottom:**
   1. Calendar.
-  2. One lane per repo or folder with Claude activity that day (worktrees folded in), coloured and of fixed height: its Claude activity as full-height bars, one per stretch of work, and attention no bar covers as a lighter full-height band. Turns that overlap or touch merge into a run, split into pieces wherever the mapping of the time changes. Consecutive pieces with the same mapping (project, task and billable) then join into one bar (a span) across the pause between them when it is at most the `idle_threshold` setting (default 10 min), between any of the folder's sessions and whether or not the engine counted it, and no attention of another mapping overlaps it; or whatever its length when the lane's attention of each of the span's mappings covers it. The engine itself only bridges pauses within one session (§6.1 step 1, from `own.End − tail_after_stop` to the next prompt), and those are already attention. The span's "min active" shows the time with activity; an entry made from the span covers its pauses. The snap grid and its selector play no part, so changing the grid never joins or splits bars. Suggestions are built separately, from `grid_minutes` cells that the winning key must fill to `min_cell_fill` (§6.1 step 7), so a bar and a suggestion need not line up exactly. A change of mapping always ends a span; pieces of different mappings that touch sit flush. A span covers the whole stretch, pauses included, so it is one rounded bar with one accent edge; dragging it, Enter and "Create entry" create an entry over that whole range with its mapping. Its minutes (hover, accessible name, selection panel) are its active time, the time with Claude activity: its pieces plus its mappings' attention inside it, not the wall-clock span and not the engine's weighted minutes (under `split_even` the engine counts shared time at a weight) ("8:03–9:23 am · 14 turns · 52 min active"). The mapping of a stretch is the engine's: the lane's attention blocks are the time the §6.1 step 2 sweep gave each session under `parallel_attribution`, with the winner's key. Where several mappings share the time (`split_even`) the piece is shared and has no default project, so an entry created from it asks for one. Turn time that no attention block in the lane covers (a session in another folder won it, or it was suspended) goes to the most recently started turn, ties to the lower session id. A span carries every turn that overlaps one of its pieces, whatever its mapping: the selection panel lists each with its folder, branch and minutes inside the span; the span is flagged with those turns' conflicts that overlap a piece; "Remember this" uses its longest turn with the span's mapping. A span's id is its first piece's: that piece's first owning turn, and when the piece continues a run after a piece of another mapping, that piece's owner too, so turns joining later keep the id and a change of mapping mid-run drops ids rather than moving them. Commits are not drawn and are not keyboard stops: each span lists the commits made during it (the hover and accessible name count them, "3 commits"; the selection panel lists short sha and subject; a commit at the instant two flush spans meet counts in the earlier one). An entry's evidence reads the day's commits directly, one per sha, so it lists commits of repos with no lane too. Every block's hover text names it (a span: project, branches, time, turn count, active minutes and commits). The header shows the folder's name (no path) with a Claude badge. The UI groups the engine's attribution keys (repo id or `dir:<path>`) by folder with any `/.claude/worktrees/<name>` suffix removed; groups that share a name are labelled with their parent folder (`api (acme)`). A commit belongs to the lane with its repo id, else the lane of its repo's folder (worktree suffix removed); one sha counts once per lane, preferring the copy from outside a worktree. A commit in a folder with no Claude activity that day, in a repo tally does not know, or waiting on `/api/repos`, is in no span. Suggestions do not cite it either: a proposal's evidence only lists commits of repos that contributed turns to it (`internal/engine/proposal.go`). Presentation only: attribution still runs per key, each block keeps its key, and the API's lanes are unchanged. "Remember this" targets that turn's folder or repo with the worktree suffix removed, and creates a broad directory rule (a root, home or above, or a folder holding a known repo, as the MCP server's create_rule judges it) disabled.
+  2. One lane per repo or folder with Claude or Codex activity that day (worktrees folded in; Claude and Codex share a folder's lane), coloured and of fixed height: its Claude activity as full-height bars, one per stretch of work, and attention no bar covers as a lighter full-height band. Turns that overlap or touch merge into a run, split into pieces wherever the mapping of the time changes. Consecutive pieces with the same mapping (project, task and billable) then join into one bar (a span) across the pause between them when it is at most the `idle_threshold` setting (default 10 min), between any of the folder's sessions and whether or not the engine counted it, and no attention of another mapping overlaps it; or whatever its length when the lane's attention of each of the span's mappings covers it. The engine itself only bridges pauses within one session (§6.1 step 1, from `own.End − tail_after_stop` to the next prompt), and those are already attention. The span's "min active" shows the time with activity; an entry made from the span covers its pauses. The snap grid and its selector play no part, so changing the grid never joins or splits bars. Suggestions are built separately, from `grid_minutes` cells that the winning key must fill to `min_cell_fill` (§6.1 step 7), so a bar and a suggestion need not line up exactly. A change of mapping always ends a span; pieces of different mappings that touch sit flush. A span covers the whole stretch, pauses included, so it is one rounded bar with one accent edge; dragging it, Enter and "Create entry" create an entry over that whole range with its mapping. Its minutes (hover, accessible name, selection panel) are its active time, the time with Claude activity: its pieces plus its mappings' attention inside it, not the wall-clock span and not the engine's weighted minutes (under `split_even` the engine counts shared time at a weight) ("8:03–9:23 am · 14 turns · 52 min active"). The mapping of a stretch is the engine's: the lane's attention blocks are the time the §6.1 step 2 sweep gave each session under `parallel_attribution`, with the winner's key. Where several mappings share the time (`split_even`) the piece is shared and has no default project, so an entry created from it asks for one. Turn time that no attention block in the lane covers (a session in another folder won it, or it was suspended) goes to the most recently started turn, ties to the lower session id. A span carries every turn that overlaps one of its pieces, whatever its mapping: the selection panel lists each with its folder, branch and minutes inside the span; the span is flagged with those turns' conflicts that overlap a piece; "Remember this" uses its longest turn with the span's mapping. A span's id is its first piece's: that piece's first owning turn, and when the piece continues a run after a piece of another mapping, that piece's owner too, so turns joining later keep the id and a change of mapping mid-run drops ids rather than moving them. Commits are not drawn and are not keyboard stops: each span lists the commits made during it (the hover and accessible name count them, "3 commits"; the selection panel lists short sha and subject; a commit at the instant two flush spans meet counts in the earlier one). An entry's evidence reads the day's commits directly, one per sha, so it lists commits of repos with no lane too. Every block's hover text names it (a span: project, branches, time, turn count, active minutes and commits). The header shows the folder's name (no path) with one glyph per agent with activity in it (a terminal for Claude, a code square for Codex), and each span starts with a text badge naming its agents ("CLAUDE", "CODEX", "CLAUDE + CODEX"; CODEX-PLAN.md §3.7). The UI groups the engine's attribution keys (repo id or `dir:<path>`) by folder with any `/.claude/worktrees/<name>` suffix removed; groups that share a name are labelled with their parent folder (`api (acme)`). A commit belongs to the lane with its repo id, else the lane of its repo's folder (worktree suffix removed); one sha counts once per lane, preferring the copy from outside a worktree. A commit in a folder with no Claude activity that day, in a repo tally does not know, or waiting on `/api/repos`, is in no span. Suggestions do not cite it either: a proposal's evidence only lists commits of repos that contributed turns to it (`internal/engine/proposal.go`). Presentation only: attribution still runs per key, each block keeps its key, and the API's lanes are unchanged. "Remember this" targets that turn's folder or repo with the worktree suffix removed, and creates a broad directory rule (a root, home or above, or a folder holding a known repo, as the MCP server's create_rule judges it) disabled.
   3. Suggested: engine proposals as ghost blocks, with ✓ accept and ✕ dismiss. Confidence shows as border style.
   4. Timesheet: solid, editable entries. Gap regions are hatched within work hours.
 - **Output section:** Suggested and Timesheet are the output the user acts on; the lanes above are evidence. A "Your day" label in a gap above Suggested, a translucent entry-tinted background (`--lane`, so gridlines show through), a top and left rule and a semibold header set them apart. A lane header's content is measured: with larger text or text spacing the lane grows to fit it (header and track stay one height), and the gap grows with its label.
@@ -658,6 +669,7 @@ The API is code-first. `tally openapi > api/openapi.yaml` generates the spec, an
 | `GET/POST /api/calendars`, `POST /api/calendars/{id}/sync`, `POST /api/calendars/test`, `PATCH`/`DELETE /api/calendars/{id}` | Calendar sources (PATCH renames or replaces `approved_hosts`; DELETE emits `calendar.source_removed`) |
 | `GET /api/repos`, `PATCH /api/repos/{id}` | Repos (ignore toggle, emits `repo.updated`) |
 | `GET /api/integrations/claude`, `POST …/install` · `…/repair` · `…/uninstall` · `…/retention` | §11 |
+| `GET /api/integrations/codex`, `POST /api/integrations/codex/mcp` | The Codex reader's status and the MCP registration in Codex (`{action: register\|unregister, replace?}`; 409 `codex_mcp_foreign`, 424 `codex_cli_missing` or `codex_action_failed`). The reader's switch is `codex.enabled` through `PUT /api/settings` (CODEX-PLAN.md §3.6) |
 | `GET /api/system`, `POST /api/system/update/check` · `…/apply` · `…/rollback` | §12 |
 | `GET /api/system/doctor` | The doctor report, run inside the daemon (the System page shows it) |
 | `POST /api/system/rebuild` · `POST /api/system/purge` · `POST /api/system/backup` | Rebuild projections (404 unknown projection, 409 while one runs), purge blobs (`before` is a required RFC 3339 instant; an empty `kind` means every text kind), take a backup now (`backups/manual-<ts>.db`) |
@@ -910,7 +922,7 @@ claude plugin marketplace remove tally-local --scope user
 ```
 tally/
   main.go                       (cobra-cli)          owner: P0
-  cmd/                          (cobra-cli add …)    one file per command; owner = WP that implements it (cmd/mcp.go: tally mcp; cmd/claudeMcp.go: tally claude mcp)
+  cmd/                          (cobra-cli add …)    one file per command; owner = WP that implements it (cmd/mcp.go: tally mcp; cmd/claudeMcp.go: tally claude mcp; cmd/codex.go: tally codex)
   internal/
     model/                      C6   shared types: DayModel, Proposal, Entry, Settings, Inputs, LocalDate (no logic)
     app/                        C6 interface, D skeleton, Phase 3 wiring   Service{Start,Stop} registry + RunDaemon lifecycle
@@ -923,12 +935,14 @@ tally/
     mcpserver/                  MCP  the tally mcp server: tools by tier, connection manager, privacy shaping, mcp.enabled gate (component `mcp`; MCP-PLAN.md)
     spool/                      C1→A,B  record type (contract), writer (A), reader (B)
     claudeplugin/               C6 interface → A  template + renderer + CLI wrapper + status (Manager interface used by D's install)
+    codexcli/                   Codex  `codex mcp get|list|add|remove` wrapper, registration states, `TestedVersion` (CODEX-PLAN.md §3.6)
     events/                     C2→B catalog, envelope, registry, upcasters
     store/                      C6 interface (Appender, Reader) → B  open, pragmas, append, read
       migrations/               per-file ownership: <timestamp>_<wp>_<name>.sql, renumbered to <NNNNN>_<wp>_<name>.sql by goose fix at merge
       queries/                  per-file ownership: <wp>.sql
     projections/                C6 interface + fake → B  framework; projectors in their owners' packages (§5.4)
     sources/claude/             B (ingest), K (backfill)
+    sources/codex/              Codex  session-file reader, the codex-sessions service (CODEX-PLAN.md §3.1)
     sources/calendar/           F    ics, recurrence, tz (generated table), caldav, file, keyring
     sources/git/                K
     intervals/                  C
@@ -1239,7 +1253,22 @@ Status (Phase 5, done):
 | mcp-catalog | merged (#43) | `suggest_rule`, catalog and rule writes, `archive_project`, `set_day_status` (`requiresUserInteraction`), the `review_day` prompt; broad `dir` rules only disabled and tested first |
 | mcp-edit | merged (#44) | Timesheet write tools 8–19, the accept retry (a second POST only after a 409 `inputs_hash`); a write that may have been applied is never repeated, and a result never fails after its write succeeded |
 | mcp-plugin | merged (#45) | `.mcp.json` rendering under `claude-plugin.lock`, `tally install --no-mcp`, `tally claude mcp on\|off\|status`, the Integrations switch, doctor and status lines; `engine.inputsHash` leaves `mcp` out |
-| mcp-docs | this change | User guide, operations, README, this catch-up, the VM checklist. The manual real-Claude run (§12.6) is still to do (`docs/handoffs/mcp-docs.md`) |
+| mcp-docs | merged (#46) | User guide, operations, README, this catch-up, the VM checklist. The manual real-Claude run (§12.6) is still to do (`docs/handoffs/mcp-docs.md`) |
+
+#### Codex as an activity source (separate plan: docs/CODEX-PLAN.md)
+
+Built on branches `codex/<name>` and merged into `wp/codex-plan`.
+
+| WP | Status | Notes |
+|---|---|---|
+| codex-plan | merged | `docs/CODEX-PLAN.md`: read Codex's session files (no hooks), one agent lane with badges, text like Claude's, MCP registration with `codex mcp add` |
+| codex-contracts | merged | CCR CODEX-1 (`codex.rollout_seen`, envelope source `rollout`, `model.Agent`, `TurnEndInterrupted`, `Lanes.Claude` → `Lanes.Agents`, migration `00009_codex_contracts`) and CCR CODEX-2 (`klauspost/compress` v1.20.3 for zstd) |
+| codex-install | merged | `internal/codexcli`; `tally install` registers the MCP server with Codex (`--no-codex`), `tally uninstall` removes it; `tally codex status\|mcp on\|off [--replace]`; the `codex:` status line; agent-neutral MCP text, `get_day` `agents[]`, `suggest_rule` `based_on.kind: agent` |
+| codex-reader | merged | `internal/sources/codex`: discovery, watcher and rescan, decoder, `codex_offsets` keyed by the file name's id, text blobs, `repo.discovered`, fixtures; settings `codex.enabled` and `codex.home` (left out of `engine.inputsHash`) |
+| codex-projections | merged | Codex turns (turns schema version 3), sessions and repos; Live and the SSE bridge; the git nudge on `rollout` turn ends; agent names in meeting conflicts; three golden days |
+| codex-e2e | merged | `internal/e2e/codex` end to end; a dry run on a copy of real 0.169.0 files, which found two real line types counted as unknown (fixed) |
+| codex-surface | merged | `GET/POST /api/integrations/codex*`, doctor `codex_sessions` and `codex_mcp`, `codexcli.TestedVersion`, timeline and Live agent badges, the Integrations Codex card, "Meeting over agent" labels |
+| codex-docs | this change | User guide, operations, README, this catch-up, CODEX-PLAN.md "As built", the VM checklist. A real `codex mcp add` followed by a Codex session using the tally tools is still to do (`docs/handoffs/codex-docs.md`) |
 
 #### Phase 6: Later (separate plans)
 - Google Calendar API (user-supplied Desktop OAuth client, loopback + PKCE, "In production" status to avoid 7-day tokens).
@@ -1301,6 +1330,7 @@ After each phase, launch the verifier agent with: "Review main at <sha> against 
 | UI | Vitest for the interval mirror (same vectors) and reducers; Vitest browser mode for pointer logic; Playwright E2E for drag/resize/create/drop, keyboard editing, DST via `timezoneId` and `page.clock`; accessibility checks (labels, focus order) |
 | System | Install/update/rollback/uninstall per OS in CI; egress allowlist test; `doctor` snapshot |
 | MCP (MCP-PLAN.md §10) | Each tool against an in-process composed daemon over in-memory transports (refusals passed through verbatim, `HH:MM` and DST); the accept race; the privacy canary over every tool's output; the `tools/list` golden (`internal/mcpserver/testdata/tools.golden.json`) with tiers, annotations and `requiresUserInteraction` on `set_day_status` only; `actor=mcp` on writes; daemon down and the off switch; stdio cleanliness of the real binary; `.mcp.json` render modes and `claude plugin validate --strict`; the lifecycle `mcp` subtests (real stdio, after update, `--no-mcp`) |
+| Codex (CODEX-PLAN.md §6) | Synthetic 0.169.0-shaped fixtures (`testdata/fixtures/codex/`): reader cursors across appends, truncation, rewrites, compression and archiving, helper prefixes, long lines, retention gating and a privacy canary; projection order-independence and incremental-equals-recompute; golden days `codex-alone`, `claude-codex-overlap`, `codex-meeting`; `internal/e2e/codex` through the composed daemon and HTTP API; a fake `codex` CLI in the lifecycle test |
 | Capture (real `claude`) | Hooks fire without an Anthropic login, so the A track runs a real-`claude` integration test in CI with `CLAUDE_CONFIG_DIR=$(mktemp -d)` and `claude --plugin-dir <rendered> -p x`. It expects `SessionStart`, `UserPromptSubmit`, `StopFailure` (`authentication_failed`) and `SessionEnd` (`other`). The marketplace install/load-in-place test also needs no login |
 
 **Global DoD for every WP:**
@@ -1320,6 +1350,7 @@ After each phase, launch the verifier agent with: "Review main at <sha> against 
 | Hook cold start too slow because of package `init()` | A4 measures; fallback is a separate `tally-hook` binary in the same archive |
 | Rollback loses data or a migration corrupts the DB | Pre-migrate backups on every pending migration; rollback re-appends newer events; projectors skip unknown types |
 | Transcript format changes | Defensive parsing; counts of unknown lines surfaced in `doctor`; backfill is best-effort |
+| Codex session format changes (internal, unversioned) | Decode only named fields, skip and count unknown types, `cli_version` on every event, doctor and Integrations warn past `codexcli.TestedVersion`, fixtures per tested version |
 | Windows Defender heuristics flag an unsigned Go binary | Document an allow step; Azure Artifact Signing (≈ $10/month) if it becomes a real problem |
 | Linux user services stop at logout | Lingering warning + lazy spawn on `SessionStart` |
 | Users run Claude in WSL or the cloud | Documented blind spot; WSL bridge in Phase 6 |
@@ -1433,7 +1464,7 @@ type Exporter interface {
 | `idle_threshold` | 10m | 2–60m |
 | `max_unattended_turn` | 30m | 5m–4h |
 | `parallel_attribution` | `last_prompt` | `last_prompt`, `split_even`, `longest` |
-| `meeting_precedence` | `meeting_over_claude` | `meeting_over_claude`, `claude_over_meeting`, `conflict` |
+| `meeting_precedence` | `meeting_over_claude` | `meeting_over_claude`, `claude_over_meeting`, `conflict`. Applies to every coding agent; the UI labels them "Meeting over agent" and "Agent over meeting" (stored names unchanged, CODEX-PLAN.md §3.5) |
 | `count_tentative` | true | bool |
 | `work_hours` | Mon–Fri 08:00–18:00 | per weekday ranges |
 | `timezone` | system | IANA name |
@@ -1449,4 +1480,6 @@ type Exporter interface {
 | `update.check_interval` | 24h | 1h–7d |
 | `server.preferred_port` | 47615 | 1024–65535 |
 | `backups.daily_keep` | 7 | 1–60 |
-| `mcp.enabled` | true | bool. Lets the user's Claude read and edit the timesheet through `tally mcp` (MCP-PLAN.md §3, §6); off: the plugin does not declare the server and the server refuses every tool except `status` |
+| `mcp.enabled` | true | bool. Lets the user's Claude read and edit the timesheet through `tally mcp` (MCP-PLAN.md §3, §6); off: the plugin does not declare the server and the server refuses every tool except `status`. Shared by every agent: `tally install` does not register the server with Codex while it is off |
+| `codex.enabled` | true | bool. Reads Codex session files as activity (CODEX-PLAN.md §3.1); off: the reader does nothing. Not part of `engine.inputsHash` |
+| `codex.home` | `""` | Empty: `$CODEX_HOME` as the daemon sees it, else `~/.codex`. Otherwise an absolute local path (no UNC). Not part of `engine.inputsHash`; no UI field |
