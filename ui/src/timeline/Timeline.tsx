@@ -80,9 +80,9 @@ const SECTION_GAP_PX = 20
 const HEADER_AIR_PX = 4
 
 /** A drag this close (px) to the visible track's left or right edge scrolls the track. */
-const AUTO_SCROLL_EDGE_PX = 40
+const AUTO_SCROLL_EDGE_PX = 24
 /** The fastest auto-scroll, px per frame (reached at the edge itself). */
-const AUTO_SCROLL_MAX_PX = 20
+const AUTO_SCROLL_MAX_PX = 16
 /** Room kept between a block scrolled into view and the visible track's edge. */
 const REVEAL_PAD_PX = 12
 
