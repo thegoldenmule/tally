@@ -533,7 +533,9 @@ describe('textless blocks', () => {
       // Drawn on every muted meeting, the narrowest too: a line inside it, wider than nothing.
       expect(parseFloat(line.width), m.getAttribute('aria-label')!).toBeGreaterThan(0)
       expect(parseFloat(line.width)).toBeLessThan(m.getBoundingClientRect().width)
-      expect(parseFloat(line.height)).toBe(1.5)
+      // A border, not a background, so forced-colors (high contrast) mode keeps it.
+      expect(line.borderTopStyle).toBe('solid')
+      expect(parseFloat(line.borderTopWidth)).toBeGreaterThanOrEqual(1)
       expect(getComputedStyle(m).textDecorationLine).toBe('none')
     }
     for (const m of meetings.filter((b) => !muted.includes(b))) expect(getComputedStyle(m, '::after').content).toBe('none')
