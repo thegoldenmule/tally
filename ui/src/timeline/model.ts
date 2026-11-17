@@ -62,7 +62,7 @@ export interface TLBlock {
   start: Instant
   /** Equal to `start` for point markers (commits). */
   end: Instant
-  /** Short visible text. */
+  /** Short name, for announcements and the details below the timeline (blocks show no text). */
   title: string
   /** Full accessible name, e.g. "Acme API, 9:00–10:15 am, overlaps Team standup". */
   label: string
@@ -71,8 +71,8 @@ export interface TLBlock {
   /** A span's turns: every turn that overlaps it, whatever its mapping, in start order. */
   turns?: TLBlock[]
   /**
-   * The coding agents behind a turn or span (its turns' `agent`), in display order: the block's
-   * agent badge. A span can hold both when Claude and Codex worked in one project at once.
+   * The coding agents behind a turn or span (its turns' `agent`), in display order. A span can hold
+   * both when Claude and Codex worked in one project at once.
    */
   agents?: Agent[]
   /** A span's commits: the lane's commits made during it, in time order. */
@@ -637,11 +637,11 @@ function spanBlocks(
     const commitText = mine.length ? plural(mine.length, 'commit') : ''
     const range = formatRange(start, end, tz)
     const mapsText = key ? `maps to ${keyLabel(key, cat)}` : `split between ${listText(maps.map((m) => keyLabel(keys.get(m), cat)))}`
-    // Badged by who owns the span's time, not by every turn that overlaps it.
+    // The agents that own the span's time, not every turn that overlaps it. The span's name does
+    // not say which: its lane's name does ("Claude activity in …").
     const agents = agentsOf(parts.flatMap((s) => ownerOf(s).owners).flatMap((b) => b.agents ?? []))
-    const who = agentsText(agents)
     const label = [
-      `${who} activity in ${name}${branches.length ? ` on ${listText(branches)}` : ''}`,
+      `Activity in ${name}${branches.length ? ` on ${listText(branches)}` : ''}`,
       range,
       count,
       activeText,
@@ -668,7 +668,7 @@ function spanBlocks(
       title: branches.join(', ') || name,
       label,
       hover: hover.filter(Boolean).join('\n'),
-      roleDescription: `${who} activity`,
+      roleDescription: 'activity',
       agents,
       key,
       conflictIds,

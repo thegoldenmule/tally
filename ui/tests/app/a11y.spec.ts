@@ -7,13 +7,14 @@ test.beforeEach(async ({ page }) => {
   await openDay(page)
 })
 
-test('every block has a role description and a full label', async ({ page }) => {
+test('every block has a role description and a full label, and shows no text', async ({ page }) => {
   const blocks = await page.locator('[data-block-id]').evaluateAll((els) =>
     els.map((el) => ({
       id: el.getAttribute('data-block-id'),
       role: el.getAttribute('role'),
       rd: el.getAttribute('aria-roledescription'),
       label: el.getAttribute('aria-label') ?? '',
+      text: (el as HTMLElement).innerText,
     })),
   )
   expect(blocks.length).toBeGreaterThan(10)
@@ -21,10 +22,16 @@ test('every block has a role description and a full label', async ({ page }) => 
     expect(b.role, b.id!).toBe('button')
     expect(b.rd, b.id!).toBeTruthy()
     expect(b.label.length, b.id!).toBeGreaterThan(5)
+    // No visible text on any box: what it is lives in its name and hover (PLAN.md §8.2).
+    expect(b.text, b.id!).toBe('')
   }
   await expect(fixtureEntry(page)).toHaveAttribute('aria-roledescription', 'time entry')
   await expect(fixtureEntry(page)).toHaveAttribute('aria-label', 'Acme API · Development, 1:00–2:00 pm, 1 h, billable, “Code review with the team”')
   await expect(page.locator('[data-block-id="proposal:p-2"]')).toHaveAttribute('aria-label', /^Suggested: Internal meetings · Stand-ups, 9:30–10:00 am, low confidence, Team standup, has a conflict$/)
+  // A span names no agent; its lane does ("Claude activity in acme-api").
+  const span = page.locator('[data-kind="span"]').first()
+  await expect(span).toHaveAttribute('aria-roledescription', 'activity')
+  await expect(span).toHaveAttribute('aria-label', /^Activity in acme-api on feature\/ABC-123, /)
 })
 
 test('lanes are labelled groups', async ({ page }) => {
