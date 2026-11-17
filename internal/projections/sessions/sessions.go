@@ -141,7 +141,7 @@ func codex(ctx context.Context, q *db.Queries, env events.Envelope, c events.Cod
 		return err
 	}
 	s.Agent = string(model.AgentCodex)
-	root := c.ParentThreadID == "" && c.ThreadSource != "subagent" && (c.ThreadID == "" || c.ThreadID == c.RootThreadID)
+	root := !c.IsHelper()
 	sessionLine := c.Kind == events.CodexKindSession && root
 	if ts < s.StartedAt {
 		s.StartedAt = ts

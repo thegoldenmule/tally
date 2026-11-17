@@ -140,7 +140,7 @@ func lastCodex(ctx context.Context, r store.Reader, sessionID string) (codexLive
 		if !found {
 			out.kind, found = string(c.Kind), true
 		}
-		root := c.ParentThreadID == "" && c.ThreadSource != "subagent" && (c.ThreadID == "" || c.ThreadID == c.RootThreadID)
+		root := !c.IsHelper()
 		if root && c.Cwd != "" {
 			out.cwd, out.repoRoot, out.branch = c.Cwd, c.RepoRoot, c.Branch
 			break
