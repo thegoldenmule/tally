@@ -430,7 +430,7 @@
       "readOnlyHint": true,
       "title": "Get a day"
     },
-    "description": "One day of the timesheet: entries, suggestions (engine proposals, not yet on the timesheet; project null means it needs one), gaps, gap marks, conflicts, totals, the review status and the count of unresolved items. detail full adds meetings, Claude activity per repo and branch, commits and evidence refs.",
+    "description": "One day of the timesheet: entries, suggestions (engine proposals, not yet on the timesheet; project null means it needs one), gaps, gap marks, conflicts, totals, the review status and the count of unresolved items. detail full adds meetings, coding-agent activity (Claude Code, Codex) per repo, branch and agent, commits and evidence refs.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -439,7 +439,7 @@
           "type": "string"
         },
         "detail": {
-          "description": "summary (default) or full; full adds meetings, Claude activity, commits and evidence refs",
+          "description": "summary (default) or full; full adds meetings, coding-agent activity, commits and evidence refs",
           "type": "string"
         }
       },
@@ -695,7 +695,7 @@
       "readOnlyHint": true,
       "title": "tally status"
     },
-    "description": "Versions, time zone, today's date and ISO week, the snap grid, and whether MCP access is on. Works even when MCP access is off. version_skew means this server is older or newer than the daemon: start a new Claude session.",
+    "description": "Versions, time zone, today's date and ISO week, the snap grid, and whether MCP access is on. Works even when MCP access is off. version_skew means this server is older or newer than the daemon: start a new Claude Code or Codex session.",
     "inputSchema": {
       "additionalProperties": false,
       "type": "object"
@@ -710,7 +710,7 @@
       "readOnlyHint": true,
       "title": "Suggest a rule (Remember this)"
     },
-    "description": "Step 1 of \"Remember this\": drafts an attribution rule from the evidence under one entry or suggestion. The Claude activity that overlaps it most gives a repo rule (or a dir rule outside git); otherwise the counted meeting that overlaps it most gives a calendar title rule. The rule maps to the item's own project unless project is given. Nothing is saved: show the user the draft, and only after they confirm pass create_rule_args to create_rule. duplicate_of means an identical rule already exists.",
+    "description": "Step 1 of \"Remember this\": drafts an attribution rule from the evidence under one entry or suggestion. The coding-agent activity (Claude Code, Codex) that overlaps it most gives a repo rule (or a dir rule outside git); otherwise the counted meeting that overlaps it most gives a calendar title rule. The rule maps to the item's own project unless project is given. Nothing is saved: show the user the draft, and only after they confirm pass create_rule_args to create_rule. duplicate_of means an identical rule already exists.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
