@@ -509,6 +509,39 @@ func TestUninstallStopsWhenPluginUninstallFails(t *testing.T) {
 	}
 }
 
+// The Codex step runs after the plugin step and its MCP notice, and before
+// the UI; on uninstall it runs right after the Claude plugin, while the
+// binary still exists. Unset (--no-codex) it is skipped.
+func TestInstallCodex(t *testing.T) {
+	s := newSetup(t, "supervised")
+	binThere := func() bool { _, err := os.Stat(s.in.Paths.Bin); return err == nil }
+	s.in.MCPNotice = func(context.Context, bool) string { s.w.add("mcp.notice"); return "" }
+	s.in.Codex = func(context.Context) {
+		s.w.add("codex")
+		if !binThere() {
+			t.Error("the Codex step ran before the binary was installed")
+		}
+	}
+	if err := s.in.Install(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	before(t, s.w, "plugin.install", "mcp.notice")
+	before(t, s.w, "mcp.notice", "codex")
+	before(t, s.w, "codex", "open")
+
+	s.in.CodexUninstall = func(context.Context) {
+		s.w.add("codex.uninstall")
+		if !binThere() {
+			t.Error("the Codex uninstall ran after the binary was removed")
+		}
+	}
+	if err := s.in.Uninstall(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	before(t, s.w, "plugin.uninstall", "codex.uninstall")
+	before(t, s.w, "codex.uninstall", "autostart.uninstall")
+}
+
 func TestRunningFromInstall(t *testing.T) {
 	s := newSetup(t, "supervised")
 	if RunningFromInstall(s.in.Paths, s.in.Source) {

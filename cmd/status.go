@@ -54,7 +54,10 @@ type statusOutput struct {
 	AutostartAt      string     `json:"autostart_location,omitempty"`
 	Installed        bool       `json:"installed"`
 	RunningInstalled bool       `json:"running_installed_binary"`
-	Error            string     `json:"error,omitempty"`
+	// CodexMCP is tally's MCP registration in Codex: registered,
+	// not_registered, other, codex_not_found or unknown.
+	CodexMCP string `json:"codex_mcp"`
+	Error    string `json:"error,omitempty"`
 }
 
 // statusCmd reports whether the daemon runs and how it is installed.
@@ -99,6 +102,8 @@ var statusCmd = &cobra.Command{
 				out.Error = err.Error()
 			}
 		}
+		state, codexLine := codexStatusLine(contextOf(cmd), p)
+		out.CodexMCP = string(state)
 		w := cmd.OutOrStdout()
 		if statusJSON {
 			enc := json.NewEncoder(w)
@@ -119,6 +124,7 @@ var statusCmd = &cobra.Command{
 		} else {
 			fmt.Fprintf(w, "autostart:      %s (%s)\n", out.Autostart, out.AutostartAt)
 		}
+		fmt.Fprintf(w, "codex:          %s\n", codexLine)
 		return nil
 	},
 }
