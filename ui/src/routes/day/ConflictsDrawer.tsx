@@ -28,7 +28,10 @@ export interface ConflictsDrawerProps {
   busy?: boolean
 }
 
-/** The drawer, shown in the side panel when nothing is selected. */
+/**
+ * The drawer, shown in the panel under the timeline when nothing is selected. Its cards sit in a
+ * grid that fits as many 18rem columns as the panel has room for, so a long list stays short.
+ */
 export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, busy = false }: ConflictsDrawerProps) {
   const headingId = useId()
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -59,7 +62,7 @@ export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, bus
         </p>
       )}
       {readOnly && n > 0 && <p className="text-xs text-muted-foreground">The day is approved: reopen it to give time away. Ignoring still works.</p>}
-      <ul className="flex flex-col gap-2">
+      <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-2">
         {day.conflicts.map((c) => {
           const when = formatRange(parseInstant(c.start), parseInstant(c.end), tz)
           const parties = conflictParties(c, entries, catalog, tz)
