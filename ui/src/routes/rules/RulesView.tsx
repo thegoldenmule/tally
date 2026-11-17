@@ -1,4 +1,4 @@
-// `#/rules` (PLAN.md §8.1, §6.4): the mapping rules, highest priority first. A rule maps evidence
+// `#/settings/rules` (PLAN.md §8.1, §6.4): the mapping rules, highest priority first. A rule maps evidence
 // (repo, branch, path, directory, meeting title or organizer) to a project; the first match by
 // priority wins, and equal priorities that both match are a configuration error.
 import { useQueryClient } from '@tanstack/react-query'
