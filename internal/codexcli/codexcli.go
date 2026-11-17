@@ -28,6 +28,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/gofrs/flock"
 )
 
 // ErrCLINotFound means no codex executable was found on PATH or in the
@@ -68,7 +70,21 @@ type Config struct {
 	Run Runner
 	// Timeout bounds each codex call (default 30 s).
 	Timeout time.Duration
+	// LockFile, when set, is locked around `codex mcp add` and `codex mcp
+	// remove` (waiting at most [LockWait]), so the daemon and tally
+	// commands never change Codex's config at the same time: [LockPath].
+	LockFile string
 }
+
+// LockPath is the lock file of the MCP changes for a tally data directory,
+// the Codex counterpart of the Claude plugin's claude-plugin.lock.
+func LockPath(dataDir string) string { return filepath.Join(dataDir, "codex-mcp.lock") }
+
+// LockWait bounds how long an MCP change waits for [Config.LockFile].
+const LockWait = 10 * time.Second
+
+// ErrBusy means another process kept [Config.LockFile] for [LockWait].
+var ErrBusy = errors.New("codexcli: another tally process is changing Codex's MCP servers; try again when it finishes")
 
 // Client drives the codex CLI. It is safe for concurrent use.
 type Client struct {
@@ -194,7 +210,12 @@ func (c *Client) AddMCP(ctx context.Context, name, command string, args []string
 	if command == "" || !filepath.IsAbs(command) {
 		return fmt.Errorf("codexcli: MCP command %q is not absolute", command)
 	}
-	_, err := c.run(ctx, append([]string{"mcp", "add", name, "--", command}, args...)...)
+	unlock, err := c.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	_, err = c.run(ctx, append([]string{"mcp", "add", name, "--", command}, args...)...)
 	return err
 }
 
@@ -204,8 +225,38 @@ func (c *Client) RemoveMCP(ctx context.Context, name string) error {
 	if err := validName(name); err != nil {
 		return err
 	}
-	_, err := c.run(ctx, "mcp", "remove", name)
+	unlock, err := c.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	_, err = c.run(ctx, "mcp", "remove", name)
 	return err
+}
+
+// lock takes [Config.LockFile], waiting at most [LockWait]; without one it
+// does nothing.
+func (c *Client) lock(ctx context.Context) (unlock func(), err error) {
+	if c.cfg.LockFile == "" {
+		return func() {}, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(c.cfg.LockFile), 0o700); err != nil {
+		return nil, err
+	}
+	fl := flock.New(c.cfg.LockFile)
+	lctx, cancel := context.WithTimeout(ctx, LockWait)
+	defer cancel()
+	ok, err := fl.TryLockContext(lctx, 20*time.Millisecond)
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		ok, err = false, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("codexcli: lock %s: %w", fl.Path(), err)
+	}
+	if !ok {
+		return nil, ErrBusy
+	}
+	return func() { _ = fl.Unlock() }, nil
 }
 
 // validName mirrors Codex's validate_server_name: letters, digits and
@@ -223,6 +274,11 @@ func (c *Client) run(ctx context.Context, args ...string) ([]byte, error) {
 	cli, err := c.Path()
 	if err != nil {
 		return nil, err
+	}
+	if goruntime.GOOS == "windows" {
+		if err := checkShimArgs(cli, args); err != nil {
+			return nil, err
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.cfg.Timeout)
 	defer cancel()
@@ -254,12 +310,22 @@ func withEnv(env []string, key, value string) []string {
 	return append(out, key+"="+value)
 }
 
-// execRunner is the default [Runner].
+// waitDelay is how long execRunner waits, once its context ends and codex
+// is killed, for codex's children to close the output pipes before it
+// closes them itself and returns.
+const waitDelay = 3 * time.Second
+
+// execRunner is the default [Runner]. When ctx ends it kills codex and,
+// on Unix, every process codex started (an npm node wrapper and the native
+// binary), and it returns within [waitDelay] even if some process still
+// holds the pipes.
 func execRunner(ctx context.Context, env []string, dir, exe string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, exe, args...)
 	cmd.Env = env
 	cmd.Dir = dir
+	cmd.WaitDelay = waitDelay
 	hideWindow(cmd)
+	ownGroup(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
@@ -369,4 +435,27 @@ func isShim(p string) bool {
 		return true
 	}
 	return false
+}
+
+// cmdMeta are the characters cmd.exe interprets in a .cmd or .bat
+// script's arguments even where Go quoted them (Go quotes only spaces and
+// tabs; %, ! and ^ act inside quotes too).
+const cmdMeta = "&|^%<>\"!()\r\n"
+
+// checkShimArgs refuses to run a codex.cmd or codex.bat shim with an
+// argument cmd.exe would interpret (for example a data directory with & or
+// % in its path): cmd.exe parses a shim's arguments again, so such an
+// argument could run another command or reach codex changed. Any other
+// executable is not checked.
+func checkShimArgs(exe string, args []string) error {
+	if !isShim(exe) {
+		return nil
+	}
+	for _, a := range args {
+		if strings.ContainsAny(a, cmdMeta) {
+			return fmt.Errorf("codexcli: %s runs through cmd.exe, which would interpret %q; install the standalone codex.exe (or use a data directory without %s in its path)",
+				filepath.Base(exe), a, cmdMeta[:len(cmdMeta)-2])
+		}
+	}
+	return nil
 }

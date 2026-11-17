@@ -91,9 +91,11 @@ var doctorCmd = &cobra.Command{
 
 func init() {
 	rootCmd.AddCommand(doctorCmd)
-	// codex_mcp asks the same codex client as `tally codex` (tests replace
-	// it, so no real codex runs).
-	doctorchecks.CodexClient = func(doctor.Env) *codexcli.Client { return newCodexClient() }
+	// codex_mcp asks the same codex client as `tally codex`, for the data
+	// dir being checked (tests replace it, so no real codex runs). The
+	// daemon's System page runs this too, so it reads the same Codex home
+	// as the Integrations panel.
+	doctorchecks.CodexClient = func(env doctor.Env) *codexcli.Client { return newCodexClient(env.Paths) }
 	addDataDirFlag(doctorCmd, &doctorDataDir)
 	doctorCmd.Flags().BoolVar(&doctorJSON, "json", false, "print the report as JSON")
 	doctorCmd.Flags().StringVar(&doctorBundle, "bundle", "", "also write a zip with the report and logs to this path")

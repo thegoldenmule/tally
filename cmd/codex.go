@@ -31,6 +31,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/thegoldenmule/tally/internal/api/system/codexsvc"
 	"github.com/thegoldenmule/tally/internal/app/compose"
 	"github.com/thegoldenmule/tally/internal/claudeplugin"
 	"github.com/thegoldenmule/tally/internal/codexcli"
@@ -44,9 +45,11 @@ const codexNotice = "Codex can read and edit your timesheet through MCP; what yo
 // codexStatusTimeout bounds the codex call behind a status line.
 const codexStatusTimeout = 10 * time.Second
 
-// newCodexClient returns the codex CLI client the commands use (tests
-// replace it, so they never find or run a real codex).
-var newCodexClient = func() *codexcli.Client { return codexcli.New(codexcli.Config{}) }
+// newCodexClient returns the codex CLI client the commands use for data
+// directory p: it acts on the Codex home the daemon reads (the codex.home
+// setting, else $CODEX_HOME, else ~/.codex) and locks MCP changes against
+// the daemon (tests replace it, so they never find or run a real codex).
+var newCodexClient = func(p runtime.Paths) *codexcli.Client { return codexsvc.NewClient(p, codexcli.Config{}) }
 
 var (
 	codexDataDir    string
@@ -86,7 +89,7 @@ var codexStatusCmd = &cobra.Command{
 			return err
 		}
 		ctx := contextOf(cmd)
-		c := newCodexClient()
+		c := newCodexClient(p)
 		r, err := c.Registration(ctx, p.DataDir, compose.InvokedExe())
 		if err != nil {
 			return err
@@ -138,7 +141,7 @@ var codexMcpOnCmd = &cobra.Command{
 		}
 		ctx := contextOf(cmd)
 		w := cmd.OutOrStdout()
-		c := newCodexClient()
+		c := newCodexClient(p)
 		r, err := c.Registration(ctx, p.DataDir, compose.InvokedExe())
 		if err != nil {
 			return err
@@ -177,7 +180,7 @@ var codexMcpOffCmd = &cobra.Command{
 		}
 		ctx := contextOf(cmd)
 		w := cmd.OutOrStdout()
-		c := newCodexClient()
+		c := newCodexClient(p)
 		r, err := c.Registration(ctx, p.DataDir, compose.InvokedExe())
 		if err != nil {
 			return err
@@ -246,7 +249,7 @@ func codexAdvice(r codexcli.Registration, mode claudeplugin.MCPMode) string {
 func codexStatusLine(ctx context.Context, p runtime.Paths) (codexcli.State, string) {
 	ctx, cancel := context.WithTimeout(ctx, codexStatusTimeout)
 	defer cancel()
-	r, err := newCodexClient().Registration(ctx, p.DataDir, compose.InvokedExe())
+	r, err := newCodexClient(p).Registration(ctx, p.DataDir, compose.InvokedExe())
 	if err != nil {
 		return "unknown", fmt.Sprintf("unknown (%v)", err)
 	}
@@ -258,7 +261,7 @@ func codexStatusLine(ctx context.Context, p runtime.Paths) (codexcli.State, stri
 // server named tally that is not this install's (nil when stdin is not a
 // terminal: then it warns and leaves it). It never fails the install.
 func installCodex(ctx context.Context, w io.Writer, p runtime.Paths, mode claudeplugin.MCPMode, ask func(string) (bool, error)) {
-	c := newCodexClient()
+	c := newCodexClient(p)
 	if !c.Available() {
 		fmt.Fprintln(w, "Codex CLI not found; skipped registering tally's MCP server with Codex (`tally codex mcp on` does it later).")
 		return
@@ -306,7 +309,7 @@ func installCodex(ctx context.Context, w io.Writer, p runtime.Paths, mode claude
 // server from Codex when the entry is this install's. Without codex, or
 // without the entry, it prints nothing. It never fails the uninstall.
 func uninstallCodex(ctx context.Context, w io.Writer, p runtime.Paths) {
-	c := newCodexClient()
+	c := newCodexClient(p)
 	if !c.Available() {
 		return
 	}
@@ -314,7 +317,8 @@ func uninstallCodex(ctx context.Context, w io.Writer, p runtime.Paths) {
 	switch {
 	case err != nil:
 		fmt.Fprintf(w, "Warning: could not read Codex's MCP servers (%v); if tally's is registered, remove it with:\n  codex mcp remove %s\n", err, codexcli.ServerName)
-	case r.State == codexcli.StateAbsent:
+	case r.State == codexcli.StateAbsent, r.State == codexcli.StateNoCLI:
+		// No entry, or codex vanished after Available: nothing to remove.
 	case !r.Ours:
 		fmt.Fprintf(w, "Left Codex's MCP server named %s alone: it runs %s, not this install.\n", codexcli.ServerName, r.Server.CommandLine())
 	default:
