@@ -87,7 +87,9 @@ func TestInstallCodex(t *testing.T) {
 
 	t.Run("no codex", func(t *testing.T) {
 		_, p := withFakeCodex(t)
-		newCodexClient = func() *codexcli.Client { return codexcli.New(codexcli.Config{CLI: filepath.Join(t.TempDir(), "codex")}) }
+		newCodexClient = func() *codexcli.Client {
+			return codexcli.New(codexcli.Config{CLI: filepath.Join(t.TempDir(), "codex")})
+		}
 		var out bytes.Buffer
 		installCodex(ctx, &out, p, claudeplugin.MCPOn, never)
 		if got := out.String(); got != "Codex CLI not found; skipped registering tally's MCP server with Codex (`tally codex mcp on` does it later).\n" {
@@ -154,7 +156,7 @@ func TestInstallCodex(t *testing.T) {
 		var asked string
 		out.Reset()
 		installCodex(ctx, &out, p, claudeplugin.MCPOn, func(q string) (bool, error) { asked = q; return false, nil })
-		if !slices.Equal(f.servers["tally"], foreign) || !strings.Contains(asked, "Replace it with tally's ("+p.Bin) || !strings.Contains(out.String(), "Left Codex's MCP server named tally as it is.") {
+		if !slices.Equal(f.servers["tally"], foreign) || !strings.Contains(asked, "Replace it with tally's ("+p.Bin) || !strings.Contains(out.String(), "Left Codex's MCP server named tally as it is; `tally codex mcp on --replace` replaces it.") {
 			t.Errorf("no: servers %q, asked %q, output %q", f.servers, asked, out.String())
 		}
 
@@ -186,7 +188,9 @@ func TestUninstallCodex(t *testing.T) {
 		t.Errorf("ours: servers %q, output %q", f.servers, out.String())
 	}
 
-	newCodexClient = func() *codexcli.Client { return codexcli.New(codexcli.Config{CLI: filepath.Join(t.TempDir(), "codex")}) }
+	newCodexClient = func() *codexcli.Client {
+		return codexcli.New(codexcli.Config{CLI: filepath.Join(t.TempDir(), "codex")})
+	}
 	out.Reset()
 	uninstallCodex(ctx, &out, p)
 	if out.String() != "" {
@@ -247,7 +251,9 @@ func TestCodexCommands(t *testing.T) {
 	}
 
 	// No codex at all.
-	newCodexClient = func() *codexcli.Client { return codexcli.New(codexcli.Config{CLI: filepath.Join(t.TempDir(), "codex")}) }
+	newCodexClient = func() *codexcli.Client {
+		return codexcli.New(codexcli.Config{CLI: filepath.Join(t.TempDir(), "codex")})
+	}
 	if _, err := run(t, "codex", "mcp", "on", "--data-dir", data); !errors.Is(err, codexcli.ErrCLINotFound) {
 		t.Fatalf("on without codex: %v", err)
 	}
