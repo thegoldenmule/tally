@@ -107,15 +107,15 @@ export function CodexPanel(p: CodexPanelProps) {
         tally reads Codex activity from Codex&apos;s session files, with no hooks and nothing to install in Codex. New activity shows up within seconds.
       </p>
 
-      {/* As in McpAccess: the text is the switch's label, beside the 32px track. */}
-      <div className="mt-3 min-h-10 sm:min-h-5">
+      {/* The text is the switch's label, so clicking it toggles. */}
+      <div className="mt-3">
         <Switch
           isSelected={p.readerEnabled ?? false}
           isDisabled={p.readerEnabled === undefined || p.readerBusy}
           onChange={p.onReader}
           aria-describedby="codex-reader-privacy"
         >
-          <span className="absolute top-0 left-full ml-3 w-[calc(100vw-9rem)] max-w-md text-sm leading-[18px]">Read Codex sessions as activity</span>
+          <span className="text-sm">Read Codex sessions as activity</span>
         </Switch>
       </div>
       <p id="codex-reader-privacy" className="mt-2 text-sm text-muted-foreground" data-testid="codex-reader-privacy">
