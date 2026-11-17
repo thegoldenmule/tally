@@ -2,7 +2,7 @@
 
 This guide covers every screen of the web UI, how tally decides what to suggest, how it handles time zones, the command line, and what to do when something is wrong. For installation and a short tour, see the [README](../README.md). For the data directory, backups, updates and the security model, see [OPERATIONS.md](OPERATIONS.md).
 
-Contents: [Opening the UI](#opening-the-ui) · [Day](#day) · [Week](#week) · [Projects](#projects) · [Rules](#rules) · [Sources](#sources) · [Integrations](#integrations) · [Claude (MCP)](#claude-mcp) · [Codex](#codex) · [Live](#live) · [System](#system) · [Settings](#settings) · [How inference works](#how-inference-works) · [Time zones and DST](#time-zones-and-dst) · [Command reference](#command-reference) · [Troubleshooting](#troubleshooting)
+Contents: [Opening the UI](#opening-the-ui) · [Day](#day) · [Week](#week) · [Projects](#projects) · [Rules](#rules) · [Sources](#sources) · [Integrations](#integrations) · [Claude (MCP)](#claude-mcp) · [Codex](#codex) · [Live](#live) · [System](#system) · [Preferences](#preferences) · [How inference works](#how-inference-works) · [Time zones and DST](#time-zones-and-dst) · [Command reference](#command-reference) · [Troubleshooting](#troubleshooting)
 
 ## Opening the UI
 
@@ -12,7 +12,9 @@ Run `tally open`. It starts the daemon if it is not running, asks it for a one-t
 - `tally open --sign-out-all` signs every browser out by rotating the session key.
 - A browser without a session sees a small page that says to run `tally open`.
 
-The UI lives at `http://127.0.0.1:<port>/` and only answers to the host names `127.0.0.1` and `localhost` (`localhost` is redirected to `127.0.0.1`). Screens are addressed with hash routes, such as `#/day/2026-11-03`. The top bar has Day, Week, Live, Projects, Rules, Sources, Integrations, Settings and System, plus a light/dark theme switch. Day and Week show a "ready for review" mark when the review time has passed and the day is not approved.
+The UI lives at `http://127.0.0.1:<port>/` and only answers to the host names `127.0.0.1` and `localhost` (`localhost` is redirected to `127.0.0.1`). Screens are addressed with hash routes, such as `#/day/2026-11-03`. The top bar has Day, Week and Live, then a **Settings** gear (on a narrow window, the gear alone) and a light/dark theme switch. Day and Week show a "ready for review" mark when the review time has passed and the day is not approved.
+
+Settings holds everything else, as sections listed down its left side (above the page on a narrow window): [Preferences](#preferences), [Projects](#projects), [Rules](#rules), [Sources](#sources), [Integrations](#integrations) and [System](#system). The gear opens Preferences. The sections' older addresses (`#/projects`, `#/rules`, `#/sources`, `#/integrations`, `#/system`) still work and open the section.
 
 ## Day
 
@@ -146,7 +148,7 @@ The **Review** toggle (header) shows only unresolved blocks and a review bar. "U
 
 ### Remember this
 
-Assigning a project to a block offers **Remember this**, which creates a rule. A dialog shows the rule (match kind, value, target, priority), lets you change the kind and value, and shows the rules API's problem text if the rule is refused (for example an identical rule). It uses the longest Claude or Codex turn under the block (in a bar of activity, the longest of its turns that count toward the project the bar shows): a turn in a repo gives a repo rule, a turn outside git gives a directory rule. A turn in a Claude Code worktree outside git gives a directory rule for the folder the worktree belongs to. A turn in a git worktree gives a repo rule for the main repo when tally knows that repo (it is listed under Sources), so the rule outlives the worktree; otherwise the rule targets the worktree's own repo and stops matching once the worktree is deleted. A directory rule is **broad** when it is a file system root, your home directory or a folder above it, or a folder that holds a known repo; the dialog says what else it would match, and creates it **disabled** so you can test it on a day under Rules before you enable it (the same rule as [broad directory rules](#broad-directory-rules) in chat). Without Claude or Codex activity it uses the longest meeting's title. The default priority is 100 for activity and 110 for meetings.
+Assigning a project to a block offers **Remember this**, which creates a rule. A dialog shows the rule (match kind, value, target, priority), lets you change the kind and value, and shows the rules API's problem text if the rule is refused (for example an identical rule). It uses the longest Claude or Codex turn under the block (in a bar of activity, the longest of its turns that count toward the project the bar shows): a turn in a repo gives a repo rule, a turn outside git gives a directory rule. A turn in a Claude Code worktree outside git gives a directory rule for the folder the worktree belongs to. A turn in a git worktree gives a repo rule for the main repo when tally knows that repo (it is listed in Settings → Sources), so the rule outlives the worktree; otherwise the rule targets the worktree's own repo and stops matching once the worktree is deleted. A directory rule is **broad** when it is a file system root, your home directory or a folder above it, or a folder that holds a known repo; the dialog says what else it would match, and creates it **disabled** so you can test it on a day in Settings → Rules before you enable it (the same rule as [broad directory rules](#broad-directory-rules) in chat). Without Claude or Codex activity it uses the longest meeting's title. The default priority is 100 for activity and 110 for meetings.
 
 ## Week
 
@@ -154,7 +156,7 @@ Route `#/week/<ISO week>`, for example `#/week/2026-W45`. A table of hours per p
 
 ## Projects
 
-Route `#/projects`. The catalog is a tree of clients, projects and tasks, each with a code and a name, and a "billable by default" flag. Internal non-billable work (admin, learning) is an ordinary project with billable off.
+Settings → Projects, route `#/settings/projects`. The catalog is a tree of clients, projects and tasks, each with a code and a name, and a "billable by default" flag. Internal non-billable work (admin, learning) is an ordinary project with billable off.
 
 - Codes are unique among active items (case-insensitive): per client for projects, per project for tasks. A duplicate is refused with the server's message.
 - Items are archived, not deleted, so old entries keep their project, and an archived client or project is not offered for new work. Archiving affects only that item: a client's projects and a project's tasks keep their own state, and rules keep pointing at an archived project (they still map time to it), but you cannot point a new or changed rule at it.
@@ -164,7 +166,7 @@ Route `#/projects`. The catalog is a tree of clients, projects and tasks, each w
 
 ## Rules
 
-Route `#/rules`. Rules map activity and meetings to a project. They are evaluated in descending priority, and the first match wins.
+Settings → Rules, route `#/settings/rules`. Rules map activity and meetings to a project. They are evaluated in descending priority, and the first match wins.
 
 | Match kind | Matches |
 |---|---|
@@ -181,7 +183,7 @@ The page lists rules in priority order with an enable switch and raise and lower
 
 ## Sources
 
-Route `#/sources`: calendars, repositories and your identity emails.
+Settings → Sources, route `#/settings/sources`: calendars, repositories and your identity emails.
 
 ### Calendars
 
@@ -211,7 +213,7 @@ Extra email addresses (one per line, **Save emails**) that tally uses to find yo
 
 ## Integrations
 
-Route `#/integrations`. The state of the Claude Code plugin, then a card for Codex. The Claude cards show:
+Settings → Integrations, route `#/settings/integrations`. The state of the Claude Code plugin, then a card for Codex. The Claude cards show:
 
 - health (`ok`, `degraded`, `broken`) and advice,
 - the Claude CLI (found, path, version), the marketplace and the plugin (installed, enabled, scope, version),
@@ -243,7 +245,7 @@ The server is on whenever the Claude plugin is installed. The plugin declares it
 The setting behind it is `mcp.enabled` (on by default). To turn it off, use any of these:
 
 - `tally install --no-mcp`. It turns the setting off before the plugin is rendered, and a later reinstall without the flag keeps it off. If the daemon is slow to update the plugin, the install warns and carries on; its own plugin render then leaves the server out.
-- The **Claude can read and edit your timesheet (MCP)** switch on [Integrations](#integrations).
+- The **Claude can read and edit your timesheet (MCP)** switch in Settings → [Integrations](#integrations).
 - `tally claude mcp off`. `tally claude mcp on` turns it back on, and `tally claude mcp status` shows the state.
 
 Off removes `.mcp.json` from the plugin. The change applies to new Claude sessions, or to a running session after `/reload-plugins`. A server that is already running refuses every tool except `status` within 30 seconds, and tells Claude that only you can turn it back on.
@@ -444,7 +446,7 @@ Codex writes one session file per conversation thread under `<codex home>/sessio
 
 ### Turning it off
 
-The setting is `codex.enabled` (on by default). Turn it off with the **Read Codex sessions as activity** switch on [Integrations](#integrations). While it is off, tally does not look at the Codex home at all. Codex time it already read stays on your days. Turned back on, it carries on where it stopped and reads what Codex wrote meanwhile.
+The setting is `codex.enabled` (on by default). Turn it off with the **Read Codex sessions as activity** switch in Settings → [Integrations](#integrations). While it is off, tally does not look at the Codex home at all. Codex time it already read stays on your days. Turned back on, it carries on where it stopped and reads what Codex wrote meanwhile.
 
 ### A Codex home elsewhere
 
@@ -456,12 +458,12 @@ curl -X PUT -H "Authorization: Bearer $(cat "$HOME/Library/Application Support/t
   http://127.0.0.1:47615/api/settings
 ```
 
-Use your own data directory and port (`daemon.json` in the data directory has the port). The reader picks up the new home at its next rescan, within 2 minutes. The Codex card on Integrations shows the home it reads, and its **Register** and **Unregister** run `codex` with `CODEX_HOME` set to that same home.
+Use your own data directory and port (`daemon.json` in the data directory has the port). The reader picks up the new home at its next rescan, within 2 minutes. The Codex card in Settings → Integrations shows the home it reads, and its **Register** and **Unregister** run `codex` with `CODEX_HOME` set to that same home.
 
 ### Codex on the timeline and in Live
 
 - **Day:** Codex bars sit in the repo and folder lanes beside Claude's, with a **CODEX** badge, and the lane header shows the Codex glyph ([Lanes](#lanes)). Turn and bar descriptions say "Codex turn" and "Codex activity", and a suggestion's evidence names Codex turns as such.
-- **Meetings:** prompting Codex during a meeting raises **Codex during a meeting**, as for Claude. The meeting precedence [setting](#settings) applies to both agents; its options read **Meeting over agent** and **Agent over meeting** (stored as `meeting_over_claude` and `claude_over_meeting`).
+- **Meetings:** prompting Codex during a meeting raises **Codex during a meeting**, as for Claude. The meeting precedence [setting](#preferences) applies to both agents; its options read **Meeting over agent** and **Agent over meeting** (stored as `meeting_over_claude` and `claude_over_meeting`).
 - **Live:** each Codex session shows a **Codex** badge, its repo, branch and folder, the running turn, its last event (a session-file line kind such as `turn_started` or `activity`) and "Recorded from: Codex session files" instead of a plugin version. `codex exec` sessions are marked unattended.
 
 ### Codex and MCP
@@ -480,7 +482,7 @@ That is the one change tally makes to Codex, and it goes through the `codex` CLI
 - While `mcp.enabled` is off (`tally install --no-mcp`, or turned off earlier), install registers nothing. An entry that is already there stays, and refuses every tool but `status`; `tally codex mcp off` removes it.
 - `tally uninstall` removes the entry when it is this install's, and leaves another server named `tally` alone.
 
-`tally codex status` shows the `codex` CLI it found, the registration, the command tally registers and the `mcp.enabled` setting, with advice. `tally codex mcp on` registers the server and `tally codex mcp off` removes it; both take `--replace` to replace or remove a `tally` entry that is not this install's. The Codex card on [Integrations](#integrations) does the same. `tally status` has a `codex:` line with the registration (`codex_mcp` in `--json`).
+`tally codex status` shows the `codex` CLI it found, the registration, the command tally registers and the `mcp.enabled` setting, with advice. `tally codex mcp on` registers the server and `tally codex mcp off` removes it; both take `--replace` to replace or remove a `tally` entry that is not this install's. The Codex card in Settings → [Integrations](#integrations) does the same. `tally status` has a `codex:` line with the registration (`codex_mcp` in `--json`).
 
 Points that differ from Claude:
 
@@ -507,17 +509,17 @@ Route `#/live`. What is being tracked right now: each open Claude or Codex sessi
 
 ## System
 
-Route `#/system`.
+Settings → System, route `#/settings/system`.
 
 - **Version and updates:** the running version, the update source and channel (`off` by default in v0.1.0; see [self-update](OPERATIONS.md#self-update)), whether a newer release exists, its release notes, and **Check for updates**, **Apply** and **Roll back** (each asks to confirm, and each restarts the daemon). **Roll back** is available for 7 days after an update.
-- **Data:** the data directory, database size, schema version, event count, spool backlog and quarantine count, plus **Rebuild projections** and **Purge old prompts and commands** (confirmed). Rebuild replays the event log into every projection; nothing is lost. Purge deletes prompt and command text older than the retention in Settings; events stay.
+- **Data:** the data directory, database size, schema version, event count, spool backlog and quarantine count, plus **Rebuild projections** and **Purge old prompts and commands** (confirmed). Rebuild replays the event log into every projection; nothing is lost. Purge deletes prompt and command text older than the retention set in [Preferences](#preferences); events stay.
 - **Backups:** the list, newest first, and **Back up now**.
 - **Event log:** the audit log, with First, Older, Newer and Latest paging.
 - **Doctor:** the same checks as `tally doctor`, run on demand.
 
-## Settings
+## Preferences
 
-Route `#/settings`. Change fields, then **Save settings** (or **Discard changes**). Each field shows its range, a **Reset** to the default, and the server's message if a value is refused. Only the keys you changed are sent. The daemon reloads settings as they change and every day view is refreshed (a poll interval applies from its next cycle); the preferred port applies at the next start.
+Settings → Preferences, route `#/settings/preferences`. Change fields, then **Save settings** (or **Discard changes**). Each field shows its range, a **Reset** to the default, and the server's message if a value is refused. Only the keys you changed are sent. The daemon reloads settings as they change and every day view is refreshed (a poll interval applies from its next cycle); the preferred port applies at the next start.
 
 | Group | Setting (key) | Default | Range or options |
 |---|---|---|---|
@@ -545,7 +547,7 @@ Route `#/settings`. Change fields, then **Save settings** (or **Discard changes*
 | Server and backups | Preferred port (`server.preferred_port`) | 47615 | 1024 to 65535 (next start) |
 | | Daily backups to keep (`backups.daily_keep`) | 7 | 1 to 60 |
 
-Three settings are not on this page. `mcp.enabled` (on by default) decides whether Claude and Codex can read and edit your timesheet through MCP. Its switch is on [Integrations](#integrations), and `tally claude mcp on|off` sets it too; see [Claude (MCP)](#claude-mcp). `codex.enabled` (on by default) turns the Codex reader on or off, from the Codex card on Integrations, and `codex.home` names a Codex home other than the default; see [Codex](#codex).
+Three settings are not on this page. `mcp.enabled` (on by default) decides whether Claude and Codex can read and edit your timesheet through MCP. Its switch is in Settings → [Integrations](#integrations), and `tally claude mcp on|off` sets it too; see [Claude (MCP)](#claude-mcp). `codex.enabled` (on by default) turns the Codex reader on or off, from the Codex card in Settings → Integrations, and `codex.home` names a Codex home other than the default; see [Codex](#codex).
 
 Durations are written like `90s`, `10m`, `1h30m` or `7d`. Setting the retention to 0 means new prompts and commands are not stored at all; lowering it purges older text within hours.
 
@@ -579,7 +581,7 @@ The result is deterministic: the same evidence and settings always give the same
 - After a time zone change, **snap** and **merge** answer 422 for an entry that would then span the new local midnight; split it first. A multi-entry snap skips such entries and snaps the rest.
 - Calendar recurring events whose time does not exist on a spring-forward day show after the jump (as Google Calendar and Outlook do); a time that repeats on a fall-back day shows at its first occurrence. Known limitation: an hourly recurrence across spring-forward collapses one instance.
 - `tally purge --before 2026-10-01` means midnight of that date in the `timezone` setting.
-- If `timezone` is `system` and the zone cannot be resolved (the operating system's zone has no IANA name, as on some Windows machines, or the `TZ` environment variable is unusable), the day cannot be built, and the Day screen says to set the time zone. Set it in Settings, Work week, Time zone. See [troubleshooting](#windows-the-day-screen-asks-for-a-time-zone).
+- If `timezone` is `system` and the zone cannot be resolved (the operating system's zone has no IANA name, as on some Windows machines, or the `TZ` environment variable is unusable), the day cannot be built, and the Day screen says to set the time zone. Set it in Settings → Preferences, Work week, Time zone. See [troubleshooting](#windows-the-day-screen-asks-for-a-time-zone).
 
 ## Command reference
 
@@ -619,7 +621,7 @@ These run in your shell's environment (your PATH and `CLAUDE_CONFIG_DIR`). `tall
 | `tally codex mcp on` | Register tally's MCP server with Codex (`codex mcp add tally -- …`). New Codex sessions load it. Does not change `mcp.enabled` | `--replace` (replace a server named `tally` that is not this install's) |
 | `tally codex mcp off` | Remove it (`codex mcp remove tally`). Does not change `mcp.enabled` | `--replace` (remove a `tally` entry that is not this install's anyway) |
 
-The Codex reader itself needs no command; see [Codex](#codex). These commands run `codex` from your home directory with your shell's PATH. They use the Codex home the daemon reads when `codex.home` is set, else your shell's `CODEX_HOME`, else `~/.codex`. If you use a non-default Codex home, set `codex.home` so the commands, the reader and the Integrations page all agree.
+The Codex reader itself needs no command; see [Codex](#codex). These commands run `codex` from your home directory with your shell's PATH. They use the Codex home the daemon reads when `codex.home` is set, else your shell's `CODEX_HOME`, else `~/.codex`. If you use a non-default Codex home, set `codex.home` so the commands, the reader and Settings → Integrations all agree.
 
 **Updates**
 
@@ -650,7 +652,7 @@ Start with `tally doctor`. Each check shows ok, warn, fail or skip, with a fix. 
 
 ### The Claude plugin is broken
 
-`tally claude status` (or the Integrations page) says why. Then `tally claude repair`. Common causes:
+`tally claude status` (or Settings → Integrations) says why. Then `tally claude repair`. Common causes:
 
 - *The plugin folder is missing* (`cache-miss`): the folder `<data>/claude-marketplace` was removed or is being rewritten. Repair re-renders it.
 - *The plugin is not installed or is disabled*: `tally claude install`, or enable it in Claude Code.
@@ -663,7 +665,7 @@ Start with `tally doctor`. Each check shows ok, warn, fail or skip, with a fix. 
 
 `/mcp` in Claude Code should list `plugin:tally:tally`. If it does not:
 
-1. `tally claude mcp status`. `mcp: off` means the setting is off: `tally claude mcp on`, or the switch on Integrations. `mcp: on, rendered: no` means the plugin has not caught up: `tally restart` re-renders it.
+1. `tally claude mcp status`. `mcp: off` means the setting is off: `tally claude mcp on`, or the switch in Settings → Integrations. `mcp: on, rendered: no` means the plugin has not caught up: `tally restart` re-renders it.
 2. Start a new Claude session, or run `/reload-plugins` in the open one. Claude Code reads the plugin's servers when a session starts.
 3. `tally claude status` (or Integrations): the plugin must be installed and enabled. If it is not, see [the plugin is broken](#the-claude-plugin-is-broken).
 4. `tally doctor`: the `claude_plugin` check ends with `mcp: on, rendered: yes` and warns, with `tally restart` as the fix, when the setting and the plugin disagree.
@@ -680,14 +682,14 @@ A running Claude session keeps the `tally mcp` it started with, so after `tally 
 
 ### Codex time is missing
 
-1. The Codex card on [Integrations](#integrations): is **Read Codex sessions as activity** on, and is the Codex home the one Codex uses, marked "(found)"? If not, see [A Codex home elsewhere](#a-codex-home-elsewhere).
+1. The Codex card in Settings → [Integrations](#integrations): is **Read Codex sessions as activity** on, and is the Codex home the one Codex uses, marked "(found)"? If not, see [A Codex home elsewhere](#a-codex-home-elsewhere).
 2. `tally doctor`: the `codex_sessions` check warns when files could not be read, when the reader has not finished a scan in 10 minutes, or when Codex is newer than the version tally was tested with.
 3. `tally events tail -f`, then type a prompt in Codex. `codex.rollout_seen` lines should appear within a few seconds (within 2 minutes for a resumed thread in an older folder).
 4. Remember the [known limits](#known-limits): a session where you typed nothing has no file, and `path_glob` rules do not match Codex time.
 
 ### Codex does not have the tally tools
 
-`tally codex status` says whether tally's server is registered. `tally codex mcp on` registers it (`--replace` if another server named `tally` is in the way), then start a new Codex session. If the tools are listed but every one except `status` says MCP access is turned off, `mcp.enabled` is off: `tally claude mcp on`, or the switch on Integrations. The doctor's `codex_mcp` check names the same fixes.
+`tally codex status` says whether tally's server is registered. `tally codex mcp on` registers it (`--replace` if another server named `tally` is in the way), then start a new Codex session. If the tools are listed but every one except `status` says MCP access is turned off, `mcp.enabled` is off: `tally claude mcp on`, or the switch in Settings → Integrations. The doctor's `codex_mcp` check names the same fixes.
 
 ### No events are arriving
 
@@ -695,19 +697,19 @@ A running Claude session keeps the `tally mcp` it started with, so after `tally 
 2. `tally events tail -f`, then use Claude Code. A `claude.hook` line should appear for each event.
 3. `tally claude status`: is the plugin installed and enabled? Is its `last_event` recent?
 4. Remember what is not captured: Claude Code on the web, the desktop app in WSL, and anything run by an account whose user hooks are blocked by policy. Headless sessions (`claude -p`) are recorded but marked unattended.
-5. If the daemon was down, nothing is lost: hooks write to the spool and the daemon ingests it at its next start. Transcripts fill the rest (Claude keeps them for 30 days unless you raise it on the Integrations page).
+5. If the daemon was down, nothing is lost: hooks write to the spool and the daemon ingests it at its next start. Transcripts fill the rest (Claude keeps them for 30 days unless you raise it in Settings → Integrations).
 
 ### Windows: the Day screen asks for a time zone
 
-The operating system's zone has no IANA name, so `timezone = system` cannot be resolved (the API answers 409). Open Settings, Work week, Time zone, and enter an IANA name such as `America/Chicago`.
+The operating system's zone has no IANA name, so `timezone = system` cannot be resolved (the API answers 409). Open Settings → Preferences, Work week, Time zone, and enter an IANA name such as `America/Chicago`.
 
 ### The port is in use
 
-tally prefers `127.0.0.1:47615`. If that port is taken it binds a random free port and records it in `daemon.json`; `tally open` always finds it, but a bookmark to the old port will not work. To choose another preferred port, set it in Settings (applies at the next start), or run `tally daemon --port <n>` (or `TALLY_PORT`). To see who holds the default port: `lsof -i :47615` (macOS, Linux) or `netstat -ano | findstr 47615` (Windows).
+tally prefers `127.0.0.1:47615`. If that port is taken it binds a random free port and records it in `daemon.json`; `tally open` always finds it, but a bookmark to the old port will not work. To choose another preferred port, set it in Settings → Preferences (applies at the next start), or run `tally daemon --port <n>` (or `TALLY_PORT`). To see who holds the default port: `lsof -i :47615` (macOS, Linux) or `netstat -ano | findstr 47615` (Windows).
 
 ### The `claude` CLI is not found by the daemon
 
-A daemon started by launchd or systemd has a minimal PATH, and the daemon ignores relative PATH entries and `node_modules` directories. A `claude` installed by yarn classic globally is therefore not found (a known limitation); install it another way or use `tally claude install` from your shell. Besides PATH, tally looks in fixed places: `~/.claude/local`, `~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `/opt/homebrew/bin`, `/usr/local/bin` and `/usr/bin` (on Windows `%APPDATA%\npm`, `%LOCALAPPDATA%\Programs\claude`, WinGet links and `~/.claude/local`). If Claude is installed elsewhere, run `tally claude install` or `tally claude repair` from your own shell instead; those commands use your PATH. The Integrations page also lists the commands to run by hand.
+A daemon started by launchd or systemd has a minimal PATH, and the daemon ignores relative PATH entries and `node_modules` directories. A `claude` installed by yarn classic globally is therefore not found (a known limitation); install it another way or use `tally claude install` from your shell. Besides PATH, tally looks in fixed places: `~/.claude/local`, `~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `/opt/homebrew/bin`, `/usr/local/bin` and `/usr/bin` (on Windows `%APPDATA%\npm`, `%LOCALAPPDATA%\Programs\claude`, WinGet links and `~/.claude/local`). If Claude is installed elsewhere, run `tally claude install` or `tally claude repair` from your own shell instead; those commands use your PATH. Settings → Integrations also lists the commands to run by hand.
 
 ### The browser says "Run tally open"
 
@@ -716,8 +718,8 @@ Your session cookie is missing or expired (it lasts 7 days from your last visit)
 ### Suggestions are missing or odd
 
 - No suggestions at all: check **Live** and `tally events tail`, and that the day is in the `timezone` you expect.
-- Commits are missing: the repo may have no known email (add yours under Sources, Identity emails; `tally doctor` lists skipped repos), or the repo is ignored.
-- Meetings are missing: open Sources and press **Sync now**; check that the meeting is accepted and not marked free.
+- Commits are missing: the repo may have no known email (add yours in Settings → Sources, Identity emails; `tally doctor` lists skipped repos), or the repo is ignored.
+- Meetings are missing: open Settings → Sources and press **Sync now**; check that the meeting is accepted and not marked free.
 - Everything says "needs project": add [rules](#rules).
 
 ### macOS or Windows refuses to run the download
