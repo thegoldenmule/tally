@@ -12,7 +12,7 @@ import { addDays } from '@/lib/intervals'
 import { formatHours, formatLongDate } from '@/lib/time'
 import { cn } from '@/lib/utils'
 import { canAcceptAll, type DayCommands } from '@/timeline/commands'
-import type { Zoom } from '@/timeline/geometry'
+import { workdayLabel, type Zoom } from '@/timeline/geometry'
 import { keyLabel, type Catalog } from '@/timeline/model'
 import { useLocalToday, type Unresolved } from '@/timeline/review'
 import type { DayActions } from './dayActions'
@@ -107,7 +107,7 @@ export function DayHeader(p: DayHeaderProps) {
           size="sm"
           spacing={0}
         >
-          <ToggleGroupItem id="work">Work hours</ToggleGroupItem>
+          <ToggleGroupItem id="work">{workdayLabel()}</ToggleGroupItem>
           <ToggleGroupItem id="day">24 h</ToggleGroupItem>
         </ToggleGroup>
         <Select

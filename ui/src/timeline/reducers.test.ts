@@ -5,7 +5,7 @@ import type { DayModel, Entry } from '@/api/types'
 import { formatInstant as f, parseInstant as t } from '@/lib/intervals'
 import { mergeResult } from './commands'
 import * as ops from './entryOps'
-import { mergeSpans, packRows, viewWindow } from './geometry'
+import { mergeSpans, packRows, scrollFor, trackWidth, viewWindow, workdayLabel, workdayWindow } from './geometry'
 import { applyOps, hiddenProposals, type PendingOp } from './overlay'
 import { DRAG_THRESHOLD, beginPress, endPress, updatePress } from './pointer'
 import { emptySelection, selectedOf, selectionReducer } from './selection'
@@ -223,16 +223,24 @@ describe('geometry', () => {
     expect(Object.fromEntries(rows)).toEqual({ a: { row: 0, rows: 2 }, b: { row: 1, rows: 2 }, c: { row: 0, rows: 2 }, d: { row: 0, rows: 1 } })
   })
 
-  it('pads work hours to whole hours and clips to the day', () => {
-    const day = {
-      start: '2026-11-02T06:00:00Z',
-      end: '2026-11-03T06:00:00Z',
-      timezone: 'America/Chicago',
-      work_hours: [{ start: '2026-11-02T14:00:00Z', end: '2026-11-03T00:00:00Z' }],
-    } as DayModel
-    expect(fmt(viewWindow(day, 'work'))).toEqual(['2026-11-02T13:00:00Z', '2026-11-03T01:00:00Z'])
-    expect(fmt(viewWindow(day, 'work', [iv('2026-11-02T07:10:00Z', '2026-11-02T08:00:00Z')]))).toEqual(['2026-11-02T06:00:00Z', '2026-11-03T01:00:00Z'])
-    expect(fmt(viewWindow(day, 'day'))).toEqual(['2026-11-02T06:00:00Z', '2026-11-03T06:00:00Z'])
+  it('covers the whole day at either zoom; 8 am–5 pm is the workday on ordinary and DST days', () => {
+    const chicago = (date: string, start: string, end: string) => ({ date, start, end, timezone: 'America/Chicago' }) as DayModel
+    const day = chicago('2026-11-02', '2026-11-02T06:00:00Z', '2026-11-03T06:00:00Z')
+    expect(fmt(viewWindow(day))).toEqual(['2026-11-02T06:00:00Z', '2026-11-03T06:00:00Z'])
+    expect(fmt(workdayWindow(day))).toEqual(['2026-11-02T14:00:00Z', '2026-11-02T23:00:00Z'])
+    // 25 hours (fall back) and 23 hours (spring forward): still 8 am to 5 pm on the wall clock.
+    expect(fmt(workdayWindow(chicago('2026-11-01', '2026-11-01T05:00:00Z', '2026-11-02T06:00:00Z')))).toEqual(['2026-11-01T14:00:00Z', '2026-11-01T23:00:00Z'])
+    expect(fmt(workdayWindow(chicago('2026-03-08', '2026-03-08T06:00:00Z', '2026-03-09T05:00:00Z')))).toEqual(['2026-03-08T13:00:00Z', '2026-03-08T22:00:00Z'])
+    expect(workdayLabel()).toBe('8 am–5 pm')
+  })
+
+  it('scales the track so the workday fills the visible width, or fits the day at 24 h', () => {
+    const view = iv('2026-11-02T06:00:00Z', '2026-11-03T06:00:00Z')
+    const focus = iv('2026-11-02T14:00:00Z', '2026-11-02T23:00:00Z')
+    expect(trackWidth(view, focus, 900, 'work')).toBe(2400)
+    expect(trackWidth(view, focus, 900, 'day')).toBe(900)
+    // 8 am is 8 h into the day: a third of a 2400 px track.
+    expect(scrollFor(focus.start, view, 2400)).toBe(800)
   })
 })
 
