@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -151,6 +152,14 @@ type Reader struct {
 	known map[string]bool
 	// seeded is set once the stats were seeded from the log (passMu).
 	seeded bool
+	// primed is the home whose first full pass completed (passMu): that
+	// pass imports the history; a file first seen after it was written
+	// while the reader watched, so its lines are live.
+	primed string
+	// failed are files whose content could not be read, by path, with the
+	// size and mtime they had then (passMu): they are read again only once
+	// either changes.
+	failed map[string]failedFile
 
 	mu    sync.Mutex
 	stats Stats
@@ -159,6 +168,18 @@ type Reader struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 }
+
+// failedFile is the size and mtime of a file that failed to read.
+type failedFile struct {
+	Size  int64
+	MTime time.Time
+}
+
+// storeError marks a failure to write the store, which the next pass
+// retries; any other error of a file is about its content.
+type storeError struct{ error }
+
+func (e storeError) Unwrap() error { return e.error }
 
 // cachedState is a plain file's parse state at a byte offset.
 type cachedState struct {
@@ -188,7 +209,7 @@ func New(opts Options) *Reader {
 	if opts.FindGit == nil {
 		opts.FindGit = hook.FindGit
 	}
-	return &Reader{opts: opts, cache: map[string]cachedState{}, known: map[string]bool{}}
+	return &Reader{opts: opts, cache: map[string]cachedState{}, known: map[string]bool{}, failed: map[string]failedFile{}}
 }
 
 // Name implements [app.Service].
@@ -402,6 +423,9 @@ type passStats struct {
 	Stats
 	activity time.Time
 	version  string
+	// live is set when files without bookkeeping are new since the
+	// reader's first full pass, not history.
+	live bool
 }
 
 // Pass scans the whole tree of the Codex home once and reads every new or
@@ -413,6 +437,7 @@ func (r *Reader) Pass(ctx context.Context) (Stats, error) {
 	var ps passStats
 	ps.Enabled = r.enabled(ctx)
 	if !ps.Enabled {
+		r.primed = "" // files written meanwhile are history when it is back on
 		r.mu.Lock()
 		r.stats.Enabled = false
 		r.mu.Unlock()
@@ -420,6 +445,7 @@ func (r *Reader) Pass(ctx context.Context) (Stats, error) {
 	}
 	r.seed(ctx)
 	ps.Home = r.home(ctx)
+	ps.live = r.primed == ps.Home
 	roots := Roots(ps.Home)
 	for _, root := range roots {
 		if fi, err := os.Stat(root); err == nil && fi.IsDir() {
@@ -436,6 +462,11 @@ func (r *Reader) Pass(ctx context.Context) (Stats, error) {
 	}
 	files := listFiles(roots)
 	ps.Files = len(files)
+	listed := make(map[string]bool, len(files))
+	for _, f := range files {
+		listed[f.Path] = true
+	}
+	maps.DeleteFunc(r.failed, func(p string, _ failedFile) bool { return !listed[p] })
 	memo := map[string]*spool.Git{}
 	for _, f := range files {
 		if err := ctx.Err(); err != nil {
@@ -444,6 +475,7 @@ func (r *Reader) Pass(ctx context.Context) (Stats, error) {
 		}
 		r.readOne(ctx, f, offsets, memo, &ps)
 	}
+	r.primed = ps.Home
 	r.finish(ctx, &ps, true)
 	return ps.Stats, nil
 }
@@ -455,6 +487,7 @@ func (r *Reader) ReadFiles(ctx context.Context, paths []string) error {
 	defer r.passMu.Unlock()
 	var ps passStats
 	ps.Enabled = true
+	ps.live = r.primed != ""
 	r.seed(ctx)
 	memo := map[string]*spool.Git{}
 	q := db.New(r.opts.Read)
@@ -482,8 +515,13 @@ func (r *Reader) ReadFiles(ctx context.Context, paths []string) error {
 	return nil
 }
 
-// readOne reads f with panics recovered and errors counted.
+// readOne reads f with panics recovered and errors counted. A file whose
+// content failed to read is skipped until its size or mtime changes.
 func (r *Reader) readOne(ctx context.Context, f sessionFile, offsets map[string]db.CodexOffset, memo map[string]*spool.Git, ps *passStats) {
+	if ff, ok := r.failed[f.Path]; ok && ff.Size == f.Size && ff.MTime.Equal(f.MTime) {
+		return
+	}
+	delete(r.failed, f.Path)
 	err := safego.DoErr(r.opts.Logger, ServiceName, func() error { return r.file(ctx, f, offsets, memo, ps) })
 	if safego.IsPanic(err) {
 		// The same bytes would panic again on every pass: skip what is
@@ -494,6 +532,9 @@ func (r *Reader) readOne(ctx context.Context, f sessionFile, offsets map[string]
 		}
 	}
 	if err != nil && ctx.Err() == nil {
+		if !safego.IsPanic(err) && !errors.As(err, new(storeError)) {
+			r.failed[f.Path] = failedFile{Size: f.Size, MTime: f.MTime}
+		}
 		ps.Errors++
 		ps.LastError = fmt.Sprintf("%s: %v", filepath.Base(f.Path), err)
 		r.opts.Logger.Warn("codex: session file", "file", filepath.Base(f.Path), "err", err)
@@ -616,8 +657,10 @@ func (r *Reader) file(ctx context.Context, f sessionFile, offsets map[string]db.
 		return err
 	}
 	ps.FilesRead++
+	// A file's first import is history (backfill), unless it appeared
+	// after the reader's first full pass: then it is being written now.
 	source := events.SourceBackfill
-	if known {
+	if known || ps.live {
 		source = events.SourceRollout
 	}
 
@@ -677,7 +720,10 @@ func (r *Reader) file(ctx context.Context, f sessionFile, offsets map[string]db.
 		}
 		err := r.commit(ctx, pending, source, days, ps)
 		pending = pending[:0]
-		return err
+		if err != nil {
+			return storeError{err}
+		}
+		return nil
 	}
 	br := bufio.NewReaderSize(src, 64<<10)
 	for {
@@ -714,7 +760,7 @@ func (r *Reader) file(ctx context.Context, f sessionFile, offsets map[string]db.
 				if out.Ev.At.IsZero() {
 					out.Ev.At = f.MTime.UTC()
 				}
-				r.enrich(&out, st, memo)
+				r.enrich(&out, st, memo, source != events.SourceBackfill)
 				if out.Ev.At.After(ps.activity) {
 					ps.activity = out.Ev.At
 				}
@@ -757,7 +803,7 @@ func (r *Reader) file(ctx context.Context, f sessionFile, offsets map[string]db.
 		Size: f.Size, Mtime: mtime, HeadHash: head, OpenTurnID: st.Turn, ScannedAt: store.FormatTime(r.opts.Now()),
 	}
 	if err := db.New(r.opts.Write).UpsertCodexOffset(ctx, next); err != nil {
-		return err
+		return storeError{err}
 	}
 	// Later files of the same run see this cursor (a .jsonl and its .zst
 	// found by one scan).
@@ -810,9 +856,11 @@ func headHash(f *os.File, n int64) (string, error) {
 }
 
 // enrich fills an event's repo fields from its cwd: the repository root
-// from FindGit, the branch from session_meta.git for the session's own
-// cwd, else from FindGit.
-func (r *Reader) enrich(out *lineOut, st *fileState, memo map[string]*spool.Git) {
+// from FindGit, the branch from FindGit too, except for history (live
+// false) in the session's own cwd, which takes session_meta.git's. A live
+// line takes the current branch: session_meta's may be days old (a
+// resumed session) or changed by a checkout mid-session.
+func (r *Reader) enrich(out *lineOut, st *fileState, memo map[string]*spool.Git, live bool) {
 	cwd := out.Ev.Cwd
 	if cwd == "" {
 		return
@@ -827,7 +875,7 @@ func (r *Reader) enrich(out *lineOut, st *fileState, memo map[string]*spool.Git)
 	}
 	out.Ev.RepoRoot, out.Ev.RepoID = g.RepoRoot, model.RepoIDForRoot(g.RepoRoot)
 	out.Ev.Branch = g.Branch
-	if st.SessionBranch != "" && filepath.Clean(cwd) == filepath.Clean(st.SessionCwd) {
+	if !live && st.SessionBranch != "" && filepath.Clean(cwd) == filepath.Clean(st.SessionCwd) {
 		out.Ev.Branch = st.SessionBranch
 	}
 }
