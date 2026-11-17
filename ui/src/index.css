@@ -180,15 +180,16 @@
   }
   /* A line drawn through a block that carries no text (a meeting that does not count), in place
      of text-decoration: line-through. Inset 4px at each end, or a fifth of the block when it is
-     narrower than 20px, so even a sliver of a meeting keeps its line. The block is positioned. */
+     narrower than 20px, so even a sliver of a meeting keeps its line. The block is positioned.
+     Drawn as a border, not a background, so it stays visible in forced-colors (high contrast)
+     mode, where backgrounds are replaced. */
   .tl-strike::after {
     content: '';
     position: absolute;
     left: min(4px, 20%);
     right: min(4px, 20%);
     top: calc(50% - 0.75px);
-    height: 1.5px;
-    background-color: currentColor;
+    border-top: 1.5px solid currentColor;
     pointer-events: none;
   }
   .tl-repo-0 { --repo: var(--repo-0); }
