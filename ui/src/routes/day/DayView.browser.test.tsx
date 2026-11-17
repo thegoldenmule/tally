@@ -687,6 +687,35 @@ describe('layout: the panel under a full-width timeline', () => {
     expect(Math.abs(conflicts.top - summary.top)).toBeLessThan(40)
   })
 
+  it('keeps the timeline in place through a save, approve, reopen, review mode and an export', async () => {
+    await loaded()
+    const top = () => area().getBoundingClientRect().top
+    const want = top()
+    const tops: [string, number][] = []
+    const at = (name: string) => tops.push([name, top()])
+    // A save: the billable switch of the selected entry.
+    await selectEntry()
+    await userEvent.click(page.getByText('Billable', { exact: true }))
+    at('saving')
+    await vi.waitFor(() => expect(day().entries[0].version).toBeGreaterThan(1))
+    at('saved')
+    await userEvent.click(page.getByRole('button', { name: 'Approve day' }))
+    await expect.element(page.getByTestId('approved-banner')).toBeVisible()
+    at('approved')
+    await userEvent.click(page.getByTestId('approved-banner').getByRole('button', { name: 'Reopen day' }))
+    await expect.element(page.getByTestId('day-status')).toHaveTextContent('Open')
+    at('reopened')
+    await userEvent.click(page.getByTestId('review-toggle'))
+    await expect.element(page.getByTestId('review-bar')).toBeVisible()
+    at('review mode')
+    await userEvent.click(page.getByTestId('review-bar').getByRole('button', { name: 'Exit review' }))
+    at('review mode off')
+    await userEvent.click(page.getByRole('button', { name: 'Export' }))
+    await expect.element(page.getByTestId('export-path')).toBeVisible()
+    at('exported')
+    expect(tops.filter(([, y]) => y !== want)).toEqual([])
+  })
+
   it('the review bar sits outside the timeline area, so it does not scroll sideways with it', async () => {
     await loaded()
     await userEvent.click(page.getByTestId('review-toggle'))

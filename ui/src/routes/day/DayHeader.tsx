@@ -16,6 +16,7 @@ import { workdayLabel, type Zoom } from '@/timeline/geometry'
 import { keyLabel, type Catalog } from '@/timeline/model'
 import { useLocalToday, type Unresolved } from '@/timeline/review'
 import type { DayActions } from './dayActions'
+import { ReviewBar } from './ReviewBar'
 
 /** Props of {@link DayHeader}. */
 export interface DayHeaderProps {
@@ -51,8 +52,9 @@ export function DayHeader(p: DayHeaderProps) {
 
   return (
     <div className="flex flex-col gap-2 border-b px-4 py-3">
-      {/* One line: a badge appearing (Approved, Ready for review) never wraps it. */}
-      <div className="flex min-w-0 items-center gap-2">
+      {/* The rows may wrap with the window's width, but never with the day's state: each item has
+          one footprint (the status badge one width, the Ready badge's place kept while hidden). */}
+      <div className="flex flex-wrap items-center gap-2">
         <nav aria-label="Day navigation" className="flex shrink-0 items-center gap-1">
           <Link to="/day/$date" params={{ date: addDays(day.date, -1) }} className={navClass} aria-label="Previous day">
             <ChevronLeftIcon aria-hidden />
@@ -64,18 +66,23 @@ export function DayHeader(p: DayHeaderProps) {
             <ChevronRightIcon aria-hidden />
           </Link>
         </nav>
-        <h1 className="min-w-0 truncate font-heading text-lg font-semibold" data-testid="day-title">
+        <h1 className="font-heading text-lg font-semibold whitespace-nowrap" data-testid="day-title">
           {formatLongDate(day.date)}
         </h1>
-        <Badge variant={approved ? 'default' : 'outline'} className="shrink-0" data-testid="day-status">
-          {approved ? 'Approved' : 'Open'}
-        </Badge>
-        {p.readyForReview && (
-          <Badge variant="secondary" className="shrink-0" data-testid="ready-badge">
+        <span className="flex shrink-0 items-center gap-2">
+          <Badge variant={approved ? 'default' : 'outline'} className="w-20 justify-center" data-testid="day-status">
+            {approved ? 'Approved' : 'Open'}
+          </Badge>
+          <Badge
+            variant="secondary"
+            className={cn(!p.readyForReview && 'invisible')}
+            aria-hidden={!p.readyForReview || undefined}
+            data-testid={p.readyForReview ? 'ready-badge' : undefined}
+          >
             <ClipboardCheckIcon aria-hidden />
             Ready for review
           </Badge>
-        )}
+        </span>
         <span className="flex-1" />
         <Button variant="ghost" size="icon-sm" aria-label="Undo" aria-keyshortcuts="Control+Z Meta+Z" isDisabled={!p.commands.canUndo} onPress={() => void p.commands.undo()}>
           <Undo2Icon aria-hidden />
@@ -132,7 +139,8 @@ export function DayHeader(p: DayHeaderProps) {
           </SelectContent>
         </Select>
         <span className="flex-1" />
-        <span className="w-14 text-right text-xs text-muted-foreground" role="status" data-testid="day-saving">
+        {/* Visual only: each edit announces its own outcome. */}
+        <span className="w-14 text-right text-xs text-muted-foreground" aria-hidden data-testid="day-saving">
           {p.pending ? 'Saving…' : ''}
         </span>
         <Toggle
@@ -144,7 +152,7 @@ export function DayHeader(p: DayHeaderProps) {
           data-testid="review-toggle"
         >
           Review
-          <Badge variant="secondary" className={cn('ml-1 min-w-6 justify-center tabular-nums', p.unresolved.count === 0 && 'invisible')} aria-hidden>
+          <Badge variant="secondary" className={cn('ml-1 w-9 justify-center px-0 tabular-nums', p.unresolved.count === 0 && 'invisible')} aria-hidden>
             {p.unresolved.count > 99 ? '99+' : p.unresolved.count}
           </Badge>
         </Toggle>
@@ -166,32 +174,47 @@ export function DayHeader(p: DayHeaderProps) {
           Export
         </Button>
       </div>
-      {/* Totals, and the last export: one line that never wraps, so new totals cannot push the
-          timeline down. Whatever does not fit is cut off, with the full text on hover. */}
-      <div className="flex h-5 min-w-0 items-center gap-3 overflow-hidden text-sm whitespace-nowrap">
-        <p className="shrink-0 tabular-nums" data-testid="day-total">
-          <span className="font-medium">{formatHours(day.totals.entry_seconds)}</span> tracked
-          {day.totals.proposed_seconds > 0 && <span className="text-muted-foreground"> · {formatHours(day.totals.proposed_seconds)} suggested</span>}
-          {day.totals.gap_seconds > 0 && <span className="text-muted-foreground"> · {formatHours(day.totals.gap_seconds)} gaps</span>}
-        </p>
-        {projects.length > 0 && (
-          <ul
-            aria-label="Per-project totals"
-            className="flex min-w-0 gap-2 truncate text-xs text-muted-foreground tabular-nums"
-            title={projects.map((b) => `${keyLabel({ project_id: b.project_id, billable: false }, p.catalog)} ${formatHours(b.entry_seconds)}`).join(', ')}
-          >
-            {projects.map((b) => (
-              <li key={b.project_id ?? 'none'} className="shrink-0">
-                {keyLabel({ project_id: b.project_id, billable: false }, p.catalog)} {formatHours(b.entry_seconds)}
-              </li>
-            ))}
-          </ul>
-        )}
-        {actions.exported && (
-          <p className="ml-auto min-w-0 truncate text-xs text-muted-foreground" role="status" data-testid="export-path" title={actions.exported.artifact}>
-            {actions.exported.reused ? 'Already exported: ' : 'Exported to '}
-            <code>{actions.exported.artifact}</code>
-          </p>
+      {/* The status line: review mode's bar, or the approved notice and the totals and last export.
+          One line of fixed height that never wraps, so none of it can push the timeline down:
+          whatever does not fit is cut off, with the full text on hover. */}
+      <div className="flex h-8 min-w-0 items-center gap-3 overflow-hidden text-sm whitespace-nowrap">
+        {p.review ? (
+          <ReviewBar day={day} unresolved={p.unresolved} actions={actions} pending={p.settling} onExit={() => p.onReview(false)} />
+        ) : (
+          <>
+            {approved && (
+              <div className="flex shrink-0 items-center gap-2 text-muted-foreground" data-testid="approved-banner">
+                <span>This day is approved. Reopen it to make changes.</span>
+                <Button size="xs" variant="outline" isDisabled={actions.busy} onPress={() => void actions.reopen()}>
+                  Reopen day
+                </Button>
+              </div>
+            )}
+            <p className="shrink-0 tabular-nums" data-testid="day-total">
+              <span className="font-medium">{formatHours(day.totals.entry_seconds)}</span> tracked
+              {day.totals.proposed_seconds > 0 && <span className="text-muted-foreground"> · {formatHours(day.totals.proposed_seconds)} suggested</span>}
+              {day.totals.gap_seconds > 0 && <span className="text-muted-foreground"> · {formatHours(day.totals.gap_seconds)} gaps</span>}
+            </p>
+            {projects.length > 0 && (
+              <ul
+                aria-label="Per-project totals"
+                className="min-w-0 truncate text-xs text-muted-foreground tabular-nums"
+                title={projects.map((b) => `${keyLabel({ project_id: b.project_id, billable: false }, p.catalog)} ${formatHours(b.entry_seconds)}`).join(', ')}
+              >
+                {projects.map((b) => (
+                  <li key={b.project_id ?? 'none'} className="mr-2 inline">
+                    {keyLabel({ project_id: b.project_id, billable: false }, p.catalog)} {formatHours(b.entry_seconds)}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {actions.exported && (
+              <p className="ml-auto min-w-0 truncate text-xs text-muted-foreground" role="status" data-testid="export-path" title={actions.exported.artifact}>
+                {actions.exported.reused ? 'Already exported: ' : 'Exported to '}
+                <code>{actions.exported.artifact}</code>
+              </p>
+            )}
+          </>
         )}
       </div>
     </div>

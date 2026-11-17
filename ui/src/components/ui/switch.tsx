@@ -26,7 +26,7 @@ function Switch({
       data-size={size}
       className={composeRenderProps(className, (className) =>
         cn(
-          "peer group/switch relative inline-flex min-w-0 items-center gap-2 outline-none data-disabled:cursor-not-allowed data-disabled:opacity-50",
+          "peer group/switch relative inline-flex w-fit min-w-0 items-center gap-2 outline-none data-disabled:cursor-not-allowed data-disabled:opacity-50",
           className
         )
       )}

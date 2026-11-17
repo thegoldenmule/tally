@@ -70,12 +70,18 @@ const header = () => host.firstElementChild as HTMLElement
 const show = (over: Partial<DayHeaderProps>) => act(() => setProps(props(over)))
 
 describe('DayHeader layout', () => {
+  const count = (n: number): Unresolved => ({ ...none, count: n })
+  const approvedDay: DayModel = { ...base, status: 'approved' }
   const states: [string, Partial<DayHeaderProps>][] = [
     ['saving', { pending: true, settling: true }],
-    ['approved', { day: { ...base, status: 'approved' } }],
+    ['approved', { day: approvedDay }],
     ['ready for review', { readyForReview: true }],
-    ['review count', { review: true, unresolved: { ...none, count: 12 } }],
-    ['three-digit review count', { unresolved: { ...none, count: 120 } }],
+    ['ready and approved', { readyForReview: true, day: approvedDay }],
+    ...[1, 9, 10, 99, 100, 120].map((n): [string, Partial<DayHeaderProps>] => [`review count ${n}`, { unresolved: count(n) }]),
+    ['review mode', { review: true, unresolved: count(3) }],
+    ['review mode, long summary', { review: true, unresolved: { ...count(40), gaps: Array(12).fill({}), conflicts: Array(9).fill({}), needsProject: Array(7).fill({}), lowConfidence: Array(12).fill({}) } as never }],
+    ['review mode, nothing left', { review: true, unresolved: count(0) }],
+    ['review mode, approved', { review: true, day: approvedDay }],
     ['busy', { actions: { ...actions, busy: true } }],
     [
       'exported to a long path',
@@ -97,18 +103,25 @@ describe('DayHeader layout', () => {
     ],
   ]
 
-  for (const width of [1400, 1000, 760, 390]) {
-    it(`keeps one height at ${width}px whatever the state`, async () => {
+  // Every width a phone, a narrow window or a wide one can have, so a re-wrap at any one is caught.
+  const widths = Array.from({ length: Math.floor((1440 - 360) / 8) + 1 }, (_, i) => 360 + i * 8)
+
+  it('keeps one height at every width whatever the state, and never overflows sideways', { timeout: 60_000 }, () => {
+    const failures: string[] = []
+    for (const width of widths) {
       host.style.width = `${width}px`
-      await expect.poll(() => header()?.offsetHeight ?? 0).toBeGreaterThan(0)
+      show({})
+      // Reading offsetHeight lays the page out synchronously: no frame to wait for.
       const want = header().offsetHeight
+      if (header().scrollWidth > header().clientWidth) failures.push(`${width}px: overflows sideways`)
       for (const [name, over] of states) {
         show(over)
-        await new Promise(requestAnimationFrame)
-        expect([name, header().offsetHeight]).toEqual([name, want])
-        show({})
-        await new Promise(requestAnimationFrame)
+        if (header().offsetHeight !== want) failures.push(`${width}px ${name}: ${header().offsetHeight} != ${want}`)
+        if (header().scrollWidth > header().clientWidth) failures.push(`${width}px ${name}: overflows sideways`)
+        const title = host.querySelector<HTMLElement>('[data-testid="day-title"]')!
+        if (title.scrollWidth > title.clientWidth) failures.push(`${width}px ${name}: the date is cut off`)
       }
-    })
-  }
+    }
+    expect(failures).toEqual([])
+  })
 })
