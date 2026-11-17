@@ -86,10 +86,10 @@ const AUTO_SCROLL_MAX_PX = 16
 /** Drag auto-scroll arms only after the pointer has stayed this long (ms) in an edge zone. */
 const AUTO_SCROLL_DELAY_MS = 250
 /**
- * Room kept at each end of the workday at `work` zoom, px: more than the auto-scroll zone, so a
- * drag to 8 am or 5 pm does not scroll.
+ * Room kept at each end of the workday at `work` zoom, px: twice the auto-scroll zone, so a drag to
+ * 8 am or 5 pm does not scroll, and the off-screen cue at the right end clears the 5 pm label.
  */
-const WORKDAY_MARGIN_PX = AUTO_SCROLL_EDGE_PX + 8
+const WORKDAY_MARGIN_PX = 2 * AUTO_SCROLL_EDGE_PX
 /** Room kept between a block scrolled into view and the visible track's edge. */
 const REVEAL_PAD_PX = 12
 
@@ -162,9 +162,11 @@ export function Timeline(props: TimelineProps) {
     () => (filter ? allLanes.map((l) => ({ ...l, blocks: l.blocks.filter((b) => filter(b, day)) })) : allLanes),
     [allLanes, filter, day],
   )
-  // The track always covers the whole day; zoom only sets its scale (geometry.ts).
-  const view = useMemo(() => viewWindow(day), [day])
-  const focus = useMemo(() => workdayWindow(day), [day])
+  // The track always covers the whole day; zoom only sets its scale (geometry.ts). Both are
+  // memoised by value, so a refetch of the same day keeps them (and the scroll) as they are.
+  const { start: dayStart, end: dayEnd, date: dayDate } = day
+  const view = useMemo(() => viewWindow({ start: dayStart, end: dayEnd }), [dayStart, dayEnd])
+  const focus = useMemo(() => workdayWindow({ date: dayDate, timezone: tz, start: dayStart, end: dayEnd }), [dayDate, tz, dayStart, dayEnd])
   const axis = useMemo(() => axisLines(view, tz, gridMinutes), [view, tz, gridMinutes])
   // Packed rows and heights per lane, shared by the lane headers and the tracks.
   const layout = useMemo(() => new Map(lanes.map((l) => [l.id, { rows: laneRows(l), height: laneHeight(l) }] as const)), [lanes])
@@ -227,10 +229,34 @@ export function Timeline(props: TimelineProps) {
 
   /** The instant at the visible track's left edge, kept across resizes. */
   const leftAt = useRef<Instant | null>(null)
-  /** The track's scroll offset, px, for the off-screen cues (state: they re-render with it). */
-  const [scrollX, setScrollX] = useState(0)
+  /**
+   * The blocks (gaps aside) wholly before and after what shows at scroll offset `px`: a block that
+   * reaches into sight is not out of it.
+   */
+  const offscreen = useCallback(
+    (px: number) => {
+      if (!scrolls || trackPx <= 0) return { before: [], after: [] }
+      const at = (x: number) => view.start + (x / trackPx) * (view.end - view.start)
+      const from = at(px)
+      const to = at(px + visiblePx)
+      const all = lanes.flatMap((l) => l.blocks.filter((b) => b.kind !== 'gap'))
+      return { before: all.filter((b) => b.end <= from).sort((a, b) => a.end - b.end), after: all.filter((b) => b.start >= to).sort((a, b) => a.start - b.start) }
+    },
+    [scrolls, trackPx, view, visiblePx, lanes],
+  )
+  /** The off-screen cue counts; state changes only when a count does, so a scroll re-renders nothing else. */
+  const [cueCounts, setCueCounts] = useState({ before: 0, after: 0 })
+  const updateCues = useCallback(
+    (px: number) => {
+      const o = offscreen(px)
+      setCueCounts((prev) => (prev.before === o.before.length && prev.after === o.after.length ? prev : { before: o.before.length, after: o.after.length }))
+    },
+    [offscreen],
+  )
   /** The day and zoom the track was last opened for (openingScroll). */
   const scrolledFor = useRef<string | null>(null)
+  /** The track width the scroll was last set for (a resize re-applies the left-edge time). */
+  const scaledFor = useRef(0)
   // Where a day opens: read once per day and zoom, not on every refresh (the effect reads them through this ref).
   const opening = useRef({ now, blocks: [] as Interval[] })
   useLayoutEffect(() => {
@@ -244,23 +270,30 @@ export function Timeline(props: TimelineProps) {
       return
     }
     // A new day or a switch to `work` zoom opens where openingScroll says; a resize keeps what was at the left edge.
+    // A refresh of the same day changes nothing here: only a new scale moves the scroll.
     const key = `${view.start}|${zoom}`
     if (scrolledFor.current === key && leftAt.current !== null) {
-      sc.scrollLeft = scrollFor(leftAt.current, view, trackPx)
+      if (scaledFor.current !== trackPx) sc.scrollLeft = scrollFor(leftAt.current, view, trackPx)
     } else {
       const { now: at, blocks } = opening.current
       sc.scrollLeft = openingScroll({ view, focus, now: at, blocks, trackPx, visiblePx, marginPx: WORKDAY_MARGIN_PX })
       scrolledFor.current = key
     }
+    scaledFor.current = trackPx
     leftAt.current = view.start + (sc.scrollLeft / trackPx) * (view.end - view.start)
   }, [scrolls, trackPx, view, focus, zoom, visiblePx])
+  // The cue counts for the scroll just set (before the first scroll event and paint), and again
+  // whenever the blocks or the scale change.
+  useLayoutEffect(() => {
+    updateCues(scrollerRef.current?.scrollLeft ?? 0)
+  }, [updateCues])
   /** The last pointer x over the tracks while not pressing, so a scroll can re-read the time under it (S splits there). */
   const hoverX = useRef<number | null>(null)
   const onScroll = () => {
     const sc = scrollerRef.current
     if (!sc || !scrolls || trackPx <= 0) return
     leftAt.current = timeOfPx(sc.scrollLeft)
-    setScrollX(sc.scrollLeft)
+    updateCues(sc.scrollLeft)
     if (hoverX.current !== null) cursorRef.current = tAt(hoverX.current)
   }
 
@@ -307,10 +340,16 @@ export function Timeline(props: TimelineProps) {
     [visibleX],
   )
 
+  /** A keyboard move of the focused block is under way: reveal it when its range next changes. */
+  const followFocus = useRef(false)
   /** Whether the last input was the pointer (focus then only scrolls a block that is out of sight). */
   const pointerInput = useRef(false)
   useEffect(() => {
-    const onKey = () => (pointerInput.current = false)
+    // Runs before the timeline's own key handling, which sets followFocus again for a move.
+    const onKey = () => {
+      pointerInput.current = false
+      followFocus.current = false
+    }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
@@ -507,6 +546,7 @@ export function Timeline(props: TimelineProps) {
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     pointerInput.current = true
+    followFocus.current = false
     if (e.button !== 0 || menu) return
     const target = e.target as HTMLElement
     if (target.closest('button, [data-no-drag]')) return
@@ -761,6 +801,7 @@ export function Timeline(props: TimelineProps) {
     if (grab) {
       const step = (dir: 1 | -1) => {
         const r = e.shiftKey ? stepResize(grab.range, 'end', dir, ctx) : e.altKey ? stepResize(grab.range, 'start', dir, ctx) : stepMove(grab.range, dir, ctx)
+        followFocus.current = true
         setGrab({ ...grab, range: r })
         announceGrabRange(r)
       }
@@ -820,6 +861,7 @@ export function Timeline(props: TimelineProps) {
       case 'ArrowRight': {
         const dir = e.key === 'ArrowLeft' ? -1 : 1
         if (multi && !mod && !readOnly) {
+          followFocus.current = true
           void commands.move(selectedEntryIds, dir * gridMinutes * 60_000, `Moved ${selectedEntryIds.length} entries ${dir < 0 ? 'earlier' : 'later'} by ${gridMinutes} minutes.`)
           return true
         }
@@ -905,7 +947,10 @@ export function Timeline(props: TimelineProps) {
         return true
       case 'g': {
         const ids = selectedEntryIds.length ? selectedEntryIds : b.kind === 'entry' ? [entryIdOf(b.id)!] : []
-        if (ids.length && !readOnly) void commands.snap(ids, gridMinutes, ctx)
+        if (ids.length && !readOnly) {
+          followFocus.current = true
+          void commands.snap(ids, gridMinutes, ctx)
+        }
         return true
       }
       case 'n':
@@ -991,25 +1036,28 @@ export function Timeline(props: TimelineProps) {
   }
 
   // A keyboard move (grab and arrows, arrows on several selected entries, G) can carry the focused
-  // block out of sight: follow it. Pointer drags auto-scroll instead.
+  // block out of sight: follow it, once, when its range changes. Only those keys set `followFocus`,
+  // so a range changed by anything else (a live span growing, an edit from the CLI) never pulls the
+  // track back from where the user scrolled it. Pointer drags auto-scroll instead.
   const focusBlockNow = focusId ? findBlock(lanes, focusId) : undefined
   const focusRange = focusBlockNow ? rangeOf(focusBlockNow) : undefined
   useLayoutEffect(() => {
-    if (!focusId || pointerInput.current) return
+    if (!focusId || !followFocus.current) return
+    followFocus.current = false
     const el = blockRefs.current.get(focusId)
     if (el && el === document.activeElement) reveal(el, false)
   }, [focusId, focusRange?.start, focusRange?.end, reveal])
 
-  // Off-screen cues at `work` zoom: how many blocks (gaps aside) lie wholly before or after what
-  // shows, and a press that scrolls to the nearest of them.
-  const cues = (() => {
-    if (!scrolls || trackPx <= 0) return undefined
-    const from = timeOfPx(scrollX)
-    const to = timeOfPx(scrollX + visiblePx)
-    const all = lanes.flatMap((l) => l.blocks.filter((b) => b.kind !== 'gap')).sort((a, b) => a.start - b.start || a.end - b.end)
-    return { before: all.filter((b) => b.end <= from).sort((a, b) => a.end - b.end), after: all.filter((b) => b.start >= to) }
-  })()
-  const revealBlock = (b: TLBlock) => reveal(blockRefs.current.get(b.id), false)
+  /** Scrolls to the nearest block out of sight on one side (an off-screen cue's press). */
+  const revealNearest = (side: 'before' | 'after') => {
+    const sc = scrollerRef.current
+    if (!sc) return
+    const o = offscreen(sc.scrollLeft)[side]
+    const b = side === 'before' ? o[o.length - 1] : o[0]
+    if (!b) return
+    reveal(blockRefs.current.get(b.id), false)
+    updateCues(sc.scrollLeft)
+  }
 
   const tabStop = (lane: TLLane): string | undefined => {
     if (lane.blocks.length === 0) return undefined
@@ -1039,10 +1087,10 @@ export function Timeline(props: TimelineProps) {
           corner above them) are sticky. Native focus scrolling keeps clear of them (scroll-padding),
           and overscroll-x-contain keeps a sideways swipe at either end from navigating back. */}
       <div className="relative">
-      {cues && cues.before.length > 0 && (
-        <OffscreenCue side="before" count={cues.before.length} onPress={() => revealBlock(cues.before[cues.before.length - 1])} style={{ right: `calc(100% - ${box.header}px)` }} />
+      {scrolls && cueCounts.before > 0 && (
+        <OffscreenCue side="before" count={cueCounts.before} onPress={() => revealNearest('before')} style={{ right: `calc(100% - ${box.header}px)` }} />
       )}
-      {cues && cues.after.length > 0 && <OffscreenCue side="after" count={cues.after.length} onPress={() => revealBlock(cues.after[0])} style={{ right: 0 }} />}
+      {scrolls && cueCounts.after > 0 && <OffscreenCue side="after" count={cueCounts.after} onPress={() => revealNearest('after')} style={{ right: 0 }} />}
       <div
         ref={scrollerRef}
         onScroll={onScroll}
@@ -1424,6 +1472,9 @@ function OffscreenCue(p: { side: 'before' | 'after'; count: number; onPress: () 
       data-testid={`offscreen-${p.side}`}
       className="absolute top-0 z-40 flex h-6 cursor-pointer items-center gap-0.5 rounded-sm bg-background px-1 text-[11px] text-muted-foreground tabular-nums hover:bg-muted hover:text-foreground"
       style={p.style}
+      // Not focusable by pointer either: focus (and a keyboard grab) stays where it was.
+      onPointerDown={(e) => e.preventDefault()}
+      onMouseDown={(e) => e.preventDefault()}
       onClick={p.onPress}
     >
       {p.side === 'before' ? `‹ ${p.count}` : `${p.count} ›`}

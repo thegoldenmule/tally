@@ -27,12 +27,12 @@ export function workdayLabel(): string {
 }
 
 /** The window the track covers, at either zoom: the whole local day (23–25 h). */
-export function viewWindow(day: DayModel): Interval {
+export function viewWindow(day: Pick<DayModel, 'start' | 'end'>): Interval {
   return { start: parseInstant(day.start), end: parseInstant(day.end) }
 }
 
 /** {@link WORKDAY} on this day as instants, clipped to the day. */
-export function workdayWindow(day: DayModel): Interval {
+export function workdayWindow(day: Pick<DayModel, 'date' | 'timezone' | 'start' | 'end'>): Interval {
   const bounds = viewWindow(day)
   const w = { start: fromWallClock(day.date, WORKDAY.start, day.timezone), end: fromWallClock(day.date, WORKDAY.end, day.timezone) }
   return intersect([w], [bounds])[0] ?? bounds
