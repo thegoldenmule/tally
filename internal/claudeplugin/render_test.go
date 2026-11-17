@@ -69,6 +69,10 @@ func TestRenderFiles(t *testing.T) {
 	if m := hooks.Hooks["PostToolUse"][0].Matcher; m == nil || *m != "*" {
 		t.Error("PostToolUse matcher")
 	}
+	// The README names where the MCP switch is in the UI.
+	if r := string(files[ReadmeFile]); !strings.Contains(r, "Settings → Integrations") {
+		t.Errorf("README does not name Settings → Integrations:\n%s", r)
+	}
 	again, _ := RenderFiles(c)
 	for k := range files {
 		if string(files[k]) != string(again[k]) {

@@ -213,7 +213,7 @@ func TestPollerEmitsOnlyOnChange(t *testing.T) {
 		t.Fatalf("projection %v", got)
 	}
 
-	// Sync state is recorded for the Sources page.
+	// Sync state is recorded for Settings → Sources.
 	srcs, err := NewRepo(e.h.DB).Sources(ctx)
 	if err != nil || len(srcs) != 1 || srcs[0].LastSyncAt == nil || srcs[0].LastError != "" || srcs[0].EventCount != 1 ||
 		srcs[0].Host == "" || srcs[0].SecretRef != SecretRef(id) {

@@ -86,7 +86,8 @@ func TestChecks(t *testing.T) {
 	if r["database"].Status != doctor.OK {
 		t.Fatalf("database: %+v", r["database"])
 	}
-	if r["settings"].Status != doctor.Warn || !strings.Contains(r["settings"].Detail, "grid_minutes") {
+	// The fix names the UI's Settings → Preferences section, where the form is.
+	if r["settings"].Status != doctor.Warn || !strings.Contains(r["settings"].Detail, "grid_minutes") || !strings.Contains(r["settings"].Fix, "Settings → Preferences") {
 		t.Fatalf("settings: %+v", r["settings"])
 	}
 

@@ -75,6 +75,11 @@ export interface TLBlock {
    * both when Claude and Codex worked in one project at once.
    */
   agents?: Agent[]
+  /**
+   * A span's mappings: one (its `key`), or several whose time it shares (then it has no `key`, and
+   * its label says "split between" them).
+   */
+  maps?: ProjectKey[]
   /** A span's commits: the lane's commits made during it, in time order. */
   commits?: TLBlock[]
   /**
@@ -678,6 +683,7 @@ function spanBlocks(
       turns: items,
       owners,
       commits: mine,
+      maps: maps.map((m) => keys.get(m)!),
       active,
       joined: { before, after: r + 1 < runs.length && pieces[runs[r + 1][0]].start === end },
     }
@@ -700,7 +706,7 @@ function hoverText(description: string | undefined, project: string, range: stri
 }
 
 /** "a", "a and b", "a, b and c". */
-function listText(xs: string[]): string {
+export function listText(xs: string[]): string {
   return xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`
 }
 

@@ -69,7 +69,7 @@ var claudeMcpCmd = &cobra.Command{
 	Long: "While the mcp.enabled setting is on (the default), the tally plugin declares the `tally mcp`\n" +
 		"server, so Claude can read and edit your timesheet; what you ask about is sent to your Claude\n" +
 		"model provider. `off` removes the server from the plugin and makes a running server refuse\n" +
-		"every tool but status. The same switch is on the Integrations page.",
+		"every tool but status. The same switch is in the UI, under Settings → Integrations.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return cmd.Help()

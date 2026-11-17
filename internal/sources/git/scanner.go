@@ -17,7 +17,7 @@
 // The emails are identity.emails plus `git -C <root> config user.email`
 // (which includes the global config). --author is repeated once per
 // address. A repo with no known email is skipped and the reason is
-// reported (doctor, Sources page): an empty --author would match every
+// reported (doctor, Settings → Sources): an empty --author would match every
 // author.
 package git
 
@@ -72,7 +72,7 @@ const (
 	// SkipNotLocal is a root that is not an absolute local path on this OS
 	// (relative, another OS's form, or a UNC share): git never runs there.
 	SkipNotLocal = "repository root is not a local absolute path"
-	SkipNoEmail  = "no author email known: add one under identity emails (Sources page) or set git config user.email"
+	SkipNoEmail  = "no author email known: add one under identity emails (Settings → Sources) or set git config user.email"
 )
 
 // Options configures a [Scanner].

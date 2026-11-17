@@ -80,8 +80,9 @@ var installCmd = &cobra.Command{
 		"  5. open the UI\n" +
 		"The plugin also lets Claude read and edit your timesheet through MCP (tally mcp); what you ask\n" +
 		"about is sent to your Claude model provider. --no-mcp turns that off; `tally claude mcp on|off`\n" +
-		"and the Integrations page change it later. A reinstall keeps an earlier off. While it is off,\n" +
-		"the server is not registered with Codex either; `tally codex mcp on|off` manages that entry.",
+		"and the UI's Settings → Integrations change it later. A reinstall keeps an earlier off. While\n" +
+		"it is off, the server is not registered with Codex either; `tally codex mcp on|off` manages\n" +
+		"that entry.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if installClaude && installNoClaude {

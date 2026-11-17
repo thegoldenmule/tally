@@ -96,7 +96,7 @@ Never run this on a machine whose tally you care about. Use a clean user.
 - [ ] Start from a clean profile: no `~/.claude`, `claude --version` records the version.
 - [ ] `tally install --claude` runs `claude plugin marketplace add` and `claude plugin install tally@tally-local`; `claude plugin list --json` shows the plugin enabled with no `errors`.
 - [ ] Start a real `claude` session in a scratch git repo, send a prompt: the hook event arrives (`tally events tail`), the day view shows the session.
-- [ ] `tally claude status --json` is `ok`; the UI Integrations page agrees.
+- [ ] `tally claude status --json` is `ok`; the UI's Settings → Integrations agrees.
 - [ ] Install with no `claude` on PATH: install prints the two manual commands and succeeds. Put `claude` on PATH, click Re-check in the UI: it recovers.
 - [ ] Policy blockers: with a managed-settings file setting `allowManagedHooksOnly`, status reports the blocker and install does not claim success.
 - [ ] `tally uninstall`: the plugin is uninstalled **before** the binary goes (run a Claude session right after: no hook error about a missing binary). Settings keep empty `{}` keys and the cache directory `~/.claude/plugins/cache/tally-local` stays; the output says so.
