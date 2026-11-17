@@ -1,22 +1,58 @@
 // Time <-> position maths for the horizontal axis, row packing for overlapping blocks, and the
 // merging of a project lane's Claude turns into spans.
 import type { DayModel } from '@/api/types'
-import { HOUR, grid, intersect, parseInstant, snap, union, type Instant, type Interval } from '@/lib/intervals'
+import { grid, intersect, parseInstant, type Instant, type Interval } from '@/lib/intervals'
+import { clockText, fromWallClock } from '@/lib/time'
 
-/** Zoom: work hours (padded) or the whole local day (23–25 h). */
+/**
+ * Zoom. `work`: the track covers the whole day at a scale where {@link WORKDAY} fills the visible
+ * width, and scrolls sideways to the rest; `day`: the whole local day (23–25 h) fits the width.
+ */
 export type Zoom = 'work' | 'day'
 
-/** The visible window for a day and zoom. Work zoom also stretches to show every item. */
-export function viewWindow(day: DayModel, zoom: Zoom, items: readonly Interval[] = []): Interval {
-  const bounds = { start: parseInstant(day.start), end: parseInstant(day.end) }
-  if (zoom === 'day') return bounds
-  const work = union(day.work_hours.map((w) => ({ start: parseInstant(w.start), end: parseInstant(w.end) })))
-  const all = union([...work, ...items.filter((i) => i.end > i.start)])
-  if (all.length === 0) return bounds
-  const tz = day.timezone
-  const start = snap(all[0].start - HOUR, tz, 60, 'floor')
-  const end = snap(all[all.length - 1].end + HOUR, tz, 60, 'ceil')
-  return intersect([{ start, end }], [bounds])[0] ?? bounds
+/**
+ * The stretch of the day (wall clock, `HH:MM`) that fills the visible track at `work` zoom, and
+ * where the track is scrolled to when it opens. One constant, so it can change, or follow the
+ * work-hours setting, in one place.
+ */
+export const WORKDAY = { start: '08:00', end: '17:00' } as const
+
+/** The name of `work` zoom, from {@link WORKDAY}: `8 am–5 pm`. */
+export function workdayLabel(): string {
+  const text = (hhmm: string) => {
+    const [h, m] = hhmm.split(':').map(Number)
+    return clockText(h * 60 + m).replace(':00 ', ' ')
+  }
+  return `${text(WORKDAY.start)}–${text(WORKDAY.end)}`
+}
+
+/** The window the track covers, at either zoom: the whole local day (23–25 h). */
+export function viewWindow(day: DayModel): Interval {
+  return { start: parseInstant(day.start), end: parseInstant(day.end) }
+}
+
+/** {@link WORKDAY} on this day as instants, clipped to the day. */
+export function workdayWindow(day: DayModel): Interval {
+  const bounds = viewWindow(day)
+  const w = {
+    start: fromWallClock(day.date, WORKDAY.start, day.timezone),
+    end: fromWallClock(day.date, WORKDAY.end, day.timezone),
+  }
+  return intersect([w], [bounds])[0] ?? bounds
+}
+
+/**
+ * The track's width in px when `visiblePx` of it can be seen at once: the visible width itself at
+ * `day` zoom; at `work` zoom, wide enough that `focus` fills the visible width.
+ */
+export function trackWidth(view: Interval, focus: Interval, visiblePx: number, zoom: Zoom): number {
+  if (zoom === 'day' || focus.end <= focus.start) return visiblePx
+  return (visiblePx * (view.end - view.start)) / (focus.end - focus.start)
+}
+
+/** The horizontal scroll (px) that puts `t` at the left edge of a track `widthPx` wide showing `view`. */
+export function scrollFor(t: Instant, view: Interval, widthPx: number): number {
+  return ((t - view.start) / (view.end - view.start)) * widthPx
 }
 
 /** Horizontal position of `t` as a percentage of the window (may fall outside 0–100). */
