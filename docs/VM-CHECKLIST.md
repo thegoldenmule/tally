@@ -113,6 +113,19 @@ Never run this on a machine whose tally you care about. Use a clean user.
 - [ ] Broad directory rules: ask Claude to "remember" an entry from a session run in your home directory (outside git). The draft comes back disabled with a test day and a warning naming the repos under it; asking Claude to create it enabled is refused. On Windows, also: with a repo at `C:\Users\First Last\src\x`, a `dir` rule for `c:\Users\First Last` (lower-case drive) is refused as broad, and a `~\notes` value is refused as not absolute with a readable message (only `~/` is expanded).
 - [ ] Windows: with a Claude session holding `tally mcp` open, run `tally uninstall --purge-data`. Record what is left of `%LOCALAPPDATA%\tally` after the deferred delete (expected: the running `bin\tally.exe` cannot be deleted until the session closes; OPERATIONS.md, known limitations) and whether the output says so. Close the session and check that deleting the rest by hand works.
 
+### 4.2 Codex (real `codex`)
+
+Record `codex --version`. tally was tested with 0.169.0 (`codexcli.TestedVersion`); note any newer version.
+
+- [ ] With an existing `~/.codex` history, start the daemon: past Codex turns appear on their days in the right repo lanes with a **CODEX** badge, and the Integrations Codex card shows the home "(found)", thread and file counts and the newest version. `tally doctor` `codex_sessions` is ok.
+- [ ] Type a prompt in an interactive `codex` session in a scratch git repo: Live shows the session (Codex badge, `turn_started`) within a few seconds, and the day shows the turn once it completes. A `codex exec "…"` run shows as unattended.
+- [ ] Resume a thread from a previous day in Codex and type a prompt: its new turn appears within 2 minutes (rescan), on today.
+- [ ] `tally install` with `codex` on PATH: it runs `codex mcp add tally -- <data>/bin/tally mcp --data-dir <data>` and prints the notice; `codex mcp list` shows `tally`; `tally status` says `codex: mcp registered`. A new Codex session lists the tally tools; ask for today's timesheet and compare with the Day screen. Record whether Codex asks before calling `set_day_status`, and under which approval settings.
+- [ ] `tally claude mcp off`: Codex's tally tools refuse (except `status`) within 30 s. `tally codex mcp off` removes the entry; `on` brings it back. The Integrations card's Register and Unregister do the same (macOS: the launchd daemon finds `codex` outside PATH).
+- [ ] Turn **Read Codex sessions as activity** off: no new Codex turns appear; turn it on: the turns typed meanwhile appear.
+- [ ] `tally uninstall`: the output says "Removed tally's MCP server from Codex", and `codex mcp list` no longer shows it.
+- [ ] Windows: `codex` installed through npm only (`codex.cmd`), with a data directory whose path has a space: `tally codex mcp on` registers a working entry.
+
 ## 5. Upgrade from the previous release
 
 - [ ] Install the previous release, use it for a day (or import real data), note `tally status` and the event count.
