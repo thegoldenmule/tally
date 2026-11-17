@@ -6,15 +6,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/thegoldenmule/tally/internal/api/system/codexsvc"
+	"github.com/thegoldenmule/tally/internal/app/projectors"
 	"github.com/thegoldenmule/tally/internal/claudeplugin"
 	"github.com/thegoldenmule/tally/internal/codexcli"
+	"github.com/thegoldenmule/tally/internal/events"
 	"github.com/thegoldenmule/tally/internal/runtime"
+	"github.com/thegoldenmule/tally/internal/store"
 )
 
 func init() {
@@ -22,7 +28,7 @@ func init() {
 	// the default client names a codex that does not exist.
 	codexcli.CLIFallback = false
 	missing := filepath.Join(os.TempDir(), "tally-cmd-tests-no-codex", "codex")
-	newCodexClient = func() *codexcli.Client { return codexcli.New(codexcli.Config{CLI: missing}) }
+	newCodexClient = func(runtime.Paths) *codexcli.Client { return codexcli.New(codexcli.Config{CLI: missing}) }
 }
 
 // fakeCodexCLI answers `codex mcp get|add|remove` like Codex 0.169.0 from an
@@ -30,10 +36,24 @@ func init() {
 type fakeCodexCLI struct {
 	servers map[string][]string // name → command, args...
 	calls   []string
+	homes   []string // CODEX_HOME of each call
+	// vanish, when set, makes every call fail as if codex was uninstalled
+	// after the lookup.
+	vanish bool
 }
 
-func (f *fakeCodexCLI) run(_ context.Context, _ []string, _, _ string, args ...string) ([]byte, error) {
+func (f *fakeCodexCLI) run(_ context.Context, env []string, _, _ string, args ...string) ([]byte, error) {
 	f.calls = append(f.calls, strings.Join(args, " "))
+	home := ""
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "CODEX_HOME="); ok {
+			home = v
+		}
+	}
+	f.homes = append(f.homes, home)
+	if f.vanish {
+		return nil, codexcli.ErrCLINotFound
+	}
 	switch {
 	case len(args) == 4 && args[1] == "get":
 		argv, ok := f.servers[args[2]]
@@ -64,7 +84,11 @@ func withFakeCodex(t *testing.T) (*fakeCodexCLI, runtime.Paths) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	newCodexClient = func() *codexcli.Client { return codexcli.New(codexcli.Config{CLI: self, Run: f.run}) }
+	// The production client, with only the executable and the runner faked:
+	// the Codex home and the lock are the real ones.
+	newCodexClient = func(p runtime.Paths) *codexcli.Client {
+		return codexsvc.NewClient(p, codexcli.Config{CLI: self, Run: f.run})
+	}
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -87,7 +111,7 @@ func TestInstallCodex(t *testing.T) {
 
 	t.Run("no codex", func(t *testing.T) {
 		_, p := withFakeCodex(t)
-		newCodexClient = func() *codexcli.Client {
+		newCodexClient = func(runtime.Paths) *codexcli.Client {
 			return codexcli.New(codexcli.Config{CLI: filepath.Join(t.TempDir(), "codex")})
 		}
 		var out bytes.Buffer
@@ -188,13 +212,85 @@ func TestUninstallCodex(t *testing.T) {
 		t.Errorf("ours: servers %q, output %q", f.servers, out.String())
 	}
 
-	newCodexClient = func() *codexcli.Client {
+	newCodexClient = func(runtime.Paths) *codexcli.Client {
 		return codexcli.New(codexcli.Config{CLI: filepath.Join(t.TempDir(), "codex")})
 	}
 	out.Reset()
 	uninstallCodex(ctx, &out, p)
 	if out.String() != "" {
 		t.Errorf("no codex: %q", out.String())
+	}
+}
+
+// codex found by the lookup but gone when it is run: Registration reports
+// StateNoCLI with no server, which uninstall must not dereference.
+func TestUninstallCodexVanished(t *testing.T) {
+	f, p := withFakeCodex(t)
+	f.vanish = true
+	var out bytes.Buffer
+	uninstallCodex(context.Background(), &out, p)
+	if out.String() != "" || len(f.calls) != 1 {
+		t.Errorf("output %q, calls %q", out.String(), f.calls)
+	}
+}
+
+// Every command acts on the Codex home the daemon reads: the codex.home
+// setting in the data dir's database, else $CODEX_HOME.
+func TestCodexCommandsUseTheDaemonsHome(t *testing.T) {
+	envHome := filepath.Join(t.TempDir(), "env-codex")
+	t.Setenv("CODEX_HOME", envHome)
+	f, p := withFakeCodex(t)
+	ctx := context.Background()
+	var out bytes.Buffer
+
+	installCodex(ctx, &out, p, claudeplugin.MCPOn, nil)
+	if len(f.homes) == 0 || slices.ContainsFunc(f.homes, func(h string) bool { return h != envHome }) {
+		t.Fatalf("without the setting: CODEX_HOME %q, want %s", f.homes, envHome)
+	}
+
+	setHome := filepath.Join(t.TempDir(), "set-codex")
+	storeSetting(t, p, "codex.home", setHome)
+	f.homes = nil
+	uninstallCodex(ctx, &out, p)
+	if _, ok := f.servers["tally"]; ok {
+		t.Fatalf("uninstall left the entry: %s", out.String())
+	}
+	if len(f.homes) == 0 || slices.ContainsFunc(f.homes, func(h string) bool { return h != setHome }) {
+		t.Fatalf("with codex.home: CODEX_HOME %q, want %s", f.homes, setHome)
+	}
+	f.homes = nil
+	if _, err := run(t, "codex", "status", "--data-dir", p.DataDir); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.homes) == 0 || f.homes[0] != setHome {
+		t.Fatalf("codex status: CODEX_HOME %q, want %s", f.homes, setHome)
+	}
+	if _, err := os.Stat(codexcli.LockPath(p.DataDir)); err != nil {
+		t.Errorf("add and remove did not take the Codex lock: %v", err)
+	}
+}
+
+// storeSetting writes one setting into p's database, as the daemon would.
+func storeSetting(t *testing.T, p runtime.Paths, key string, value any) {
+	t.Helper()
+	ctx := context.Background()
+	if err := runtime.EnsureDirs(p); err != nil {
+		t.Fatal(err)
+	}
+	reg, _ := projectors.Registry()
+	d, err := store.Open(ctx, p.DB, store.Options{Projections: reg, Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	v, _ := json.Marshal(value)
+	dr, err := events.NewDraft(events.SettingsStream, events.SettingsChangedV1{Key: key, Value: v},
+		events.Meta{OccurredAt: time.Now(), Source: events.SourceUser})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Append(ctx, []events.Draft{dr}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -251,7 +347,7 @@ func TestCodexCommands(t *testing.T) {
 	}
 
 	// No codex at all.
-	newCodexClient = func() *codexcli.Client {
+	newCodexClient = func(runtime.Paths) *codexcli.Client {
 		return codexcli.New(codexcli.Config{CLI: filepath.Join(t.TempDir(), "codex")})
 	}
 	if _, err := run(t, "codex", "mcp", "on", "--data-dir", data); !errors.Is(err, codexcli.ErrCLINotFound) {
