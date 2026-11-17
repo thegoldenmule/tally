@@ -31,11 +31,12 @@ Route `#/day/<date>`. The home page is today.
 | Keyboard shortcuts | Opens the shortcut list (also `?`) |
 | Zoom: 8 am–5 pm / 24 h | **8 am–5 pm** (the default) draws the day at a scale where 8 am to 5 pm fills the timeline's width, with a little room at each end; the rest of the day is a horizontal scroll away (scroll sideways, Shift+wheel, or the scrollbar). **24 h** fits the whole day into the width with no scrolling. A day opens at 8 am–5 pm, scrolled to 8 am; on today outside those hours it opens with the current time in view, and on a day whose blocks all lie outside 8 am–5 pm it opens at the first of them |
 | Snap grid | 5, 6, 10, 15, 30 or 60 minutes. This is a view choice for the open day; the default comes from the `grid_minutes` setting. Changing it never moves existing entries |
-| Totals | Tracked time, suggested time and gap time, plus tracked time per project |
-| Review | Review mode (below), with the number of unresolved items |
+| Review | Review mode (below), with the number of unresolved items. While it is on, the space between the snap grid and the toggle says what is left |
 | Accept all suggestions | Turns every suggestion on the day into an entry, as one undoable step. Disabled when there is nothing left to accept or the day is approved. The Suggested lane has the same button |
-| Approve day / Reopen day | Lock or unlock the day |
-| Export | Exports this day (needs the day to be approved) |
+| Approve day / Reopen day | Lock or unlock the day. On an approved day **Reopen day** takes the place of **Approve day** |
+| Export | Exports this day (needs the day to be approved); a notice shows the file's path |
+
+The header keeps one height whatever the day's state, so the timeline never moves when you save, approve, reopen, export or turn review mode on or off.
 
 ### Lanes
 
@@ -138,13 +139,13 @@ Give and split work on overlaps and on conflicts with candidate projects; for th
 
 ### Review mode
 
-The **Review** toggle (header) shows only unresolved blocks and a review bar. "Unresolved" means gaps, conflicts (including needs-a-project), your entries that have no project, and low-confidence suggestions. The bar offers **Approve day** (labelled **Approve anyway** while items remain) and **Exit review**. The mode is kept in the address as `?review=1`.
+The **Review** toggle (header) shows only unresolved blocks. "Unresolved" means gaps, conflicts (including needs-a-project), your entries that have no project, and low-confidence suggestions. While it is on, the header's second row says what is left ("3 gaps and 1 conflict left", "Nothing left to resolve: ready to approve", or "This day is approved"); the line has room of its own at any window width (in a window narrower than about 1000 px the row may wrap, review mode or not), and when it is cut short, hover for all of it. The toggle's count also shows how many items remain. Approve with the header's **Approve day**, whether or not items remain; press **Review** again to leave review mode. The mode is kept in the address as `?review=1`.
 
 ### Approve, reopen, export
 
 - **Approve day** locks the day. It approves exactly the entries you are looking at: if anything changed meanwhile, the approve is refused with a refresh, and you press it again. Future days cannot be approved (an empty past day can).
-- On an approved day every edit is refused (the timeline is read-only with a banner) until **Reopen day**. If you try to edit, the UI offers to reopen and retries the edit.
-- **Export** writes the day to `<data>/exports/` and shows the file path under the header. Exporting the same approved day again reuses the existing file ("Already exported").
+- On an approved day every edit is refused (the header shows **Approved**, and **Reopen day** in place of **Approve day**; the timeline is read-only) until **Reopen day**. If you try to edit, the UI offers to reopen and retries the edit.
+- **Export** writes the day to `<data>/exports/` and shows the file path in a notice at the bottom right for 15 seconds. Exporting the same approved day again reuses the existing file ("Already exported"). The week view's **Export** works differently: it keeps the path on the page, in its Export box ("Written to …").
 
 ### Remember this
 

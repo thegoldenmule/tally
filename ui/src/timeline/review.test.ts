@@ -4,7 +4,7 @@ import type { DayModel, Entry } from '@/api/types'
 import { parseInstant } from '@/lib/intervals'
 import { scenarios } from '@/mocks/fixtures'
 import { buildLanes } from './model'
-import { describeUnresolved, isReadyForReview, isUnresolvedBlock, reviewInstant, unresolvedItems, zoneOf } from './review'
+import { describeUnresolved, isReadyForReview, isUnresolvedBlock, reviewInstant, reviewSummary, unresolvedItems, zoneOf } from './review'
 
 const sample = scenarios['sample:meeting-overlap']
 const day: DayModel = sample.day
@@ -47,6 +47,16 @@ describe('unresolvedItems', () => {
     expect(describeUnresolved({ gaps: [day.gaps[0]], conflicts: day.conflicts, needsProject: [day.entries[0]], lowConfidence: [], count: 4 })).toBe(
       '1 gap, 2 conflicts and 1 entry without a project',
     )
+  })
+
+  it("review mode's summary: what is left, nothing left, or approved", () => {
+    const left = { gaps: [day.gaps[0]], conflicts: day.conflicts, needsProject: [], lowConfidence: [], count: 3 }
+    expect(reviewSummary(left, false)).toBe('1 gap and 2 conflicts left')
+    const none = { gaps: [], conflicts: [], needsProject: [], lowConfidence: [], count: 0 }
+    expect(reviewSummary(none, false)).toBe('Nothing left to resolve: ready to approve')
+    // Approved wins over whatever is left.
+    expect(reviewSummary(left, true)).toBe('This day is approved')
+    expect(reviewSummary(none, true)).toBe('This day is approved')
   })
 })
 
