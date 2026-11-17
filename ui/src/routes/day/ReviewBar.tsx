@@ -31,11 +31,11 @@ export function ReviewBar({ day, unresolved, actions, pending, onExit }: ReviewB
     <div
       role="region"
       aria-label="Review"
-      className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md border bg-muted/40 pr-0.5 pl-2 text-sm whitespace-nowrap"
+      className="flex h-8 min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-md border bg-muted/40 pr-0.5 pl-2 text-sm whitespace-nowrap"
       data-testid="review-bar"
     >
       <ClipboardCheckIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-      <p className="min-w-0 flex-1 truncate" aria-live="polite" title={summary} data-testid="review-summary">
+      <p className="min-w-10 flex-1 truncate" aria-live="polite" title={summary} data-testid="review-summary">
         {summary}
       </p>
       {!approved && (

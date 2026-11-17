@@ -687,7 +687,8 @@ describe('layout: the panel under a full-width timeline', () => {
     expect(Math.abs(conflicts.top - summary.top)).toBeLessThan(40)
   })
 
-  it('keeps the timeline in place through a save, approve, reopen, review mode and an export', async () => {
+  it.each([1400, 390])('keeps the timeline in place through a save, approve, reopen, review mode and an export at %ipx', async (width) => {
+    host.style.width = `${width}px`
     await loaded()
     const top = () => area().getBoundingClientRect().top
     const want = top()

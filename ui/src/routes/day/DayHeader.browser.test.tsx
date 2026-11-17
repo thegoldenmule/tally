@@ -3,7 +3,8 @@
 import { Outlet, RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router'
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { page } from 'vitest/browser'
 import '@/index.css'
 import type { DayModel } from '@/api/types'
 import { scenarios } from '@/mocks/fixtures'
@@ -39,6 +40,9 @@ const props = (over: Partial<DayHeaderProps> = {}): DayHeaderProps => ({
   ...over,
 })
 
+// Wide enough for every width the sweep sets, so hit-testing reaches the whole header.
+beforeAll(() => page.viewport(1500, 900))
+
 let root: Root
 let host: HTMLDivElement
 let setProps: (p: DayHeaderProps) => void = () => {}
@@ -68,6 +72,31 @@ afterEach(() => {
 
 const header = () => host.firstElementChild as HTMLElement
 const show = (over: Partial<DayHeaderProps>) => act(() => setProps(props(over)))
+
+/**
+ * What the status line's fixed height and clipping could hide: a button cut off or covered by
+ * its neighbour, or text squeezed to nothing.
+ */
+function statusLineProblems(): string[] {
+  const out: string[] = []
+  const line = host.querySelector<HTMLElement>('[data-testid="status-line"]')!
+  const box = line.getBoundingClientRect()
+  for (const b of Array.from(line.querySelectorAll<HTMLElement>('button'))) {
+    const r = b.getBoundingClientRect()
+    const name = b.textContent
+    if (r.left < box.left - 0.5 || r.right > box.right + 0.5) out.push(`${name} is cut off`)
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+    if (!hit || !b.contains(hit)) out.push(`${name} is covered`)
+  }
+  const minWidth = (testid: string, min: number) => {
+    const el = line.querySelector<HTMLElement>(`[data-testid="${testid}"]`)
+    if (el && el.offsetParent !== null && el.getBoundingClientRect().width < min) out.push(`${testid} is ${el.getBoundingClientRect().width}px wide`)
+  }
+  minWidth('review-summary', 40)
+  minWidth('day-total', 60)
+  minWidth('export-path', 60)
+  return out
+}
 
 describe('DayHeader layout', () => {
   const count = (n: number): Unresolved => ({ ...none, count: n })
@@ -122,8 +151,7 @@ describe('DayHeader layout', () => {
         show(over)
         if (header().offsetHeight !== want) failures.push(`${width}px ${name}: ${header().offsetHeight} != ${want}`)
         if (header().scrollWidth > header().clientWidth) failures.push(`${width}px ${name}: overflows sideways`)
-        const title = host.querySelector<HTMLElement>('[data-testid="day-title"]')!
-        if (title.scrollWidth > title.clientWidth) failures.push(`${width}px ${name}: the date is cut off`)
+        failures.push(...statusLineProblems().map((x) => `${width}px ${name}: ${x}`))
       }
     }
     expect(failures).toEqual([])
