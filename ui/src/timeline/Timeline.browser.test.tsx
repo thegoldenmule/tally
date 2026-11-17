@@ -444,10 +444,16 @@ describe('textless blocks', () => {
   it('draws an entry that needs a project with a dashed border and a question mark', () => {
     const needs = block(`[data-block-id="${NEEDS}"]`)
     expect(needs.dataset.variant).toBe('needs-project')
-    expect(getComputedStyle(needs).borderStyle).toBe('dashed')
+    const border = needs.querySelector<HTMLElement>('[data-testid="needs-project-border"]')!
+    expect(getComputedStyle(border).borderStyle).toBe('dashed')
+    expect(border.getBoundingClientRect().width).toBe(needs.getBoundingClientRect().width)
     expect(needs.querySelector('[data-testid="needs-project-icon"]')).not.toBeNull()
+    // The dashed border is drawn over the block, not as its border, so the resize edges still reach
+    // the block's outer pixels.
+    const end = needs.querySelector<HTMLElement>('[data-edge="end"]')!.getBoundingClientRect()
+    expect(end.right).toBe(needs.getBoundingClientRect().right)
     const other = block(`[data-block-id="${ENTRY}"]`)
-    expect(getComputedStyle(other).borderStyle).not.toBe('dashed')
+    expect(other.querySelector('[data-testid="needs-project-border"]')).toBeNull()
     expect(other.querySelector('[data-testid="needs-project-icon"]')).toBeNull()
   })
 
