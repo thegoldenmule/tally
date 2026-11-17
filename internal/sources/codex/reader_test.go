@@ -785,6 +785,27 @@ func TestParseFileName(t *testing.T) {
 	}
 }
 
+// TestRealLineTypesAreKnown: the top-level line types real 0.169.0 files
+// write besides the ones the reader maps (seen in the e2e dry run on real
+// sessions, docs/handoffs/codex-e2e.md) are ignored, not counted as unknown;
+// a type nobody has seen still is.
+func TestRealLineTypesAreKnown(t *testing.T) {
+	st := newFileState(fileKey{Thread: threadA})
+	meta := `{"timestamp":"2026-11-16T15:00:00.000Z","ordinal":0,"type":"session_meta","payload":{"id":"` + threadA + `","session_id":"` + threadA + `","cwd":"/work/acme-api"}}`
+	if _, res := st.line([]byte(meta), "x"); res != lineEmitted {
+		t.Fatalf("session_meta: %v", res)
+	}
+	for i, typ := range []string{"token_usage_record", "inter_agent_communication_metadata", "response_item", "world_state", "compacted"} {
+		line := fmt.Sprintf(`{"timestamp":"2026-11-16T15:00:01.000Z","ordinal":%d,"type":%q,"payload":{"CANARY":"x"}}`, i+1, typ)
+		if _, res := st.line([]byte(line), "x"); res != lineIgnored {
+			t.Errorf("%s: %v, want ignored", typ, res)
+		}
+	}
+	if _, res := st.line([]byte(`{"timestamp":"2026-11-16T15:00:02.000Z","ordinal":9,"type":"future_line_type","payload":{}}`), "x"); res != lineUnknown {
+		t.Errorf("future_line_type: %v, want unknown", res)
+	}
+}
+
 func TestPathFromURI(t *testing.T) {
 	if filepath.Separator != '/' {
 		t.Skip("POSIX paths")
