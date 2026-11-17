@@ -32,6 +32,7 @@ import {
 } from '@/lib/intervals'
 import { fromWallClock } from '@/lib/time'
 import { DEFAULT_SCENARIO, scenarios, type Scenario } from './fixtures'
+import { CodexMock } from './codex'
 
 /** A mock HTTP reply. */
 export interface MockReply<T = unknown> {
@@ -105,6 +106,8 @@ export class MockDb {
   private history = new Map<string, Change>()
   /** Called after any change with the dates that changed (the SSE `day.changed` feed). */
   onChange: (dates: string[]) => void = () => {}
+  /** The Codex integration (GET and POST /api/integrations/codex*). */
+  codex = new CodexMock()
   /** Test hook: how long command replies take (ms). The change itself is applied at once. */
   latencyMs = 0
 
