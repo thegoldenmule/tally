@@ -2,9 +2,11 @@
 // its README) and turns their non-hook inputs into events, so the Phase 3
 // end-to-end tests can build a real database the way the daemon would:
 // Seed appends settings, catalog, rules, entries, gap marks, dismissals,
-// ignored conflicts, suspended intervals, calendar occurrences and
-// repo.discovered events; the scenario's spool/*.json records are ingested
-// by the real spool ingester.
+// ignored conflicts, suspended intervals, calendar occurrences,
+// repo.discovered events and the scenario's codex/*.json lines
+// (codex.rollout_seen, as the Codex session-file reader would append them);
+// the scenario's spool/*.json records are ingested by the real spool
+// ingester.
 //
 // It is test support shared by the integration tests of internal/app and
 // cmd; the daemon itself never imports it.
@@ -327,6 +329,49 @@ func (sc Scenario) Drafts() ([]events.Draft, error) {
 		if err := add(events.RepoStream(c.RepoID), events.GitCommitSeenV1{Commit: c}, c.AuthorTime, events.SourceGit); err != nil {
 			return nil, err
 		}
+	}
+
+	// Codex lines, as the session-file reader appends them.
+	recs, err := sc.CodexRecords()
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range recs {
+		d, err := events.NewDraft(events.CodexStream(r.Data.RootThreadID), r.Data,
+			events.Meta{ID: r.ID, OccurredAt: r.OccurredAt.UTC(), Source: r.Source})
+		if err != nil {
+			return nil, fmt.Errorf("scenario %s: codex %s: %w", sc.Name, r.ID, err)
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}
+
+// CodexRecord is one codex/NNN.json file of a scenario: a codex.rollout_seen
+// event as the Codex session-file reader appends it (written by the engine's
+// fixture generator).
+type CodexRecord struct {
+	ID         string                    `json:"id"`
+	OccurredAt time.Time                 `json:"occurred_at"`
+	Source     events.Source             `json:"source"`
+	Data       events.CodexRolloutSeenV1 `json:"data"`
+}
+
+// CodexRecords returns the scenario's Codex lines in file order (none for
+// most scenarios).
+func (sc Scenario) CodexRecords() ([]CodexRecord, error) {
+	files, err := filepath.Glob(filepath.Join(sc.Dir, "codex", "*.json"))
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(files)
+	out := make([]CodexRecord, 0, len(files))
+	for _, f := range files {
+		var r CodexRecord
+		if err := readJSON(f, &r); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
 	}
 	return out, nil
 }

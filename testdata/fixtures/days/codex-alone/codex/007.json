@@ -1,0 +1,19 @@
+{
+  "id": "01M6GZ46X8JBWR138H85DBKSYJ",
+  "occurred_at": "2026-11-03T15:06:01Z",
+  "source": "rollout",
+  "data": {
+    "kind": "turn_started",
+    "thread_id": "019a79e7-4ed0-7ff1-8fa4-cc62406c1e58",
+    "root_thread_id": "019a372c-ea73-7f59-8056-2f1e310aa241",
+    "parent_thread_id": "019a372c-ea73-7f59-8056-2f1e310aa241",
+    "turn_id": "019a6972-c6aa-7e5a-88fb-05d73dd733bc",
+    "parent_turn_id": "019a58c7-3a6e-7a10-8c38-5ab87809cb9b",
+    "at": "2026-11-03T15:06:01Z",
+    "originator": "codex-tui",
+    "thread_source": "subagent",
+    "cli_version": "0.169.0",
+    "trigger": "subagent",
+    "rollout_path": "/Users/me/.codex/sessions/2026/11/03/rollout-2026-11-03T15-06-01-019a79e7-4ed0-7ff1-8fa4-cc62406c1e58.jsonl"
+  }
+}
