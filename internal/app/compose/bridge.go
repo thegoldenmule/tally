@@ -14,6 +14,7 @@ import (
 	"github.com/thegoldenmule/tally/internal/events"
 	"github.com/thegoldenmule/tally/internal/model"
 	"github.com/thegoldenmule/tally/internal/projections/entries"
+	"github.com/thegoldenmule/tally/internal/projections/pjutil"
 	"github.com/thegoldenmule/tally/internal/store/db"
 )
 
@@ -244,6 +245,7 @@ func (b *Bridge) Handle(ctx context.Context, envs []events.Envelope) {
 		}
 		dates = append(dates, datesFor(start, end, loc, pad)...)
 	}
+	lastSeen := map[string]time.Time{} // Codex sessions' last_seen_at, read once per commit
 	for _, e := range envs {
 		seq = max(seq, e.Seq)
 		switch {
@@ -254,14 +256,22 @@ func (b *Bridge) Handle(ctx context.Context, envs []events.Envelope) {
 			addRange(e.OccurredAt.Add(-reach), e.OccurredAt)
 		case e.Type == events.TypeCodexRolloutSeen:
 			// A Codex line fills turns like a hook event, at its exact
-			// time. Lines the reader reads live (source rollout) are a
-			// live signal; the first import of a file (backfill) is not.
+			// time; some lines reach the session's later turns too
+			// (codexReach). Lines the reader reads live (source rollout)
+			// are a live signal; the first import of a file (backfill) is
+			// not.
 			at := e.OccurredAt
-			if p, err := events.DecodeAs[events.CodexRolloutSeenV1](events.Default, e); err == nil && !p.At.IsZero() {
-				at = p.At
+			end := at
+			if p, err := events.DecodeAs[events.CodexRolloutSeenV1](events.Default, e); err == nil {
+				if !p.At.IsZero() {
+					at, end = p.At, p.At
+				}
+				if t := b.codexReach(ctx, p, lastSeen); t.After(end) {
+					end = t
+				}
 			}
 			liveMsg = liveMsg || e.Source != events.SourceBackfill
-			addRange(at.Add(-reach), at)
+			addRange(at.Add(-reach), end)
 		case e.Type == events.TypeClaudeTranscriptSeen:
 			// Backfilled lines fill turns like hook events (WP K), but say
 			// nothing about what is live now.
@@ -396,6 +406,32 @@ func (b *Bridge) entryEventDates(ctx context.Context, e events.Envelope, loc *ti
 	out = append(out, payload...)
 	out = append(out, now...)
 	return out, unknown
+}
+
+// codexReach is how far a Codex line's change to the turns reaches past
+// its own time: a root session line recomputes every turn of its session,
+// a cwd line every later turn (they inherit the cwd), and a root
+// turn_started no user triggered moves its turn's lines, all bounded by
+// the session's last line (sessions.last_seen_at, read once per session
+// and commit through seen). Other lines reach only their own time (the
+// zero time).
+func (b *Bridge) codexReach(ctx context.Context, p events.CodexRolloutSeenV1, seen map[string]time.Time) time.Time {
+	switch {
+	case p.Kind == events.CodexKindCwd,
+		p.Kind == events.CodexKindSession && !p.IsHelper(),
+		p.Kind == events.CodexKindTurnStarted && !p.IsHelper() && p.Trigger != "" && p.Trigger != "user":
+	default:
+		return time.Time{}
+	}
+	if t, ok := seen[p.RootThreadID]; ok || b.DB == nil {
+		return t
+	}
+	var t time.Time
+	if s, err := db.New(b.DB).GetSession(ctx, p.RootThreadID); err == nil {
+		t, _ = pjutil.ParseTime(s.LastSeenAt)
+	}
+	seen[p.RootThreadID] = t
+	return t
 }
 
 // publishDays publishes one day.changed per distinct date.
