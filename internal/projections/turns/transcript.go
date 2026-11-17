@@ -68,6 +68,7 @@ func transcript(ctx context.Context, q *db.Queries, env events.Envelope, tr even
 	if err := q.InsertTurnFact(ctx, db.InsertTurnFactParams{
 		EventID: env.ID, SessionID: tr.SessionID, PromptID: key, At: pjutil.Time(env.OccurredAt), HookEvent: kind,
 		Cwd: tr.Cwd, RepoID: repoID, RepoRoot: repoRoot, Branch: tr.GitBranch, Attended: pjutil.Int(attended), FilePathsJson: "[]",
+		Agent: agentClaude,
 	}); err != nil {
 		return err
 	}
@@ -195,7 +196,7 @@ func syncTranscriptInteractions(ctx context.Context, q *db.Queries, facts []db.T
 		}
 		if err := q.InsertInteraction(ctx, db.InsertInteractionParams{
 			EventID: f.EventID, SessionID: f.SessionID, At: f.At, Kind: string(model.InteractionPrompt),
-			PromptID: pid, Cwd: f.Cwd, RepoID: f.RepoID,
+			PromptID: pid, Cwd: f.Cwd, RepoID: f.RepoID, Agent: f.Agent,
 		}); err != nil {
 			return err
 		}

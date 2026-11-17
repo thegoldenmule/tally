@@ -4,7 +4,7 @@
   "start": "2026-11-03T06:00:00Z",
   "end": "2026-11-04T06:00:00Z",
   "engine_version": 1,
-  "inputs_hash": "278d66d1f2945874a30a0c0f0ff08bf7",
+  "inputs_hash": "370d38b7fb5e264e6be875a178fa11fd",
   "status": "open",
   "ready_for_review": false,
   "work_hours": [
@@ -15,7 +15,7 @@
   ],
   "lanes": {
     "calendar": [],
-    "claude": [
+    "agents": [
       {
         "key": "d3bcb7a418f29e5d",
         "label": "acme-api",
@@ -24,6 +24,7 @@
           {
             "kind": "attention",
             "session_id": "e2959d0f-182a-455b-a488-4113179b7f0d",
+            "agent": "claude",
             "start": "2026-11-03T06:00:00Z",
             "end": "2026-11-03T06:28:00Z",
             "branch": "feature/ABC-123",
@@ -39,6 +40,7 @@
           {
             "kind": "attention",
             "session_id": "687912fd-c959-4068-a392-62aa9e0a65bd",
+            "agent": "claude",
             "start": "2026-11-03T15:03:00Z",
             "end": "2026-11-03T15:33:00Z",
             "branch": "feature/ABC-123",
@@ -54,6 +56,7 @@
           {
             "kind": "attention",
             "session_id": "4b2c7d93-10a3-4e04-afb3-ffcb0f6804be",
+            "agent": "claude",
             "start": "2026-11-04T05:18:00Z",
             "end": "2026-11-04T06:00:00Z",
             "branch": "feature/ABC-123",
@@ -69,6 +72,7 @@
           {
             "kind": "turn",
             "session_id": "e2959d0f-182a-455b-a488-4113179b7f0d",
+            "agent": "claude",
             "prompt_id": "0ddaac92-44fb-46e7-a38b-2036e166aebe",
             "start": "2026-11-03T06:00:00Z",
             "end": "2026-11-03T06:13:00Z",
@@ -85,6 +89,7 @@
           {
             "kind": "turn",
             "session_id": "e2959d0f-182a-455b-a488-4113179b7f0d",
+            "agent": "claude",
             "prompt_id": "7be62493-cf9f-4a6d-a546-69739c21c05f",
             "start": "2026-11-03T06:12:00Z",
             "end": "2026-11-03T06:28:00Z",
@@ -101,6 +106,7 @@
           {
             "kind": "turn",
             "session_id": "687912fd-c959-4068-a392-62aa9e0a65bd",
+            "agent": "claude",
             "prompt_id": "1193b01d-ec61-4366-ae8f-b35ccdc28579",
             "start": "2026-11-03T15:03:00Z",
             "end": "2026-11-03T15:33:00Z",
@@ -117,6 +123,7 @@
           {
             "kind": "turn",
             "session_id": "4b2c7d93-10a3-4e04-afb3-ffcb0f6804be",
+            "agent": "claude",
             "prompt_id": "087cabe1-0a9e-4b89-a301-9d6ee5fe9aff",
             "start": "2026-11-04T05:18:00Z",
             "end": "2026-11-04T05:48:00Z",
@@ -133,6 +140,7 @@
           {
             "kind": "turn",
             "session_id": "4b2c7d93-10a3-4e04-afb3-ffcb0f6804be",
+            "agent": "claude",
             "prompt_id": "0ff9d98a-a20b-49a0-a9b9-43f216ea199f",
             "start": "2026-11-04T05:48:00Z",
             "end": "2026-11-04T06:00:00Z",

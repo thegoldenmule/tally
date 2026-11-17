@@ -286,7 +286,7 @@ func shapeDay(dm model.DayModel, sh shaper, full bool) dayOut {
 			Project: sh.cat.projectRef(m.Key.ProjectID), Task: sh.cat.taskRef(m.Key.TaskID)})
 	}
 	labels := map[string]string{}
-	for _, l := range dm.Lanes.Claude {
+	for _, l := range dm.Lanes.Agents {
 		labels[l.Key] = l.Label
 		for _, c := range claudeActivity(l, sh) {
 			if !take() {

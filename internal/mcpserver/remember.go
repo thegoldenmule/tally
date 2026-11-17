@@ -60,7 +60,7 @@ type remembered struct {
 // overlaps it the most. ok is false when neither exists.
 func ruleFrom(dm model.DayModel, start, end time.Time) (remembered, bool) {
 	var best remembered
-	for _, l := range dm.Lanes.Claude {
+	for _, l := range dm.Lanes.Agents {
 		var ivs []span
 		for _, b := range l.Blocks {
 			if b.Kind != model.ActivityTurn {

@@ -1008,6 +1008,8 @@ export interface components {
             proposal_ids?: string[];
         };
         ActivityBlock: {
+            /** @enum {string} */
+            agent: "claude" | "codex";
             branch?: string;
             capped: boolean;
             /** Format: date-time */
@@ -1315,7 +1317,7 @@ export interface components {
             /** Format: int64 */
             seq: number;
             /** @enum {string} */
-            source: "hook" | "backfill" | "calendar" | "git" | "user" | "engine" | "system";
+            source: "hook" | "backfill" | "rollout" | "calendar" | "git" | "user" | "engine" | "system";
             stream: string;
             /** Format: int64 */
             stream_version: number;
@@ -1433,8 +1435,8 @@ export interface components {
             start: string;
         };
         Lanes: {
+            agents: components["schemas"]["ActivityLane"][];
             calendar: components["schemas"]["MeetingBlock"][];
-            claude: components["schemas"]["ActivityLane"][];
             commits: components["schemas"]["CommitMarker"][];
         };
         LastEvent: {
@@ -1453,6 +1455,8 @@ export interface components {
             sessions: components["schemas"]["LiveSession"][];
         };
         LiveSession: {
+            /** @enum {string} */
+            agent: "claude" | "codex";
             attended: boolean;
             branch?: string;
             current_turn?: components["schemas"]["LiveTurn"];

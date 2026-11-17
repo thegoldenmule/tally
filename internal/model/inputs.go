@@ -11,13 +11,48 @@ type Interval struct {
 // TurnEndKind says how a turn ended.
 type TurnEndKind string
 
-// TurnEndKind values. An interrupted turn (Esc) emits no hook at all (C0), so
-// its EndKind is TurnEndNone and the engine applies the fallback rule of
-// [Turn] (PLAN.md §6.1 step 1).
+// TurnEndKind values. An interrupted Claude turn (Esc) emits no hook at all
+// (C0), so its EndKind is TurnEndNone and the engine applies the fallback
+// rule of [Turn] (PLAN.md §6.1 step 1). Codex records its interruptions
+// (turn_aborted), so an interrupted Codex turn has an EndedAt with
+// TurnEndInterrupted (docs/CODEX-PLAN.md §3.4).
 const (
 	TurnEndStop        TurnEndKind = "stop"
 	TurnEndStopFailure TurnEndKind = "stop_failure"
+	TurnEndInterrupted TurnEndKind = "interrupted"
 	TurnEndNone        TurnEndKind = ""
+)
+
+// Agent is the coding agent a turn, interaction, session or activity block
+// came from (docs/CODEX-PLAN.md §3.5).
+//
+// The empty value means [AgentClaude]: rows and events written before the
+// field existed are Claude's, and so are hand-built inputs that leave it
+// out. Compare through [Agent.OrClaude], never against "" alone.
+type Agent string
+
+// Agent values.
+const (
+	AgentClaude Agent = "claude"
+	AgentCodex  Agent = "codex"
+)
+
+// OrClaude returns a, or [AgentClaude] when a is empty.
+func (a Agent) OrClaude() Agent {
+	if a == "" {
+		return AgentClaude
+	}
+	return a
+}
+
+// Turn.Source values.
+const (
+	// TurnSourceHook: built from claude.hook events.
+	TurnSourceHook = "hook"
+	// TurnSourceBackfill: a Claude transcript line filled a hole.
+	TurnSourceBackfill = "backfill"
+	// TurnSourceRollout: built from a Codex session file (codex.rollout_seen).
+	TurnSourceRollout = "rollout"
 )
 
 // TurnSegment is a stretch of a turn spent in one working directory. A turn's
@@ -54,9 +89,10 @@ type Turn struct {
 	// PromptID is the hook prompt_id of the UserPromptSubmit that started the turn.
 	PromptID string    `json:"prompt_id"`
 	PromptAt time.Time `json:"prompt_at"`
-	// EndedAt is the Stop/StopFailure with the same prompt_id, or nil.
+	// EndedAt is the Stop/StopFailure with the same prompt_id (for Codex,
+	// the turn's task_complete or turn_aborted), or nil.
 	EndedAt *time.Time  `json:"ended_at,omitempty"`
-	EndKind TurnEndKind `json:"end_kind,omitempty" enum:"stop,stop_failure"`
+	EndKind TurnEndKind `json:"end_kind,omitempty" enum:"stop,stop_failure,interrupted"`
 	// LastHeartbeatAt is the latest tool or subagent event of the turn
 	// (PromptAt when there was none).
 	LastHeartbeatAt time.Time `json:"last_heartbeat_at"`
@@ -66,8 +102,10 @@ type Turn struct {
 	FilePaths     []string      `json:"file_paths"`
 	ToolCount     int           `json:"tool_count"`
 	SubagentCount int           `json:"subagent_count"`
-	// Source is "hook" or "backfill".
-	Source string `json:"source" enum:"hook,backfill"`
+	// Source is one of the TurnSource* values.
+	Source string `json:"source" enum:"hook,backfill,rollout"`
+	// Agent is the coding agent; empty means claude ([Agent.OrClaude]).
+	Agent Agent `json:"agent,omitempty" enum:"claude,codex"`
 }
 
 // InteractionKind classifies a hook interaction.
@@ -100,6 +138,8 @@ type Interaction struct {
 	PromptID string `json:"prompt_id,omitempty"`
 	Cwd      string `json:"cwd,omitempty"`
 	RepoID   string `json:"repo_id,omitempty"`
+	// Agent is the coding agent; empty means claude ([Agent.OrClaude]).
+	Agent Agent `json:"agent,omitempty" enum:"claude,codex"`
 }
 
 // MeetingStatus is the iCalendar STATUS of an occurrence.

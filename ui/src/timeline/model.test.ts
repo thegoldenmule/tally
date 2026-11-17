@@ -23,6 +23,7 @@ const turn = (start: string, end: string, session: string, key: ProjectKey = NON
   start,
   end,
   session_id: session,
+  agent: 'claude',
   prompt_id: `${session}-p`,
   key,
   capped: false,
@@ -31,7 +32,7 @@ const turn = (start: string, end: string, session: string, key: ProjectKey = NON
 })
 const attention = (start: string, end: string): ActivityBlock => ({ ...turn(start, end, 'a'), kind: 'attention' })
 const commit = (sha: string, repo: string, at: string): CommitMarker => ({ repo_id: repo, sha, at, subject: `subject ${sha}` })
-const withLanes = (claude: ActivityLane[], commits: CommitMarker[]): DayModel => ({ ...base, conflicts: [], lanes: { ...base.lanes, claude, commits } })
+const withLanes = (agents: ActivityLane[], commits: CommitMarker[]): DayModel => ({ ...base, conflicts: [], lanes: { ...base.lanes, agents, commits } })
 const projectLanes = (day: DayModel, cat: Catalog = catalog) => buildLanes(day, day.entries, cat, new Set()).filter((l) => l.kind === 'project')
 
 describe('buildLanes project lanes', () => {

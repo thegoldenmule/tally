@@ -274,7 +274,7 @@ func (r *run) totals(dm model.DayModel) model.Totals {
 
 // lanes builds the evidence lanes (PLAN.md §8.2).
 func (r *run) lanes() model.Lanes {
-	l := model.Lanes{Calendar: []model.MeetingBlock{}, Claude: []model.ActivityLane{}, Commits: []model.CommitMarker{}}
+	l := model.Lanes{Calendar: []model.MeetingBlock{}, Agents: []model.ActivityLane{}, Commits: []model.CommitMarker{}}
 	for _, mi := range r.meetings {
 		o := mi.occ
 		if !intervals.Overlaps(intervals.New(o.Start, o.End), r.bounds) {
@@ -335,14 +335,15 @@ func (r *run) lanes() model.Lanes {
 				}
 			}
 			ln.Blocks = append(ln.Blocks, model.ActivityBlock{
-				Kind: model.ActivityTurn, SessionID: ti.t.SessionID, PromptID: ti.t.PromptID, Start: iv.Start, End: iv.End,
-				Branch: seg.Branch, Capped: ti.capped, Weight: 1, Key: m.key, RuleID: m.ruleID,
+				Kind: model.ActivityTurn, SessionID: ti.t.SessionID, Agent: ti.t.Agent.OrClaude(), PromptID: ti.t.PromptID,
+				Start: iv.Start, End: iv.End, Branch: seg.Branch, Capped: ti.capped, Weight: 1, Key: m.key, RuleID: m.ruleID,
 			})
 		}
 	}
 	// Attention blocks: the post-sweep, post-suspend attention per key.
 	type attKey struct {
 		lane, session, branch, ruleID string
+		agent                         model.Agent
 		key                           model.ProjectKey
 		w                             int64
 	}
@@ -354,14 +355,15 @@ func (r *run) lanes() model.Lanes {
 		}
 		p := &r.pieces[a.piece]
 		ln := lane(p)
-		k := attKey{p.lane, p.session, p.seg.Branch, p.m.ruleID, p.m.key, a.w}
+		agent := r.turns[p.turn].t.Agent.OrClaude()
+		k := attKey{p.lane, p.session, p.seg.Branch, p.m.ruleID, agent, p.m.key, a.w}
 		if j, ok := last[k]; ok && ln.Blocks[j].End.Equal(iv.Start) {
 			ln.Blocks[j].End = iv.End
 			continue
 		}
 		last[k] = len(ln.Blocks)
 		ln.Blocks = append(ln.Blocks, model.ActivityBlock{
-			Kind: model.ActivityAttention, SessionID: p.session, Start: iv.Start, End: iv.End, Branch: p.seg.Branch,
+			Kind: model.ActivityAttention, SessionID: p.session, Agent: agent, Start: iv.Start, End: iv.End, Branch: p.seg.Branch,
 			Capped: r.turns[p.turn].capped, Weight: float64(a.w) / float64(fullWeight), Key: p.m.key, RuleID: p.m.ruleID,
 		})
 	}
@@ -376,7 +378,7 @@ func (r *run) lanes() model.Lanes {
 			return cmp.Or(cmp.Compare(a.Kind, b.Kind), a.Start.Compare(b.Start), a.End.Compare(b.End),
 				cmp.Compare(a.SessionID, b.SessionID), cmp.Compare(a.PromptID, b.PromptID))
 		})
-		l.Claude = append(l.Claude, *ln)
+		l.Agents = append(l.Agents, *ln)
 	}
 	for _, c := range r.in.Commits {
 		if c.RepoID != "" && r.repos[c.RepoID].Ignored {

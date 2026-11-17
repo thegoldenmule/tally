@@ -288,7 +288,7 @@ CREATE TABLE events (
   type_version   INTEGER NOT NULL DEFAULT 1,
   occurred_at    TEXT    NOT NULL,             -- RFC3339Nano UTC
   recorded_at    TEXT    NOT NULL,
-  source         TEXT    NOT NULL,             -- hook|backfill|calendar|git|user|engine|system
+  source         TEXT    NOT NULL,             -- hook|backfill|rollout|calendar|git|user|engine|system
   actor          TEXT,                         -- user|daemon|cli|mcp (mcp: X-Tally-Actor, MCP-PLAN.md §8)
   causation_id   TEXT,
   correlation_id TEXT,                         -- groups one user action (split = several events)

@@ -17,6 +17,11 @@ components:
     ActivityBlock:
       additionalProperties: false
       properties:
+        agent:
+          enum:
+            - claude
+            - codex
+          type: string
         branch:
           type: string
         capped:
@@ -46,6 +51,7 @@ components:
       required:
         - kind
         - session_id
+        - agent
         - start
         - end
         - capped
@@ -800,6 +806,7 @@ components:
           enum:
             - hook
             - backfill
+            - rollout
             - calendar
             - git
             - user
@@ -1053,13 +1060,13 @@ components:
     Lanes:
       additionalProperties: false
       properties:
+        agents:
+          items:
+            $ref: "#/components/schemas/ActivityLane"
+          type: array
         calendar:
           items:
             $ref: "#/components/schemas/MeetingBlock"
-          type: array
-        claude:
-          items:
-            $ref: "#/components/schemas/ActivityLane"
           type: array
         commits:
           items:
@@ -1067,7 +1074,7 @@ components:
           type: array
       required:
         - calendar
-        - claude
+        - agents
         - commits
       type: object
     LastEvent:
@@ -1111,6 +1118,11 @@ components:
     LiveSession:
       additionalProperties: false
       properties:
+        agent:
+          enum:
+            - claude
+            - codex
+          type: string
         attended:
           type: boolean
         branch:
@@ -1139,6 +1151,7 @@ components:
           type: string
       required:
         - session_id
+        - agent
         - surface
         - attended
         - cwd

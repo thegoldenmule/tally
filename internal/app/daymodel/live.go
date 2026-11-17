@@ -58,7 +58,7 @@ func (b *Builder) Live(ctx context.Context, r store.Reader) (model.LiveModel, er
 		if (x.EndedAt != nil && !x.EndedAt.After(now)) || x.StartedAt.After(now) {
 			continue
 		}
-		ls := model.LiveSession{SessionID: x.SessionID, Surface: x.Surface, Cwd: x.FirstCwd,
+		ls := model.LiveSession{SessionID: x.SessionID, Agent: x.Agent.OrClaude(), Surface: x.Surface, Cwd: x.FirstCwd,
 			StartedAt: x.StartedAt, LastSeenAt: x.LastSeenAt, PluginVersion: x.PluginVersionLast}
 		if x.Attended != nil {
 			ls.Attended = *x.Attended

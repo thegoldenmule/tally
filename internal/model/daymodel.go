@@ -155,14 +155,17 @@ const (
 	ActivityAttention ActivityBlockKind = "attention"
 )
 
-// ActivityBlock is one block in a Claude activity sub-lane.
+// ActivityBlock is one block in a coding-agent activity sub-lane.
 type ActivityBlock struct {
 	Kind      ActivityBlockKind `json:"kind" enum:"turn,attention"`
 	SessionID string            `json:"session_id"`
-	PromptID  string            `json:"prompt_id,omitempty"`
-	Start     time.Time         `json:"start"`
-	End       time.Time         `json:"end"`
-	Branch    string            `json:"branch,omitempty"`
+	// Agent is the coding agent of the block's turn, for its badge. The
+	// engine always sets it: an input with no Agent is claude.
+	Agent    Agent     `json:"agent" enum:"claude,codex"`
+	PromptID string    `json:"prompt_id,omitempty"`
+	Start    time.Time `json:"start"`
+	End      time.Time `json:"end"`
+	Branch   string    `json:"branch,omitempty"`
 	// Capped is true when max_unattended_turn cut the turn short.
 	Capped bool `json:"capped"`
 	// Weight is the split_even coverage share (1 otherwise).
@@ -174,7 +177,7 @@ type ActivityBlock struct {
 	RuleID string     `json:"rule_id,omitempty"`
 }
 
-// ActivityLane is the Claude sub-lane for one attribution key: a repo id, or
+// ActivityLane is the coding-agent sub-lane for one attribution key: a repo id, or
 // "dir:<path>" outside git ([DirKey]).
 type ActivityLane struct {
 	Key      string          `json:"key"`
@@ -191,10 +194,13 @@ type CommitMarker struct {
 	Subject string    `json:"subject"`
 }
 
-// Lanes are the evidence lanes above the timesheet (PLAN.md §8.2).
+// Lanes are the evidence lanes above the timesheet (PLAN.md §8.2). Agents
+// are the coding-agent sub-lanes, one per repo or directory: Claude and
+// Codex work in the same place share a sub-lane, and each block carries its
+// agent (docs/CODEX-PLAN.md §3.5).
 type Lanes struct {
 	Calendar []MeetingBlock `json:"calendar"`
-	Claude   []ActivityLane `json:"claude"`
+	Agents   []ActivityLane `json:"agents"`
 	Commits  []CommitMarker `json:"commits"`
 }
 

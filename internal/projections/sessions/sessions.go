@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
 	"github.com/thegoldenmule/tally/internal/projections"
 	"github.com/thegoldenmule/tally/internal/projections/pjutil"
 	"github.com/thegoldenmule/tally/internal/store/db"
@@ -52,7 +53,8 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 	s, err := q.GetSession(ctx, h.SessionID)
 	switch {
 	case pjutil.NotFound(err):
-		s = db.Session{SessionID: h.SessionID, StartedAt: pjutil.Time(at), LastSeenAt: pjutil.Time(at), FirstCwd: h.Cwd}
+		s = db.Session{SessionID: h.SessionID, StartedAt: pjutil.Time(at), LastSeenAt: pjutil.Time(at), FirstCwd: h.Cwd,
+			Agent: string(model.AgentClaude)}
 	case err != nil:
 		return err
 	}
@@ -118,6 +120,9 @@ type Session struct {
 	FirstCwd          string     `json:"first_cwd"`
 	TranscriptPath    string     `json:"transcript_path,omitempty"`
 	PluginVersionLast string     `json:"plugin_version_last,omitempty"`
+	// Agent is the session's coding agent (never empty: claude for rows
+	// written before the column existed).
+	Agent model.Agent `json:"agent"`
 }
 
 // SeenSince returns the sessions with an event at or after since.
@@ -129,7 +134,7 @@ func SeenSince(ctx context.Context, q db.DBTX, since time.Time) ([]Session, erro
 	out := make([]Session, 0, len(rows))
 	for _, r := range rows {
 		s := Session{SessionID: r.SessionID, EndReason: r.EndReason, Surface: r.Surface, FirstCwd: r.FirstCwd,
-			TranscriptPath: r.TranscriptPath, PluginVersionLast: r.PluginVersionLast}
+			TranscriptPath: r.TranscriptPath, PluginVersionLast: r.PluginVersionLast, Agent: model.Agent(r.Agent).OrClaude()}
 		if s.StartedAt, err = pjutil.ParseTime(r.StartedAt); err != nil {
 			return nil, err
 		}

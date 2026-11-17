@@ -167,7 +167,7 @@ export class MockDb {
       status: 'open',
       ready_for_review: false,
       work_hours,
-      lanes: { calendar: [], claude: [], commits: [] },
+      lanes: { calendar: [], agents: [], commits: [] },
       proposals: [],
       entries: [],
       gaps: [],

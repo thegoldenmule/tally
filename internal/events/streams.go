@@ -16,6 +16,10 @@ const (
 // SessionStream is "session:<session_id>" (claude.hook, claude.transcript_seen).
 func SessionStream(sessionID string) string { return "session:" + sessionID }
 
+// CodexStream is "codex:<root thread id>" (codex.rollout_seen). Helper
+// threads' lines go to their root thread's stream.
+func CodexStream(rootThreadID string) string { return "codex:" + rootThreadID }
+
 // EntryStream is "entry:<ulid>".
 func EntryStream(entryID string) string { return "entry:" + entryID }
 

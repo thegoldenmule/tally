@@ -27,9 +27,12 @@ type LiveTurn struct {
 	ToolCount       int       `json:"tool_count"`
 }
 
-// LiveSession is an open Claude session on the Live page.
+// LiveSession is an open coding-agent session on the Live page.
 type LiveSession struct {
 	SessionID string `json:"session_id"`
+	// Agent is the session's coding agent; always set (claude for sessions
+	// recorded before the field existed).
+	Agent Agent `json:"agent" enum:"claude,codex"`
 	// Surface is CLAUDE_CODE_ENTRYPOINT (cli, sdk-cli, …).
 	Surface       string    `json:"surface"`
 	Attended      bool      `json:"attended"`
