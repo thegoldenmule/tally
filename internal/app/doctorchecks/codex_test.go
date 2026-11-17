@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -20,12 +18,6 @@ import (
 	"github.com/thegoldenmule/tally/internal/sources/codex"
 	"github.com/thegoldenmule/tally/internal/store"
 )
-
-func init() {
-	// These tests never find, let alone run, the developer's real codex.
-	missing := filepath.Join(os.TempDir(), "tally-doctor-tests-no-codex", "codex")
-	doctorchecks.CodexClient = func(doctor.Env) *codexcli.Client { return codexcli.New(codexcli.Config{CLI: missing}) }
-}
 
 func TestCodexSessionsResult(t *testing.T) {
 	now := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
