@@ -456,7 +456,7 @@ curl -X PUT -H "Authorization: Bearer $(cat "$HOME/Library/Application Support/t
   http://127.0.0.1:47615/api/settings
 ```
 
-Use your own data directory and port (`daemon.json` in the data directory has the port). The reader picks up the new home at its next rescan, within 2 minutes. The Codex card on Integrations shows the home it reads.
+Use your own data directory and port (`daemon.json` in the data directory has the port). The reader picks up the new home at its next rescan, within 2 minutes. The Codex card on Integrations shows the home it reads, and its **Register** and **Unregister** run `codex` with `CODEX_HOME` set to that same home.
 
 ### Codex on the timeline and in Live
 

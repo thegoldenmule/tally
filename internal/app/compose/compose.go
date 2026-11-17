@@ -436,7 +436,9 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 	// The Integrations page's Codex panel (docs/CODEX-PLAN.md §3.7). Under
 	// IsolateClaude the codex CLI is a path that does not exist, so tests
 	// never find or run the developer's codex.
-	codexCfg := codexcli.Config{}
+	// codex calls get CODEX_HOME = the home the reader reads, so Register
+	// writes the MCP entry into the Codex config whose sessions tally reads.
+	codexCfg := codexcli.Config{Home: codexHome}
 	if o.IsolateClaude {
 		codexCfg.CLI = filepath.Join(p.DataDir, "no-codex-cli-in-tests")
 	}

@@ -25,7 +25,7 @@ Every command, flag, setting, endpoint and quoted UI string was checked in `cmd/
 
 ## Found in the code, not in the handoffs
 
-- **The daemon's codex calls use the daemon's environment.** `codexsvc` gets the reader's Codex home for display, but `codexcli` inherits the daemon's environment, and `codex.home` is not passed to `codex` as `CODEX_HOME`. With a Codex home that only a shell profile sets, the Integrations card's Register writes the entry into `~/.codex`'s config. Documented as a known limitation (use `tally codex mcp on` from the shell). A follow-up could set `CODEX_HOME` from `codex.home` on the daemon's codex client.
+- **The daemon's codex calls use the daemon's environment.** `codexsvc` gets the reader's Codex home for display, but `codexcli` inherits the daemon's environment, and `codex.home` is not passed to `codex` as `CODEX_HOME`. With a Codex home that only a shell profile sets, the Integrations card's Register writes the entry into `~/.codex`'s config. **Fixed after this handoff:** `codexcli.Config.Home` now sets `CODEX_HOME` on every codex call, and compose passes the reader's home, so Register writes into the Codex home tally reads. OPERATIONS.md and USER-GUIDE.md were updated.
 - **`tally codex mcp off --replace`** removes a foreign `tally` entry (the flag is on both `on` and `off`); the install handoff only described it for `on`. Documented.
 
 Nothing contradicted the handoffs otherwise.
@@ -41,6 +41,6 @@ Nothing contradicted the handoffs otherwise.
 
 ## Suggested follow-ups
 
-- Pass `codex.home` to the daemon's `codex` calls as `CODEX_HOME`.
+- ~~Pass `codex.home` to the daemon's `codex` calls as `CODEX_HOME`.~~ Done (`codexcli.Config.Home`).
 - A UI field (or `tally codex home`) for `codex.home`.
 - The open items from the WP handoffs: Codex `FilePaths`, Codex worktree folding, watching the folders of recently modified files, and non-user root turns.
