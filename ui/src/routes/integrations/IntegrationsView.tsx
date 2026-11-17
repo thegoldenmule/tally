@@ -63,8 +63,9 @@ export function IntegrationsView() {
       const e = (err ?? {}) as ErrorModel & { code?: string }
       setCodexFailure({ message: e.detail ?? e.title ?? 'The action failed.', code: e.code })
     } finally {
-      setCodexBusy(undefined)
+      // Busy until the refetch settles, so the buttons never act on the state from before the change.
       await refreshCodex()
+      setCodexBusy(undefined)
     }
   }
 

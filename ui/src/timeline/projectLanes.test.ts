@@ -126,7 +126,7 @@ describe('dirReach', () => {
   it('a home folder, or a folder above one, is broad', () => {
     for (const d of ['/Users/me', '/Users/me/', '/Users', '/home/me', '/root', 'C:/Users/me', '~']) expect(isBroad(dirReach(d, [])), d).toBe(true)
     expect(describeReach(dirReach('/Users/me', repos))).toMatch(
-      /^A directory rule on \/Users\/me matches all Claude activity at or below it, repositories included \(it covers the home directory\); it would also match these repos: acme-api \(\/Users\/me\/src\/acme-api\), tally \(\/Users\/me\/src\/tally\)\. Enabled at the same priority/,
+      /^A directory rule on \/Users\/me matches all coding-agent activity at or below it, repositories included \(it covers the home directory\); it would also match these repos: acme-api \(\/Users\/me\/src\/acme-api\), tally \(\/Users\/me\/src\/tally\)\. Enabled at the same priority/,
     )
   })
   it('a folder that holds a known repo is broad', () => {
