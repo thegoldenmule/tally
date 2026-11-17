@@ -1,8 +1,9 @@
-// The selection panel under the timeline (PLAN.md §8.2): project/task picker, description,
-// billable, start/end inputs (the WCAG 2.5.7 non-drag alternative), the evidence list and
-// "Remember this". It spans the page's width, so its sections sit in columns: one column under
-// 48rem of panel width, two from there and three from 64rem (container queries on the panel, so
-// the layout follows the panel's own width, not the window's).
+// The selection panel, under the timeline across the page's full width (PLAN.md §8.2):
+// project/task picker, description, billable, start/end inputs (the WCAG 2.5.7 non-drag
+// alternative), the evidence list and "Remember this"; with nothing selected, the day summary
+// and the conflicts drawer. Its sections sit in columns: one column under 48rem of panel width,
+// two from there and three from 64rem (container queries on the panel, so the layout follows the
+// panel's own width, not the window's).
 import { BookmarkPlusIcon, TriangleAlertIcon } from 'lucide-react'
 import { useId, useMemo, useState, type ReactNode, type RefObject } from 'react'
 import type { CommitMarker, DayModel, Entry, Evidence, Proposal, RuleBody } from '@/api/types'
@@ -36,20 +37,22 @@ export interface SelectionPanelProps {
   emptySlot?: ReactNode
   /** Receives the panel element (the day view's "Details below" cue and focus reveal use it). */
   onPanel?: (el: HTMLElement | null) => void
+  /** A min-height (px) that keeps the page from jumping when the panel gets shorter. */
+  minHeight?: number
 }
 
 /** Opens the "Remember this" dialog with a snapshot of the suggested rule. */
 type OnRemember = (rule: RuleBody) => void
 
 /** The selection panel. */
-export function SelectionPanel({ onPanel, ...p }: SelectionPanelProps) {
+export function SelectionPanel({ onPanel, minHeight, ...p }: SelectionPanelProps) {
   const sel = p.selection.selected
   const block = sel.length === 1 ? findBlock(p.lanes, sel[0]) : undefined
   // The dialog lives here, above the selection, with a snapshot of the rule: a live refetch that
   // replaces or deselects the block must not close it mid-edit.
   const [remembering, setRemembering] = useState<RuleBody | null>(null)
   return (
-    <aside ref={onPanel} aria-label="Selection" className="@container flex-1 scroll-mt-4 border-t bg-background p-4 text-sm" data-testid="selection-panel">
+    <aside ref={onPanel} aria-label="Selection" className="@container flex-1 scroll-mt-4 border-t bg-background p-4 text-sm" style={minHeight === undefined ? undefined : { minHeight }} data-testid="selection-panel">
       {sel.length > 1 ? (
         <MultiPanel {...p} />
       ) : block?.kind === 'entry' ? (
@@ -64,8 +67,13 @@ export function SelectionPanel({ onPanel, ...p }: SelectionPanelProps) {
   )
 }
 
+/** The panel's heading; "Details below" moves focus to it. */
 function Heading({ children }: { children: ReactNode }) {
-  return <h2 className="font-heading text-sm font-semibold">{children}</h2>
+  return (
+    <h2 tabIndex={-1} data-panel-heading className="font-heading text-sm font-semibold outline-none">
+      {children}
+    </h2>
+  )
 }
 
 /** The panel's grid: one column, two from 48rem of panel width, three from 64rem. */

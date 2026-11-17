@@ -643,14 +643,21 @@ describe('layout: the panel under a full-width timeline', () => {
     await expect.element(page.getByRole('complementary', { name: 'Selection' }).getByText('Time entry')).toBeInTheDocument()
   }
 
+  const below = () => panel().parentElement!.dataset.panelBelow
+  const cue = () => page.getByTestId('details-cue')
+  /** Waits for the page to paint twice (a reveal runs in the next animation frame). */
+  const frames = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))
+  /** The page's y offset of the bottom of the timeline area. */
+  const areaBottom = () => Math.ceil(area().getBoundingClientRect().bottom + window.scrollY)
+
   /**
-   * A window just tall enough for the timeline, so the panel starts below it, and room to scroll
-   * past the panel (in the app, a page whose panel is short cannot scroll far).
+   * Sets the window's height (the frame's width is 1400 unless given), scrolled to the top. With
+   * `room`, the page can scroll past the panel (in the app, a short panel ends the page).
    */
-  async function shortWindow() {
-    await page.viewport(1400, Math.ceil(area().getBoundingClientRect().bottom + window.scrollY) + 80)
+  async function sizeWindow(height: number, { width = 1400, room = true } = {}) {
+    await page.viewport(width, Math.round(height))
     const spacer = document.createElement('div')
-    spacer.style.height = '2000px'
+    spacer.style.height = room ? '2000px' : '0'
     document.body.append(spacer)
     onTestFinished(async () => {
       spacer.remove()
@@ -680,6 +687,14 @@ describe('layout: the panel under a full-width timeline', () => {
     expect(Math.abs(conflicts.top - summary.top)).toBeLessThan(40)
   })
 
+  it('the review bar sits outside the timeline area, so it does not scroll sideways with it', async () => {
+    await loaded()
+    await userEvent.click(page.getByTestId('review-toggle'))
+    const bar = page.getByTestId('review-bar').element()
+    expect(bar.closest('[data-testid="timeline-area"]')).toBeNull()
+    expect(bar.getBoundingClientRect().bottom).toBeLessThanOrEqual(area().getBoundingClientRect().top + 0.5)
+  })
+
   it('selecting a block shows its details in the panel below, in columns, without scrolling the page', async () => {
     await loaded()
     const y = window.scrollY
@@ -706,40 +721,84 @@ describe('layout: the panel under a full-width timeline', () => {
     }
   })
 
-  it('offers "Details below" while the selected block\'s details are out of sight, and it scrolls them into view', async () => {
+  it('offers "Details below" only while something is selected and the panel is out of sight; it scrolls there and focuses the heading', async () => {
     await loaded()
-    await shortWindow()
-    await expect.element(page.getByTestId('details-cue')).not.toBeInTheDocument() // nothing selected
+    await sizeWindow(areaBottom() + 40)
+    // The observer has reported the panel out of sight; with nothing selected there is no cue.
+    await vi.waitFor(() => expect(below()).toBe('true'))
+    await frames()
+    expect(cue().query()).toBeNull()
     await selectEntry()
-    await expect.element(page.getByTestId('details-cue')).toBeVisible()
+    await expect.element(cue()).toBeVisible()
     expect(window.scrollY).toBe(0) // selecting never scrolls
-    await userEvent.click(page.getByTestId('details-cue'))
+    // Bottom left, over the lane headers: not over the tracks (it would take drags), and clear of
+    // the toasts at the bottom right.
+    const pill = cue().element().getBoundingClientRect()
+    expect(pill.right).toBeLessThanOrEqual(page.getByTestId('timeline-tracks').element().getBoundingClientRect().left)
+    expect(pill.bottom).toBeGreaterThan(window.innerHeight - 40)
+    const spy = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+    onTestFinished(() => spy.mockRestore())
+    await userEvent.click(cue())
+    expect(spy).toHaveBeenCalledWith({ block: 'nearest', behavior: 'smooth' })
+    expect(spy.mock.contexts[0]).toBe(panel())
     await vi.waitFor(() => expect(panel().getBoundingClientRect().top).toBeLessThan(window.innerHeight - 96))
-    await expect.element(page.getByTestId('details-cue')).not.toBeInTheDocument()
+    await expect.element(cue()).not.toBeInTheDocument()
+    // Screen reader and keyboard users land in the panel.
+    expect(document.activeElement).toBe(page.getByRole('heading', { name: 'Time entry' }).element())
   })
 
-  it('focus moving into the panel scrolls it into view', async () => {
+  it('"Details below" scrolls without animation when the user prefers reduced motion', async () => {
+    const real = window.matchMedia.bind(window)
+    const mm = vi
+      .spyOn(window, 'matchMedia')
+      .mockImplementation((q: string) => (q.includes('prefers-reduced-motion') ? ({ matches: true, media: q } as MediaQueryList) : real(q)))
+    onTestFinished(() => mm.mockRestore())
     await loaded()
-    await shortWindow()
+    await sizeWindow(areaBottom() + 40)
     await selectEntry()
-    await expect.element(page.getByTestId('details-cue')).toBeVisible()
-    // Tab from the timeline lands on the project picker, the panel's first control.
+    const spy = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+    onTestFinished(() => spy.mockRestore())
+    await userEvent.click(cue())
+    expect(spy).toHaveBeenCalledWith({ block: 'nearest', behavior: 'auto' })
+    // Not animated: already there.
+    expect(panel().getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight + 0.5)
+  })
+
+  it('a panel scrolled past (above the window) is not "below": no cue', async () => {
+    await loaded()
+    await sizeWindow(areaBottom() + 40)
+    await selectEntry()
+    await expect.element(cue()).toBeVisible()
+    window.scrollTo(0, document.documentElement.scrollHeight)
+    expect(panel().getBoundingClientRect().bottom).toBeLessThan(0)
+    await vi.waitFor(() => expect(below()).toBe('false'))
+    await expect.element(cue()).not.toBeInTheDocument()
+  })
+
+  it('Tab into a panel out of sight shows all of it, at the bottom, when it fits', async () => {
+    await loaded()
+    await selectEntry()
+    const h = Math.ceil(panel().getBoundingClientRect().height)
+    // Just taller than the panel, so the browser's own scroll (the picker to the middle) would
+    // leave the panel's bottom cut off.
+    await sizeWindow(h + 20)
+    expect(area().getBoundingClientRect().bottom).toBeGreaterThan(window.innerHeight - 96)
+    await vi.waitFor(() => expect(below()).toBe('true'))
+    // Tab from the Timesheet lane (the last lane) lands on the project picker, the panel's first control.
     await userEvent.tab()
     expect(document.activeElement).toBe(page.getByTestId('project-picker').element())
-    // The whole panel fits in this window: all of it is shown.
     await vi.waitFor(() => {
       const r = panel().getBoundingClientRect()
-      expect(r.height).toBeLessThan(window.innerHeight)
       expect(r.top).toBeGreaterThanOrEqual(-0.5)
-      expect(r.bottom).toBeLessThanOrEqual(window.innerHeight + 0.5)
+      expect(Math.abs(r.bottom - window.innerHeight)).toBeLessThan(1)
     })
-    await expect.element(page.getByTestId('details-cue')).not.toBeInTheDocument()
+    await expect.element(cue()).not.toBeInTheDocument()
   })
 
   it('a panel taller than the window scrolls to its top when focus moves in', async () => {
     host.style.width = '600px' // one column: taller than the window
     await loaded()
-    await shortWindow()
+    await sizeWindow(areaBottom() + 80)
     await selectEntry()
     await userEvent.tab()
     const picker = page.getByTestId('project-picker').element()
@@ -752,5 +811,79 @@ describe('layout: the panel under a full-width timeline', () => {
       expect(r.top).toBeLessThanOrEqual(16.5) // its scroll margin
       expect(picker.getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight)
     })
+  })
+
+  it('Tab into a panel already in sight does not scroll the page', async () => {
+    await loaded()
+    await sizeWindow(areaBottom() + 200) // 200 px of panel show, its bottom does not
+    await selectEntry()
+    await vi.waitFor(() => expect(below()).toBe('false'))
+    await userEvent.tab()
+    expect(document.activeElement).toBe(page.getByTestId('project-picker').element())
+    await frames()
+    expect(window.scrollY).toBe(0)
+  })
+
+  it('focus moving within the panel does not scroll the page, even with the panel out of sight', async () => {
+    await loaded()
+    await selectEntry()
+    await userEvent.tab() // into the panel, which is in sight in the default window
+    expect(document.activeElement).toBe(page.getByTestId('project-picker').element())
+    await sizeWindow(areaBottom() + 40)
+    await vi.waitFor(() => expect(below()).toBe('true'))
+    const start = page.getByRole('complementary', { name: 'Selection' }).getByLabelText('Start', { exact: true }).element() as HTMLElement
+    act(() => start.focus({ preventScroll: true }))
+    expect(document.activeElement).toBe(start)
+    await frames()
+    expect(window.scrollY).toBe(0)
+  })
+
+  it('a pointer press on a control in a panel peeking into view does not scroll the page', async () => {
+    await loaded()
+    await sizeWindow(areaBottom() + 40) // the panel's first row peeks in
+    await selectEntry()
+    await vi.waitFor(() => expect(below()).toBe('true'))
+    const label = page.getByRole('complementary', { name: 'Selection' }).getByText('Billable', { exact: true }).element()
+    expect(label.getBoundingClientRect().bottom).toBeLessThan(window.innerHeight)
+    // A press on the switch's label: the pointer goes down, then its input takes the focus. (A
+    // real click is not used: the test frame may sit partly outside the runner's window.)
+    const input = label.closest('label')!.querySelector('input')!
+    act(() => {
+      label.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' }))
+      input.focus()
+    })
+    expect(document.activeElement).toBe(input)
+    await frames()
+    expect(window.scrollY).toBe(0)
+  })
+
+  it('keeps its height when it gets shorter at the end of the page, until the user scrolls up', async () => {
+    host.style.width = '600px'
+    await loaded()
+    await sizeWindow(500, { width: 600, room: false })
+    await selectEntry()
+    window.scrollTo(0, document.documentElement.scrollHeight)
+    const y = window.scrollY
+    expect(y).toBeGreaterThan(100)
+    await frames()
+    await userEvent.keyboard('{Escape}') // the entry block still has focus: clears the selection
+    await expect.element(page.getByText('Day summary')).toBeInTheDocument()
+    expect(window.scrollY).toBe(y)
+    const held = () => parseFloat(panel().style.minHeight || '0')
+    const natural = () => panel().firstElementChild!.getBoundingClientRect().height
+    expect(held()).toBeGreaterThan(natural() + 32) // the summary is shorter: the page would have jumped
+    // Scrolling up gives the height back gradually (no more blank space than the page needs below
+    // the window), and the page never jumps.
+    const before = held()
+    window.scrollTo(0, y - 50)
+    await frames()
+    expect(window.scrollY).toBe(y - 50)
+    expect(Math.abs(held() - (before - 50))).toBeLessThanOrEqual(1)
+    window.scrollTo(0, 0)
+    await vi.waitFor(() => expect(panel().style.minHeight).toBe(''))
+    // The next selection, away from the end of the page, holds nothing.
+    await selectEntry()
+    await frames()
+    expect(panel().style.minHeight).toBe('')
   })
 })
