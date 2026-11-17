@@ -1,4 +1,4 @@
-// `#/system` (PLAN.md §8.1): GET /api/system plus the update, backup, rebuild and purge actions,
+// `#/settings/system` (PLAN.md §8.1): GET /api/system plus the update, backup, rebuild and purge actions,
 // the event log and the doctor.
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
