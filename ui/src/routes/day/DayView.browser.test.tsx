@@ -731,10 +731,10 @@ describe('layout: the panel under a full-width timeline', () => {
     await selectEntry()
     await expect.element(cue()).toBeVisible()
     expect(window.scrollY).toBe(0) // selecting never scrolls
-    // Bottom left, over the lane headers: not over the tracks (it would take drags), and clear of
-    // the toasts at the bottom right.
+    // Bottom left, over the (sticky) lane headers: not over the visible tracks, which scroll under
+    // the headers (it would take drags), and clear of the toasts at the bottom right.
     const pill = cue().element().getBoundingClientRect()
-    expect(pill.right).toBeLessThanOrEqual(page.getByTestId('timeline-tracks').element().getBoundingClientRect().left)
+    expect(pill.right).toBeLessThanOrEqual(page.getByTestId('lane-headers').element().getBoundingClientRect().right)
     expect(pill.bottom).toBeGreaterThan(window.innerHeight - 40)
     const spy = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
     onTestFinished(() => spy.mockRestore())

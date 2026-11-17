@@ -213,11 +213,11 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
             )}
           </div>
         )}
-        {/* The full width of the page. This section is the horizontal scroller when the window is
-            narrower than the timeline's minimum width. */}
+        {/* The full width of the page. Not a scroller: the timeline scrolls itself sideways (its
+            lane names sticky), at any width and either zoom. */}
         <section
           aria-label={`Timeline for ${day.date}`}
-          className={`overflow-x-auto px-4 pb-3 ${review || readOnly ? '' : 'pt-3'}`}
+          className={`min-w-0 px-4 pb-3 ${review || readOnly ? '' : 'pt-3'}`}
           data-testid="timeline-area"
         >
           <Timeline
