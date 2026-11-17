@@ -174,7 +174,7 @@ export function DayHeader(p: DayHeaderProps) {
           Export
         </Button>
       </div>
-      {/* The status line: review mode's bar, or the approved notice and the totals and last export.
+      {/* The status line: review mode's bar, or the approved notice and the totals; then the last export.
           One line of fixed height that never wraps, so none of it can push the timeline down:
           whatever does not fit is cut off, with the full text on hover. */}
       <div className="flex h-8 min-w-0 items-center gap-3 overflow-hidden text-sm whitespace-nowrap">
@@ -208,13 +208,13 @@ export function DayHeader(p: DayHeaderProps) {
                 ))}
               </ul>
             )}
-            {actions.exported && (
-              <p className="ml-auto min-w-0 truncate text-xs text-muted-foreground" role="status" data-testid="export-path" title={actions.exported.artifact}>
-                {actions.exported.reused ? 'Already exported: ' : 'Exported to '}
-                <code>{actions.exported.artifact}</code>
-              </p>
-            )}
           </>
+        )}
+        {actions.exported && (
+          <p className="ml-auto max-w-[45%] min-w-0 shrink truncate text-xs text-muted-foreground" role="status" data-testid="export-path" title={actions.exported.artifact}>
+            {actions.exported.reused ? 'Already exported: ' : 'Exported to '}
+            <code>{actions.exported.artifact}</code>
+          </p>
         )}
       </div>
     </div>

@@ -84,6 +84,10 @@ describe('DayHeader layout', () => {
     ['review mode, approved', { review: true, day: approvedDay }],
     ['busy', { actions: { ...actions, busy: true } }],
     [
+      'review mode after an export',
+      { review: true, unresolved: count(3), actions: { ...actions, exported: { artifact: `/Users/someone/exports/${'y'.repeat(60)}.csv`, reused: true } as never } },
+    ],
+    [
       'exported to a long path',
       { actions: { ...actions, exported: { artifact: `/Users/someone/Library/Application Support/tally/exports/${'x'.repeat(80)}.csv`, reused: false } as never } },
     ],
