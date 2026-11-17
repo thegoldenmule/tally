@@ -989,7 +989,9 @@ export function Timeline(props: TimelineProps) {
             } as React.CSSProperties
           }
         >
-          <div aria-hidden className={cn('sticky left-0 z-30 h-6', scrolls && 'bg-background')} />
+          {/* Hides the labels scrolled past, but stops short of the track so the label at the left
+              edge (8 am when the day opens) shows whole. */}
+          <div aria-hidden className={cn('sticky left-0 z-30 h-6', scrolls && 'w-[calc(100%-1.5rem)] bg-background')} />
           <TimeAxis hours={axis.hours} view={view} tz={tz} width={scrolls ? trackPx : visiblePx} />
           <div ref={headerColRef} className="sticky left-0 z-30 flex flex-col bg-background" data-testid="lane-headers">
             {lanes.map((lane) => {
