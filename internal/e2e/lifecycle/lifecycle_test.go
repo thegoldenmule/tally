@@ -234,6 +234,7 @@ func TestLifecycle(t *testing.T) {
 		t.FailNow()
 	}
 	t.Run("hook", func(t *testing.T) { s.hook(t) })
+	t.Run("codex", func(t *testing.T) { s.codex(t) })
 	var mcpV1 []byte
 	t.Run("mcp", func(t *testing.T) {
 		s.mcp(t, v1)
@@ -334,7 +335,16 @@ func (s *sandbox) install(t *testing.T, bin1 []byte) {
 	}
 	// `tally status` agrees.
 	st := s.run(false, s.paths.Bin, "status")
-	mustContain(t, "status", st.out, v1)
+	mustContain(t, "status", st.out, v1, "codex:          mcp registered")
+
+	// codex is on PATH: tally's MCP server is registered with it, with the
+	// same command and args as .mcp.json, after the plugin step.
+	mustContain(t, "install output", r.out, "Registered tally's MCP server with Codex", "Codex can read and edit your timesheet through MCP")
+	if strings.Index(r.out, "Registered tally's MCP server with Codex") < strings.Index(r.out, "Installed the Claude plugin") {
+		t.Error("the Codex step must follow the plugin step")
+	}
+	mustContain(t, "codex calls", strings.Join(s.codexCalls(), "\n"), "mcp add tally -- "+s.paths.Bin+" mcp --data-dir "+s.data+" bin=true")
+	s.codexRegistered(t, s.codexOurs())
 }
 
 // hook feeds one real hook payload through the installed binary, as Claude
@@ -476,11 +486,20 @@ func (s *sandbox) rollback(t *testing.T, bin1 []byte) {
 
 func (s *sandbox) uninstall(t *testing.T, downloaded string) {
 	callsBefore := len(s.claudeCalls())
+	codexBefore := len(s.codexCalls())
 	r := s.run(false, s.paths.Bin, "uninstall", "--yes")
-	mustContain(t, "uninstall output", r.out, "Uninstalled the Claude plugin", "Removed autostart", "your data stays in "+s.data)
+	mustContain(t, "uninstall output", r.out, "Uninstalled the Claude plugin", "Removed tally's MCP server from Codex", "Removed autostart", "your data stays in "+s.data)
 	if strings.Index(r.out, "Uninstalled the Claude plugin") > strings.Index(r.out, "Removed autostart") {
 		t.Error("the plugin must be uninstalled before autostart is removed")
 	}
+	if i := strings.Index(r.out, "Removed tally's MCP server from Codex"); i < strings.Index(r.out, "Uninstalled the Claude plugin") || i > strings.Index(r.out, "Removed autostart") {
+		t.Error("the Codex registration must go after the plugin and before autostart")
+	}
+	// Removed while the binary it runs still existed.
+	if !slices.Contains(s.codexCalls()[codexBefore:], "mcp remove tally bin=true") {
+		t.Errorf("codex calls %q: no `mcp remove tally` while the binary existed", s.codexCalls()[codexBefore:])
+	}
+	s.codexRegistered(t, nil)
 
 	// The plugin goes first, while the binary its hooks run still exists.
 	for _, c := range s.claudeCalls()[callsBefore:] {
@@ -513,7 +532,7 @@ func (s *sandbox) uninstall(t *testing.T, downloaded string) {
 
 	// Nothing is left behind but what the plan keeps (the data directory,
 	// without bin/) and the test's own scaffolding.
-	keep := []string{s.fakebin, s.claudeState, s.claudeCfg, s.download, filepath.Join(s.root, "tmp"), filepath.Join(s.dryrun, "registry.json"), s.data}
+	keep := []string{s.fakebin, s.claudeState, s.claudeCfg, s.codexState, s.download, filepath.Join(s.root, "tmp"), filepath.Join(s.dryrun, "registry.json"), s.data}
 	var stray []string
 	_ = filepath.WalkDir(s.root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
