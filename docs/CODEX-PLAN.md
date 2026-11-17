@@ -2,11 +2,24 @@
 
 | | |
 |---|---|
-| **Status** | Proposed (2026-11-17) |
+| **Status** | Implemented (2026-11-17): every WP in §7 is built, plus `codex/e2e` (an end-to-end test and a dry run on real files); see "As built" below and PLAN.md §15.3 for what is merged |
 | **Date** | 2026-11-17 |
 | **Builds on** | `docs/PLAN.md` §4.3, §5.3–5.5, §6.1, §7.2, §8.2; `docs/MCP-PLAN.md` §2–3 |
 | **Codex version studied** | Codex CLI 0.169.0 (tag `rust-v0.169.0` of github.com/openai/codex), installed on macOS |
-| **Branches** | `wp/codex-contracts`, `wp/codex-reader`, `wp/codex-projections`, `wp/codex-surface`, `wp/codex-install`, `wp/codex-docs` |
+| **Branches** | `wp/codex-contracts`, `wp/codex-reader`, `wp/codex-projections`, `wp/codex-surface`, `wp/codex-install`, `wp/codex-docs` (built as `codex/<name>` and merged into `wp/codex-plan`) |
+
+**As built.** The code follows this plan in substance. Each WP's handoff in `docs/handoffs/` lists its deviations and why: `codex-contracts.md` (with `docs/ccr/CODEX-1.md`, `CODEX-2.md`), `codex-reader.md`, `codex-projections.md`, `codex-install.md`, `codex-e2e.md`, `codex-surface.md`, `codex-docs.md`. The ones a reader is most likely to trip over:
+- **Bookkeeping key.** `codex_offsets.thread_id` holds the id from the file *name*: the thread id, or `<thread>_<rollout id>` for a reverted thread's file. That lets the reader skip an unchanged file without opening it, and keeps a reverted file off the original's cursor. Event ids use the same key (`codex-reader.md` §4).
+- **Settings.** `codex.enabled` (default on) and `codex.home` (default empty: `$CODEX_HOME` as the daemon sees it, else `~/.codex`; a non-empty value must be an absolute local path). Both are left out of `engine.inputsHash`, like `mcp`, so changing them does not make open review tabs stale. `codex.home` has no UI.
+- **Event payload.** `codex.rollout_seen` uses snake-case JSON names (`root_thread_id`, `cli_version`, `rollout_path`, …) and a typed `kind`. The `agent` column is on `turn_facts` and `sessions` too, not only `turns` and `interactions` (`codex-contracts.md`).
+- **Source drives live work.** The envelope source is `backfill` on a file's first import and `rollout` after. Only `rollout` lines send `live.changed` and nudge the git rescan, so importing history neither floods Live nor scans every repo (`codex-projections.md` §4).
+- **Turns.** Only root turns triggered by the user (or with no trigger, in older files) make turns. A root turn with another trigger (an automatic continuation) makes no row; its lines count only while a user turn is open, so work after the user turn ended is not counted (a follow-up). A second prompt line in a turn (steering) is a heartbeat. `subagent_count` counts helper threads, not helper turns. Attended comes from `originator` only (`source` is not on the event).
+- **Real 0.169 helpers** carry `turn_trigger: "user"` with a `parent_turn_id`, not `"subagent"`; helpers are recognised by thread, so this makes no turn. Real files also write `token_usage_record` and `inter_agent_communication_metadata` as top-level line types (now ignored, not counted unknown), and `McpToolCall` items. `CommandExecution.cwd` is a `file:` URI and `subagent_history_start_ordinal` counts from line 0 (`codex-e2e.md` §3–4).
+- **Legacy `event_msg user_message`** lines are not mapped to `prompt`; such files still give sessions and turns, with the prompt time taken from `turn_started`. `turn_aborted` uses the line timestamp.
+- **MCP output renames.** `get_day` with `detail: full` returns `agents[]` (one item per lane, branch and agent, each with `agent`) instead of `claude`, and `suggest_rule`'s `based_on.kind` is `agent` instead of `claude`. The server's instructions and the version-skew advice name both agents (`codex-install.md`).
+- **Install and commands.** `tally codex status` and `tally codex mcp on|off [--replace]` manage the registration; they never change `mcp.enabled`, which stays shared by every agent. An entry that runs `tally mcp --data-dir <this data dir>` from another binary is tally's own and is replaced without asking; only a foreign entry asks. While `mcp.enabled` is off, install does not register, and keeps an existing entry. Lookups use `codex mcp get tally --json` (falling back to `list`), because `list` computes OAuth status. Every codex call runs from the home directory, so a project's `.codex/config.toml` cannot change it. `tally status` shows only the registration (`codex:` line, `codex_mcp` in `--json`); the reader's counters are on the Integrations page, in the doctor and in `GET /control/diagnostics` (`codex`).
+- **Tested version.** `codexcli.TestedVersion` (`0.169.0`, in `internal/codexcli`, not the reader) is shared by the doctor, the API (`version_untested`) and the Integrations card. Move it with each new set of fixtures.
+- **Not built:** decoding Codex `FilePaths` (`path_glob` rules do not match Codex turns), folding Codex worktrees, and a quicker watch of resumed threads in older date folders (they show on the 2-minute rescan).
 
 tally builds its suggestions from Claude Code activity, calendar meetings and commits. This plan adds OpenAI's Codex CLI as a second coding-agent source. The goal is timing: when the user was working with Codex, in which directory and repo, so that Codex time lands on the timesheet like Claude time does.
 
@@ -73,7 +86,7 @@ Reusable as they are: `hook/git.go` (`FindGit`), `sources/claude/gitinfo.go`, th
 
 An `app.Service` named `codex-sessions`, modeled on the Claude backfill.
 
-- **Roots.** `$CODEX_HOME` as seen by the daemon, else `~/.codex`; scan `sessions/` and `archived_sessions/`. A `--codex-home` override in settings covers non-default homes.
+- **Roots.** `$CODEX_HOME` as seen by the daemon, else `~/.codex`; scan `sessions/` and `archived_sessions/`. ~~A `--codex-home` override in settings covers non-default homes.~~ **As built:** the setting is `codex.home` (an absolute path; empty for the default).
 - **Discovery and live updates.** Watch the `sessions/` tree with `fsnotify` (already a dependency) for the current and previous day's folders, and rescan the whole tree every 2 minutes (one stat per unchanged file). Debounce writes per file by 1 s. This gives the live view near-real-time Codex activity without hooks.
 - **Reading.** Use `bufio.Reader` with no line-length limit (lines over 64 KB are normal). Decode each line into a small struct holding only `timestamp`, `ordinal`, `type` and `payload.type`, then decode the payload into a per-type struct that names only the fields in §1. Never decode `response_item`, `world_state`, `base_instructions`, `developer_instructions`, `Reasoning`, `AgentMessage` or `aggregated_output`.
 - **Compressed files.** When `<name>.jsonl` disappears and `<name>.jsonl.zst` appears, the reader recognises the same thread and does not re-import it (see bookkeeping). A `.zst` file seen for the first time is decompressed as a stream. This needs `github.com/klauspost/compress/zstd`, a new dependency, so it needs a CCR (§5).
@@ -93,7 +106,7 @@ An `app.Service` named `codex-sessions`, modeled on the Claude backfill.
   );
   ```
 
-  Keying by thread id means a compression rename or a move to `archived_sessions/` keeps the cursor. Event ids are deterministic (§3.2), so a re-read appends nothing.
+  Keying by thread id means a compression rename or a move to `archived_sessions/` keeps the cursor. **As built:** the key is the id from the file name, `<thread>` or `<thread>_<rollout id>` for a reverted thread (`codex-reader.md` §4). Event ids are deterministic (§3.2), so a re-read appends nothing.
 - **Resumed threads** append to their original, older-dated file, so discovery is by modification time across the whole tree, never just today's folder.
 - **Helper threads.** Skip every line with `ordinal < subagent_history_start_ordinal`, and trust only line 0's `session_meta`.
 
@@ -150,10 +163,10 @@ The turns projector writes Codex rows into the existing tables with `agent = 'co
 - **Session id:** `RootThreadID`. Codex ids are UUIDv7 and Claude ids are UUIDv4, so they cannot collide; the `agent` column still disambiguates for display.
 - **Turn:** one per root-thread `turn_started` with `Trigger == "user"` (or no attribution in older files). `PromptID = TurnID`, `PromptAt` = the turn's `prompt` event when present, else `turn_started`.
 - **End:** `turn_completed` sets `EndedAt` with `EndKind = stop`. `turn_aborted` sets `EndedAt` with the new `EndKind = interrupted`. With neither, the engine's fallbacks apply (next prompt, heartbeat + 1 min, `max_unattended_turn` cap), unchanged.
-- **Heartbeats:** the latest `activity` in the turn, plus helper-thread `activity` mapped to the root turn through `ParentTurnID`. Helper threads add to `SubagentCount` and never make turns.
+- **Heartbeats:** the latest `activity` in the turn, plus helper-thread `activity` mapped to the root turn through `ParentTurnID`. Helper threads add to `SubagentCount` and never make turns. **As built:** `SubagentCount` counts helper threads (one per helper `session` line); helper lines without a `ParentTurnID` join the root turn open at their time.
 - **Segments:** the session cwd, then each `cwd` event or command cwd that differs.
 - **Interactions:** a `prompt` interaction per user turn; a `session_start` interaction (`Detail: startup`) at the `session` event. There are no `session_end` or `idle_prompt` interactions for Codex; the engine's turn-close rule already handles their absence.
-- **Attended:** false when `originator` or `source` says `exec`, true otherwise.
+- **Attended:** false when `originator` ~~or `source`~~ says `exec`, true otherwise. **As built:** only `originator` is on the event.
 - **Turn source** (`Turn.Source`): new value `rollout`.
 - **FilePaths:** empty in v1. Codex's file edits arrive as patch items that were not seen in the study session; `path_glob` rules will not match Codex turns until a follow-up decodes them.
 
@@ -166,10 +179,10 @@ The turns projector writes Codex rows into the existing tables with `agent = 'co
 
 ### 3.6 Install, status and MCP
 
-- `tally install`: when `codex` is on `PATH`, run `codex mcp add tally -- <data>/bin/tally mcp --data-dir <data>` (same binary and args as the Claude plugin's `.mcp.json`). Skip with `--no-codex`. If `codex mcp list --json` already shows a `tally` entry with a different command, replace it only after confirming.
+- `tally install`: when `codex` is on `PATH`, run `codex mcp add tally -- <data>/bin/tally mcp --data-dir <data>` (same binary and args as the Claude plugin's `.mcp.json`). Skip with `--no-codex`. ~~If `codex mcp list --json` already shows a `tally` entry with a different command, replace it only after confirming.~~ **As built:** the lookup is `codex mcp get tally --json`; an entry that runs `tally mcp --data-dir <this data dir>` from another binary is replaced without asking, and only a foreign entry asks (`--replace` on `tally codex mcp on`).
 - `tally uninstall`: `codex mcp remove tally`.
 - The reader needs no install step. A setting `codex.enabled` (default true) turns it off; it is on whether or not the MCP registration ran.
-- `tally status` and the Integrations page show: Codex home found, files read, threads seen, last Codex activity, newest `cli_version`, MCP registered.
+- `tally status` and the Integrations page show: Codex home found, files read, threads seen, last Codex activity, newest `cli_version`, MCP registered. **As built:** `tally status` shows only the MCP registration (`codex:`); the reader's fields are on the Integrations page (`GET /api/integrations/codex`), in `tally doctor` and in `GET /control/diagnostics`. `tally codex status` shows the registration in detail.
 - `tally doctor`: `codex_sessions` (home readable, reader not stuck, version within the tested range) and `codex_mcp`.
 - The MCP server's instructions become agent-neutral. MCP calls from Codex land inside a Codex turn the user started, which is honest time (same reasoning as MCP-PLAN.md §9).
 
@@ -214,7 +227,7 @@ The turns projector writes Codex rows into the existing tables with `agent = 'co
 ## 8. Risks and open points
 
 - **Format churn.** The session files are internal to Codex. Mitigations: selective decoding, unknown types skipped, `cli_version` on every event, a doctor warning past the tested range, and fixtures per supported version.
-- **No session end.** A Codex session left open but idle writes nothing; the engine's existing turn-close fallbacks and idle threshold decide when the activity stops.
+- **No session end.** A Codex session left open but idle writes nothing; the engine's existing turn-close fallbacks and idle threshold decide when the activity stops. **As built:** the Live view keeps a Codex session for `LiveHorizon` (12 h) after its last line.
 - **Opening Codex without typing** leaves no file, so that time is invisible. This matches Claude, where an idle session also produces no turn.
 - **`FilePaths` for Codex** is a follow-up (§3.4).
 - **Codex Desktop and the VS Code extension** write the same files (`originator`, `source` differ) and are covered, but were not exercised in the study.
