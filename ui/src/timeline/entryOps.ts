@@ -169,17 +169,21 @@ export function duplicateRange(e: Entry): Interval {
 
 /**
  * The entry "Create entry" makes from a meeting or activity block: its range snapped to the grid,
- * the chosen project (else the block's own mapping) and, for a meeting, its title as the
- * description. Billable follows the block's mapping only while the project is the block's.
+ * the project and task chosen (`chosen`, exactly as the picker shows them; the block's own
+ * mapping when omitted) and, for a meeting, its title as the description. Billable follows the
+ * block's mapping only while the project is the block's.
  */
-export function entryFromBlock(b: TLBlock, ctx: SnapContext, projectId?: string, taskId?: string): { range: Interval; fields: NewEntryFields } {
-  const own = !projectId || projectId === b.key?.project_id
+export function entryFromBlock(
+  b: TLBlock,
+  ctx: SnapContext,
+  chosen: { project_id?: string; task_id?: string } = { project_id: b.key?.project_id || undefined, task_id: b.key?.task_id },
+): { range: Interval; fields: NewEntryFields } {
   return {
     range: snapRange({ start: b.start, end: b.end }, ctx),
     fields: {
-      project_id: projectId ?? b.key?.project_id,
-      task_id: own && !taskId ? b.key?.task_id : taskId,
-      billable: own ? b.key?.billable : undefined,
+      project_id: chosen.project_id,
+      task_id: chosen.task_id,
+      billable: chosen.project_id && chosen.project_id === b.key?.project_id ? b.key.billable : undefined,
       description: b.kind === 'meeting' ? b.title : undefined,
     },
   }

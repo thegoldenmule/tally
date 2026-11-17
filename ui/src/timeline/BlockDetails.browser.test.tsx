@@ -160,8 +160,12 @@ describe('entry', () => {
     expect(commands.split).toHaveBeenCalledWith(ENTRY_ID, parseInstant('2026-11-02T19:30:00Z'))
     await userEvent.click(page.getByRole('button', { name: 'Duplicate' }))
     expect(commands.duplicate).toHaveBeenCalledWith(ENTRY_ID)
-    // The only entry: nothing later to merge with.
-    await expect.element(page.getByRole('button', { name: 'Merge with next' })).toBeDisabled()
+    // The only entry: nothing later to merge with, and the button says why.
+    const merge = page.getByRole('button', { name: 'Merge with next' })
+    await expect.element(merge).toBeDisabled()
+    await expect.element(merge).toHaveAccessibleDescription('There is no later entry to merge with.')
+    await expect.element(page.getByTestId('merge-why')).toBeVisible()
+    expect(page.getByTestId('split-why').query()).toBeNull()
     await userEvent.click(page.getByRole('button', { name: 'Delete' }))
     expect(commands.remove).toHaveBeenCalledWith([ENTRY_ID])
     expect(close).toHaveBeenCalled()
@@ -173,6 +177,30 @@ describe('entry', () => {
     show(`entry:${ENTRY_ID}`, { entries: [e, later] })
     await userEvent.click(page.getByRole('button', { name: 'Merge with next' }))
     expect(commands.merge).toHaveBeenCalledWith(ENTRY_ID, 'later')
+    expect(page.getByTestId('merge-why').query()).toBeNull()
+  })
+
+  it('says why a one-minute entry cannot be split', async () => {
+    const e: Entry = { ...day.entries[0], start: '2026-11-02T19:00:00Z', end: '2026-11-02T19:01:00Z' }
+    show(`entry:${ENTRY_ID}`, { entries: [e] })
+    const split = page.getByRole('button', { name: 'Split' })
+    await expect.element(split).toBeDisabled()
+    await expect.element(split).toHaveAccessibleDescription('This entry is too short to split.')
+    await expect.element(page.getByTestId('split-why')).toBeVisible()
+  })
+
+  it('names its conflict in words', async () => {
+    const conflict = { ...day.conflicts[0], id: 'c-9', kind: 'overlap' as const, entry_ids: [ENTRY_ID], proposal_ids: [], session_ids: [], occurrence_keys: [], detail: 'Overlaps another entry' }
+    show(`entry:${ENTRY_ID}`, { d: { ...day, conflicts: [...day.conflicts, conflict] } })
+    await expect.element(page.getByTestId('conflict-line')).toHaveTextContent('In conflict: Overlaps another entry')
+  })
+
+  it('lists exactly five evidence rows with no "more" line', async () => {
+    // A morning entry overlaps three turns, the standup and the commit.
+    const e: Entry = { ...day.entries[0], start: '2026-11-02T15:00:00Z', end: '2026-11-02T17:00:00Z' }
+    show(`entry:${ENTRY_ID}`, { entries: [e] })
+    expect(host.querySelectorAll('ul[aria-label="Evidence"] > li')).toHaveLength(5)
+    expect(page.getByText(/more$/).query()).toBeNull()
   })
 
   it('shows an end before the start as an error and saves nothing', async () => {
@@ -263,6 +291,44 @@ describe('activity', () => {
     await expect.element(page.getByText('2 more', { exact: true })).toBeVisible()
   })
 
+  it('keeps a commit time visible when its subject is long', async () => {
+    const span = firstSpan()
+    const c = { id: 'c1', laneId: span.laneId, kind: 'commit' as const, start: span.start, end: span.start, title: '', label: '', hover: '', roleDescription: 'commit', conflictIds: [], ref: { ...day.lanes.commits[0], subject: 'A very long commit subject '.repeat(6) } }
+    show({ ...span, commits: [c] })
+    const li = host.querySelector<HTMLElement>('section li')!
+    const time = li.lastElementChild as HTMLElement
+    expect(time.textContent).toMatch(/\d:\d\d [ap]m/)
+    expect(time.getBoundingClientRect().right).toBeLessThanOrEqual(li.getBoundingClientRect().right + 0.5)
+    expect(time.getBoundingClientRect().width).toBeGreaterThan(20)
+    expect(li.title).toBe(`${c.ref.subject} · ${time.textContent}`)
+  })
+
+  it('names the projects a shared span is split between', async () => {
+    const span = firstSpan()
+    show({ ...span, key: undefined, maps: [span.key!, { project_id: 'prj-internal', task_id: 'tsk-internal-standup', billable: false }] })
+    expect(host.querySelector('dl')!.textContent).toContain('Split betweenAcme API · Development and Internal meetings · Stand-ups')
+  })
+
+  it('names its conflict in words', async () => {
+    const span = lanesOf(day).flatMap((l) => l.blocks).find((b) => b.kind === 'span' && b.conflictIds.length > 0)!
+    show(span)
+    await expect.element(page.getByTestId('conflict-line')).toHaveTextContent('In conflict: Prompted Claude during a meeting')
+  })
+
+  it('creates and remembers exactly what the picker shows after a re-pick', async () => {
+    show(firstSpan())
+    // Away and back: the task is gone from the picker, so from both actions too.
+    await userEvent.click(page.getByTestId('project-picker'))
+    await userEvent.click(page.getByRole('option', { name: 'Acme Web' }))
+    await userEvent.click(page.getByTestId('project-picker'))
+    await userEvent.click(page.getByRole('option', { name: 'Acme API' }))
+    await expect.element(page.getByText('No task', { exact: true })).toBeVisible()
+    await userEvent.click(page.getByRole('button', { name: 'Create entry' }))
+    expect(commands.create).toHaveBeenLastCalledWith(expect.anything(), { project_id: 'prj-acme-api', task_id: undefined, billable: true, description: undefined })
+    await userEvent.click(page.getByRole('button', { name: 'Remember this' }))
+    expect(onRemember).toHaveBeenLastCalledWith(expect.objectContaining({ then: { project_id: 'prj-acme-api', task_id: undefined } }))
+  })
+
   it('creates an entry from the activity, with the chosen project, and remembers', async () => {
     const span = show(firstSpan())
     await userEvent.click(page.getByRole('button', { name: 'Create entry' }))
@@ -293,6 +359,13 @@ describe('meeting', () => {
     )
     await userEvent.click(page.getByRole('button', { name: 'Remember this' }))
     expect(onRemember).toHaveBeenCalledWith(expect.objectContaining({ match: { kind: 'calendar_title_regex', value: '^Team standup$' } }))
+  })
+
+  it('names its conflict in words', async () => {
+    const m = firstMeeting()
+    expect(m.conflictIds.length).toBeGreaterThan(0)
+    show(m)
+    await expect.element(page.getByTestId('conflict-line')).toHaveTextContent('In conflict: Prompted Claude during a meeting')
   })
 })
 
@@ -336,7 +409,20 @@ describe('read-only (approved day)', () => {
       ),
     )
     await expect.element(page.getByTestId('read-only-note')).toBeVisible()
-    for (const c of controls()) expect(c.matches(':disabled')).toBe(true)
+    const cs = controls()
+    // Snap, Delete 1, Accept 1, Dismiss 1.
+    expect(cs).toHaveLength(4)
+    for (const c of cs) expect(c.matches(':disabled')).toBe(true)
+  })
+
+  it.each(cases)('%s: pressing its disabled controls runs no command', async (_, which) => {
+    show(which(), { d: approved, readOnly: true })
+    const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+    expect(buttons.length).toBeGreaterThan(0)
+    for (const b of buttons) await userEvent.click(b, { force: true })
+    for (const [name, fn] of Object.entries(commands)) if (typeof fn === 'function') expect(fn, name).not.toHaveBeenCalled()
+    expect(onRemember).not.toHaveBeenCalled()
+    expect(close).not.toHaveBeenCalled()
   })
 })
 
