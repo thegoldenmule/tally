@@ -97,7 +97,7 @@ type Options struct {
 	// path that does not exist. It isolates the Codex reader the same way:
 	// unless the codex.home setting names one, the Codex home is
 	// <data>/codex-home-test, never $CODEX_HOME or ~/.codex, and the codex
-	// CLI behind the Integrations page is a path that does not exist.
+	// CLI behind Settings → Integrations is a path that does not exist.
 	IsolateClaude bool
 	// SkipServices builds no background services (tests that drive the
 	// ingester themselves). The store, projections and API are still wired.
@@ -111,7 +111,7 @@ type Options struct {
 	UpdateKeys []minisign.PublicKey
 	// HealthyAfter overrides update.HealthyAfter (tests).
 	HealthyAfter time.Duration
-	// Commit and BuildDate are the binary's build metadata (System page).
+	// Commit and BuildDate are the binary's build metadata (Settings → System).
 	Commit, BuildDate string
 	// Doctor runs `tally doctor`'s checks for GET /api/system/doctor. The
 	// checks live in internal/app/doctorchecks, which imports this package,
@@ -433,7 +433,7 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 		cals.Poller = dm.Poller
 	}
 
-	// The Integrations page's Codex panel (docs/CODEX-PLAN.md §3.7). Under
+	// The Codex panel in Settings → Integrations (docs/CODEX-PLAN.md §3.7). Under
 	// IsolateClaude the codex CLI is a path that does not exist, so tests
 	// never find or run the developer's codex.
 	// codex calls get CODEX_HOME = the home the reader reads, so Register

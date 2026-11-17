@@ -1,4 +1,4 @@
-// `#/integrations` (PLAN.md §8.1, §11.4; docs/CODEX-PLAN.md §3.7): the Claude plugin, its MCP switch and the Codex card.
+// `#/settings/integrations` (PLAN.md §8.1, §11.4; docs/CODEX-PLAN.md §3.7): the Claude plugin, its MCP switch and the Codex card.
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { $api, api } from '@/api/client'

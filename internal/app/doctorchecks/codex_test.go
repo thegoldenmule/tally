@@ -119,7 +119,8 @@ func TestCodexChecks(t *testing.T) {
 	}
 	_ = d.Close()
 	r = run(t, env)
-	if r["codex_sessions"].Status != doctor.Skip || !strings.Contains(r["codex_sessions"].Detail, "codex.enabled") {
+	if r["codex_sessions"].Status != doctor.Skip || !strings.Contains(r["codex_sessions"].Detail, "codex.enabled") ||
+		!strings.Contains(r["codex_sessions"].Detail, "Settings → Integrations") {
 		t.Fatalf("codex_sessions while off: %+v", r["codex_sessions"])
 	}
 }

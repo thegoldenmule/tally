@@ -157,7 +157,7 @@ func checkSettings(ctx context.Context, env doctor.Env) doctor.Result {
 	}
 	if len(ignored) > 0 {
 		return doctor.Result{Status: doctor.Warn, Detail: "ignored invalid settings (defaults used): " + strings.Join(ignored, ", "),
-			Fix: "set them again on the Settings page"}
+			Fix: "set them again in Settings → Preferences"}
 	}
 	return doctor.Result{Status: doctor.OK, Detail: "all stored settings valid"}
 }

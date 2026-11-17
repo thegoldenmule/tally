@@ -101,7 +101,7 @@ describe('SystemPanel', () => {
   it('explains an update source that is off and shows an update error', async () => {
     mount({ info: { ...info, update: { ...info.update, state: 'disabled', latest_version: undefined, release_notes: undefined, error: 'signature mismatch' } } })
     await expect.element(page.getByRole('button', { name: 'Check for updates' })).toBeDisabled()
-    expect(host.textContent).toContain('Set an update source in Settings')
+    expect(host.textContent).toContain('Set an update source in Settings → Preferences')
     expect(host.querySelector('[role=alert]')!.textContent).toBe('signature mismatch')
   })
 

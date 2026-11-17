@@ -287,7 +287,7 @@ func checkClock(_ context.Context, env Env) Result {
 		return Result{Status: Fail, Detail: detail + "; time zone data is missing: " + err.Error()}
 	}
 	if off == 0 && (name == "UTC" || name == "") {
-		return Result{Status: Warn, Detail: detail, Fix: "the system time zone looks unset; days are split at local midnight, so set it (or set `timezone` in Settings)"}
+		return Result{Status: Warn, Detail: detail, Fix: "the system time zone looks unset; days are split at local midnight, so set it (or set `timezone` in Settings → Preferences)"}
 	}
 	return Result{Status: OK, Detail: detail}
 }

@@ -1,9 +1,10 @@
-// `#/dev/playground`: a developer page for the mock scenarios, theme tokens and interval maths.
+// `#/settings/playground` (linked in development builds only; the old `#/dev/playground` redirects
+// here): a developer page for the mock scenarios, theme tokens and interval maths.
 import { createRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import { dayBounds, grid, formatInstant } from '@/lib/intervals'
 import { formatDuration, zoneAbbrev } from '@/lib/time'
-import { rootRoute } from '../root'
+import { settingsRoute } from '../settings/route'
 
 const SCENARIOS = ['meeting-overlap', 'single-repo', 'two-parallel-repos']
 const DAYS = [
@@ -84,4 +85,4 @@ function Playground() {
 }
 
 /** The playground route. */
-export const playgroundRoute = createRoute({ getParentRoute: () => rootRoute, path: '/dev/playground', component: Playground })
+export const playgroundRoute = createRoute({ getParentRoute: () => settingsRoute, path: 'playground', component: Playground })

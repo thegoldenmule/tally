@@ -15,7 +15,7 @@ const StatusInterval = 30 * time.Minute
 // StatusService is the daemon's plugin status checker, an app.Service: it
 // calls Manager.Status at start and then every Interval, so status changes
 // are recorded (integration.claude_status_changed) even when nobody opens
-// the Integrations page.
+// Settings → Integrations.
 type StatusService struct {
 	// Manager is checked.
 	Manager Manager

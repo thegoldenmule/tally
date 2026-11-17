@@ -1,4 +1,4 @@
-// `#/settings` (PLAN.md §8.1): GET and PUT /api/settings around the form.
+// `#/settings/preferences` (PLAN.md §8.1): GET and PUT /api/settings around the form.
 import { useQueryClient } from '@tanstack/react-query'
 import { $api } from '@/api/client'
 import { isPathQuery } from '@/api/queryKeys'
@@ -19,7 +19,7 @@ export function failureOf(err: unknown): SaveFailure {
   return { fields, message: Object.keys(fields).length > 0 ? undefined : (e.detail ?? e.title ?? 'The settings could not be saved.') }
 }
 
-/** The settings screen. */
+/** The Preferences section of Settings: the settings form. */
 export function SettingsView() {
   const qc = useQueryClient()
   const q = $api.useQuery('get', '/api/settings')
@@ -39,7 +39,7 @@ export function SettingsView() {
   return (
     <section aria-labelledby="page-title" className="mx-auto w-full max-w-3xl p-6">
       <h1 id="page-title" className="font-heading text-xl font-semibold">
-        Settings
+        Preferences
       </h1>
       <p className="mt-1 mb-6 text-sm text-muted-foreground">Changes are validated here and by the daemon, and take effect at once (the port, at the next start).</p>
       {q.isPending && <p role="status">Loading settings…</p>}

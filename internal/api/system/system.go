@@ -191,7 +191,7 @@ type BackupInfo struct {
 	SizeBytes int64     `json:"size_bytes"`
 }
 
-// SystemInfo is the System page model.
+// SystemInfo is the model of Settings → System.
 type SystemInfo struct {
 	Version       string                `json:"version"`
 	Commit        string                `json:"commit"`
@@ -352,7 +352,7 @@ func (h *handlers) rollbackUpdate(ctx context.Context, _ *struct{}) (*UpdateOutp
 
 // updateResult maps the update service's outcome: [ErrUpdateConflict] is a
 // 409; any other error (a failed check, a refused signature) is in the
-// returned status's error field with a 200, so the System page shows it.
+// returned status's error field with a 200, so Settings → System shows it.
 func updateResult(st apitypes.UpdateStatus, err error) (*UpdateOutput, error) {
 	switch {
 	case err == nil:

@@ -18,7 +18,7 @@ async function signIn(page: Page) {
 test('settings: edit, validate client-side, save, reload, reset', async ({ page }) => {
   await signIn(page)
   await page.goto('/#/settings')
-  await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Preferences', level: 1 })).toBeVisible()
   for (const label of ['Grid', 'Lead-in', 'Time zone', 'Update source', 'Preferred port', 'Daily backups to keep']) {
     await expect(page.getByLabel(label, { exact: true })).toBeVisible()
   }
