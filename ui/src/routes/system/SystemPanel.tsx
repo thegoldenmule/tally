@@ -154,7 +154,7 @@ export function SystemPanel({ info, busy, notice, onAction, tz = Intl.DateTimeFo
             onConfirm={() => onAction('rollback')}
           />
         </div>
-        {u.state === 'disabled' && <p className="mt-2 text-sm text-muted-foreground">Set an update source in Settings to check for releases.</p>}
+        {u.state === 'disabled' && <p className="mt-2 text-sm text-muted-foreground">Set an update source in Settings → Preferences to check for releases.</p>}
       </section>
 
       <section aria-labelledby="data-title" className="rounded-xl border p-4">
@@ -193,7 +193,7 @@ export function SystemPanel({ info, busy, notice, onAction, tz = Intl.DateTimeFo
           />
         </div>
         <p className="mt-2 text-xs text-muted-foreground">
-          Rebuild replays the event log into every projection (nothing is lost). Purge deletes prompt, command and other hook text older than the retention in Settings, and the rollback recovery copies (failed-*.db) from before then; events stay.
+          Rebuild replays the event log into every projection (nothing is lost). Purge deletes prompt, command and other hook text older than the retention set in Preferences, and the rollback recovery copies (failed-*.db) from before then; events stay.
         </p>
         {notice && (
           <p role="status" className="mt-2 text-sm">

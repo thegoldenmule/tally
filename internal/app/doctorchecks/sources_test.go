@@ -45,7 +45,7 @@ func TestGitResult(t *testing.T) {
 		t.Fatalf("ok: %+v", r)
 	}
 	rep.Repos = append(rep.Repos, gitsrc.RepoStatus{Name: "scratch", Skipped: gitsrc.SkipNoEmail})
-	if r := doctorchecks.GitResult(compose.Diagnostics{Git: rep}); r.Status != doctor.Warn || !strings.Contains(r.Detail, "no author email known: scratch") || r.Fix == "" {
+	if r := doctorchecks.GitResult(compose.Diagnostics{Git: rep}); r.Status != doctor.Warn || !strings.Contains(r.Detail, "no author email known: scratch") || !strings.Contains(r.Fix, "Settings → Sources") {
 		t.Fatalf("no email: %+v", r)
 	}
 }

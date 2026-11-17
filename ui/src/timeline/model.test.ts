@@ -8,7 +8,7 @@ import { parseInstant } from '@/lib/intervals'
 import { scenarios } from '@/mocks/fixtures'
 import { buildLanes, type Catalog, type TLBlock } from './model'
 import type { RepoRef } from './projectLanes'
-import { evidenceFor, proposalEvidence, ruleFrom, withTurns } from './SelectionPanel'
+import { evidenceFor, proposalEvidence, ruleFrom, withTurns } from './evidence'
 
 const TREX = '/Users/x/projects/oci/trex-pilot'
 const WT4 = `${TREX}/.claude/worktrees/lmt-4`
@@ -347,6 +347,8 @@ describe('spans in a project lane', () => {
     ])
     expect(lane.blocks[1].label).toMatch(/, split between p1 and p2/)
     expect(lane.blocks[1].hover).toMatch(/\nSplit between p1 and p2$/)
+    // The shared span keeps the keys it is split between; the others carry their one key.
+    expect(lane.blocks.map((b) => b.maps?.map((k) => k.project_id))).toEqual([['p1'], ['p1', 'p2'], ['p1']])
     expect(lane.blocks.map((b) => b.id)).toEqual([`span:${T1}`, `span:${T2}:after:${T1}`, `span:${T1}:after:${T2}`])
   })
 

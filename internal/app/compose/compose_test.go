@@ -239,7 +239,7 @@ func TestDaemonLiveStreamAndErrors(t *testing.T) {
 	if c := diag.Codex; c == nil || !c.Enabled || c.Passes == 0 || !strings.HasSuffix(c.Home, "codex-home-test") || c.HomeFound {
 		t.Fatalf("codex diagnostics %+v", c)
 	}
-	// The Integrations Codex panel: the same reader, and (IsolateClaude) a
+	// The Codex panel in Settings → Integrations: the same reader, and (IsolateClaude) a
 	// codex CLI that does not exist, so no real codex runs.
 	var ci system.CodexIntegration
 	if err := d.get("/api/integrations/codex", &ci); err != nil {

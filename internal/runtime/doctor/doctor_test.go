@@ -126,3 +126,14 @@ func TestWriteBundle(t *testing.T) {
 		t.Fatalf("bundle has %v (no token, db or spool allowed)", names)
 	}
 }
+
+// A clock at UTC named UTC looks like an unset system zone; the fix names
+// where the timezone setting is in the UI.
+func TestClockUnsetZone(t *testing.T) {
+	env := testEnv(t)
+	env.Now = func() time.Time { return time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC) }
+	r := checkClock(context.Background(), env)
+	if r.Status != Warn || !strings.Contains(r.Fix, "Settings → Preferences") {
+		t.Fatalf("clock: %+v", r)
+	}
+}

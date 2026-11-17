@@ -28,7 +28,8 @@ test('daemon serves the embedded UI without CSP violations', async ({ page }) =>
   // The built index.html carries the policy itself.
   await expect(page.locator('meta[http-equiv="Content-Security-Policy"]')).toHaveAttribute('content', "default-src 'self'")
   await page.getByRole('link', { name: 'Settings' }).click()
-  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
+  await expect(page).toHaveURL(/#\/settings\/preferences$/)
+  await expect(page.getByRole('heading', { name: 'Preferences', level: 1 })).toBeVisible()
   const fromPage = await page.evaluate(() => (window as unknown as { __csp?: string[] }).__csp ?? [])
   expect([...violations, ...fromPage]).toEqual([])
 })

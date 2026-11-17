@@ -93,8 +93,8 @@ func init() {
 	rootCmd.AddCommand(doctorCmd)
 	// codex_mcp asks the same codex client as `tally codex`, for the data
 	// dir being checked (tests replace it, so no real codex runs). The
-	// daemon's System page runs this too, so it reads the same Codex home
-	// as the Integrations panel.
+	// daemon runs this too for Settings → System, so it reads the same Codex home
+	// as the Codex panel in Settings → Integrations.
 	doctorchecks.CodexClient = func(env doctor.Env) *codexcli.Client { return newCodexClient(env.Paths) }
 	addDataDirFlag(doctorCmd, &doctorDataDir)
 	doctorCmd.Flags().BoolVar(&doctorJSON, "json", false, "print the report as JSON")
