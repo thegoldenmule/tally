@@ -68,7 +68,7 @@ func New(opts Options) *Server {
 var registrars []func(*Server, *mcp.Server)
 
 // instructions are sent on initialize (docs/MCP-PLAN.md §5.5).
-const instructions = `tally is the user's local timesheet. Each day has suggestions (engine proposals built from Claude Code activity, calendar meetings and commits; not on the timesheet until accepted), entries (the user's timesheet blocks), gaps (work hours with nothing in them), conflicts (to settle before approving) and a status: open, or approved (locked).
+const instructions = `tally is the user's local timesheet. Each day has suggestions (engine proposals built from coding-agent activity (Claude Code, Codex), calendar meetings and commits; not on the timesheet until accepted), entries (the user's timesheet blocks), gaps (work hours with nothing in them), conflicts (to settle before approving) and a status: open, or approved (locked).
 All times are local to the user's time zone, given as RFC 3339 with the local offset; inputs may be HH:MM on the tool's date.
 Every write returns a correlation_id; undo reverses it.
 Never call set_day_status unless the user explicitly asked for that action in this conversation, and confirm with the user before archiving anything.

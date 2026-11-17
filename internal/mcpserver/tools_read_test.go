@@ -90,7 +90,7 @@ func TestReadTools(t *testing.T) {
 				t.Fatalf("conflict %+v", c)
 			}
 		}
-		if day.Meetings != nil || day.Claude != nil || day.Commits != nil {
+		if day.Meetings != nil || day.Agents != nil || day.Commits != nil {
 			t.Fatal("summary has full-mode lanes")
 		}
 		if day.Totals.EntryMinutes != minutesOf(raw.Totals.EntrySeconds) || len(day.Totals.ByProject) != len(raw.Totals.ByProject) {
@@ -100,8 +100,8 @@ func TestReadTools(t *testing.T) {
 
 	t.Run("get_day full", func(t *testing.T) {
 		day := ok[dayOut](t, cs, "get_day", map[string]any{"date": "2026-11-02", "detail": "full"})
-		if day.Detail != "full" || len(day.Meetings) != 4 || len(day.Commits) != 1 || len(day.Claude) == 0 || day.Truncated {
-			t.Fatalf("full lanes: %d meetings, %d commits, %d claude, truncated %v", len(day.Meetings), len(day.Commits), len(day.Claude), day.Truncated)
+		if day.Detail != "full" || len(day.Meetings) != 4 || len(day.Commits) != 1 || len(day.Agents) == 0 || day.Truncated {
+			t.Fatalf("full lanes: %d meetings, %d commits, %d agents, truncated %v", len(day.Meetings), len(day.Commits), len(day.Agents), day.Truncated)
 		}
 		if c := day.Commits[0]; len(c.SHA) != 12 || c.Repo != "acme-api" || c.Subject == "" {
 			t.Fatalf("commit %+v", c)
@@ -110,8 +110,8 @@ func TestReadTools(t *testing.T) {
 		if i < 0 || day.Meetings[i].Project == nil || day.Meetings[i].Project.Code != "INT-MTG" || day.Meetings[i].RSVP != "accepted" || !day.Meetings[i].Counted {
 			t.Fatalf("meetings %+v", day.Meetings)
 		}
-		if c := day.Claude[0]; c.Label != "acme-api" || c.Turns == 0 || c.Minutes == 0 || c.Branch == "" {
-			t.Fatalf("claude %+v", day.Claude)
+		if c := day.Agents[0]; c.Label != "acme-api" || c.Turns == 0 || c.Minutes == 0 || c.Branch == "" || c.Agent != "claude" {
+			t.Fatalf("agents %+v", day.Agents)
 		}
 		var refs int
 		for _, s := range day.Suggestions {
@@ -246,7 +246,7 @@ func TestVersionSkew(t *testing.T) {
 	f := serveScenario(t, loadScenario(t, "single-repo"), nil)
 	cs := session(t, f.server("0.0.0-old"))
 	st := ok[statusOut](t, cs, "status", nil)
-	if !st.VersionSkew || st.ServerVersion != "0.0.0-old" || st.TallyVersion != composetest.Version || !strings.Contains(st.Advice, "new Claude session") {
+	if !st.VersionSkew || st.ServerVersion != "0.0.0-old" || st.TallyVersion != composetest.Version || !strings.Contains(st.Advice, "new Claude Code or Codex session") {
 		t.Fatalf("status %+v", st)
 	}
 }
@@ -400,5 +400,28 @@ func TestConcurrentReads(t *testing.T) {
 	close(errs)
 	for e := range errs {
 		t.Error(e)
+	}
+}
+
+// Claude and Codex work in one repo share a lane; get_day full splits the
+// lane's summary per branch and agent, and an empty agent is claude.
+func TestAgentActivity(t *testing.T) {
+	at := func(h, m int) time.Time { return time.Date(2026, 11, 2, h, m, 0, 0, time.UTC) }
+	l := model.ActivityLane{Key: "repo1", Label: "acme-api", Blocks: []model.ActivityBlock{
+		{Kind: model.ActivityTurn, Start: at(9, 0), End: at(9, 30), Branch: "main", Agent: model.AgentClaude},
+		{Kind: model.ActivityAttention, Start: at(9, 0), End: at(9, 30), Branch: "main", Agent: model.AgentClaude, Weight: 1},
+		{Kind: model.ActivityTurn, Start: at(10, 0), End: at(10, 20), Branch: "main", Agent: model.AgentCodex},
+		{Kind: model.ActivityAttention, Start: at(10, 0), End: at(10, 20), Branch: "main", Agent: model.AgentCodex, Weight: 0.5},
+		{Kind: model.ActivityTurn, Start: at(11, 0), End: at(11, 10), Branch: "main"},
+	}}
+	got := agentActivity(l, shaper{loc: time.UTC})
+	if len(got) != 2 {
+		t.Fatalf("got %+v", got)
+	}
+	if c := got[0]; c.Agent != "claude" || c.Turns != 2 || c.Minutes != 30 || c.Start != "2026-11-02T09:00:00Z" || c.End != "2026-11-02T11:10:00Z" {
+		t.Errorf("claude %+v", c)
+	}
+	if c := got[1]; c.Agent != "codex" || c.Turns != 1 || c.Minutes != 10 || c.LaneKey != "repo1" || c.Branch != "main" {
+		t.Errorf("codex %+v", c)
 	}
 }
