@@ -972,8 +972,11 @@ func hasDiscovered(ctx context.Context, tx store.Tx, repoID string) (bool, error
 	return false, nil
 }
 
-// CompareVersions compares dotted versions ("0.169.0") numerically, part
-// by part; a non-numeric part compares as text. "" is the lowest.
+// CompareVersions compares versions ("0.169.0", "0.170.0-alpha.3") the
+// semver way: the dotted release numerically, part by part (a non-numeric
+// part compares as text); then a pre-release ("-alpha.3") sorts before its
+// release, and two pre-releases compare identifier by identifier. Build
+// metadata ("+…") is ignored. "" is the lowest.
 func CompareVersions(a, b string) int {
 	if a == b {
 		return 0
@@ -984,8 +987,36 @@ func CompareVersions(a, b string) int {
 		}
 		return 1
 	}
-	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
+	a, _, _ = strings.Cut(a, "+")
+	b, _, _ = strings.Cut(b, "+")
+	ra, pa, preA := strings.Cut(a, "-")
+	rb, pb, preB := strings.Cut(b, "-")
+	if c := compareParts(strings.Split(ra, "."), strings.Split(rb, "."), false); c != 0 {
+		return c
+	}
+	switch {
+	case !preA && !preB:
+		return 0
+	case !preA:
+		return 1
+	case !preB:
+		return -1
+	}
+	return compareParts(strings.Split(pa, "."), strings.Split(pb, "."), true)
+}
+
+// compareParts compares dot-separated identifiers: numbers numerically,
+// otherwise as text, with a number below text (semver pre-release order).
+// A missing part is "" for a release ("0.169" < "0.169.1"); for a
+// pre-release, a shorter list that is a prefix of the other is lower.
+func compareParts(pa, pb []string, pre bool) int {
 	for i := range max(len(pa), len(pb)) {
+		if pre && (i >= len(pa) || i >= len(pb)) {
+			if len(pa) < len(pb) {
+				return -1
+			}
+			return 1
+		}
 		var x, y string
 		if i < len(pa) {
 			x = pa[i]
@@ -998,6 +1029,11 @@ func CompareVersions(a, b string) int {
 		switch {
 		case ex == nil && ey == nil && nx != ny:
 			if nx < ny {
+				return -1
+			}
+			return 1
+		case pre && (ex == nil) != (ey == nil):
+			if ex == nil {
 				return -1
 			}
 			return 1

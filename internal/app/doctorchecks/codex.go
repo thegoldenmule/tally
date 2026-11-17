@@ -19,9 +19,10 @@ import (
 	"github.com/thegoldenmule/tally/internal/update"
 )
 
-// CodexClient builds the codex CLI client the codex_mcp check asks (cmd
-// wires its own, so command tests never run a real codex).
-var CodexClient = func(doctor.Env) *codexcli.Client { return codexcli.New(codexcli.Config{}) }
+// CodexClient builds the codex CLI client the codex_mcp check asks: by
+// default codexsvc.NewClient, so it reads the Codex home the data dir's
+// daemon reads (cmd wires its own, so command tests never run a real codex).
+var CodexClient = func(env doctor.Env) *codexcli.Client { return codexsvc.NewClient(env.Paths, codexcli.Config{}) }
 
 // CodexStatusTimeout bounds codex_mcp's codex call.
 const CodexStatusTimeout = 10 * time.Second

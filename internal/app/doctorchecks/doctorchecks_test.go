@@ -10,16 +10,38 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thegoldenmule/tally/internal/api/system/codexsvc"
 	"github.com/thegoldenmule/tally/internal/app/doctorchecks"
 	"github.com/thegoldenmule/tally/internal/app/projectors"
 	"github.com/thegoldenmule/tally/internal/claudeplugin"
 	"github.com/thegoldenmule/tally/internal/claudeplugin/plugintest"
+	"github.com/thegoldenmule/tally/internal/codexcli"
 	"github.com/thegoldenmule/tally/internal/events"
 	"github.com/thegoldenmule/tally/internal/runtime"
 	"github.com/thegoldenmule/tally/internal/runtime/doctor"
 	"github.com/thegoldenmule/tally/internal/sources/calendar"
 	"github.com/thegoldenmule/tally/internal/store"
 )
+
+// TestMain keeps every test here (Checks includes codex_mcp) away from the
+// developer's Codex: the client is the production one but names a codex
+// that does not exist, the lookup never searches the usual install
+// locations, and CODEX_HOME is a scratch folder.
+func TestMain(m *testing.M) {
+	codexcli.CLIFallback = false
+	scratch, err := os.MkdirTemp("", "tally-doctorchecks-tests")
+	if err != nil {
+		panic(err)
+	}
+	_ = os.Setenv("CODEX_HOME", filepath.Join(scratch, "codex-home"))
+	missing := filepath.Join(scratch, "no-codex", "codex")
+	doctorchecks.CodexClient = func(env doctor.Env) *codexcli.Client {
+		return codexsvc.NewClient(env.Paths, codexcli.Config{CLI: missing})
+	}
+	code := m.Run()
+	_ = os.RemoveAll(scratch)
+	os.Exit(code)
+}
 
 func run(t *testing.T, env doctor.Env) map[string]doctor.Result {
 	t.Helper()

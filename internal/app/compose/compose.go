@@ -437,12 +437,15 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 	// IsolateClaude the codex CLI is a path that does not exist, so tests
 	// never find or run the developer's codex.
 	// codex calls get CODEX_HOME = the home the reader reads, so Register
-	// writes the MCP entry into the Codex config whose sessions tally reads.
+	// writes the MCP entry into the Codex config whose sessions tally reads
+	// (tally commands and the doctor resolve the same home from the stored
+	// setting: codexsvc.HomeFor), and add/remove hold codex-mcp.lock
+	// against `tally codex mcp on|off`.
 	codexCfg := codexcli.Config{Home: codexHome}
 	if o.IsolateClaude {
 		codexCfg.CLI = filepath.Join(p.DataDir, "no-codex-cli-in-tests")
 	}
-	codexSvc := &codexsvc.Service{CLI: codexcli.New(codexCfg), DataDir: p.DataDir, Home: codexHome,
+	codexSvc := &codexsvc.Service{CLI: codexsvc.NewClient(p, codexCfg), DataDir: p.DataDir, Home: codexHome,
 		Enabled: func(ctx context.Context) bool { return settingsNow(ctx).Codex.Enabled },
 		Exe:     func() string { return cmp.Or(o.Exe, InvokedExe()) }}
 	if dm.Codex != nil {
