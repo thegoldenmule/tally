@@ -712,7 +712,8 @@ describe('layout: the panel under a full-width timeline', () => {
     await userEvent.click(page.getByTestId('review-bar').getByRole('button', { name: 'Exit review' }))
     at('review mode off')
     await userEvent.click(page.getByRole('button', { name: 'Export' }))
-    await expect.element(page.getByTestId('export-path')).toBeVisible()
+    // In a narrow header the path is hidden (a toast confirms the export), so wait for it to exist.
+    await expect.element(page.getByTestId('export-path')).toBeInTheDocument()
     at('exported')
     expect(tops.filter(([, y]) => y !== want)).toEqual([])
   })

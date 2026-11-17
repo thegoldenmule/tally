@@ -178,7 +178,8 @@ export function DayHeader(p: DayHeaderProps) {
       {/* The status line: review mode's bar, or the approved notice and the totals; then the last
           export. One line of fixed height that never wraps, so none of it can push the timeline
           down. Buttons never shrink; the text around them does (cut with an ellipsis, the full
-          text on hover), and in a header narrower than @3xl the export path gives way to review mode's bar. */}
+          text on hover), and in a narrow header the export path (also confirmed by a toast) gives way: below @3xl
+          to review mode's bar, below @md to everything else. */}
       <div className="flex h-8 min-w-0 items-center gap-3 overflow-hidden text-sm whitespace-nowrap" data-testid="status-line">
         {p.review ? (
           <ReviewBar day={day} unresolved={p.unresolved} actions={actions} pending={p.settling} onExit={() => p.onReview(false)} />
@@ -215,7 +216,7 @@ export function DayHeader(p: DayHeaderProps) {
         )}
         {actions.exported && (
           <p
-            className={cn('ml-auto max-w-[40%] min-w-16 truncate text-xs text-muted-foreground', p.review && 'hidden @3xl:block')}
+            className={cn('ml-auto max-w-[40%] min-w-16 truncate text-xs text-muted-foreground', p.review ? 'hidden @3xl:block' : 'hidden @md:block')}
             role="status"
             data-testid="export-path"
             title={actions.exported.artifact}

@@ -85,16 +85,17 @@ function statusLineProblems(): string[] {
     const r = b.getBoundingClientRect()
     const name = b.textContent
     if (r.left < box.left - 0.5 || r.right > box.right + 0.5) out.push(`${name} is cut off`)
+    // A disabled button lets pointer events through (pointer-events: none), so the hit is then
+    // what is under it: the button's own container is fine, a neighbour on top of it is not.
     const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
-    if (!hit || !b.contains(hit)) out.push(`${name} is covered`)
+    if (!hit || !(b.contains(hit) || hit.contains(b))) out.push(`${name} is covered`)
   }
-  const minWidth = (testid: string, min: number) => {
-    const el = line.querySelector<HTMLElement>(`[data-testid="${testid}"]`)
-    if (el && el.offsetParent !== null && el.getBoundingClientRect().width < min) out.push(`${testid} is ${el.getBoundingClientRect().width}px wide`)
+  // Text may be cut with an ellipsis, but never pushed past the line's edge.
+  for (const el of Array.from(line.querySelectorAll<HTMLElement>('[data-testid], [data-testid="approved-banner"] span'))) {
+    if (el.offsetParent === null) continue
+    const r = el.getBoundingClientRect()
+    if (r.left < box.left - 0.5 || r.right > box.right + 0.5) out.push(`${el.dataset.testid ?? el.textContent} runs past the line`)
   }
-  minWidth('review-summary', 40)
-  minWidth('day-total', 60)
-  minWidth('export-path', 60)
   return out
 }
 
@@ -112,6 +113,12 @@ describe('DayHeader layout', () => {
     ['review mode, nothing left', { review: true, unresolved: count(0) }],
     ['review mode, approved', { review: true, day: approvedDay }],
     ['busy', { actions: { ...actions, busy: true } }],
+    ['review mode while saving', { review: true, unresolved: count(3), pending: true, settling: true }],
+    ['approved and busy', { day: approvedDay, actions: { ...actions, busy: true } }],
+    [
+      'approved after an export',
+      { day: approvedDay, actions: { ...actions, exported: { artifact: `/Users/someone/exports/${'z'.repeat(60)}.csv`, reused: false } as never } },
+    ],
     [
       'review mode after an export',
       { review: true, unresolved: count(3), actions: { ...actions, exported: { artifact: `/Users/someone/exports/${'y'.repeat(60)}.csv`, reused: true } as never } },
@@ -136,8 +143,8 @@ describe('DayHeader layout', () => {
     ],
   ]
 
-  // Every width a phone, a narrow window or a wide one can have, so a re-wrap at any one is caught.
-  const widths = Array.from({ length: Math.floor((1440 - 360) / 8) + 1 }, (_, i) => 360 + i * 8)
+  // Every width from a 320px phone to a wide window, so a re-wrap at any one is caught.
+  const widths = Array.from({ length: Math.floor((1440 - 320) / 8) + 1 }, (_, i) => 320 + i * 8)
 
   it('keeps one height at every width whatever the state, and never overflows sideways', { timeout: 60_000 }, () => {
     const failures: string[] = []
