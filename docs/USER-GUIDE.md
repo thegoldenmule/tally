@@ -619,7 +619,7 @@ These run in your shell's environment (your PATH and `CLAUDE_CONFIG_DIR`). `tall
 | `tally codex mcp on` | Register tally's MCP server with Codex (`codex mcp add tally -- …`). New Codex sessions load it. Does not change `mcp.enabled` | `--replace` (replace a server named `tally` that is not this install's) |
 | `tally codex mcp off` | Remove it (`codex mcp remove tally`). Does not change `mcp.enabled` | `--replace` (remove a `tally` entry that is not this install's anyway) |
 
-The Codex reader itself needs no command; see [Codex](#codex). These commands run `codex` from your home directory, with your shell's PATH and `CODEX_HOME`.
+The Codex reader itself needs no command; see [Codex](#codex). These commands run `codex` from your home directory with your shell's PATH. They use the Codex home the daemon reads when `codex.home` is set, else your shell's `CODEX_HOME`, else `~/.codex`. If you use a non-default Codex home, set `codex.home` so the commands, the reader and the Integrations page all agree.
 
 **Updates**
 

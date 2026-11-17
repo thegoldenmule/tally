@@ -328,7 +328,13 @@ func execRunner(ctx context.Context, env []string, dir, exe string, args ...stri
 	ownGroup(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
+	err := cmd.Start()
+	if err == nil {
+		stop := forwardSignals(cmd.Process.Pid)
+		err = cmd.Wait()
+		stop()
+	}
+	if err != nil {
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {
 			msg = strings.TrimSpace(stdout.String())
@@ -439,8 +445,9 @@ func isShim(p string) bool {
 
 // cmdMeta are the characters cmd.exe interprets in a .cmd or .bat
 // script's arguments even where Go quoted them (Go quotes only spaces and
-// tabs; %, ! and ^ act inside quotes too).
-const cmdMeta = "&|^%<>\"!()\r\n"
+// tabs; %, ! and ^ act inside quotes too). Parentheses are literal outside
+// a parenthesised block, so a path like C:\Users\Jo (Work) is allowed.
+const cmdMeta = "&|^%<>\"!\r\n"
 
 // checkShimArgs refuses to run a codex.cmd or codex.bat shim with an
 // argument cmd.exe would interpret (for example a data directory with & or

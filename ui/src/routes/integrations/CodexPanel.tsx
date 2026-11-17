@@ -70,7 +70,10 @@ export function CodexPanel(p: CodexPanelProps) {
   const foreign = m?.state === 'other' && !m.ours
   // A confirm describes a foreign entry; close it if a refetch shows the entry is gone or ours.
   useEffect(() => {
-    if (!foreign) setConfirm(undefined)
+    if (!foreign) {
+      setConfirm(undefined)
+      setReturnTo(undefined)
+    }
   }, [foreign])
   const ask = (a: CodexMcpAction) => {
     setReturnTo(undefined)
