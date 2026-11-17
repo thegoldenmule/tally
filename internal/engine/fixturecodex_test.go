@@ -95,7 +95,7 @@ func (b *builder) codexTurn(c *genCodex) *builder {
 	if c.parentThread != "" {
 		trigger = "subagent"
 	}
-	return b.codexAdd(c, events.CodexKindTurnStarted, func(e *genCodexEvent) { e.trigger = trigger })
+	return b.codexAdd(c, events.CodexKindTurnStarted, func(e *genCodexEvent) { e.trigger, e.cwd = trigger, c.cwd })
 }
 
 func (b *builder) codexPrompt(c *genCodex) *builder {
@@ -118,12 +118,14 @@ func (b *builder) codexCd(c *genCodex, dir string) *builder {
 	return b.codexAdd(c, events.CodexKindCwd, func(e *genCodexEvent) { e.cwd = dir })
 }
 
+// codexDone and codexAbort end the turn; like its start, the end carries
+// the thread's current cwd.
 func (b *builder) codexDone(c *genCodex) *builder {
-	return b.codexAdd(c, events.CodexKindTurnCompleted, nil)
+	return b.codexAdd(c, events.CodexKindTurnCompleted, func(e *genCodexEvent) { e.cwd = c.cwd })
 }
 
 func (b *builder) codexAbort(c *genCodex) *builder {
-	return b.codexAdd(c, events.CodexKindTurnAborted, nil)
+	return b.codexAdd(c, events.CodexKindTurnAborted, func(e *genCodexEvent) { e.cwd = c.cwd })
 }
 
 // codexRecord renders codex event i of a scenario.

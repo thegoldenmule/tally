@@ -160,7 +160,9 @@ func TestCodexEndToEnd(t *testing.T) {
 				t.Errorf("exec session %+v", s)
 			}
 		case threadC:
-			if s.Cwd != filepath.Join(e.work, "work", "acme-web", "packages", "client") || s.RepoID != "" {
+			// Its turn ended: the thread's cwd (its turn_context), which
+			// the turn end carries, not its last command's subdirectory.
+			if s.Cwd != filepath.Join(e.work, "work", "acme-web") || s.RepoID != "" {
 				t.Errorf("session C %+v", s)
 			}
 		default:

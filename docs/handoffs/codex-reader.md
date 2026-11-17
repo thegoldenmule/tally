@@ -9,7 +9,7 @@
 
 ## 1. Summary
 
-- **`internal/sources/codex.Reader`**, the `codex-sessions` `app.Service`, modeled on the Claude transcript backfill. It reads `<codex home>/sessions` and `archived_sessions`, plain `.jsonl` and `.jsonl.zst`, and appends `codex.rollout_seen` events on `codex:<root thread id>`. The envelope source is `backfill` on a file's first import and `rollout` afterwards.
+- **`internal/sources/codex.Reader`**, the `codex-sessions` `app.Service`, modeled on the Claude transcript backfill. It reads `<codex home>/sessions` and `archived_sessions`, plain `.jsonl` and `.jsonl.zst`, and appends `codex.rollout_seen` events on `codex:<root thread id>`. The envelope source is `backfill` for a file first imported by the reader's first full pass of its Codex home (history), and `rollout` for everything read after that pass, including the first read of a file that appears later (review fix, §4).
 - **Discovery:** a full rescan every 2 min (one stat per unchanged file, newest first, so resumed threads in older date folders are caught), plus fsnotify on the sessions root and on the year, month and day folders of today and yesterday (local time). Writes are debounced 1 s per file. A new day folder is watched as soon as it appears, and its files are read.
 - **Decoding** (`rollout.go`): `bufio.Reader.ReadBytes`, with no line-length limit. Each line is decoded in steps: the envelope `{timestamp, ordinal, type, payload}` with the payload kept raw, then `payload.type`, then a per-type struct that names only the plan's fields. The item of `item_completed` is decoded by type from the payload again, so other items' fields are never copied. Unknown line and `event_msg` types are counted and skipped. An unknown item type is a heartbeat (`activity`).
 - **Line → event** (plan §3.2):
@@ -17,15 +17,15 @@
   | Line | Kind | `At` |
   |---|---|---|
   | line 0 `session_meta` | `session` | `session_meta.timestamp`, else the line's |
-  | `task_started` (alias `turn_started`) | `turn_started` (`Trigger`, `ParentTurnID` from `turn_attribution`) | `started_at` |
+  | `task_started` (alias `turn_started`) | `turn_started` (`Trigger`, `ParentTurnID` from `turn_attribution`; `Cwd` = the thread's current cwd) | `started_at`, or the line's ms timestamp when it is in that second |
   | `turn_context` whose cwd differs from the running one | `cwd` | line |
   | `item_completed` `UserMessage` | `prompt` | `started_at_ms` |
   | `item_completed` `CommandExecution` | `activity` with its `Cwd` (from the `file:` URI) | `completed_at_ms` |
   | other `item_completed` | `activity` | `completed_at_ms` |
-  | `task_complete` (alias `turn_complete`) | `turn_completed` | `completed_at`, else line |
-  | `turn_aborted` | `turn_aborted` | line |
+  | `task_complete` (alias `turn_complete`) | `turn_completed` (`Cwd` = the thread's current cwd) | `completed_at` (or the line's ms timestamp when it is in that second), else line |
+  | `turn_aborted` | `turn_aborted` (`Cwd` = the thread's current cwd) | line |
 
-  Every event carries `ThreadID`, `RootThreadID` (`session_id`, else `id`), `ParentThreadID` (`parent_thread_id`, else `source.subagent.thread_spawn.parent_thread_id`), `Originator`, `ThreadSource`, `CLIVersion` and `RolloutPath`. It also carries `TurnID`: the line's own, else the open turn. An event with a `Cwd` gets `RepoRoot`/`RepoID` from `FindGit(cwd)`. Its `Branch` is `session_meta.git.branch` when the cwd is the session's cwd, else FindGit's. A line without a usable timestamp gets the file's mtime.
+  Every event carries `ThreadID`, `RootThreadID` (`session_id`, else `id`), `ParentThreadID` (`parent_thread_id`, else `source.subagent.thread_spawn.parent_thread_id`), `Originator`, `ThreadSource`, `CLIVersion` and `RolloutPath`. It also carries `TurnID`: the line's own, else the open turn. An event with a `Cwd` gets `RepoRoot`/`RepoID` from `FindGit(cwd)`. Its `Branch` is FindGit's, except for history (`backfill`) in the session's cwd, which takes `session_meta.git.branch`. A line without a usable timestamp gets the file's mtime.
 - **Helper threads:** only line 0's `session_meta` counts. Lines with `ordinal < subagent_history_start_ordinal`, or with no ordinal in a helper file, are skipped and counted as `prefix`.
 - **Ids:** `codex.EventID(threadKey, ordinal, line, timestamp)`, which is `"codex:" +` 32 hex characters of SHA-256 over (thread, ordinal), or over (thread, line number, line timestamp) when the line has no ordinal.
 - **Text** (plan §3.3): only `UserMessage` text parts (joined with `\n`, capped at `spool.MaxPromptBytes`), `CommandExecution.command` (argv joined with spaces, `MaxCommandBytes`) and `last_agent_message` (`MaxAssistantMessageBytes`). Truncation is by bytes, backed off to a UTF-8 boundary, as in the spool. Each value is its own blob (`prompt`, `command`, `last_assistant_message` kinds, random id, `created_at` = the event's `At`) in the batch's `store.Command`. A blob is written only when the event id is new, `prompt_retention_days != 0`, and `At` is inside the window.
@@ -87,6 +87,12 @@
 - **Stats seeding:** on its first pass the reader reads `MAX(occurred_at)` and the session events' `cli_version`s from the event log with plain SQL. That way `last_activity` and `newest_cli_version` survive a restart without a file change. No new sqlc query was added.
 - **`RetentionDays` nil means keep forever.** Compose always sets it from `prompt_retention_days`.
 - **`IsolateClaude` covers Codex too**, instead of a new option, so the four test call sites need no edits.
+- **Review fixes (`codex/review-reader`):**
+  - **Live versus history.** A file with no `codex_offsets` row used to be `backfill` even when the running reader found it by fsnotify or rescan, so a `codex exec` run written within one debounce window never sent `live.changed` or nudged git. Now only the reader's first full pass of a home is history; it is redone after a restart, a home change, or `codex.enabled` going off and on. The rule is per pass, not per line time, so it does not depend on clocks or file mtimes and keeps a whole file on one source (`TestNewFileAfterFirstPassIsLive`).
+  - **Turn lines carry the cwd.** `turn_started`, `turn_completed` and `turn_aborted` carry the thread's current cwd (session or latest `turn_context`), so they get `RepoRoot`/`RepoID` and the git scanner's nudge on a live turn end finds its repo (`TestTurnLinesCarryRepo`). The turns projector does not read a cwd from these kinds (only `cwd` lines and command activity make segments), so turns are unchanged; the repos projection's `last_seen` now reaches the turn end, and the Live view's cwd after a turn end is the thread's cwd rather than the last command's.
+  - **Turn times keep milliseconds** when the line timestamp is in the `started_at`/`completed_at` second, so a turn's end no longer sorts before its last lines (`TestTurnTimesKeepMilliseconds`).
+  - **Branch of live lines** is FindGit's current branch: `session_meta.git.branch` may be days old (a resumed thread) or changed by a checkout mid-session. History keeps it.
+  - **Files that fail to read** (a damaged `.zst`, a window over `MaxZstdWindow`, a read error) are remembered in memory with their size and mtime and read again only when either changes, so the 2-minute pass no longer re-decompresses them and counts the error each time. Store write errors are not remembered: the next pass retries them. The memory is lost on restart, which retries once (`TestFailedFileRetriedOnlyWhenChanged`).
 
 ## 5. [verify]
 
@@ -95,6 +101,8 @@
   - `UserMessage.content` is a list of `{type: "text", text}`, among other input types.
   - `subagent_history_start_ordinal` counts from line 0's ordinal.
 - **Windows:** vet only. The reader tests compare paths through `filepath.FromSlash`, and `TestPathFromURI` is POSIX-only.
+
+- **Forks (open question).** A helper thread's replayed history is skipped by `subagent_history_start_ordinal`. A thread forked by the user (`/fork`, `forked_from_id` without that field) may copy the parent's history into its own file; the reader would then emit those lines again under the fork's thread id (new event ids), and if the fork shares the parent's `session_id` they would add to the parent's turns, or else make a second session. No real sample exists, and no signal tells copied lines apart without one (copied lines may be re-stamped, and their ordinals are the fork's own), so the reader is unchanged. Check with a real `/fork` (docs/VM-CHECKLIST.md §4.2): whether copied lines keep their timestamps or turn ids, and whether the fork keeps the parent's `session_id`.
 
 ## 6. Notes for the next packages
 

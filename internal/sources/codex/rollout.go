@@ -160,8 +160,6 @@ type lineOut struct {
 // fileState is what a reader knows about one session file after reading
 // a prefix of it: line 0's session_meta and the running cwd and turn.
 type fileState struct {
-	// Meta is set once line 0 was read.
-	Meta bool
 	// IDKey is the thread id used in event ids: session_meta.id, with the
 	// file name's _<rollout id> suffix for a reverted thread's file.
 	IDKey          string
@@ -219,12 +217,10 @@ func (s *fileState) line(raw []byte, path string) (out lineOut, res lineResult) 
 	lineAt := parseTimestamp(env.Timestamp)
 	out = lineOut{Line: n, Ordinal: ord}
 	out.ID = EventID(s.IDKey, env.Ordinal, n, env.Timestamp)
-	if n == 0 {
-		if env.Type != lineSessionMeta {
-			s.Meta = true // no session_meta: the file name's thread is the root
-		} else {
-			return s.sessionMeta(env, lineAt, path, out)
-		}
+	// Line 0 is the session_meta; without one, the file name's thread is
+	// the root.
+	if n == 0 && env.Type == lineSessionMeta {
+		return s.sessionMeta(env, lineAt, path, out)
 	}
 	// A helper thread replays its parent's prefix (with a second
 	// session_meta): only line 0's meta counts, and lines before
@@ -271,6 +267,7 @@ func (s *fileState) line(raw []byte, path string) (out lineOut, res lineResult) 
 		}
 		s.Turn = p.TurnID
 		base.Kind, base.TurnID, base.At = events.CodexKindTurnStarted, p.TurnID, unixOr(p.StartedAt, lineAt)
+		base.Cwd = s.Cwd
 		if a := p.TurnAttribution; a != nil {
 			base.Trigger, base.ParentTurnID = a.TurnTrigger, a.ParentTurnID
 		}
@@ -282,7 +279,7 @@ func (s *fileState) line(raw []byte, path string) (out lineOut, res lineResult) 
 		if s.Turn == p.TurnID {
 			s.Turn = ""
 		}
-		base.Kind, base.TurnID, base.At = events.CodexKindTurnCompleted, p.TurnID, unixOr(p.CompletedAt, lineAt)
+		base.Kind, base.TurnID, base.At, base.Cwd = events.CodexKindTurnCompleted, p.TurnID, unixOr(p.CompletedAt, lineAt), s.Cwd
 		if p.LastAgentMessage != nil {
 			out.Assistant = truncate(*p.LastAgentMessage, spool.MaxAssistantMessageBytes)
 		}
@@ -291,7 +288,7 @@ func (s *fileState) line(raw []byte, path string) (out lineOut, res lineResult) 
 		if json.Unmarshal(env.Payload, &p) != nil {
 			return out, lineMalformed
 		}
-		base.Kind, base.At = events.CodexKindTurnAborted, lineAt
+		base.Kind, base.At, base.Cwd = events.CodexKindTurnAborted, lineAt, s.Cwd
 		if p.TurnID != nil {
 			base.TurnID = *p.TurnID
 			if s.Turn == base.TurnID {
@@ -345,7 +342,6 @@ func (s *fileState) line(raw []byte, path string) (out lineOut, res lineResult) 
 
 // sessionMeta handles line 0.
 func (s *fileState) sessionMeta(env envelope, lineAt time.Time, path string, out lineOut) (lineOut, lineResult) {
-	s.Meta = true
 	var m sessionMeta
 	if json.Unmarshal(env.Payload, &m) != nil {
 		return out, lineMalformed
@@ -442,8 +438,14 @@ func parseTimestamp(s string) time.Time {
 }
 
 // unixOr is the unix-seconds time v, or def when v is absent or zero.
+// def is the line's millisecond timestamp: when it falls in second v it is
+// the same instant, more precisely, and is returned instead, so a turn's
+// start or end does not sort before its own lines of the same second.
 func unixOr(v *int64, def time.Time) time.Time {
 	if v == nil || *v <= 0 {
+		return def
+	}
+	if !def.IsZero() && def.Unix() == *v {
 		return def
 	}
 	return time.Unix(*v, 0).UTC()

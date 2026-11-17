@@ -147,6 +147,41 @@ func TestBridgeCodexLines(t *testing.T) {
 	if days, liveMsg := drain(); !slices.Equal(days, []string{"2026-11-03"}) || liveMsg {
 		t.Fatalf("backfill: day.changed %v, live.changed %v", days, liveMsg)
 	}
+
+	// A cwd line, a root session line and a root turn no user started
+	// change the session's later turns: their days up to its last line
+	// are refreshed. A helper's session line reaches only its own time.
+	codex := func(c events.CodexRolloutSeenV1) []events.Envelope {
+		c.RootThreadID, c.RolloutPath = "s2", "/y.jsonl"
+		if c.ThreadID == "" {
+			c.ThreadID = "s2"
+		}
+		dr, err := events.NewDraft(events.CodexStream("s2"), c, events.Meta{Source: events.SourceRollout, OccurredAt: c.At})
+		if err != nil {
+			t.Fatal(err)
+		}
+		envs, err := r.d.Append(bctx, []events.Draft{dr})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return envs
+	}
+	codex(events.CodexRolloutSeenV1{Kind: events.CodexKindActivity, At: at("2026-11-12", 12)})
+	drain()
+	for _, c := range []events.CodexRolloutSeenV1{
+		{Kind: events.CodexKindCwd, Cwd: "/w", At: at("2026-11-10", 12)},
+		{Kind: events.CodexKindSession, At: at("2026-11-10", 12)},
+		{Kind: events.CodexKindTurnStarted, Trigger: "auto", At: at("2026-11-10", 12)},
+	} {
+		r.b.Handle(bctx, codex(c))
+		if days, _ := drain(); !slices.Equal(days, []string{"2026-11-10", "2026-11-11", "2026-11-12"}) {
+			t.Fatalf("%s: day.changed %v", c.Kind, days)
+		}
+	}
+	r.b.Handle(bctx, codex(events.CodexRolloutSeenV1{Kind: events.CodexKindSession, ThreadID: "h", ParentThreadID: "s2", At: at("2026-11-10", 12)}))
+	if days, _ := drain(); !slices.Equal(days, []string{"2026-11-10"}) {
+		t.Fatalf("helper session: day.changed %v", days)
+	}
 }
 
 // V1-1: the store reports concurrent commits in any order; the older one's

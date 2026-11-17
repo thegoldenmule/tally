@@ -90,12 +90,6 @@ const (
 // codexFarFuture bounds an open window.
 const codexFarFuture = "9999-12-31T23:59:59.999999999Z"
 
-// codexIsHelper reports whether a line comes from a helper (subagent) thread.
-func codexIsHelper(c events.CodexRolloutSeenV1) bool {
-	return c.ParentThreadID != "" || c.ThreadSource == "subagent" ||
-		(c.ThreadID != "" && c.ThreadID != c.RootThreadID)
-}
-
 // codexUserTrigger reports whether a turn_started was a user's (older
 // files have no attribution).
 func codexUserTrigger(trigger string) bool { return trigger == "" || trigger == "user" }
@@ -131,11 +125,11 @@ func codexKindOf(c events.CodexRolloutSeenV1) string {
 			kind = "command"
 		}
 	case events.CodexKindTurnStarted:
-		if !codexIsHelper(c) && !codexUserTrigger(c.Trigger) {
+		if !c.IsHelper() && !codexUserTrigger(c.Trigger) {
 			return codexOtherStarted
 		}
 	}
-	if codexIsHelper(c) {
+	if c.IsHelper() {
 		return codexHelper + kind
 	}
 	return "codex." + kind
@@ -167,7 +161,7 @@ func (p Projector) codex(ctx context.Context, q *db.Queries, env events.Envelope
 	if f.RepoID == "" && f.RepoRoot != "" {
 		f.RepoID = model.RepoIDForRoot(f.RepoRoot)
 	}
-	helper := codexIsHelper(c)
+	helper := c.IsHelper()
 	switch {
 	case kind == codexSession:
 		f.PromptID = codexKeyCtx
