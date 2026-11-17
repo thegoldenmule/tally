@@ -1630,7 +1630,7 @@ function BlockView(p: BlockViewProps) {
         {...common}
         className={cn(
           'group absolute z-10 flex cursor-grab items-center gap-1 overflow-hidden rounded-md bg-entry px-1.5 text-entry-foreground shadow-sm active:cursor-grabbing',
-          needsProject && 'border-2 border-dashed border-entry-foreground/80 bg-muted-foreground',
+          needsProject && 'bg-muted-foreground',
           p.grabbed && 'ring-2 ring-offset-2 ring-primary',
           p.readOnly && 'cursor-default',
           conflictCls,
@@ -1639,6 +1639,10 @@ function BlockView(p: BlockViewProps) {
         style={pos}
       >
         {conflict && <span aria-hidden className="tl-conflict-hatch pointer-events-none absolute inset-0" />}
+        {/* Drawn over the block rather than as its border, so the resize edges keep the outer pixels. */}
+        {needsProject && (
+          <span aria-hidden data-testid="needs-project-border" className="pointer-events-none absolute inset-0 rounded-md border-2 border-dashed border-entry-foreground/80" />
+        )}
         {!p.readOnly && <span data-edge="start" aria-hidden className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize hover:bg-white/30" />}
         <span className="relative flex min-w-0 items-center gap-1">{body}</span>
         {!p.readOnly && <span data-edge="end" aria-hidden className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize hover:bg-white/30" />}
