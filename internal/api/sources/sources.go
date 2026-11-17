@@ -42,7 +42,7 @@ type Deps struct {
 	Now func() time.Time
 }
 
-// Calendars is the calendar side of the Sources page.
+// Calendars is the calendar side of Settings → Sources.
 type Calendars interface {
 	// List returns the configured sources with their sync status.
 	List(ctx context.Context) ([]model.CalendarSource, error)

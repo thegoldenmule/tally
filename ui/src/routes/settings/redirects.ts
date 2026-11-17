@@ -11,6 +11,7 @@ export const MOVED = {
   '/sources': '/settings/sources',
   '/integrations': '/settings/integrations',
   '/system': '/settings/system',
+  '/dev/playground': '/settings/playground',
 } as const
 
 /** One redirecting route per old path. */

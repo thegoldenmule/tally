@@ -80,7 +80,7 @@ func (h *handlers) getSystem(ctx context.Context, _ *struct{}) (*SystemOutput, e
 	info.Quarantined = countFiles(p.SpoolQuarantine)
 	info.Backups = listBackups(p.Backups)
 	if info.LastPurge, err = h.d.Store.LastPurge(); err != nil {
-		slog.Warn("system: last purge", "err", err) // the System page still loads
+		slog.Warn("system: last purge", "err", err) // Settings → System still loads
 	}
 	return &SystemOutput{Body: info}, nil
 }

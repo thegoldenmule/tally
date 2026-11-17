@@ -42,7 +42,7 @@ func storedHome(ctx context.Context, p runtime.Paths) string {
 // call gets CODEX_HOME = [HomeFor] (unless cfg.Home is set, as the daemon
 // does from its live settings), and `codex mcp add|remove` hold
 // codexcli.LockPath(p.DataDir) (unless cfg.LockFile is set). So `tally
-// install`, `tally codex mcp on|off`, the doctor and the Integrations page
+// install`, `tally codex mcp on|off`, the doctor and Settings → Integrations
 // act on the same Codex config, one at a time.
 func NewClient(p runtime.Paths, cfg codexcli.Config) *codexcli.Client {
 	if cfg.Home == nil {

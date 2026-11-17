@@ -40,7 +40,7 @@ var claudeStatusJSON bool
 var errClaudeBroken = errors.New("claude integration health is broken")
 
 // claudeStatusCmd reports the three version signals, policy blockers and
-// health (PLAN.md §11.3, §11.4). --json prints the Integrations page model.
+// health (PLAN.md §11.3, §11.4). --json prints the model of Settings → Integrations.
 // It exits 1 when health is broken.
 var claudeStatusCmd = &cobra.Command{
 	Use:   "status",

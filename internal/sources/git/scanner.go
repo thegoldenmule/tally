@@ -17,7 +17,7 @@
 // The emails are identity.emails plus `git -C <root> config user.email`
 // (which includes the global config). --author is repeated once per
 // address. A repo with no known email is skipped and the reason is
-// reported (doctor, Sources page): an empty --author would match every
+// reported (doctor, Settings → Sources): an empty --author would match every
 // author.
 package git
 
