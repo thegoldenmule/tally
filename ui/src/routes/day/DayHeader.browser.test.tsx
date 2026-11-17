@@ -73,6 +73,8 @@ const header = () => host.firstElementChild as HTMLElement
 const summary = () => header().querySelector<HTMLElement>('[data-testid="review-summary"]')
 const show = (over: Partial<DayHeaderProps>) => act(() => setProps(props(over)))
 
+const MIN_SUMMARY_PX = 160
+
 type Box = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>
 const overlaps = (a: Box, b: Box) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5
 
@@ -104,6 +106,8 @@ function headerProblems(review: boolean): string[] {
   if (!s) return [...out, 'has no review summary']
   const r = s.getBoundingClientRect()
   if (r.left < box.left - 0.5 || r.right > box.right + 0.5) out.push('the summary runs past the header')
+  // Room to say something at every width, not just a wide one.
+  if (r.width < MIN_SUMMARY_PX) out.push(`the summary is ${Math.round(r.width)}px wide`)
   if (s.scrollHeight > s.clientHeight + 0.5 || r.height > 28.5) out.push('the summary wraps')
   const style = getComputedStyle(s)
   if (style.overflowX !== 'hidden' || style.textOverflow !== 'ellipsis' || style.whiteSpace !== 'nowrap') out.push('the summary is not cut with an ellipsis')

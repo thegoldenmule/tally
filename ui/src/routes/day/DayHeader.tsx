@@ -136,12 +136,13 @@ export function DayHeader(p: DayHeaderProps) {
             ))}
           </SelectContent>
         </Select>
-        {/* The spacer, which holds review mode's summary. It grows into the room the row leaves
-            (basis 0: it never takes room from a control or makes the row wrap) and cuts the text
-            with an ellipsis, the full text on hover. In a very narrow header it can shrink to
-            nothing; the Review toggle's name still carries the count. */}
+        {/* The spacer, which holds review mode's summary. It is always there, empty outside review
+            mode, and always reserves 12rem: where the row has less room it wraps to a line of its
+            own in every state, so turning review mode on never re-wraps the row and the summary
+            always has room to be read. It grows into whatever else the row leaves and cuts the
+            text with an ellipsis, the full text on hover. */}
         <p
-          className="h-7 min-w-0 flex-1 basis-0 truncate text-sm leading-7 text-muted-foreground"
+          className="h-7 min-w-48 flex-[1_1_12rem] truncate text-sm leading-7 text-muted-foreground"
           role={p.review ? 'status' : undefined}
           title={summary || undefined}
           data-testid={p.review ? 'review-summary' : undefined}
