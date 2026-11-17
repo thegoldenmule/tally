@@ -54,6 +54,12 @@ type Config struct {
 	// Env is the environment for codex calls (default os.Environ()); it
 	// decides CODEX_HOME.
 	Env []string
+	// Home, when set and returning a non-empty path, is passed to every
+	// codex call as CODEX_HOME, overriding Env. The daemon sets it to the
+	// home the session reader reads (the codex.home setting, else the
+	// daemon's CODEX_HOME, else ~/.codex), so the MCP entry lands in the same
+	// Codex config whose sessions tally reads.
+	Home func(ctx context.Context) string
 	// Dir is the working directory of codex calls (default the user's
 	// home). Codex layers a project's .codex/config.toml from its cwd over
 	// the global one, so calls never run in the caller's project.
@@ -220,11 +226,32 @@ func (c *Client) run(ctx context.Context, args ...string) ([]byte, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.cfg.Timeout)
 	defer cancel()
-	out, err := c.cfg.Run(ctx, c.cfg.Env, c.cfg.Dir, cli, args...)
+	env := c.cfg.Env
+	if c.cfg.Home != nil {
+		if home := c.cfg.Home(ctx); home != "" {
+			env = withEnv(env, "CODEX_HOME", home)
+		}
+	}
+	out, err := c.cfg.Run(ctx, env, c.cfg.Dir, cli, args...)
 	if err != nil {
 		return out, fmt.Errorf("codexcli: codex %s: %w", strings.Join(args, " "), err)
 	}
 	return out, nil
+}
+
+// withEnv returns a copy of env with key set to value, dropping any earlier
+// entries for key (compared case-insensitively on Windows, where the
+// environment is case-insensitive).
+func withEnv(env []string, key, value string) []string {
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		if k == key || (goruntime.GOOS == "windows" && strings.EqualFold(k, key)) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, key+"="+value)
 }
 
 // execRunner is the default [Runner].

@@ -168,6 +168,50 @@ func TestCommands(t *testing.T) {
 	}
 }
 
+func TestHomeSetsCODEXHOME(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	run := func(_ context.Context, env []string, _, _ string, _ ...string) ([]byte, error) {
+		got = env
+		return []byte("[]"), nil
+	}
+	codexHome := func(env []string) []string {
+		var v []string
+		for _, kv := range env {
+			if k, val, _ := strings.Cut(kv, "="); k == "CODEX_HOME" {
+				v = append(v, val)
+			}
+		}
+		return v
+	}
+	base := []string{"PATH=/bin", "CODEX_HOME=/from/shell"}
+
+	home := "/custom/codex"
+	c := New(Config{CLI: self, Run: run, Env: base, Dir: t.TempDir(),
+		Home: func(context.Context) string { return home }})
+	if _, err := c.ListMCP(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if v := codexHome(got); !slices.Equal(v, []string{"/custom/codex"}) {
+		t.Fatalf("CODEX_HOME = %q, want exactly [/custom/codex]", v)
+	}
+	if v := codexHome(base); !slices.Equal(v, []string{"/from/shell"}) {
+		t.Fatalf("Config.Env was modified: %q", v)
+	}
+
+	// An empty Home leaves the environment as it is.
+	home = ""
+	if _, err := c.ListMCP(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if v := codexHome(got); !slices.Equal(v, []string{"/from/shell"}) {
+		t.Fatalf("CODEX_HOME = %q, want the inherited [/from/shell]", v)
+	}
+}
+
 func TestGetFallsBackToList(t *testing.T) {
 	f := &fakeCodex{servers: map[string]Server{"tally": {Name: "tally", Enabled: true, Transport: Transport{Type: "streamable_http", URL: "http://x"}}},
 		getErr: errors.New("exit status 2: unexpected argument '--json'")}
