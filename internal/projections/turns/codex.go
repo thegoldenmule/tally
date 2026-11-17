@@ -9,12 +9,18 @@ package turns
 //
 // Each fact is stored under a key of the session (the root thread id):
 //   - a root-thread line of a user turn: the turn id (the turn key);
-//   - a helper-thread line: its ParentTurnID, the root turn it works for;
+//   - a helper-thread line with a ParentTurnID (the reader sets it on a
+//     helper's turn_started): that root turn;
 //   - the session line and the cwd lines: "codex:ctx" (a cwd line is also
 //     kept under its turn key, as event id + "#ctx" under codex:ctx);
 //   - a root turn some other trigger started, and the lines of that turn:
 //     "codex:other:<turn id>";
-//   - activity with no turn to join: "codex:open".
+//   - activity with no turn to join, such as a helper's session line and
+//     its other lines (they carry the helper's own turn id): "codex:open".
+//
+// A helper thread never makes a turn; its session line counts one subagent
+// of the root turn open at its time, and its lines are heartbeats of the
+// root turn they map to.
 //
 // A user turn (a root turn_started with trigger "user" or none) is one
 // turns row, keyed by its turn id. Its prompt is its first prompt line, or
@@ -61,7 +67,7 @@ const (
 	codexActivity     = "codex.activity"
 	codexCommand      = "codex.command" // activity with a cwd or a command blob
 	codexHelper       = "codex.helper."
-	codexHelperStart  = codexHelper + "turn_started"
+	codexHelperThread = codexHelper + "session" // one per helper thread: a subagent
 	codexHelperCmd    = codexHelper + "command"
 )
 
@@ -398,7 +404,7 @@ func codexCount(t *db.Turn, kind, at string) {
 	switch kind {
 	case codexCommand, codexHelperCmd:
 		t.ToolCount++
-	case codexHelperStart:
+	case codexHelperThread:
 		t.SubagentCount++
 	}
 }
