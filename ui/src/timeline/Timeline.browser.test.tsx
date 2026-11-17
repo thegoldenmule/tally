@@ -220,7 +220,7 @@ describe('project lanes', () => {
 
   it('joins six short bursts with commits within an hour into one block, with no commit marks', async () => {
     // The screenshots: bursts of a few minutes, a few minutes apart, each with a commit.
-    const lane = day.lanes.claude[0]
+    const lane = day.lanes.agents[0]
     const base = lane.blocks.find((b) => b.kind === 'turn')!
     const bursts = [
       ['21:00', '21:04', '21:03'],
@@ -233,7 +233,7 @@ describe('project lanes', () => {
     const iso = (hm: string) => `2026-11-02T${hm}:00Z`
     const turns = bursts.map(([s, e], i) => ({ ...base, prompt_id: `b${i}`, start: iso(s), end: iso(e) }))
     const commits = bursts.map(([, , c], i) => ({ repo_id: lane.key, sha: `${i}`.repeat(40), at: iso(c), subject: `burst ${i}` }))
-    render({ ...day, lanes: { ...day.lanes, claude: [{ ...lane, blocks: [...lane.blocks, ...turns] }], commits: [...day.lanes.commits, ...commits] } })
+    render({ ...day, lanes: { ...day.lanes, agents: [{ ...lane, blocks: [...lane.blocks, ...turns] }], commits: [...day.lanes.commits, ...commits] } })
     const track = host.querySelector<HTMLElement>(`[role=group][data-lane-id="${LANE}"]`)!
     const bars = Array.from(track.querySelectorAll<HTMLElement>('[data-kind="span"]')).filter((el) => {
       const r = el.getBoundingClientRect()
@@ -258,7 +258,7 @@ describe('project lanes', () => {
   })
 
   it('draws six concurrent worktrees as one full-height bar in a lane of fixed height, with a hover title', async () => {
-    const lane = day.lanes.claude[0]
+    const lane = day.lanes.agents[0]
     const turns = Array.from({ length: 6 }, (_, i) => ({
       ...lane.blocks.find((b) => b.kind === 'turn')!,
       session_id: `wt-${i}`,
@@ -269,7 +269,7 @@ describe('project lanes', () => {
     }))
     const before = host.querySelector<HTMLElement>(`[role=group][data-lane-id="${LANE}"]`)!.getBoundingClientRect().height
     const wts = turns.map((b, i) => ({ key: `dir:/Users/me/src/acme-api/.claude/worktrees/w${i}`, label: '', blocks: [b] }))
-    render({ ...day, lanes: { ...day.lanes, claude: [lane, ...wts] } })
+    render({ ...day, lanes: { ...day.lanes, agents: [lane, ...wts] } })
     const track = host.querySelector<HTMLElement>(`[role=group][data-lane-id="${LANE}"]`)!
     const header = host.querySelector<HTMLElement>(`[data-testid="lane-header-${LANE}"]`)!
     const tr = track.getBoundingClientRect()
@@ -302,7 +302,7 @@ describe('project lanes', () => {
   })
 
   it('Enter on time two projects shared (split_even) creates an entry with no project', async () => {
-    const lane = day.lanes.claude[0]
+    const lane = day.lanes.agents[0]
     const base = lane.blocks.find((b) => b.kind === 'turn')!
     const other = { project_id: 'prj-other', billable: false }
     const at = { start: '2026-11-02T22:00:00Z', end: '2026-11-02T23:00:00Z' }
@@ -311,7 +311,7 @@ describe('project lanes', () => {
       { ...base, ...at, kind: 'attention' as const, session_id: session, prompt_id: undefined, key, weight: 0.5 },
     ]
     const wt = { key: 'dir:/Users/me/src/acme-api/.claude/worktrees/w', label: '', blocks: pair('x2', other) }
-    render({ ...day, lanes: { ...day.lanes, claude: [{ ...lane, blocks: [...lane.blocks, ...pair('x1')] }, wt] } })
+    render({ ...day, lanes: { ...day.lanes, agents: [{ ...lane, blocks: [...lane.blocks, ...pair('x1')] }, wt] } })
     const shared = Array.from(host.querySelectorAll<HTMLElement>(`[role=group][data-lane-id="${LANE}"] [data-kind="span"]`)).find((el) =>
       /split between/.test(el.getAttribute('aria-label') ?? ''),
     )!
@@ -339,9 +339,9 @@ describe('project lanes', () => {
     const bandsOf = () => host.querySelector<HTMLElement>(`[role=group][data-lane-id="${LANE}"]`)!.querySelectorAll<HTMLElement>('[data-testid="attention"]')
     // The fixture's attention all lies under its bars.
     expect(bandsOf()).toHaveLength(0)
-    const lane = day.lanes.claude[0]
+    const lane = day.lanes.agents[0]
     const att = lane.blocks.find((b) => b.kind === 'attention')!
-    render({ ...day, lanes: { ...day.lanes, claude: [{ ...lane, blocks: [...lane.blocks, { ...att, start: '2026-11-02T22:00:00Z', end: '2026-11-02T22:30:00Z' }] }] } })
+    render({ ...day, lanes: { ...day.lanes, agents: [{ ...lane, blocks: [...lane.blocks, { ...att, start: '2026-11-02T22:00:00Z', end: '2026-11-02T22:30:00Z' }] }] } })
     const track = host.querySelector<HTMLElement>(`[role=group][data-lane-id="${LANE}"]`)!
     const bands = bandsOf()
     expect(bands).toHaveLength(1)
@@ -358,6 +358,49 @@ describe('project lanes', () => {
     expect(titleOf('[data-block-id="proposal:p-1"]')).toMatch(/\n\d{1,2}:\d{2}( [ap]m)?–\d{1,2}:\d{2} [ap]m$/)
     expect(titleOf(`[data-block-id="${ENTRY}"]`)).toMatch(/\n\d{1,2}:\d{2}( [ap]m)?–\d{1,2}:\d{2} [ap]m$/)
     expect(titleOf('[data-kind="span"]')).toMatch(/^acme-api\nBranch: feature\/ABC-123\n.* · 1 turn · 20 min active\nMaps to /)
+  })
+})
+
+describe('agent badges (Claude and Codex)', () => {
+  // The golden day with a Claude session in acme-api and a Codex session in acme-web at once.
+  const overlap: DayModel = scenarios['claude-codex-overlap'].day
+  const laneOf = (name: string) => host.querySelector<HTMLElement>(`[role=group][aria-label$=" activity in ${name}"]`)!
+  const headerOf = (lane: HTMLElement) => host.querySelector<HTMLElement>(`[data-testid="lane-header-${lane.dataset.laneId}"]`)!
+
+  it('badges each lane and span with its agent, in text as well as a glyph', () => {
+    now = parseInstant('2026-11-03T18:00:00Z')
+    render(overlap)
+    const web = laneOf('acme-web')
+    const api = laneOf('acme-api')
+    expect(web.getAttribute('aria-label')).toBe('Codex activity in acme-web')
+    expect(api.getAttribute('aria-label')).toBe('Claude activity in acme-api')
+    expect(Array.from(headerOf(web).querySelectorAll('[data-badge]')).map((b) => b.getAttribute('data-badge'))).toEqual(['codex'])
+    expect(Array.from(headerOf(api).querySelectorAll('[data-badge]')).map((b) => b.getAttribute('data-badge'))).toEqual(['claude'])
+
+    const webSpans = Array.from(web.querySelectorAll<HTMLElement>('[data-kind="span"]'))
+    expect(webSpans.length).toBeGreaterThan(0)
+    for (const s of webSpans) {
+      expect(s.getAttribute('aria-roledescription')).toBe('Codex activity')
+      expect(s.getAttribute('aria-label')).toMatch(/^Codex activity in acme-web/)
+      expect(s.querySelector('[data-agent-badge]')!.textContent).toBe('Codex')
+    }
+    const apiSpan = api.querySelector<HTMLElement>('[data-kind="span"]')!
+    expect(apiSpan.querySelector('[data-agent-badge]')!.textContent).toBe('Claude')
+    expect(apiSpan.getAttribute('aria-label')).toMatch(/^Claude activity in acme-api/)
+  })
+
+  it('gives a lane holding both agents both glyphs and a name with both', () => {
+    now = parseInstant('2026-11-03T18:00:00Z')
+    const agents = overlap.lanes.agents.map((l) =>
+      l.label === 'acme-web' ? { ...l, blocks: l.blocks.map((b, i) => (b.kind === 'turn' && i === l.blocks.length - 1 ? { ...b, agent: 'claude' as const } : b)) } : l,
+    )
+    render({ ...overlap, lanes: { ...overlap.lanes, agents } })
+    const web = laneOf('acme-web')
+    expect(web.getAttribute('aria-label')).toBe('Claude and Codex activity in acme-web')
+    expect(Array.from(headerOf(web).querySelectorAll('[data-badge]')).map((b) => b.getAttribute('data-badge'))).toEqual(['claude', 'codex'])
+    const badges = Array.from(web.querySelectorAll('[data-agent-badge]')).map((b) => b.textContent)
+    expect(badges.some((t) => t?.includes('Claude'))).toBe(true)
+    expect(badges.some((t) => t?.includes('Codex'))).toBe(true)
   })
 })
 
@@ -428,7 +471,7 @@ describe('horizontal scroll', () => {
   it('opens on another day at its first block when none falls in 8 am–5 pm', () => {
     now = parseInstant('2026-11-05T16:30:00Z') // another day
     const early = { ...late, id: 'early', start: '2026-11-02T12:00:00Z', end: '2026-11-02T13:00:00Z' } // 6–7 am
-    const quiet = { ...day, lanes: { ...day.lanes, calendar: [], claude: [], commits: [] }, proposals: [], conflicts: [], gaps: [], gap_marks: [], entries: [late, early] }
+    const quiet = { ...day, lanes: { ...day.lanes, calendar: [], agents: [], commits: [] }, proposals: [], conflicts: [], gaps: [], gap_marks: [], entries: [late, early] }
     remount(quiet)
     expect(Math.abs(xOf(early.start) - (visible().left + MARGIN))).toBeLessThan(1)
     // With a block in the workday it opens at 8 am, whatever else the day holds.

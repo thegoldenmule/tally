@@ -110,6 +110,80 @@ func at(date string, h int) time.Time {
 
 func ptr[T any](v T) *T { return &v }
 
+// Codex lines refresh the days around their exact time (At, not
+// OccurredAt); only lines read live (source rollout) send live.changed.
+func TestBridgeCodexLines(t *testing.T) {
+	r := newBridgeRig(t, false)
+	line := func(seq int64, src events.Source, at time.Time) []events.Envelope {
+		dr, err := events.NewDraft(events.CodexStream("root"), events.CodexRolloutSeenV1{Kind: events.CodexKindActivity,
+			ThreadID: "root", RootThreadID: "root", At: at, RolloutPath: "/x.jsonl"}, events.Meta{Source: src})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []events.Envelope{{Seq: seq, Stream: dr.Stream, Type: dr.Type, TypeVersion: dr.TypeVersion, Source: src,
+			OccurredAt: at.Add(72 * time.Hour), Data: dr.Data}}
+	}
+	drain := func() (days []string, liveMsg bool) {
+		for {
+			select {
+			case e := <-r.ch:
+				switch d := e.Data.(type) {
+				case apitypes.DayChangedEvent:
+					days = append(days, d.Date.String())
+				case apitypes.LiveChangedEvent:
+					liveMsg = true
+				}
+			default:
+				slices.Sort(days)
+				return slices.Compact(days), liveMsg
+			}
+		}
+	}
+	r.b.Handle(bctx, line(10, events.SourceRollout, at("2026-11-05", 12)))
+	if days, liveMsg := drain(); !slices.Equal(days, []string{"2026-11-05"}) || !liveMsg {
+		t.Fatalf("rollout: day.changed %v, live.changed %v", days, liveMsg)
+	}
+	r.b.Handle(bctx, line(11, events.SourceBackfill, at("2026-11-03", 12)))
+	if days, liveMsg := drain(); !slices.Equal(days, []string{"2026-11-03"}) || liveMsg {
+		t.Fatalf("backfill: day.changed %v, live.changed %v", days, liveMsg)
+	}
+
+	// A cwd line, a root session line and a root turn no user started
+	// change the session's later turns: their days up to its last line
+	// are refreshed. A helper's session line reaches only its own time.
+	codex := func(c events.CodexRolloutSeenV1) []events.Envelope {
+		c.RootThreadID, c.RolloutPath = "s2", "/y.jsonl"
+		if c.ThreadID == "" {
+			c.ThreadID = "s2"
+		}
+		dr, err := events.NewDraft(events.CodexStream("s2"), c, events.Meta{Source: events.SourceRollout, OccurredAt: c.At})
+		if err != nil {
+			t.Fatal(err)
+		}
+		envs, err := r.d.Append(bctx, []events.Draft{dr})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return envs
+	}
+	codex(events.CodexRolloutSeenV1{Kind: events.CodexKindActivity, At: at("2026-11-12", 12)})
+	drain()
+	for _, c := range []events.CodexRolloutSeenV1{
+		{Kind: events.CodexKindCwd, Cwd: "/w", At: at("2026-11-10", 12)},
+		{Kind: events.CodexKindSession, At: at("2026-11-10", 12)},
+		{Kind: events.CodexKindTurnStarted, Trigger: "auto", At: at("2026-11-10", 12)},
+	} {
+		r.b.Handle(bctx, codex(c))
+		if days, _ := drain(); !slices.Equal(days, []string{"2026-11-10", "2026-11-11", "2026-11-12"}) {
+			t.Fatalf("%s: day.changed %v", c.Kind, days)
+		}
+	}
+	r.b.Handle(bctx, codex(events.CodexRolloutSeenV1{Kind: events.CodexKindSession, ThreadID: "h", ParentThreadID: "s2", At: at("2026-11-10", 12)}))
+	if days, _ := drain(); !slices.Equal(days, []string{"2026-11-10"}) {
+		t.Fatalf("helper session: day.changed %v", days)
+	}
+}
+
 // V1-1: the store reports concurrent commits in any order; the older one's
 // day.changed must still go out.
 func TestBridgeOutOfOrderCommits(t *testing.T) {

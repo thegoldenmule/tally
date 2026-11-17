@@ -4,7 +4,7 @@
   "start": "2026-03-08T06:00:00Z",
   "end": "2026-03-09T05:00:00Z",
   "engine_version": 1,
-  "inputs_hash": "49346278e457a85e0de9daa581cf7e2b",
+  "inputs_hash": "b5bba3b9ed527831b595e8a2fab6f786",
   "status": "open",
   "ready_for_review": false,
   "work_hours": [
@@ -15,7 +15,7 @@
   ],
   "lanes": {
     "calendar": [],
-    "claude": [
+    "agents": [
       {
         "key": "d3bcb7a418f29e5d",
         "label": "acme-api",
@@ -24,6 +24,7 @@
           {
             "kind": "attention",
             "session_id": "bdbff4f1-45ac-4b5a-a1f5-346e09328723",
+            "agent": "claude",
             "start": "2026-03-08T07:28:00Z",
             "end": "2026-03-08T08:23:00Z",
             "branch": "feature/ABC-123",
@@ -39,6 +40,7 @@
           {
             "kind": "turn",
             "session_id": "bdbff4f1-45ac-4b5a-a1f5-346e09328723",
+            "agent": "claude",
             "prompt_id": "2635491e-37d2-4d7d-ad9c-ba01df7736eb",
             "start": "2026-03-08T07:28:00Z",
             "end": "2026-03-08T07:58:00Z",
@@ -55,6 +57,7 @@
           {
             "kind": "turn",
             "session_id": "bdbff4f1-45ac-4b5a-a1f5-346e09328723",
+            "agent": "claude",
             "prompt_id": "e709b5c6-0f54-444d-ac64-c770bce1e0ef",
             "start": "2026-03-08T08:03:00Z",
             "end": "2026-03-08T08:23:00Z",
@@ -221,6 +224,10 @@
     },
     "mcp": {
       "enabled": true
+    },
+    "codex": {
+      "enabled": true,
+      "home": ""
     }
   }
 }

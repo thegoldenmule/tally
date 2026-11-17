@@ -100,6 +100,18 @@ type Client struct {
 	Archived         int64
 }
 
+type CodexOffset struct {
+	ThreadID    string
+	Path        string
+	Offset      int64
+	LastOrdinal int64
+	Size        int64
+	Mtime       string
+	HeadHash    string
+	OpenTurnID  string
+	ScannedAt   string
+}
+
 type Commit struct {
 	RepoID           string
 	Sha              string
@@ -178,6 +190,7 @@ type Interaction struct {
 	PromptID  string
 	Cwd       string
 	RepoID    string
+	Agent     string
 }
 
 type Project struct {
@@ -227,6 +240,7 @@ type Session struct {
 	FirstCwd          string
 	TranscriptPath    string
 	PluginVersionLast string
+	Agent             string
 }
 
 type Setting struct {
@@ -260,6 +274,7 @@ type Turn struct {
 	FilePathsJson   string
 	CwdChangesJson  string
 	Source          string
+	Agent           string
 }
 
 type TurnFact struct {
@@ -274,4 +289,5 @@ type TurnFact struct {
 	Branch        string
 	Attended      int64
 	FilePathsJson string
+	Agent         string
 }

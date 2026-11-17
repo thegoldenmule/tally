@@ -191,3 +191,143 @@ func (h *handlers) lockPlugin(ctx context.Context) (unlock func(), ok bool) {
 	}
 	return func() { _ = fl.Unlock(); h.pluginMu.Unlock() }, true
 }
+
+// Codex (docs/CODEX-PLAN.md §3.6, §3.7). This package cannot import the
+// reader (internal/sources/codex → internal/app → internal/api would
+// cycle), so the composition root hands it a [Codex] adapter
+// (internal/api/system/codexsvc). Turning the reader on or off is the
+// codex.enabled setting (PUT /api/settings), not an operation here.
+
+// Codex is the Codex integration behind GET and POST /api/integrations/codex*.
+type Codex interface {
+	// Status reads the reader's counters and the MCP registration. A
+	// missing codex CLI is a state (codex_not_found), not an error.
+	Status(ctx context.Context) (CodexIntegration, error)
+	// SetMCP registers (register true) or removes tally's MCP server in
+	// Codex, like `tally codex mcp on|off [--replace]`. It returns an
+	// error wrapping [ErrCodexCLIMissing] without codex, and
+	// [ErrCodexForeign] for a server named tally that is not this
+	// install's while replace is false.
+	SetMCP(ctx context.Context, register, replace bool) error
+}
+
+// Errors a [Codex] adapter wraps so the handler can map them.
+var (
+	// ErrCodexCLIMissing: no codex executable was found (424).
+	ErrCodexCLIMissing = errors.New("the codex CLI was not found")
+	// ErrCodexForeign: Codex has a server named tally that is not this
+	// install's, and the request did not ask to replace it (409).
+	ErrCodexForeign = errors.New("codex has an MCP server named tally that is not this install's")
+	// ErrCodexBusy: another tally process (such as `tally codex mcp on`)
+	// holds the Codex lock (409).
+	ErrCodexBusy = errors.New("another tally process is changing Codex's MCP servers")
+)
+
+// Problem codes of the Codex actions.
+const (
+	// CodeCodexCLIMissing: the codex CLI is not on PATH or in a well-known location.
+	CodeCodexCLIMissing = "codex_cli_missing"
+	// CodeCodexForeign: a server named tally that is not this install's; repeat with replace.
+	CodeCodexForeign = "codex_mcp_foreign"
+	// CodeCodexActionFailed: a codex CLI command failed.
+	CodeCodexActionFailed = "codex_action_failed"
+)
+
+// CodexReader is the Codex session-file reader's state (codex.Stats plus
+// the setting and the tested-version check). No field holds content.
+type CodexReader struct {
+	Enabled          bool       `json:"enabled" doc:"The codex.enabled setting"`
+	Running          bool       `json:"running" doc:"Whether this daemon runs the reader service"`
+	Home             string     `json:"home" doc:"The Codex home the reader reads"`
+	HomeFound        bool       `json:"home_found" doc:"Whether the home has a sessions/ or archived_sessions/ directory"`
+	Passes           int        `json:"passes" doc:"Full scans since start"`
+	Files            int        `json:"files" doc:"Session files in the last full scan"`
+	Threads          int64      `json:"threads" doc:"Threads (session files) with bookkeeping"`
+	Events           int        `json:"events" doc:"Events appended since start"`
+	Errors           int        `json:"errors" doc:"Files that could not be read since start"`
+	LastError        string     `json:"last_error,omitempty" doc:"The last file error (file name and error only)"`
+	LastPass         *time.Time `json:"last_pass,omitempty" doc:"When the last full scan finished"`
+	LastActivity     *time.Time `json:"last_activity,omitempty" doc:"The newest Codex activity seen"`
+	NewestCLIVersion string     `json:"newest_cli_version,omitempty" doc:"The highest cli_version in the session files"`
+	TestedCLIVersion string     `json:"tested_cli_version" doc:"The newest Codex version tally has fixtures for"`
+	VersionUntested  bool       `json:"version_untested" doc:"newest_cli_version is past tested_cli_version: the files are read best-effort"`
+}
+
+// CodexMCP is tally's MCP server registration in Codex.
+type CodexMCP struct {
+	State         string   `json:"state" enum:"registered,not_registered,other,codex_not_found,unknown" doc:"unknown when the codex CLI could not be asked (see error)"`
+	Ours          bool     `json:"ours" doc:"Codex's entry runs this install's data directory (maybe from another tally binary)"`
+	ServerEnabled bool     `json:"server_enabled" doc:"Codex's own enabled flag of its entry named tally"`
+	Current       string   `json:"current,omitempty" doc:"The command line of Codex's entry named tally"`
+	Command       string   `json:"command" doc:"The binary tally registers"`
+	Args          []string `json:"args" doc:"The arguments tally registers"`
+	CLI           string   `json:"cli,omitempty" doc:"The codex executable"`
+	Summary       string   `json:"summary" doc:"One line, as tally status prints it"`
+	Error         string   `json:"error,omitempty" doc:"Why the registration could not be read"`
+}
+
+// CodexIntegration is GET /api/integrations/codex.
+type CodexIntegration struct {
+	Reader CodexReader `json:"reader"`
+	MCP    CodexMCP    `json:"mcp"`
+}
+
+// CodexStatusOutput is the Codex integration status.
+type CodexStatusOutput struct {
+	Body CodexIntegration
+}
+
+// CodexMCPBody registers or removes tally's MCP server in Codex.
+type CodexMCPBody struct {
+	Action  string `json:"action" enum:"register,unregister" doc:"register runs codex mcp add tally -- <tally> mcp --data-dir <data>; unregister runs codex mcp remove tally"`
+	Replace bool   `json:"replace,omitempty" doc:"Also replace or remove a server named tally that is not this install's (after the user confirmed)"`
+}
+
+// CodexMCPInput is the setCodexMCP request.
+type CodexMCPInput struct {
+	Body CodexMCPBody
+}
+
+func (h *handlers) getCodexIntegration(ctx context.Context, _ *struct{}) (*CodexStatusOutput, error) {
+	return h.codexStatus(ctx, "getCodexIntegration")
+}
+
+func (h *handlers) codexStatus(ctx context.Context, name string) (*CodexStatusOutput, error) {
+	if h.d.Codex == nil {
+		return nil, apitypes.NotImplemented(name)
+	}
+	st, err := h.d.Codex.Status(ctx)
+	if err != nil {
+		return nil, huma.Error500InternalServerError("codex status", err)
+	}
+	if st.MCP.Args == nil {
+		st.MCP.Args = []string{}
+	}
+	return &CodexStatusOutput{Body: st}, nil
+}
+
+// setCodexMCP mirrors `tally codex mcp on|off [--replace]` and returns the
+// fresh status: 424 without codex or when the CLI fails, 409 for a foreign
+// entry without replace or while another Codex action runs.
+func (h *handlers) setCodexMCP(ctx context.Context, in *CodexMCPInput) (*CodexStatusOutput, error) {
+	if h.d.Codex == nil {
+		return nil, apitypes.NotImplemented("setCodexMCP")
+	}
+	if !h.codexMu.TryLock() {
+		return nil, huma.Error409Conflict("another Codex action is running")
+	}
+	defer h.codexMu.Unlock()
+	if err := h.d.Codex.SetMCP(ctx, in.Body.Action == "register", in.Body.Replace); err != nil {
+		switch {
+		case errors.Is(err, ErrCodexCLIMissing):
+			return nil, newCodedError(http.StatusFailedDependency, CodeCodexCLIMissing,
+				"the codex CLI was not found; install Codex, then register tally's MCP server here or with `tally codex mcp on`")
+		case errors.Is(err, ErrCodexForeign):
+			return nil, newCodedError(http.StatusConflict, CodeCodexForeign, err.Error())
+		case errors.Is(err, ErrCodexBusy):
+			return nil, huma.Error409Conflict("another Codex action is running")
+		}
+		return nil, newCodedError(http.StatusFailedDependency, CodeCodexActionFailed, err.Error())
+	}
+	return h.codexStatus(ctx, "setCodexMCP")
+}

@@ -8,6 +8,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { page } from 'vitest/browser'
 import '@/index.css'
+import { codexStatus } from '@/mocks/codex'
 import type { ClaudeIntegration } from './IntegrationsPanel'
 import { IntegrationsView } from './IntegrationsView'
 import { McpAccess, type McpAccessProps } from './McpAccess'
@@ -37,6 +38,7 @@ let failPut = false
 
 const worker = setupWorker(
   http.get('/api/integrations/claude', () => HttpResponse.json(status)),
+  http.get('/api/integrations/codex', () => HttpResponse.json(codexStatus())),
   http.get('/api/settings', async () => {
     settingsGets++
     if (settingsGate) await settingsGate

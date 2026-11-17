@@ -10,6 +10,8 @@
 //     projector skip counters (GET /control/diagnostics);
 //   - calendar_secrets: calendar.SecretsWarning (plaintext secrets file);
 //   - claude_plugin: the plugin manager's status and advice;
+//   - codex_sessions, codex_mcp: the Codex reader and tally's MCP server in
+//     Codex (codex.go);
 //   - background_panics: panics the daemon's background services recovered
 //     from since start (GET /control/diagnostics).
 //
@@ -70,6 +72,8 @@ func Checks() []doctor.Check {
 		{Name: "calendar_secrets", Run: checkCalendarSecrets},
 		{Name: "claude_plugin", Run: checkClaudePlugin},
 		{Name: "transcripts", Run: checkTranscripts},
+		{Name: "codex_sessions", Run: checkCodexSessions},
+		{Name: "codex_mcp", Run: checkCodexMCP},
 		{Name: "git_scanner", Run: checkGitScanner},
 		{Name: "background_panics", Run: checkPanics},
 	}

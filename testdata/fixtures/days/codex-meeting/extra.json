@@ -1,0 +1,139 @@
+{
+  "meetings": [
+    {
+      "occurrence_key": "standup-9f3c@example.com/2026-11-03T15:30:00Z",
+      "source_id": "01KAZ7M3R5QW8V2N4T6Y9B1C3D",
+      "start": "2026-11-03T15:30:00Z",
+      "end": "2026-11-03T15:45:00Z",
+      "all_day": false,
+      "title": "Standup",
+      "status": "confirmed",
+      "my_rsvp": "accepted",
+      "transparency": "opaque",
+      "organizer_is_me": false,
+      "organizer": "lead@example.com",
+      "attendee_count": 4,
+      "meeting_url": "https://meet.example.com/standup-9f3c",
+      "hash": "54cd202d8d5870d47a6fe94808d1af7b"
+    }
+  ],
+  "commits": [],
+  "entries": [],
+  "gap_marks": [],
+  "rules": [
+    {
+      "id": "01M3VNBWG0MNGAJH0BRPMJNXNP",
+      "priority": 100,
+      "enabled": true,
+      "match": {
+        "kind": "repo",
+        "value": "d3bcb7a418f29e5d"
+      },
+      "then": {
+        "project_id": "prj-acme-api",
+        "task_id": "tsk-acme-api-dev"
+      }
+    },
+    {
+      "id": "01M3VNBWG0PXYYWPXZ0MMXV6YZ",
+      "priority": 200,
+      "enabled": true,
+      "match": {
+        "kind": "calendar_title_regex",
+        "value": "(?i)standup"
+      },
+      "then": {
+        "project_id": "prj-internal",
+        "task_id": "tsk-internal-standup"
+      }
+    }
+  ],
+  "catalog": {
+    "clients": [
+      {
+        "id": "cli-acme",
+        "code": "ACME",
+        "name": "Acme Corp",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "cli-internal",
+        "code": "INT",
+        "name": "Internal",
+        "billable_default": false,
+        "external_refs": {},
+        "archived": false
+      }
+    ],
+    "projects": [
+      {
+        "id": "prj-acme-api",
+        "client_id": "cli-acme",
+        "code": "ACME-API",
+        "name": "Acme API",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "prj-acme-web",
+        "client_id": "cli-acme",
+        "code": "ACME-WEB",
+        "name": "Acme Web",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "prj-internal",
+        "client_id": "cli-internal",
+        "code": "INT-MTG",
+        "name": "Internal meetings",
+        "billable_default": false,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "prj-acme-docs",
+        "client_id": "cli-acme",
+        "code": "ACME-DOCS",
+        "name": "Acme Docs",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      }
+    ],
+    "tasks": [
+      {
+        "id": "tsk-acme-api-dev",
+        "project_id": "prj-acme-api",
+        "code": "DEV",
+        "name": "Development",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "tsk-internal-standup",
+        "project_id": "prj-internal",
+        "code": "STANDUP",
+        "name": "Stand-ups",
+        "billable_default": false,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "tsk-internal-notes",
+        "project_id": "prj-internal",
+        "code": "NOTES",
+        "name": "Notes and planning",
+        "billable_default": false,
+        "external_refs": {},
+        "archived": false
+      }
+    ]
+  },
+  "suspended": []
+}

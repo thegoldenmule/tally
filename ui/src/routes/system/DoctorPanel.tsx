@@ -63,7 +63,7 @@ export function DoctorPanel() {
           {q.isFetching ? 'Running…' : q.data ? 'Run again' : 'Run checks'}
         </Button>
       </div>
-      <p className="mt-1 text-xs text-muted-foreground">The same checks as `tally doctor`: data directory, daemon, autostart, spool, database, settings, Claude plugin.</p>
+      <p className="mt-1 text-xs text-muted-foreground">The same checks as `tally doctor`: data directory, daemon, autostart, spool, database, settings, Claude plugin, Codex.</p>
       {q.isError && (
         <p role="alert" className="mt-2 text-sm text-destructive">
           The doctor could not run.

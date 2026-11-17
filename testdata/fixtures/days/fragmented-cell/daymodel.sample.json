@@ -4,7 +4,7 @@
   "start": "2026-11-03T06:00:00Z",
   "end": "2026-11-04T06:00:00Z",
   "engine_version": 1,
-  "inputs_hash": "0f9c6caae353cd766d2c074feb65cbc1",
+  "inputs_hash": "85c6133e65634b2373d3a983941a5c6e",
   "status": "open",
   "ready_for_review": false,
   "work_hours": [
@@ -15,7 +15,7 @@
   ],
   "lanes": {
     "calendar": [],
-    "claude": [
+    "agents": [
       {
         "key": "0083381b8aed49db",
         "label": "acme-docs",
@@ -24,6 +24,7 @@
           {
             "kind": "attention",
             "session_id": "fd210c4a-1edb-465a-a5a6-852aec25bca0",
+            "agent": "claude",
             "start": "2026-11-03T16:14:00Z",
             "end": "2026-11-03T16:27:00Z",
             "branch": "docs/DOC-42",
@@ -36,6 +37,7 @@
           {
             "kind": "turn",
             "session_id": "fd210c4a-1edb-465a-a5a6-852aec25bca0",
+            "agent": "claude",
             "prompt_id": "683c27fb-0019-4b37-a006-0de33492b9a3",
             "start": "2026-11-03T16:14:00Z",
             "end": "2026-11-03T16:27:00Z",
@@ -56,6 +58,7 @@
           {
             "kind": "attention",
             "session_id": "52176306-b9e0-4b53-a3e1-5c7c91cfe821",
+            "agent": "claude",
             "start": "2026-11-03T16:06:00Z",
             "end": "2026-11-03T16:14:00Z",
             "branch": "main",
@@ -70,6 +73,7 @@
           {
             "kind": "turn",
             "session_id": "52176306-b9e0-4b53-a3e1-5c7c91cfe821",
+            "agent": "claude",
             "prompt_id": "9bc3e000-68a9-4a72-a2eb-46d7d65a9d26",
             "start": "2026-11-03T16:06:00Z",
             "end": "2026-11-03T16:17:00Z",
@@ -92,6 +96,7 @@
           {
             "kind": "attention",
             "session_id": "12b50472-251f-4fbb-a71f-4ba506ad3a0b",
+            "agent": "claude",
             "start": "2026-11-03T15:58:00Z",
             "end": "2026-11-03T16:06:00Z",
             "branch": "feature/ABC-123",
@@ -107,6 +112,7 @@
           {
             "kind": "turn",
             "session_id": "12b50472-251f-4fbb-a71f-4ba506ad3a0b",
+            "agent": "claude",
             "prompt_id": "8176da12-01b9-4895-af30-c2a829e2fdcf",
             "start": "2026-11-03T15:58:00Z",
             "end": "2026-11-03T16:09:00Z",
@@ -322,6 +328,10 @@
     },
     "mcp": {
       "enabled": true
+    },
+    "codex": {
+      "enabled": true,
+      "home": ""
     }
   }
 }

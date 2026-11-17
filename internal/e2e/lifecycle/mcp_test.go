@@ -206,7 +206,10 @@ func (s *sandbox) mcp(t *testing.T, version string) {
 func (s *sandbox) mcpOff(t *testing.T) {
 	downloaded := filepath.Join(s.download, "tally"+exeSuffix())
 	r := s.run(false, downloaded, "install", "--claude", "--no-open", "--no-mcp")
-	mustContain(t, "install --no-mcp output", r.out, "Turned off Claude's MCP access", "Installed the Claude plugin", "turn it on with `tally claude mcp on`")
+	mustContain(t, "install --no-mcp output", r.out, "Turned off Claude's MCP access", "Installed the Claude plugin", "turn it on with `tally claude mcp on`",
+		// Codex keeps the entry it had; while MCP is off it refuses every tool but status.
+		"tally's MCP server stays registered with Codex")
+	s.codexRegistered(t, s.codexOurs())
 	if strings.Contains(r.out, "what you ask about is sent") {
 		t.Error("install --no-mcp printed the MCP-on notice")
 	}

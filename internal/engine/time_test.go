@@ -254,7 +254,7 @@ func TestTurnAcrossMidnight(t *testing.T) {
 			t.Errorf("%s: %ds proposed over both days, want %d", zone, got, int64(stop.Sub(start)/time.Second))
 		}
 		for _, dm := range []model.DayModel{a, b} {
-			for _, ln := range dm.Lanes.Claude {
+			for _, ln := range dm.Lanes.Agents {
 				for _, blk := range ln.Blocks {
 					if blk.Start.Before(dm.Start) || blk.End.After(dm.End) {
 						t.Errorf("%s %s: activity block %v–%v leaves the day", zone, dm.Date, blk.Start, blk.End)
@@ -337,7 +337,7 @@ func TestClockSkewedTurns(t *testing.T) {
 			t.Errorf("bad proposal %v–%v", p.Start, p.End)
 		}
 	}
-	for _, ln := range dm.Lanes.Claude {
+	for _, ln := range dm.Lanes.Agents {
 		for _, b := range ln.Blocks {
 			if !b.Start.Before(b.End) {
 				t.Errorf("empty or inverted activity block %+v", b)

@@ -4,7 +4,7 @@
   "start": "2026-11-03T06:00:00Z",
   "end": "2026-11-04T06:00:00Z",
   "engine_version": 1,
-  "inputs_hash": "dd87db4d63ebc405aaca48b4677633d9",
+  "inputs_hash": "6935c52c354206dc3cc1c59c099e7e40",
   "status": "open",
   "ready_for_review": false,
   "work_hours": [
@@ -66,7 +66,7 @@
         "meeting_url": "https://meet.example.com/client-sync-c4d2"
       }
     ],
-    "claude": [
+    "agents": [
       {
         "key": "d3bcb7a418f29e5d",
         "label": "acme-api",
@@ -75,6 +75,7 @@
           {
             "kind": "attention",
             "session_id": "cb6dd1d8-7cc5-4674-af27-af70f053f0a0",
+            "agent": "claude",
             "start": "2026-11-03T15:53:00Z",
             "end": "2026-11-03T16:58:00Z",
             "branch": "feature/ABC-123",
@@ -90,6 +91,7 @@
           {
             "kind": "attention",
             "session_id": "cb6dd1d8-7cc5-4674-af27-af70f053f0a0",
+            "agent": "claude",
             "start": "2026-11-03T17:08:00Z",
             "end": "2026-11-03T17:18:00Z",
             "branch": "feature/ABC-123",
@@ -105,6 +107,7 @@
           {
             "kind": "turn",
             "session_id": "cb6dd1d8-7cc5-4674-af27-af70f053f0a0",
+            "agent": "claude",
             "prompt_id": "9998d5ec-576b-4232-af11-d60f9da36fbc",
             "start": "2026-11-03T15:53:00Z",
             "end": "2026-11-03T16:27:00Z",
@@ -121,6 +124,7 @@
           {
             "kind": "turn",
             "session_id": "cb6dd1d8-7cc5-4674-af27-af70f053f0a0",
+            "agent": "claude",
             "prompt_id": "d561fa9a-b12b-4a53-a42c-8892d47d30d3",
             "start": "2026-11-03T16:28:00Z",
             "end": "2026-11-03T16:58:00Z",
@@ -137,6 +141,7 @@
           {
             "kind": "turn",
             "session_id": "cb6dd1d8-7cc5-4674-af27-af70f053f0a0",
+            "agent": "claude",
             "prompt_id": "8bcc18fc-7521-4795-a435-0b454ab861f4",
             "start": "2026-11-03T17:08:00Z",
             "end": "2026-11-03T17:18:00Z",
@@ -361,6 +366,10 @@
     },
     "mcp": {
       "enabled": true
+    },
+    "codex": {
+      "enabled": true,
+      "home": ""
     }
   }
 }

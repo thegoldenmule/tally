@@ -36,6 +36,9 @@
 //
 // Both directions are recomputed, so a hook prompt ingested after its
 // transcript line still replaces the backfilled turn.
+//
+// Codex (docs/CODEX-PLAN.md §3.4): codex.rollout_seen lines become facts
+// and turns with agent codex and source rollout; codex.go has the rules.
 package turns
 
 import (
@@ -82,11 +85,19 @@ const transcriptKeyPrefix = "transcript:"
 // prompt (PLAN.md §7.2).
 const DedupeTolerance = 2 * time.Second
 
-// SourceHook and SourceBackfill are the turns.source values.
+// SourceHook, SourceBackfill and SourceRollout are the turns.source values
+// (model.TurnSource*). Rollout (a Codex session file) is written by the
+// Codex handling of wp/codex-projections.
 const (
-	SourceHook     = "hook"
-	SourceBackfill = "backfill"
+	SourceHook     = model.TurnSourceHook
+	SourceBackfill = model.TurnSourceBackfill
+	SourceRollout  = model.TurnSourceRollout
 )
+
+// agentClaude is the agent column of every row made from claude.* events.
+// The column defaults to claude too, but sqlc always writes the Go value,
+// so each insert names it.
+const agentClaude = string(model.AgentClaude)
 
 // Projector maintains the turns, turn_facts and interactions tables.
 type Projector struct {
@@ -101,12 +112,13 @@ func New() Projector { return Projector{} }
 func (Projector) Name() string { return Name }
 
 // SchemaVersion implements projections.Projector. Version 2 (WP K) adds
-// claude.transcript_seen, so existing databases rebuild.
-func (Projector) SchemaVersion() int { return 2 }
+// claude.transcript_seen, version 3 (wp/codex-projections) adds
+// codex.rollout_seen, so existing databases rebuild.
+func (Projector) SchemaVersion() int { return 3 }
 
 // Handles implements projections.Projector.
 func (Projector) Handles() []string {
-	return []string{events.TypeClaudeHook, events.TypeClaudeTranscriptSeen}
+	return []string{events.TypeClaudeHook, events.TypeClaudeTranscriptSeen, events.TypeCodexRolloutSeen}
 }
 
 // Tables implements projections.Projector.
@@ -121,6 +133,9 @@ func (p Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) e
 	q := projections.Queries(ctx, tx)
 	if tr, ok := v.(events.ClaudeTranscriptSeenV1); ok {
 		return transcript(ctx, q, env, tr)
+	}
+	if c, ok := v.(events.CodexRolloutSeenV1); ok {
+		return p.codex(ctx, q, env, c)
 	}
 	h, ok := v.(events.ClaudeHookV1)
 	if !ok {
@@ -164,7 +179,7 @@ func (p Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) e
 func interaction(ctx context.Context, q *db.Queries, env events.Envelope, h events.ClaudeHookV1, kind model.InteractionKind, detail string) error {
 	return q.InsertInteraction(ctx, db.InsertInteractionParams{
 		EventID: env.ID, SessionID: h.SessionID, At: pjutil.Time(env.OccurredAt), Kind: string(kind),
-		Detail: detail, PromptID: h.PromptID, Cwd: h.Cwd, RepoID: h.RepoID,
+		Detail: detail, PromptID: h.PromptID, Cwd: h.Cwd, RepoID: h.RepoID, Agent: agentClaude,
 	})
 }
 
@@ -186,6 +201,7 @@ func (p Projector) fact(ctx context.Context, q *db.Queries, env events.Envelope,
 		EventID: env.ID, SessionID: h.SessionID, PromptID: key, At: pjutil.Time(env.OccurredAt),
 		HookEvent: h.HookEvent, Cwd: h.Cwd, RepoID: h.RepoID, RepoRoot: h.RepoRoot, Branch: h.Branch,
 		Attended: pjutil.Int(h.Attended != nil && *h.Attended), FilePathsJson: pjutil.JSON(h.FilePaths, "[]"),
+		Agent: agentClaude,
 	}
 	next, ok, err := appended(ctx, q, f)
 	if err != nil {
@@ -344,7 +360,7 @@ func recompute(ctx context.Context, q *db.Queries, session, key string) error {
 	}
 	t := db.Turn{
 		SessionID: session, PromptID: key, StartedAt: p.At, LastHeartbeatAt: p.At,
-		RepoID: p.RepoID, Branch: p.Branch, Attended: p.Attended, Source: source,
+		RepoID: p.RepoID, Branch: p.Branch, Attended: p.Attended, Source: source, Agent: p.Agent,
 	}
 	for _, f := range facts {
 		if (f.HookEvent == hookStop || f.HookEvent == hookStopFailure) && f.At >= p.At {
@@ -438,7 +454,7 @@ func toModel(r db.Turn) (model.Turn, error) {
 		SessionID: r.SessionID, PromptID: r.PromptID, PromptAt: prompt, EndedAt: ended,
 		EndKind: model.TurnEndKind(r.EndKind), LastHeartbeatAt: hb, Attended: pjutil.Bool(r.Attended),
 		ToolCount: int(r.ToolCount), SubagentCount: int(r.SubagentCount), Source: r.Source,
-		FilePaths: []string{}, Segments: []model.TurnSegment{},
+		Agent: model.Agent(r.Agent).OrClaude(), FilePaths: []string{}, Segments: []model.TurnSegment{},
 	}
 	if err := json.Unmarshal([]byte(r.FilePathsJson), &t.FilePaths); err != nil {
 		return model.Turn{}, fmt.Errorf("turns: file_paths_json: %w", err)
@@ -463,7 +479,7 @@ func Interactions(ctx context.Context, q db.DBTX, from, to time.Time) ([]model.I
 		}
 		out = append(out, model.Interaction{
 			SessionID: r.SessionID, At: at, Kind: model.InteractionKind(r.Kind), Detail: r.Detail,
-			PromptID: r.PromptID, Cwd: r.Cwd, RepoID: r.RepoID,
+			PromptID: r.PromptID, Cwd: r.Cwd, RepoID: r.RepoID, Agent: model.Agent(r.Agent).OrClaude(),
 		})
 	}
 	return out, nil

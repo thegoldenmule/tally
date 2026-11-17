@@ -50,6 +50,7 @@ var (
 	installNoClaude bool
 	installNoOpen   bool
 	installNoMCP    bool
+	installNoCodex  bool
 )
 
 // newPluginManager returns the Claude plugin manager for a data directory:
@@ -75,10 +76,12 @@ var installCmd = &cobra.Command{
 		"     (Windows: user Path; macOS/Linux: ~/.local/bin symlink, or the line to add)\n" +
 		"  2. register autostart (launchd agent / systemd user unit / Run key) and start the daemon\n" +
 		"  3. render the Claude Code plugin and, if you agree, install it (--claude / --no-claude)\n" +
-		"  4. open the UI\n" +
+		"  4. when the codex CLI is on PATH, register the same MCP server with Codex (--no-codex skips it)\n" +
+		"  5. open the UI\n" +
 		"The plugin also lets Claude read and edit your timesheet through MCP (tally mcp); what you ask\n" +
 		"about is sent to your Claude model provider. --no-mcp turns that off; `tally claude mcp on|off`\n" +
-		"and the Integrations page change it later. A reinstall keeps an earlier off.",
+		"and the Integrations page change it later. A reinstall keeps an earlier off. While it is off,\n" +
+		"the server is not registered with Codex either; `tally codex mcp on|off` manages that entry.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if installClaude && installNoClaude {
@@ -108,6 +111,13 @@ var installCmd = &cobra.Command{
 			in.MCPOff = func(ctx context.Context) error { return installMCPOff(ctx, cmd.OutOrStdout(), p) }
 		}
 		in.MCPNotice = func(ctx context.Context, installed bool) string { return installMCPNotice(ctx, p, installed) }
+		if !installNoCodex {
+			var ask func(string) (bool, error)
+			if isTerminal(os.Stdin) {
+				ask = in.Confirm
+			}
+			in.Codex = func(ctx context.Context) { installCodex(ctx, cmd.OutOrStdout(), p, mcpModeOf(ctx, p), ask) }
+		}
 		return in.Install(contextOf(cmd))
 	},
 }
@@ -253,4 +263,5 @@ func init() {
 	installCmd.Flags().BoolVar(&installNoClaude, "no-claude", false, "do not install the Claude Code plugin (it is still rendered)")
 	installCmd.Flags().BoolVar(&installNoOpen, "no-open", false, "do not open the UI at the end")
 	installCmd.Flags().BoolVar(&installNoMCP, "no-mcp", false, "turn off Claude's MCP access to your timesheet (sets mcp.enabled to false)")
+	installCmd.Flags().BoolVar(&installNoCodex, "no-codex", false, "do not register tally's MCP server with Codex")
 }

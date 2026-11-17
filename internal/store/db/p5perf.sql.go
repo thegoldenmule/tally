@@ -41,7 +41,7 @@ func (q *Queries) LastTurnFact(ctx context.Context, arg LastTurnFactParams) (Las
 
 const listPromptFactsNear = `-- name: ListPromptFactsNear :many
 SELECT event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch, attended,
-       file_paths_json
+       file_paths_json, agent
 FROM turn_facts
 WHERE session_id = ?1 AND hook_event IN ('UserPromptSubmit', 'transcript.prompt')
   AND hook_event = ?2 AND at >= ?3 AND at <= ?4
@@ -84,6 +84,7 @@ func (q *Queries) ListPromptFactsNear(ctx context.Context, arg ListPromptFactsNe
 			&i.Branch,
 			&i.Attended,
 			&i.FilePathsJson,
+			&i.Agent,
 		); err != nil {
 			return nil, err
 		}

@@ -149,6 +149,34 @@ A transcript line seen by backfill (user/assistant). The turns projection uses i
 | `agent_id?` | string | set for subagents/*.jsonl lines |
 | `transcript_path` | string | file the line came from |
 
+### `codex.rollout_seen` v1, latest
+
+Stream `codex:<root_thread_id>` · Go `events.CodexRolloutSeenV1`
+
+One relevant line of a Codex session file (session start, turn start/end/abort, cwd change, activity, prompt). Event id = hash of (thread_id, ordinal). Free text is stored in blobs.
+
+| Field | Type | Notes |
+|---|---|---|
+| `kind` | string | which line the event was made from (session \| turn_started \| turn_completed \| turn_aborted \| cwd \| activity \| prompt) |
+| `thread_id` | string | session_meta.id of the file's thread |
+| `root_thread_id` | string | session_meta.session_id: the root thread; the tally session id |
+| `parent_thread_id?` | string | session_meta.parent_thread_id (helper threads) |
+| `turn_id?` | string | turn_id of the line |
+| `parent_turn_id?` | string | task_started turn_attribution.parent_turn_id: maps helper activity to the root turn |
+| `at` | time | started_at / completed_at / item ms timestamps, else the line timestamp (UTC) |
+| `cwd?` | string | session_meta, turn_context or CommandExecution cwd; the thread's current cwd on turn start/end/abort |
+| `repo_root?` | string | git root of cwd (FindGit) |
+| `repo_id?` | string | model.RepoIDForRoot(repo_root) |
+| `branch?` | string | session_meta.git.branch for history in the session's cwd, else FindGit(cwd) |
+| `originator?` | string | session_meta.originator: codex-tui, codex_exec, … |
+| `thread_source?` | string | session_meta.thread_source: user\|subagent |
+| `cli_version?` | string | session_meta.cli_version |
+| `trigger?` | string | task_started turn_attribution.turn_trigger: user\|… |
+| `prompt_blob?` | string | blob id of the UserMessage text |
+| `command_blob?` | string | blob id of CommandExecution.command |
+| `assistant_blob?` | string | blob id of task_complete.last_agent_message |
+| `rollout_path` | string | session file the line came from |
+
 ### `git.commit_seen` v1, latest
 
 Stream `repo:<repo_id>` · Go `events.GitCommitSeenV1`

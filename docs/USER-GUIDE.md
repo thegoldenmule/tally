@@ -2,7 +2,7 @@
 
 This guide covers every screen of the web UI, how tally decides what to suggest, how it handles time zones, the command line, and what to do when something is wrong. For installation and a short tour, see the [README](../README.md). For the data directory, backups, updates and the security model, see [OPERATIONS.md](OPERATIONS.md).
 
-Contents: [Opening the UI](#opening-the-ui) · [Day](#day) · [Week](#week) · [Projects](#projects) · [Rules](#rules) · [Sources](#sources) · [Integrations](#integrations) · [Claude (MCP)](#claude-mcp) · [Live](#live) · [System](#system) · [Settings](#settings) · [How inference works](#how-inference-works) · [Time zones and DST](#time-zones-and-dst) · [Command reference](#command-reference) · [Troubleshooting](#troubleshooting)
+Contents: [Opening the UI](#opening-the-ui) · [Day](#day) · [Week](#week) · [Projects](#projects) · [Rules](#rules) · [Sources](#sources) · [Integrations](#integrations) · [Claude (MCP)](#claude-mcp) · [Codex](#codex) · [Live](#live) · [System](#system) · [Settings](#settings) · [How inference works](#how-inference-works) · [Time zones and DST](#time-zones-and-dst) · [Command reference](#command-reference) · [Troubleshooting](#troubleshooting)
 
 ## Opening the UI
 
@@ -42,7 +42,7 @@ From top to bottom, the evidence tally gathered (calendar, repos and folders), t
 The lanes cover the whole day, midnight to midnight (23 or 25 hours on a daylight-saving change). At the default zoom the day is wider than the screen: the time axis, the lanes and the current-time line scroll sideways together, while the lane names on the left stay put. A block you reach with the keyboard, or select in the details panel below the timeline, scrolls into view. When blocks lie out of sight, a small count at that end of the time axis says how many (**‹ 2** earlier, **3 ›** later); click it to scroll to the nearest.
 
 1. **Calendar**: meetings from your calendar sources.
-2. **One lane per repo or folder with Claude activity (worktrees folded in)**, headed by the folder's name (never the full path) and a small coloured terminal badge. The lane shows the Claude activity in that repo or folder as full-height bars, one per stretch of work. Turns that overlap or touch (parallel sessions, subagents, worktrees) merge, and turns separated by a short pause join the same bar: a pause up to the `idle_threshold` setting (10 min by default) between any of the folder's sessions, whether or not tally counted it, as long as no other project's attention falls in it; or a pause of any length that tally's attention covers for the bar's project. tally itself only bridges pauses within one session (and counts them); joining a bar is display only, and the snap grid does not change it. An entry made from the bar covers its pauses. A bar covers the whole stretch, pauses included, and its hover says how long Claude activity ran in it, for example "8:03–9:23 am · 14 turns · 52 min active": the time of its turns plus the attention inside it, not the pauses, and not weighted the way `split_even` weights shared time. Where the project, task or billable setting the time counts toward changes, the bar ends; if the next piece starts right away the two sit flush, so the run still reads as one bar. Commits are not drawn: a bar's hover counts the commits made during it ("3 commits") and its selection panel lists them. Where this folder's sessions overlap each other, each piece follows tally's own attribution of that time (see [How inference works](#how-inference-works): with `parallel_attribution` set to `last_prompt`, overlapping time goes to the session you prompted most recently). With `split_even`, time two projects shared is its own piece with no project of its own. Time a session in another folder won keeps this folder's mapping (the most recently started turn's). Attention that no bar covers (for example another project's, in a pause between two bars) shows as a lighter band in the lane's colour. A Claude Code worktree (`<folder>/.claude/worktrees/<name>`) belongs to its folder, so the main folder and its worktrees share one lane, and a commit both of them logged counts once. Two different folders with the same name get separate lanes, told apart by their parent folder, for example `api (acme)` and `api (globex)`. A repo with commits but no Claude activity that day has no lane. Its commits are not suggestion evidence either (a suggestion only cites commits of repos whose Claude activity it covers), but an entry's evidence lists every commit made during it, from any repo. Hover the header to see the folders behind it. Screen readers announce the lane as "Claude activity in `<name>`", and each bar with its branches, time, number of turns, active minutes, commits and project.
+2. **One lane per repo or folder with Claude or Codex activity (worktrees folded in)**, headed by the folder's name (never the full path) and one small glyph per agent that worked in it: a terminal for Claude, a code square for [Codex](#codex) (hover it for the agent's name). The lane shows the Claude activity in that repo or folder as full-height bars, one per stretch of work. Turns that overlap or touch (parallel sessions, subagents, worktrees) merge, and turns separated by a short pause join the same bar: a pause up to the `idle_threshold` setting (10 min by default) between any of the folder's sessions, whether or not tally counted it, as long as no other project's attention falls in it; or a pause of any length that tally's attention covers for the bar's project. tally itself only bridges pauses within one session (and counts them); joining a bar is display only, and the snap grid does not change it. An entry made from the bar covers its pauses. A bar covers the whole stretch, pauses included, and its hover says how long Claude activity ran in it, for example "8:03–9:23 am · 14 turns · 52 min active": the time of its turns plus the attention inside it, not the pauses, and not weighted the way `split_even` weights shared time. Where the project, task or billable setting the time counts toward changes, the bar ends; if the next piece starts right away the two sit flush, so the run still reads as one bar. Commits are not drawn: a bar's hover counts the commits made during it ("3 commits") and its selection panel lists them. Where this folder's sessions overlap each other, each piece follows tally's own attribution of that time (see [How inference works](#how-inference-works): with `parallel_attribution` set to `last_prompt`, overlapping time goes to the session you prompted most recently). With `split_even`, time two projects shared is its own piece with no project of its own. Time a session in another folder won keeps this folder's mapping (the most recently started turn's). Attention that no bar covers (for example another project's, in a pause between two bars) shows as a lighter band in the lane's colour. A Claude Code worktree (`<folder>/.claude/worktrees/<name>`) belongs to its folder, so the main folder and its worktrees share one lane, and a commit both of them logged counts once. Two different folders with the same name get separate lanes, told apart by their parent folder, for example `api (acme)` and `api (globex)`. A repo with commits but no Claude activity that day has no lane. Its commits are not suggestion evidence either (a suggestion only cites commits of repos whose Claude activity it covers), but an entry's evidence lists every commit made during it, from any repo. Hover the header to see the folders behind it. Screen readers announce the lane as "Claude activity in `<name>`", and each bar with its branches, time, number of turns, active minutes, commits and project. Everything here about Claude activity holds for Codex activity too: Claude and Codex work in one folder share its lane, and each bar starts with a small text badge naming its agent, **CLAUDE**, **CODEX**, or **CLAUDE + CODEX** for a bar that holds both (screen readers hear "Codex activity in `<name>`" or "Claude and Codex activity in `<name>`").
 3. **Suggested**: what tally proposes, as ghost blocks. Each has an accept (check mark) and a dismiss (cross) button. The border style shows confidence. **Accept all** under the lane name accepts every suggestion on the day, exactly like the toolbar's Accept all suggestions (one undo step); it is disabled when there is nothing left to accept or the day is approved. In review mode it accepts only the suggestions the lane shows, and says how many (**Accept 2**); the toolbar's button still accepts all.
 4. **Timesheet**: your entries, as solid editable blocks. Hatched regions inside work hours are **gaps**.
 
@@ -125,7 +125,7 @@ One card per conflict (as many cards side by side as the panel has room for), wi
 
 | Kind (as shown) | Meaning |
 |---|---|
-| Claude during a meeting | You prompted Claude while a meeting was on |
+| Claude during a meeting | You prompted Claude while a meeting was on. For Codex it reads **Codex during a meeting**, or **Claude and Codex during a meeting** |
 | Overlapping entries | Two of your entries overlap |
 | Fragmented time | Three or more projects competed inside one grid cell |
 | Unattended turn capped | A turn ran longer than `max_unattended_turn` and was cut |
@@ -146,7 +146,7 @@ The **Review** toggle (header) shows only unresolved blocks and a review bar. "U
 
 ### Remember this
 
-Assigning a project to a block offers **Remember this**, which creates a rule. A dialog shows the rule (match kind, value, target, priority), lets you change the kind and value, and shows the rules API's problem text if the rule is refused (for example an identical rule). It uses the longest Claude turn under the block (in a bar of Claude activity, the longest of its turns that count toward the project the bar shows): a turn in a repo gives a repo rule, a turn outside git gives a directory rule. A turn in a Claude Code worktree outside git gives a directory rule for the folder the worktree belongs to. A turn in a git worktree gives a repo rule for the main repo when tally knows that repo (it is listed under Sources), so the rule outlives the worktree; otherwise the rule targets the worktree's own repo and stops matching once the worktree is deleted. A directory rule is **broad** when it is a file system root, your home directory or a folder above it, or a folder that holds a known repo; the dialog says what else it would match, and creates it **disabled** so you can test it on a day under Rules before you enable it (the same rule as [broad directory rules](#broad-directory-rules) in chat). Without Claude activity it uses the longest meeting's title. The default priority is 100 for activity and 110 for meetings.
+Assigning a project to a block offers **Remember this**, which creates a rule. A dialog shows the rule (match kind, value, target, priority), lets you change the kind and value, and shows the rules API's problem text if the rule is refused (for example an identical rule). It uses the longest Claude or Codex turn under the block (in a bar of activity, the longest of its turns that count toward the project the bar shows): a turn in a repo gives a repo rule, a turn outside git gives a directory rule. A turn in a Claude Code worktree outside git gives a directory rule for the folder the worktree belongs to. A turn in a git worktree gives a repo rule for the main repo when tally knows that repo (it is listed under Sources), so the rule outlives the worktree; otherwise the rule targets the worktree's own repo and stops matching once the worktree is deleted. A directory rule is **broad** when it is a file system root, your home directory or a folder above it, or a folder that holds a known repo; the dialog says what else it would match, and creates it **disabled** so you can test it on a day under Rules before you enable it (the same rule as [broad directory rules](#broad-directory-rules) in chat). Without Claude or Codex activity it uses the longest meeting's title. The default priority is 100 for activity and 110 for meetings.
 
 ## Week
 
@@ -168,10 +168,10 @@ Route `#/rules`. Rules map activity and meetings to a project. They are evaluate
 
 | Match kind | Matches |
 |---|---|
-| Repository | Claude activity in that git repository |
+| Repository | Claude or Codex activity in that git repository |
 | Directory | Activity in that directory or below (for work outside git) |
 | Branch (regex) | A Go regular expression against the branch name, optionally scoped to one repo |
-| File path (glob) | Files touched in a turn; `**` crosses folders. Optionally scoped to one repo |
+| File path (glob) | Files touched in a turn; `**` crosses folders. Optionally scoped to one repo. Claude turns only: tally does not record which files Codex touched |
 | Meeting title (regex) | A Go regular expression against the meeting title |
 | Meeting organizer | The organizer's email, case-insensitive |
 
@@ -203,7 +203,7 @@ Each calendar shows its sync status and has **Sync now**, **Rename** and **Remov
 
 ### Repositories
 
-Repos appear when Claude Code is used in them. Each has an **Ignore** switch: an ignored repo is not scanned for commits. (Its Claude activity is still captured; map or leave it with rules.)
+Repos appear when Claude Code or Codex is used in them. Each has an **Ignore** switch: an ignored repo is not scanned for commits. (Its Claude and Codex activity is still captured; map or leave it with rules.)
 
 ### Identity emails
 
@@ -211,7 +211,7 @@ Extra email addresses (one per line, **Save emails**) that tally uses to find yo
 
 ## Integrations
 
-Route `#/integrations`. The state of the Claude Code plugin:
+Route `#/integrations`. The state of the Claude Code plugin, then a card for Codex. The Claude cards show:
 
 - health (`ok`, `degraded`, `broken`) and advice,
 - the Claude CLI (found, path, version), the marketplace and the plugin (installed, enabled, scope, version),
@@ -219,9 +219,18 @@ Route `#/integrations`. The state of the Claude Code plugin:
 - policy blockers (managed settings such as `allowManagedHooksOnly`, `disableAllHooks`, or `tally@tally-local` disabled) and plugin errors,
 - **Install**, **Repair** and **Uninstall** (uninstall asks to confirm). If the `claude` CLI cannot be found, an action shows the exact commands to run by hand,
 - **Transcript retention**: Claude Code deletes transcripts after `cleanupPeriodDays` (30 by default). The page shows the current value and offers a one-click raise to 365. It backs up `~/.claude/settings.json`, edits only that key and needs explicit confirmation; it only raises the value.
-- **Claude MCP access**: the switch **Claude can read and edit your timesheet (MCP)**, which sets `mcp.enabled`, with a line saying whether it is on. See [Claude (MCP)](#claude-mcp).
+- **Claude MCP access**: the switch **Claude can read and edit your timesheet (MCP)**, which sets `mcp.enabled`, with a line saying whether it is on. See [Claude (MCP)](#claude-mcp). The setting also covers Codex.
 
 A daemon follows one Claude profile for life: the `CLAUDE_CONFIG_DIR` of whatever started it. If you use several profiles, the advice on this page names the one tally tracks.
+
+The **Codex** card shows:
+
+- the switch **Read Codex sessions as activity** (the `codex.enabled` setting), with a badge saying whether it is reading,
+- the Codex home and whether it has sessions, the threads and session files read, the last Codex activity, and the newest Codex version seen. A version newer than the one tally was tested with gets an **Untested Codex version** badge and a warning,
+- files that could not be read, with the last error,
+- **MCP access**: whether tally's MCP server is registered in Codex, with **Register** and **Unregister**. When Codex has another server named `tally`, the buttons are **Replace with tally's** and **Remove it**, each behind a confirmation. If the `codex` CLI is not found, the card says so.
+
+See [Codex](#codex).
 
 ## Claude (MCP)
 
@@ -248,7 +257,7 @@ There are 25 tools in four tiers. As with any MCP tool, Claude Code asks for you
 | Tool | In plain words |
 |---|---|
 | `status` | tally's version and the server's, the time zone, today, the ISO week, the snap grid, and whether MCP is on. It works while MCP is off |
-| `get_day` | One day: entries, suggestions, gaps, gap marks, conflicts, totals, the status and the count of unresolved items. With `detail: full` it also lists meetings, Claude activity per repo and branch, and commits |
+| `get_day` | One day: entries, suggestions, gaps, gap marks, conflicts, totals, the status and the count of unresolved items. With `detail: full` it also lists meetings, Claude and Codex activity per repo, branch and agent, and commits |
 | `get_week` | One ISO week: each day's status, minutes, unresolved count and time per project |
 | `list_projects` | Clients, projects and tasks with their codes (archived ones on request) |
 | `list_rules` | Rules in priority order, ties, and the repos tally knows |
@@ -320,14 +329,14 @@ Dismissing, restoring, ignoring and showing again check the ids against the day 
 
 The chat version of [Remember this](#remember-this) takes two steps, and you confirm in between:
 
-1. Claude calls `suggest_rule` on an entry or a suggestion. tally drafts the rule from the evidence under it: the Claude activity that overlaps it most gives a repository rule, or a directory rule for work outside git; otherwise the counted meeting that overlaps it most gives a meeting-title rule. The draft maps to the item's project unless you name another one, and it says whether an identical rule already exists.
+1. Claude calls `suggest_rule` on an entry or a suggestion. tally drafts the rule from the evidence under it: the Claude or Codex activity that overlaps it most gives a repository rule, or a directory rule for work outside git; otherwise the counted meeting that overlaps it most gives a meeting-title rule. The draft maps to the item's project unless you name another one, and it says whether an identical rule already exists.
 2. Claude shows you the draft. Once you agree, it calls `create_rule` with it.
 
 Any rule can be tried before it changes anything: Claude creates it **disabled** with a past day to test on (`create_rule` with `enabled: false` and `test_on`), shows you what it would map, then enables it (`update_rule enabled: true`).
 
 #### Broad directory rules
 
-A directory rule matches all Claude activity at or below its folder, repos included. A rule on your home directory would tie with every repo rule under it (leaving that time unmapped) and take over repos that have no rule. So tally treats a directory rule as **broad** when it is `/` (or a drive root), your home directory or a folder above it, or a known repo's root or a folder above one, and it insists on the test-first flow:
+A directory rule matches all Claude and Codex activity at or below its folder, repos included. A rule on your home directory would tie with every repo rule under it (leaving that time unmapped) and take over repos that have no rule. So tally treats a directory rule as **broad** when it is `/` (or a drive root), your home directory or a folder above it, or a known repo's root or a folder above one, and it insists on the test-first flow:
 
 - `suggest_rule` drafts a broad directory rule disabled, with a day to test it on, and a `warning` that names the repos it would also match.
 - `create_rule` refuses to create a broad directory rule enabled, even with `test_on`; create it disabled, look at the matches, then enable it.
@@ -400,7 +409,7 @@ The `allow` list only saves you the questions for the read tools; leave it out t
 
 ### Other MCP clients (works, unsupported)
 
-`tally mcp` is a plain stdio MCP server, so other MCP clients (Claude Desktop, other agents) can run it. tally does not configure them for you, and only the Claude Code plugin is tested. Point the client at the installed binary:
+Codex is supported and set up for you; see [Codex and MCP](#codex-and-mcp). `tally mcp` is a plain stdio MCP server, so other MCP clients (Claude Desktop, other agents) can run it. tally does not configure them for you, and only the Claude Code plugin is tested. Point the client at the installed binary:
 
 ```json
 {
@@ -420,9 +429,81 @@ Use `<data>/bin/tally` (`tally.exe` on Windows, with backslashes escaped in JSON
 - `requiresUserInteraction` is a Claude Code feature. Other clients see `set_day_status` marked as destructive, plus the server's instructions, but may not ask you. Check what yours does before you allow it.
 - What the client sends to its model is up to that client.
 
+## Codex
+
+tally also reads activity from OpenAI's Codex CLI. Codex turns become suggestions the same way Claude turns do: they land in the same repo and folder lanes, map through the same [rules](#rules), and share the same attention model, so a Claude session and a Codex session running at once are split like two Claude sessions.
+
+### What tally reads
+
+Codex writes one session file per conversation thread under `<codex home>/sessions/YYYY/MM/DD/`, compresses older ones to `.jsonl.zst`, and moves archived ones to `<codex home>/archived_sessions/`. The Codex home is `$CODEX_HOME` as the daemon sees it, else `~/.codex` (`%USERPROFILE%\.codex` on Windows). tally reads those files and nothing else. It installs no hooks and changes nothing in Codex, apart from the optional [MCP registration](#codex-and-mcp). There is nothing to set up: once tally is running, Codex time shows up.
+
+- **History.** The first time, tally reads every session file it finds, compressed and archived ones included, so earlier Codex work appears on past days too.
+- **Live.** tally watches today's and yesterday's folders, so a new line shows up within a few seconds, and it rescans the whole tree every 2 minutes. A file it has read is never imported twice, also after Codex compresses or archives it.
+- **What it takes.** When each turn you typed started and ended, the working directory (and each change of it, including the folder each command ran in), the git repo and branch, and whether the session was interactive or a `codex exec` run (unattended). Helper agents that Codex starts add activity to the turn that started them; they never count as turns of their own, so parallel helpers are not counted twice.
+- **What it keeps as text.** Your prompt, each command Codex ran, and Codex's last message of each turn, handled exactly like Claude's prompt, command and last-message text: separate deletable blobs, kept for `prompt_retention_days` (90 days by default; `0` stores none), purged with the rest, never served by the API or the MCP server. On the first read, text older than the retention window is not stored at all. Nothing else in the files is decoded: not Codex's reasoning or other messages, not tool output, not file contents. tally never opens Codex's `history.jsonl`, `auth.json` or its SQLite stores.
+
+### Turning it off
+
+The setting is `codex.enabled` (on by default). Turn it off with the **Read Codex sessions as activity** switch on [Integrations](#integrations). While it is off, tally does not look at the Codex home at all. Codex time it already read stays on your days. Turned back on, it carries on where it stopped and reads what Codex wrote meanwhile.
+
+### A Codex home elsewhere
+
+If the daemon cannot see your Codex home (you set `CODEX_HOME` in your shell, but the daemon was started by launchd, systemd or the Run key, which do not read your shell profile), set `codex.home` to its absolute path. Empty means the default. There is no field for it in the UI yet; set it through the settings API with the CLI's token, for example on macOS:
+
+```sh
+curl -X PUT -H "Authorization: Bearer $(cat "$HOME/Library/Application Support/tally/auth.token")" \
+  -H 'Content-Type: application/json' -d '{"codex":{"home":"/Users/me/work/.codex"}}' \
+  http://127.0.0.1:47615/api/settings
+```
+
+Use your own data directory and port (`daemon.json` in the data directory has the port). The reader picks up the new home at its next rescan, within 2 minutes. The Codex card on Integrations shows the home it reads, and its **Register** and **Unregister** run `codex` with `CODEX_HOME` set to that same home.
+
+### Codex on the timeline and in Live
+
+- **Day:** Codex bars sit in the repo and folder lanes beside Claude's, with a **CODEX** badge, and the lane header shows the Codex glyph ([Lanes](#lanes)). Turn and bar descriptions say "Codex turn" and "Codex activity", and a suggestion's evidence names Codex turns as such.
+- **Meetings:** prompting Codex during a meeting raises **Codex during a meeting**, as for Claude. The meeting precedence [setting](#settings) applies to both agents; its options read **Meeting over agent** and **Agent over meeting** (stored as `meeting_over_claude` and `claude_over_meeting`).
+- **Live:** each Codex session shows a **Codex** badge, its repo, branch and folder, the running turn, its last event (a session-file line kind such as `turn_started` or `activity`) and "Recorded from: Codex session files" instead of a plugin version. `codex exec` sessions are marked unattended.
+
+### Codex and MCP
+
+Codex can use the same MCP server as Claude ([Claude (MCP)](#claude-mcp)), with the same tools and the same rules. When the `codex` CLI is found, `tally install` registers it:
+
+```
+codex mcp add tally -- <data>/bin/tally mcp --data-dir <data>
+```
+
+That is the one change tally makes to Codex, and it goes through the `codex` CLI: tally never edits `~/.codex/config.toml` itself. New Codex sessions load the server.
+
+- `tally install --no-codex` skips the step and never runs `codex`.
+- If tally's server is already registered, install leaves it. An entry that runs `tally mcp` for the same data directory from another tally binary (the downloaded copy, say) is pointed at the installed one without asking.
+- If Codex already has a different server named `tally`, install asks before replacing it. Without a terminal to ask in, it leaves the entry and says so; `tally codex mcp on --replace` replaces it later.
+- While `mcp.enabled` is off (`tally install --no-mcp`, or turned off earlier), install registers nothing. An entry that is already there stays, and refuses every tool but `status`; `tally codex mcp off` removes it.
+- `tally uninstall` removes the entry when it is this install's, and leaves another server named `tally` alone.
+
+`tally codex status` shows the `codex` CLI it found, the registration, the command tally registers and the `mcp.enabled` setting, with advice. `tally codex mcp on` registers the server and `tally codex mcp off` removes it; both take `--replace` to replace or remove a `tally` entry that is not this install's. The Codex card on [Integrations](#integrations) does the same. `tally status` has a `codex:` line with the registration (`codex_mcp` in `--json`).
+
+Points that differ from Claude:
+
+- **One switch for both agents.** `mcp.enabled` (the **Claude can read and edit your timesheet (MCP)** switch, `tally claude mcp on|off`, `tally install --no-mcp`) covers Codex too: while it is off, the server Codex runs refuses every tool except `status`. `tally codex mcp on|off` only adds or removes the Codex entry and never changes the setting.
+- **What is sent.** What a tool returns goes into the Codex conversation, so Codex sends it to your Codex model provider. The lists in [What is sent to your model provider](#what-is-sent-to-your-model-provider) apply unchanged.
+- **Approve and reopen.** The ask-every-time flag on `set_day_status` is a Claude Code feature. Codex sees the tool marked as destructive, and the server's instructions tell it never to approve or reopen a day unless you asked, but whether Codex asks you first depends on your Codex approval settings. Check what yours does before you rely on it.
+- **Activity.** Timesheet work in a Codex session is Codex activity in the folder you started Codex in, as in [Timesheet work in Claude shows up as activity](#timesheet-work-in-claude-shows-up-as-activity).
+- **After an update** a running Codex session keeps the server it started with, and `status` reports `version_skew`; start a new Codex session.
+
+### Known limits
+
+- **No session end.** Codex writes nothing when a session closes, so Live keeps a Codex session for 12 hours after its last line. Turn time is not affected: a turn ends when Codex records its end.
+- **Opening Codex without typing is not tracked.** Codex creates the session file at your first prompt, so a session you opened and left has no time, as with an idle Claude session.
+- **Resumed threads in older folders.** Resuming an old thread appends to its original file in its old date folder, which is not watched, so that activity shows up at the next rescan, within 2 minutes, not within seconds.
+- **Turn ends are whole seconds.** Codex records turn ends in whole seconds, so a turn's end can be up to a second early.
+- **No file paths.** tally does not record which files Codex touched, so File path (`path_glob`) rules never match Codex time. Use repository, directory or branch rules.
+- **Automatic continuations.** A turn Codex starts by itself after your turn has ended is not counted.
+- **Codex worktrees** are not folded into their folder's lane the way Claude Code's `.claude/worktrees` are.
+- **Tested with Codex 0.169.0.** The session files are internal to Codex and have no published format. Newer versions are read best-effort: `tally doctor` warns, and the Codex card shows **Untested Codex version**, when tally sees one. If Codex time looks wrong or missing after a Codex update, update tally.
+
 ## Live
 
-Route `#/live`. What is being tracked right now: each open Claude session with its repo, branch, a ticking turn timer, the last hook event, and the plugin version (flagged when older than the daemon). It updates as events arrive.
+Route `#/live`. What is being tracked right now: each open Claude or Codex session with an agent badge, its repo, branch, a ticking turn timer, the last hook event, and the plugin version (flagged when older than the daemon). A Codex session shows its last session-file event and "Codex session files" instead of a plugin version, and stays listed for 12 hours after its last activity ([Codex](#codex)). It updates as events arrive.
 
 ## System
 
@@ -447,7 +528,7 @@ Route `#/settings`. Change fields, then **Save settings** (or **Discard changes*
 | | Idle threshold (`idle_threshold`) | 10m | 2m to 60m |
 | | Longest unattended turn (`max_unattended_turn`) | 30m | 5m to 4h |
 | | Parallel sessions (`parallel_attribution`) | `last_prompt` | `last_prompt`, `split_even`, `longest` |
-| | Meeting precedence (`meeting_precedence`) | `meeting_over_claude` | `meeting_over_claude`, `claude_over_meeting`, `conflict` |
+| | Meeting precedence (`meeting_precedence`) | Meeting over agent (`meeting_over_claude`) | Meeting over agent, Agent over meeting (`claude_over_meeting`), `conflict`. Applies to Claude and Codex |
 | | Count tentative meetings (`count_tentative`) | on | on or off |
 | Work week | Time zone (`timezone`) | `system` | An IANA name such as `Europe/Berlin`, or `system` |
 | | Review time (`review_time`) | 5:30 pm | Any time of day, typed as `5:30 pm` or `17:30` (stored as `17:30`) |
@@ -464,7 +545,7 @@ Route `#/settings`. Change fields, then **Save settings** (or **Discard changes*
 | Server and backups | Preferred port (`server.preferred_port`) | 47615 | 1024 to 65535 (next start) |
 | | Daily backups to keep (`backups.daily_keep`) | 7 | 1 to 60 |
 
-One setting is not on this page: `mcp.enabled` (on by default) decides whether Claude can read and edit your timesheet through MCP. Its switch is on [Integrations](#integrations), and `tally claude mcp on|off` sets it too; see [Claude (MCP)](#claude-mcp).
+Three settings are not on this page. `mcp.enabled` (on by default) decides whether Claude and Codex can read and edit your timesheet through MCP. Its switch is on [Integrations](#integrations), and `tally claude mcp on|off` sets it too; see [Claude (MCP)](#claude-mcp). `codex.enabled` (on by default) turns the Codex reader on or off, from the Codex card on Integrations, and `codex.home` names a Codex home other than the default; see [Codex](#codex).
 
 Durations are written like `90s`, `10m`, `1h30m` or `7d`. Setting the retention to 0 means new prompts and commands are not stored at all; lowering it purges older text within hours.
 
@@ -472,16 +553,16 @@ Durations are written like `90s`, `10m`, `1h30m` or `7d`. Setting the retention 
 
 For each local day, tally combines four kinds of evidence and proposes blocks of time. Nothing is booked until you accept it, and what you enter always wins.
 
-1. **Turns.** A turn starts when you submit a prompt to Claude Code and ends at Claude's `Stop`. tally counts the time from `lead_in` (2 minutes) before the prompt to `tail_after_stop` (3 minutes) after the end. If the next prompt of the same session comes within `idle_threshold` (10 minutes), the gap is bridged, because you were probably reading or thinking. An interrupted turn (Esc) leaves no end event, so tally ends it at the earliest of your next prompt, the session end, Claude's idle notification, or a minute after the last activity. No turn is ever counted for longer than `max_unattended_turn` (30 minutes), and a capped turn is flagged.
+1. **Turns.** A turn starts when you submit a prompt to Claude Code and ends at Claude's `Stop`. A [Codex](#codex) turn starts at your prompt and ends when Codex records it complete or interrupted. tally counts the time from `lead_in` (2 minutes) before the prompt to `tail_after_stop` (3 minutes) after the end. If the next prompt of the same session comes within `idle_threshold` (10 minutes), the gap is bridged, because you were probably reading or thinking. An interrupted turn (Esc) leaves no end event, so tally ends it at the earliest of your next prompt, the session end, Claude's idle notification, or a minute after the last activity. No turn is ever counted for longer than `max_unattended_turn` (30 minutes), and a capped turn is flagged.
 2. **Attention.** You cannot attend to two sessions at once. When sessions overlap, the `parallel_attribution` setting decides who gets the time: `last_prompt` (the session you prompted most recently), `split_even`, or `longest`. Sleep and suspend periods that the daemon detected are removed.
-3. **Meetings.** A meeting counts as busy time when it is not all-day, not cancelled, not declined, not marked free, and not an unanswered invitation from someone else. Tentative meetings count only if `count_tentative` is on, and with low confidence. If you prompted Claude during a meeting, `meeting_precedence` decides: the meeting wins (default, and a "Claude during a meeting" conflict is raised), Claude wins, or neither wins and you decide.
+3. **Meetings.** A meeting counts as busy time when it is not all-day, not cancelled, not declined, not marked free, and not an unanswered invitation from someone else. Tentative meetings count only if `count_tentative` is on, and with low confidence. If you prompted Claude or Codex during a meeting, `meeting_precedence` decides: the meeting wins (default, and a "Claude during a meeting" or "Codex during a meeting" conflict is raised), the agent wins, or neither wins and you decide.
 4. **Commits.** Commits you authored are point evidence. They do not create time by themselves; they feed descriptions and confidence.
 
 **Projects.** Each piece of activity and each meeting is mapped to a project by your [rules](#rules). Anything unmapped becomes "needs project".
 
 **The grid.** The day is cut into `grid_minutes` cells. In each cell, the project with the most coverage wins if it covers at least `min_cell_fill` (34%) of the cell. Adjacent cells with the same project merge into one suggestion. Time already covered by one of your entries or gap marks is left alone, so a suggestion edge is either a grid line or the edge of something you entered.
 
-**Confidence.** *High*: one source (only Claude, or only a meeting), at least 80% average cell coverage, no conflicts. *Low*: a tentative meeting, a capped turn, a fragmented cell, or no project. *Medium*: everything else. Open a suggestion to see its evidence, with the exact minutes each source contributed.
+**Confidence.** *High*: one source (only coding-agent activity, or only a meeting), at least 80% average cell coverage, no conflicts. *Low*: a tentative meeting, a capped turn, a fragmented cell, or no project. *Medium*: everything else. Open a suggestion to see its evidence, with the exact minutes each source contributed.
 
 **Descriptions** come from a template, never from an LLM, so no text leaves your machine. The default is the repo, then the branch's ticket id (or the branch name), then the top commit subjects (or the top touched paths). Meetings use their title.
 
@@ -508,12 +589,12 @@ The commands below are the user-facing ones; `tally <command> --help` shows ever
 
 | Command | What it does | Key flags |
 |---|---|---|
-| `tally install` | Copy the binary to `<data>/bin`, put it on PATH, register autostart, start the daemon, render (and optionally install) the Claude plugin, open the UI | `--claude`, `--no-claude`, `--no-open`, `--no-mcp` (turn off [Claude's MCP access](#claude-mcp) before the plugin is rendered; a later reinstall keeps it off) |
-| `tally uninstall` | Reverse install: Claude plugin first, then autostart, daemon, PATH and `<data>/bin` | `--purge-data` (also delete the data directory), `-y` (do not ask) |
+| `tally install` | Copy the binary to `<data>/bin`, put it on PATH, register autostart, start the daemon, render (and optionally install) the Claude plugin, register tally's MCP server with Codex when the `codex` CLI is found, open the UI | `--claude`, `--no-claude`, `--no-open`, `--no-mcp` (turn off [Claude's MCP access](#claude-mcp) before the plugin is rendered; a later reinstall keeps it off; nothing is registered with Codex either), `--no-codex` (do not [register with Codex](#codex-and-mcp)) |
+| `tally uninstall` | Reverse install: Claude plugin first, then tally's MCP server in Codex (only when it is this install's), autostart, daemon, PATH and `<data>/bin` | `--purge-data` (also delete the data directory), `-y` (do not ask) |
 | `tally start`, `stop`, `restart` | Start, stop or restart the daemon. `stop` exits cleanly, so launchd and systemd leave it stopped until the next login, `tally start` or Claude session | |
-| `tally status` | Daemon status | `--json` |
+| `tally status` | Daemon status, and a `codex:` line with the MCP registration in Codex | `--json` (`codex_mcp`: `registered`, `not_registered`, `other`, `codex_not_found` or `unknown`) |
 | `tally open` | Open the UI with a one-time sign-in link | `--print`, `--sign-out-all`, `--dev`, `--vite-port` |
-| `tally doctor` | Check the installation (data directory, token, daemon, lock, autostart, binary and PATH, spool, logs, clock and time zone, database, settings, ingest counters, calendar secrets, Claude plugin, transcripts, git scanner) | `--json`, `--bundle <file.zip>` |
+| `tally doctor` | Check the installation (data directory, token, daemon, lock, autostart, binary and PATH, spool, logs, clock and time zone, database, settings, ingest counters, calendar secrets, Claude plugin, transcripts, git scanner, the Codex reader and MCP registration) | `--json`, `--bundle <file.zip>` |
 | `tally daemon` | Run the daemon in the foreground (what the service managers run) | `--port`, `--dev`, `--vite-port` |
 
 **Claude plugin**
@@ -529,6 +610,16 @@ The commands below are the user-facing ones; `tally <command> --help` shows ever
 | `tally mcp` | The MCP server itself, over stdin and stdout. The plugin runs it; you only run it by hand for [another MCP client](#other-mcp-clients-works-unsupported). It starts the daemon when it is down | `--data-dir` |
 
 These run in your shell's environment (your PATH and `CLAUDE_CONFIG_DIR`). `tally claude status` also prints the MCP line, in its text output only: `--json` (and the Integrations page model) has no MCP fields yet, a known gap; use `tally claude mcp status`.
+
+**Codex**
+
+| Command | What it does | Key flags |
+|---|---|---|
+| `tally codex status` | The `codex` CLI tally found, whether tally's MCP server is registered in Codex, the command tally registers, the `mcp.enabled` setting, and advice | `--json` |
+| `tally codex mcp on` | Register tally's MCP server with Codex (`codex mcp add tally -- …`). New Codex sessions load it. Does not change `mcp.enabled` | `--replace` (replace a server named `tally` that is not this install's) |
+| `tally codex mcp off` | Remove it (`codex mcp remove tally`). Does not change `mcp.enabled` | `--replace` (remove a `tally` entry that is not this install's anyway) |
+
+The Codex reader itself needs no command; see [Codex](#codex). These commands run `codex` from your home directory with your shell's PATH. They use the Codex home the daemon reads when `codex.home` is set, else your shell's `CODEX_HOME`, else `~/.codex`. If you use a non-default Codex home, set `codex.home` so the commands, the reader and the Integrations page all agree.
 
 **Updates**
 
@@ -585,7 +676,18 @@ The message reads "tally's daemon is not running and could not be started: … R
 
 ### Claude's tally tools are behind after an update
 
-A running Claude session keeps the `tally mcp` it started with, so after `tally update` it still runs the old version. That keeps working, because the daemon's API only ever adds things, but the session does not see new tools or fixes. The `status` tool reports `version_skew: true` in that case. Start a new Claude session to get the new server.
+A running Claude session keeps the `tally mcp` it started with, so after `tally update` it still runs the old version. That keeps working, because the daemon's API only ever adds things, but the session does not see new tools or fixes. The `status` tool reports `version_skew: true` in that case. Start a new Claude Code or Codex session to get the new server.
+
+### Codex time is missing
+
+1. The Codex card on [Integrations](#integrations): is **Read Codex sessions as activity** on, and is the Codex home the one Codex uses, marked "(found)"? If not, see [A Codex home elsewhere](#a-codex-home-elsewhere).
+2. `tally doctor`: the `codex_sessions` check warns when files could not be read, when the reader has not finished a scan in 10 minutes, or when Codex is newer than the version tally was tested with.
+3. `tally events tail -f`, then type a prompt in Codex. `codex.rollout_seen` lines should appear within a few seconds (within 2 minutes for a resumed thread in an older folder).
+4. Remember the [known limits](#known-limits): a session where you typed nothing has no file, and `path_glob` rules do not match Codex time.
+
+### Codex does not have the tally tools
+
+`tally codex status` says whether tally's server is registered. `tally codex mcp on` registers it (`--replace` if another server named `tally` is in the way), then start a new Codex session. If the tools are listed but every one except `status` says MCP access is turned off, `mcp.enabled` is off: `tally claude mcp on`, or the switch on Integrations. The doctor's `codex_mcp` check names the same fixes.
 
 ### No events are arriving
 

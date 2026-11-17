@@ -34,6 +34,9 @@ type Source string
 const (
 	SourceHook     Source = "hook"
 	SourceBackfill Source = "backfill"
+	// SourceRollout is the Codex session-file reader after its first import
+	// of a file (docs/CODEX-PLAN.md §3.2); the first import is backfill.
+	SourceRollout  Source = "rollout"
 	SourceCalendar Source = "calendar"
 	SourceGit      Source = "git"
 	SourceUser     Source = "user"
@@ -92,7 +95,7 @@ type Envelope struct {
 	OccurredAt time.Time `json:"occurred_at"`
 	// RecordedAt is when the store appended it, UTC.
 	RecordedAt time.Time `json:"recorded_at"`
-	Source     Source    `json:"source" enum:"hook,backfill,calendar,git,user,engine,system"`
+	Source     Source    `json:"source" enum:"hook,backfill,rollout,calendar,git,user,engine,system"`
 	Actor      Actor     `json:"actor,omitempty" enum:"user,daemon,cli,mcp"`
 	// CausationID is the id of the event or command that caused this one.
 	CausationID string `json:"causation_id,omitempty"`

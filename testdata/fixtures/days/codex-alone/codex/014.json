@@ -1,0 +1,20 @@
+{
+  "id": "01M6H08T08TKK0XSCTK54GN5WN",
+  "occurred_at": "2026-11-03T15:26:00.2Z",
+  "source": "rollout",
+  "data": {
+    "kind": "cwd",
+    "thread_id": "019a372c-ea73-7f59-8056-2f1e310aa241",
+    "root_thread_id": "019a372c-ea73-7f59-8056-2f1e310aa241",
+    "turn_id": "019a0945-f2fe-7bb8-8419-77f04f9c3656",
+    "at": "2026-11-03T15:26:00.2Z",
+    "cwd": "/Users/me/src/acme-web",
+    "repo_root": "/Users/me/src/acme-web",
+    "repo_id": "8bdd20c5d03f682d",
+    "branch": "main",
+    "originator": "codex-tui",
+    "thread_source": "user",
+    "cli_version": "0.169.0",
+    "rollout_path": "/Users/me/.codex/sessions/2026/11/03/rollout-2026-11-03T15-26-00-019a372c-ea73-7f59-8056-2f1e310aa241.jsonl"
+  }
+}

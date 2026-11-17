@@ -16,7 +16,7 @@ import (
 // ruleFrom (ui/src/timeline/SelectionPanel.tsx), which builds a rule from
 // the strongest evidence under a block. It differs from the UI in three
 // ways:
-//   - the Claude lane is the one whose turns overlap the item the most (the
+//   - the agent lane is the one whose turns overlap the item the most (the
 //     UI takes the lane of the single longest turn block);
 //   - a lane keyed dir:<path> (activity outside git, model.DirKey) gives a
 //     dir rule on <path>; the UI turns it into a repo rule whose value is
@@ -41,9 +41,9 @@ const errNoEvidence = "no repo or meeting evidence to base a rule on"
 type remembered struct {
 	match    model.RuleMatch
 	priority int
-	// kind is "claude" or "meeting".
+	// kind is "agent" (coding-agent activity) or "meeting".
 	kind string
-	// laneKey is the Claude lane's key (repo id or dir:<path>).
+	// laneKey is the agent lane's key (repo id or dir:<path>).
 	laneKey string
 	// label is the lane's label (repo name or directory) or the meeting
 	// title.
@@ -55,12 +55,12 @@ type remembered struct {
 	overlap time.Duration
 }
 
-// ruleFrom drafts a rule match for the item [start, end) of dm: the Claude
+// ruleFrom drafts a rule match for the item [start, end) of dm: the agent
 // lane whose turns overlap it the most, else the counted meeting that
 // overlaps it the most. ok is false when neither exists.
 func ruleFrom(dm model.DayModel, start, end time.Time) (remembered, bool) {
 	var best remembered
-	for _, l := range dm.Lanes.Claude {
+	for _, l := range dm.Lanes.Agents {
 		var ivs []span
 		for _, b := range l.Blocks {
 			if b.Kind != model.ActivityTurn {
@@ -74,7 +74,7 @@ func ruleFrom(dm model.DayModel, start, end time.Time) (remembered, bool) {
 		if total <= best.overlap {
 			continue
 		}
-		best = remembered{kind: "claude", laneKey: l.Key, label: l.Label, start: lo, end: hi, overlap: total,
+		best = remembered{kind: "agent", laneKey: l.Key, label: l.Label, start: lo, end: hi, overlap: total,
 			priority: rememberActivityPriority}
 		if dir, ok := strings.CutPrefix(l.Key, "dir:"); ok {
 			best.match = model.RuleMatch{Kind: model.MatchDir, Value: dir}
@@ -204,7 +204,7 @@ func (r dirReach) broad() bool { return r.root || r.home || len(r.repos) > 0 }
 // describe says what else the rule matches, for warnings and refusals.
 func (r dirReach) describe() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "a dir rule on %s matches all Claude activity at or below it, repositories included", r.dir)
+	fmt.Fprintf(&b, "a dir rule on %s matches all coding-agent activity at or below it, repositories included", r.dir)
 	switch {
 	case r.root:
 		b.WriteString(" (it is a file system root)")

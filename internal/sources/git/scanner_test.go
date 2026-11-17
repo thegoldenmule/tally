@@ -230,6 +230,39 @@ func TestScannerFindsOnlyTheUsersCommits(t *testing.T) {
 
 // A Claude Stop in a known repo schedules a scan of that repo.
 func TestScannerScansOnStop(t *testing.T) {
+	scanOnTurnEnd(t, func(root, id string) []events.Draft {
+		h := events.ClaudeHookV1{HookEvent: "Stop", SessionID: "s", PromptID: "p", RepoRoot: root, RepoID: id, Cwd: root}
+		return []events.Draft{mustDraft(t, events.SessionStream("s"), h, events.Meta{Source: events.SourceHook, OccurredAt: time.Now()})}
+	})
+}
+
+// A Codex turn end read live in a known repo schedules a scan too (the
+// repo id may be left to the root); the first import of a file does not.
+// The reader stamps the thread's cwd and repo on turn ends
+// (internal/sources/codex TestTurnLinesCarryRepo), as these lines have.
+func TestScannerScansOnCodexTurnEnd(t *testing.T) {
+	for _, kind := range []events.CodexRolloutKind{events.CodexKindTurnCompleted, events.CodexKindTurnAborted} {
+		t.Run(string(kind), func(t *testing.T) {
+			scanOnTurnEnd(t, func(root, _ string) []events.Draft {
+				line := func(k events.CodexRolloutKind, src events.Source) events.Draft {
+					c := events.CodexRolloutSeenV1{Kind: k, ThreadID: "r", RootThreadID: "r", TurnID: "t", At: time.Now(),
+						Cwd: root, RepoRoot: root, RolloutPath: "/x.jsonl"}
+					return mustDraft(t, events.CodexStream("r"), c, events.Meta{Source: src, OccurredAt: time.Now()})
+				}
+				return []events.Draft{line(kind, events.SourceBackfill), line(events.CodexKindActivity, events.SourceRollout),
+					line(kind, events.SourceRollout)}
+			})
+		})
+	}
+}
+
+// debounceForTest is the scanner's nudge debounce (scanner.go).
+const debounceForTest = 2 * time.Second
+
+// scanOnTurnEnd checks that appending the turn-end drafts (one batch per
+// draft) makes the scanner pick up a commit made after its first scan, and
+// that no draft before the last one did.
+func scanOnTurnEnd(t *testing.T, ends func(root, id string) []events.Draft) {
 	isolateGit(t)
 	reg, err := projectors.Registry()
 	if err != nil {
@@ -255,8 +288,19 @@ func TestScannerScansOnStop(t *testing.T) {
 	defer s.Stop(ctx)
 	waitFor(t, func() bool { return s.Report().Scans >= 1 })
 	a.commit("me@example.com", "a.go", "after the first scan", time.Now().Add(-time.Minute))
-	h := events.ClaudeHookV1{HookEvent: "Stop", SessionID: "s", PromptID: "p", RepoRoot: a.root, RepoID: id, Cwd: a.root}
-	if _, err := d.Append(ctx, []events.Draft{mustDraft(t, events.SessionStream("s"), h, events.Meta{Source: events.SourceHook, OccurredAt: time.Now()})}); err != nil {
+	drafts := ends(a.root, id)
+	for _, dr := range drafts[:len(drafts)-1] {
+		if _, err := d.Append(ctx, []events.Draft{dr}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(drafts) > 1 {
+		time.Sleep(debounceForTest + 300*time.Millisecond) // a nudge would have scanned by now
+		if n := len(commits(t, d)); n != 0 || s.Report().Scans != 1 {
+			t.Fatalf("scanned before the turn end: %d commits, %d scans", n, s.Report().Scans)
+		}
+	}
+	if _, err := d.Append(ctx, drafts[len(drafts)-1:]); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { return len(commits(t, d)) == 1 })

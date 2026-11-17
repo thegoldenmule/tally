@@ -253,20 +253,40 @@ func (s *Scanner) run(ctx context.Context, done chan struct{}) {
 }
 
 // Observe is called with every committed batch of events (the store's
-// OnAppend). A Claude Stop or StopFailure in a known repo schedules a scan
-// of that repo. It never blocks.
+// OnAppend). A Claude Stop or StopFailure, or a Codex turn_completed or
+// turn_aborted read live (not the first import of a session file), in a
+// known repo schedules a scan of that repo. It never blocks.
 func (s *Scanner) Observe(envs []events.Envelope) {
 	nudge := false
 	for _, e := range envs {
-		if e.Type != events.TypeClaudeHook {
+		repoID := ""
+		switch e.Type {
+		case events.TypeClaudeHook:
+			h, err := events.DecodeAs[events.ClaudeHookV1](events.Default, e)
+			if err != nil || (h.HookEvent != "Stop" && h.HookEvent != "StopFailure") {
+				continue
+			}
+			repoID = h.RepoID
+		case events.TypeCodexRolloutSeen:
+			if e.Source == events.SourceBackfill {
+				continue // history: the periodic scan covers it
+			}
+			c, err := events.DecodeAs[events.CodexRolloutSeenV1](events.Default, e)
+			if err != nil || (c.Kind != events.CodexKindTurnCompleted && c.Kind != events.CodexKindTurnAborted) {
+				continue
+			}
+			repoID = c.RepoID
+			if repoID == "" && c.RepoRoot != "" {
+				repoID = model.RepoIDForRoot(c.RepoRoot)
+			}
+		default:
 			continue
 		}
-		h, err := events.DecodeAs[events.ClaudeHookV1](events.Default, e)
-		if err != nil || h.RepoID == "" || (h.HookEvent != "Stop" && h.HookEvent != "StopFailure") {
+		if repoID == "" {
 			continue
 		}
 		s.mu.Lock()
-		s.pending[h.RepoID] = true
+		s.pending[repoID] = true
 		s.mu.Unlock()
 		nudge = true
 	}

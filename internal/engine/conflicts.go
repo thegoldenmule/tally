@@ -178,8 +178,10 @@ func (r *run) buildConflicts() {
 
 // multitasking: prompting during a counted meeting (every precedence), or,
 // with meeting_precedence = conflict, a meeting whose cells were left
-// without a proposal because Claude attention overlaps it.
+// without a proposal because agent attention overlaps it. The detail
+// names the agents of the sessions involved (Claude, Codex).
 func (r *run) multitasking() {
+	agents := r.sessionAgents()
 	for j := range r.meetings {
 		mi := &r.meetings[j]
 		if !mi.counted || intervals.Empty(mi.inDay) {
@@ -213,15 +215,72 @@ func (r *run) multitasking() {
 				Refs: refs, Seconds: secondsOf(cl.units), Label: cl.label})
 		}
 		sortCandidates(cands[1:])
-		detail := "Prompted Claude during a meeting"
+		detail := "Prompted " + agents.names(mi.prompts) + " during a meeting"
 		if len(mi.prompts) == 0 {
-			detail = "Claude activity overlaps a meeting (meeting_precedence = conflict); the overlapping cells have no proposal"
+			detail = agents.names(sessions) + " activity overlaps a meeting (meeting_precedence = conflict); the overlapping cells have no proposal"
 		}
 		r.addConflict(conflictDraft{c: model.Conflict{
 			Kind: model.ConflictMultitasking, Start: mi.inDay.Start, End: mi.inDay.End,
 			SessionIDs: sessions, OccurrenceKeys: []string{mi.occ.OccurrenceKey}, Candidates: cands, Detail: detail,
 		}})
 	}
+}
+
+// sessionAgentMap maps session ids to their coding agent.
+type sessionAgentMap map[string]model.Agent
+
+// sessionAgents returns the agent of every session in the inputs.
+func (r *run) sessionAgents() sessionAgentMap {
+	m := sessionAgentMap{}
+	for _, t := range r.in.Turns {
+		m[t.SessionID] = t.Agent.OrClaude()
+	}
+	for _, x := range r.in.Interactions {
+		if _, ok := m[x.SessionID]; !ok {
+			m[x.SessionID] = x.Agent.OrClaude()
+		}
+	}
+	return m
+}
+
+// agentOrder is the order agents are named in conflict text.
+var agentOrder = []model.Agent{model.AgentClaude, model.AgentCodex}
+
+// agentName is an agent's display name.
+func agentName(a model.Agent) string {
+	switch a.OrClaude() {
+	case model.AgentCodex:
+		return "Codex"
+	case model.AgentClaude:
+		return "Claude"
+	}
+	return string(a)
+}
+
+// names names the agents of sessions for conflict text: "Claude",
+// "Codex" or "Claude and Codex". A session the inputs do not know, or no
+// session at all, counts as Claude.
+func (m sessionAgentMap) names(sessions []string) string {
+	seen := map[model.Agent]bool{}
+	for _, s := range sessions {
+		seen[m[s].OrClaude()] = true
+	}
+	if len(seen) == 0 {
+		seen[model.AgentClaude] = true
+	}
+	var out []string
+	for _, a := range agentOrder {
+		if seen[a] {
+			out = append(out, agentName(a))
+			delete(seen, a)
+		}
+	}
+	rest := make([]string, 0, len(seen))
+	for a := range seen {
+		rest = append(rest, agentName(a))
+	}
+	slices.Sort(rest)
+	return strings.Join(append(out, rest...), " and ")
 }
 
 // overlaps: user entries overlapping each other.
@@ -349,8 +408,13 @@ func (r *run) unattended() {
 func endByText(ti *turnInfo) string {
 	switch ti.endBy {
 	case endStop:
-		if ti.t.EndKind == model.TurnEndStopFailure {
+		switch {
+		case ti.t.EndKind == model.TurnEndStopFailure:
 			return "its StopFailure"
+		case ti.t.EndKind == model.TurnEndInterrupted:
+			return "its interruption"
+		case ti.t.Agent.OrClaude() == model.AgentCodex:
+			return "its completion"
 		}
 		return "its Stop"
 	case endNextPrompt:
