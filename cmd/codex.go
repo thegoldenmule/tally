@@ -125,7 +125,8 @@ var codexMcpCmd = &cobra.Command{
 	Short: "Register or remove tally's MCP server in Codex",
 	Long: "`on` runs `codex mcp add tally -- <data>/bin/tally mcp --data-dir <data>`, the same server the\n" +
 		"Claude plugin declares; `off` runs `codex mcp remove tally`. Neither touches the mcp.enabled\n" +
-		"setting, which `tally claude mcp on|off` and the Integrations page change for every agent.",
+		"setting, which `tally claude mcp on|off` and the UI's Settings → Integrations change for every\n" +
+		"agent.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error { return cmd.Help() },
 }
