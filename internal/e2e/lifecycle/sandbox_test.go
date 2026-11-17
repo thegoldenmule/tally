@@ -35,6 +35,9 @@ func init() {
 	if base == "claude" && os.Getenv(fakeClaudeStateEnv) != "" {
 		os.Exit(fakeClaude(os.Args[1:], os.Stdout, os.Stderr))
 	}
+	if base == "codex" && os.Getenv(fakeCodexStateEnv) != "" {
+		os.Exit(fakeCodex(os.Args[1:], os.Stdout, os.Stderr))
+	}
 }
 
 type fakeClaudeState struct {
@@ -117,10 +120,13 @@ type sandbox struct {
 	// fakebin holds the fake claude; claudeState is its state directory.
 	fakebin, claudeState string
 	claudeCfg            string
-	dryrun               string
-	download             string
-	env                  []string
-	paths                runtime.Paths
+	// codexState is the fake codex's state directory; codexHome is
+	// CODEX_HOME (never written: the fake keeps its table in codexState).
+	codexState, codexHome string
+	dryrun                string
+	download              string
+	env                   []string
+	paths                 runtime.Paths
 }
 
 func exeSuffix() string {
@@ -147,10 +153,12 @@ func newSandbox(t *testing.T) *sandbox {
 	s.home = j("home")
 	s.fakebin = j("fakebin")
 	s.claudeState = j("claude-state")
+	s.codexState = j("codex-state")
+	s.codexHome = j("codex-home")
 	s.claudeCfg = j("claude-config")
 	s.dryrun = j("dryrun")
 	s.download = j("download")
-	for _, d := range []string{s.home, s.fakebin, s.claudeState, s.claudeCfg, s.dryrun, s.download, j("tmp"), j("xdg", "config"), j("xdg", "data"), j("xdg", "cache"), j("xdg", "state"), j("Local"), j("Roaming")} {
+	for _, d := range []string{s.home, s.fakebin, s.claudeState, s.claudeCfg, s.codexState, s.codexHome, s.dryrun, s.download, j("tmp"), j("xdg", "config"), j("xdg", "data"), j("xdg", "cache"), j("xdg", "state"), j("Local"), j("Roaming")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -167,8 +175,10 @@ func newSandbox(t *testing.T) *sandbox {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(s.fakebin, "claude"+exeSuffix()), src, 0o755); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"claude", "codex"} {
+		if err := os.WriteFile(filepath.Join(s.fakebin, name+exeSuffix()), src, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	sep := string(os.PathListSeparator)
@@ -199,6 +209,8 @@ func newSandbox(t *testing.T) *sandbox {
 		"CLAUDE_CONFIG_DIR="+s.claudeCfg,
 		fakeClaudeStateEnv+"="+s.claudeState,
 		fakeClaudeBinEnv+"="+s.paths.Bin,
+		fakeCodexStateEnv+"="+s.codexState,
+		"CODEX_HOME="+s.codexHome,
 		"TALLY_INSTALL_DRYRUN="+s.dryrun,
 		// Never bind (or collide with a real daemon on) the well-known port.
 		"TALLY_PORT=0",
@@ -236,7 +248,7 @@ func (s *sandbox) assertIsolated(env []string) {
 	if home == "" || (realHome != "" && sameDir(home, realHome)) || !inside(home) {
 		s.t.Fatalf("refusing to run: HOME %q is not an isolated sandbox directory (real home %q)", home, realHome)
 	}
-	for _, k := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR", "LOCALAPPDATA", "APPDATA", "TALLY_INSTALL_DRYRUN"} {
+	for _, k := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "LOCALAPPDATA", "APPDATA", "TALLY_INSTALL_DRYRUN"} {
 		if !inside(get(k)) {
 			s.t.Fatalf("refusing to run: %s=%q is outside the sandbox %s", k, get(k), s.root)
 		}
