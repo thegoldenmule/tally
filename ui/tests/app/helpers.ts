@@ -59,7 +59,7 @@ export function fixtureEntry(page: Page): Locator {
   return page.locator('[data-block-id="entry:01M6F4DGR04RE2FNA6Z78Y6YCF"]')
 }
 
-/** Clicks a block near its left edge (suggestions have accept/dismiss buttons on the right). */
+/** Clicks a block near its left edge. */
 export async function clickBlock(page: Page, id: string, modifiers: ('Shift' | 'ControlOrMeta')[] = []): Promise<void> {
   const el = page.locator(`[data-block-id="${id}"]`)
   const box = (await el.boundingBox())!

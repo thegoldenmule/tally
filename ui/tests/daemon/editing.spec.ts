@@ -201,7 +201,9 @@ test('accepting a suggestion creates an entry, and undo brings the suggestion ba
   const before = await day(page, date)
   const p = before.proposals[0]
   await openDay(page, date)
-  await page.getByRole('button', { name: /^Accept suggestion: / }).first().click()
+  // Blocks carry no buttons: select the suggestion and press A.
+  await page.getByRole('button', { name: /^Suggested: / }).first().click()
+  await page.keyboard.press('a')
   await expect
     .poll(async () => (await day(page, date)).entries.filter((e) => e.origin === 'proposal').map((e) => `${e.start}/${e.end}`))
     .toEqual([`${p.start}/${p.end}`])

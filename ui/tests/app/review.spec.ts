@@ -55,7 +55,7 @@ test('the gap popover is a labelled dialog: focus moves in, Escape returns it to
   await page.keyboard.press('Enter')
   await dialog.getByRole('button', { name: 'Personal' }).focus()
   await page.keyboard.press('Enter')
-  await expect(page.locator('[data-kind="gapmark"]').filter({ hasText: 'Personal' })).toBeFocused()
+  await expect(page.locator('[data-kind="gapmark"][aria-label^="Personal,"]')).toBeFocused()
 })
 
 test('the conflicts drawer is reachable by keyboard and its buttons say what they do', async ({ page }) => {

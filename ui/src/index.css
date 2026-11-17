@@ -178,6 +178,14 @@
   .tl-conflict-hatch {
     background-image: repeating-linear-gradient(45deg, color-mix(in oklch, var(--conflict) 45%, transparent) 0 2px, transparent 2px 6px);
   }
+  /* A line drawn through a block that carries no text (a meeting that does not count), in place
+     of text-decoration: line-through. */
+  .tl-strike {
+    background-image: linear-gradient(currentColor, currentColor);
+    background-size: calc(100% - 8px) 1.5px;
+    background-position: center;
+    background-repeat: no-repeat;
+  }
   .tl-repo-0 { --repo: var(--repo-0); }
   .tl-repo-1 { --repo: var(--repo-1); }
   .tl-repo-2 { --repo: var(--repo-2); }

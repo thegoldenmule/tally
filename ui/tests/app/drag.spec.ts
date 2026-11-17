@@ -77,7 +77,7 @@ test('resizing an entry to end at 5 pm, and holding there, does not scroll the d
 })
 
 test('dropping a meeting on the timesheet creates an entry with its mapped project', async ({ page }) => {
-  const meeting = page.locator('[data-kind="meeting"]', { hasText: 'Team standup' })
+  const meeting = page.locator('[data-kind="meeting"][aria-label^="Meeting: Team standup,"]')
   const tbox = (await tracks(page).boundingBox())!
   const mbox = (await meeting.boundingBox())!
   await meeting.dragTo(tracks(page), {
@@ -101,7 +101,9 @@ test('dropping a suggestion on the timesheet accepts it', async ({ page }) => {
 })
 
 test('shift-click selects several entries and arrow keys shift them all', async ({ page }) => {
-  await page.getByRole('button', { name: /^Accept suggestion: Acme API/ }).first().click()
+  // Blocks carry no buttons: accept the suggestion from its context menu.
+  await page.getByRole('button', { name: /^Suggested: Acme API/ }).first().click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Accept suggestion' }).click()
   await expect(entryBlocks(page)).toHaveCount(2)
   await fixtureEntry(page).click()
   await entryBlocks(page).first().click({ modifiers: ['Shift'] })
