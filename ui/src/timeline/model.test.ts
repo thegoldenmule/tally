@@ -1,13 +1,14 @@
-// The day timeline's project lanes (one per repo or folder, worktrees folded in, commits inside)
-// built by buildLanes, their turns merged into spans, and "Remember this" building its rule from a
-// turn's own attribution key.
+// The day timeline's project lanes (one per repo or folder with Claude activity, worktrees folded
+// in) built by buildLanes, their turns merged into spans that join across short and counted pauses
+// with their commits as evidence, and "Remember this" building its rule from a turn's own
+// attribution key.
 import { describe, expect, it } from 'vitest'
 import type { ActivityBlock, ActivityLane, CommitMarker, Conflict, DayModel, ProjectKey } from '@/api/types'
 import { parseInstant } from '@/lib/intervals'
 import { scenarios } from '@/mocks/fixtures'
 import { buildLanes, type Catalog, type TLBlock } from './model'
 import type { RepoRef } from './projectLanes'
-import { ruleFrom, withTurns } from './SelectionPanel'
+import { evidenceFor, ruleFrom, withTurns } from './SelectionPanel'
 
 const TREX = '/Users/x/projects/oci/trex-pilot'
 const WT4 = `${TREX}/.claude/worktrees/lmt-4`
@@ -49,22 +50,20 @@ describe('buildLanes project lanes', () => {
   const lanes = buildLanes(day, day.entries, { ...catalog, repos }, new Set())
   const projects = lanes.filter((l) => l.kind === 'project')
 
-  it('has one lane per folder in first-appearance order, then commit-only repos, and no commits lane', () => {
-    expect(lanes.map((l) => l.id)).toEqual(['calendar', `project:${TREX}`, 'project:/src/acme-api', 'project:/src/acme-web', 'suggested', 'timesheet'])
+  it('has one lane per folder with Claude activity, in first-appearance order, and none for commits alone', () => {
+    expect(lanes.map((l) => l.id)).toEqual(['calendar', `project:${TREX}`, 'project:/src/acme-api', 'suggested', 'timesheet'])
     expect(projects.map((l) => [l.label, l.a11yLabel, l.badge, l.colour])).toEqual([
       ['trex-pilot', 'Claude activity in trex-pilot', 'claude', 0],
       ['acme-api', 'Claude activity in acme-api', 'claude', 1],
-      ['acme-web', 'Commits in acme-web', 'commits', 2],
     ])
+    // acme-web only has a commit that day: no lane, and in no span.
+    expect(lanes.flatMap((l) => l.blocks.flatMap((b) => [b, ...(b.commits ?? [])])).some((b) => b.id.includes('ccccccc3'))).toBe(false)
   })
 
   it('folds worktree lanes in: overlapping turns become one span that keeps each turn’s source key', () => {
     const trex = projects[0]
     // The span takes its longest turn's key (the worktree's 40 minutes).
-    expect(trex.blocks.map((b: TLBlock) => [b.id, b.kind, b.sourceKey, b.laneId])).toEqual([
-      [`span:turn:dir:${TREX}:s1:s1-p`, 'span', `dir:${WT4}`, `project:${TREX}`],
-      [`commit:project:${TREX}:bbbbbbb2`, 'commit', 'r-trex', `project:${TREX}`],
-    ])
+    expect(trex.blocks.map((b: TLBlock) => [b.id, b.kind, b.sourceKey, b.laneId])).toEqual([[`span:turn:dir:${TREX}:s1:s1-p`, 'span', `dir:${WT4}`, `project:${TREX}`]])
     const span = trex.blocks[0]
     expect([span.start, span.end]).toEqual([parseInstant('2026-11-02T15:00:00Z'), parseInstant('2026-11-02T15:50:00Z')])
     expect(span.turns!.map((b) => [b.id, b.kind, b.sourceKey])).toEqual([
@@ -73,31 +72,25 @@ describe('buildLanes project lanes', () => {
     ])
     expect(span.colour).toBe(0)
     expect(span.title).toBe('trex-pilot')
-    expect(span.label).toMatch(/^Claude activity in trex-pilot, .*, 2 turns, maps to No project$/)
+    expect(span.label).toMatch(/^Claude activity in trex-pilot, .*, 2 turns, 50 min active, 1 commit, maps to No project$/)
     expect(span.turns![1].label).toMatch(/^Claude turn in trex-pilot \(worktree lmt-4\), /)
-    expect(trex.underlays).toEqual([expect.objectContaining({ colour: 0 })])
+    // The attention lies under the span: no band.
+    expect(trex.underlays).toEqual([])
     expect(trex.detail).toBe(`${TREX}\n${WT4}`)
   })
 
-  it('puts each commit in its lane, with its existing label shape', () => {
-    expect(projects[1].blocks.map((b) => b.id)).toEqual(['span:turn:r-api:s2:s2-p', 'commit:project:/src/acme-api:aaaaaaa1'])
-    expect(projects[1].blocks[1].label).toMatch(/^Commit aaaaaaa in acme-api: subject aaaaaaa1, /)
-    expect(projects[2].blocks.map((b) => b.id)).toEqual(['commit:project:/src/acme-web:ccccccc3'])
-    expect(projects[2].detail).toBe('/src/acme-web')
+  it('keeps each commit as evidence of the span it was made in, never as a block', () => {
+    expect(projects.flatMap((l) => l.blocks.map((b) => b.kind))).toEqual(['span', 'span'])
+    expect(projects[1].blocks[0].commits!.map((b) => b.id)).toEqual(['commit:project:/src/acme-api:aaaaaaa1'])
+    expect(projects[1].blocks[0].commits![0].label).toMatch(/^Commit aaaaaaa in acme-api: subject aaaaaaa1, /)
+    expect(projects[0].blocks[0].commits!.map((b) => b.id)).toEqual([`commit:project:${TREX}:bbbbbbb2`])
   })
 
-  it('holds back commits it cannot place while the repo list loads', () => {
-    expect(projectLanes(day, { ...catalog, reposPending: true }).map((l) => [l.id, l.blocks.filter((b) => b.kind === 'commit').length])).toEqual([
-      [`project:${TREX}`, 0],
-      ['project:/src/acme-api', 1],
+  it('leaves out commits of repos it cannot place (unknown, or the repo list not read yet), with no "Other commits" lane', () => {
+    expect(projectLanes(day).map((l) => [l.id, l.blocks.flatMap((b) => b.commits!.map((c) => c.id))])).toEqual([
+      [`project:${TREX}`, []],
+      ['project:/src/acme-api', ['commit:project:/src/acme-api:aaaaaaa1']],
     ])
-  })
-
-  it('puts commits of unknown repos in one "Other commits" lane once the repo list fails', () => {
-    const other = projectLanes(day).at(-1)!
-    expect([other.id, other.label, other.a11yLabel, other.badge]).toEqual(['project:other-commits', 'Other commits', 'Other commits', 'commits'])
-    expect(other.blocks.map((b) => b.id)).toEqual(['commit:project:other-commits:bbbbbbb2', 'commit:project:other-commits:ccccccc3'])
-    expect(other.blocks[0].label).toMatch(/^Commit bbbbbbb in an unknown repository: /)
   })
 })
 
@@ -113,12 +106,10 @@ describe('commits the main repo and its worktrees both log', () => {
 
   it('shows each sha once per lane, preferring the copy from outside the worktree, with unique ids', () => {
     const [lane] = projectLanes(day, { ...catalog, repos })
-    const ids = lane.blocks.filter((b) => b.kind === 'commit').map((b) => b.id)
-    expect(ids).toEqual([`commit:project:${TREX}:dddddddd`, `commit:project:${TREX}:eeeeeeee`])
-    expect(lane.blocks.find((b) => b.id.endsWith(':dddddddd'))!.sourceKey).toBe('r-trex')
-    expect(new Set(buildLanes(day, day.entries, { ...catalog, repos }, new Set()).flatMap((l) => l.blocks.map((b) => b.id))).size).toBe(
-      buildLanes(day, day.entries, { ...catalog, repos }, new Set()).flatMap((l) => l.blocks).length,
-    )
+    const commits = lane.blocks[0].commits!
+    expect(commits.map((b) => b.id)).toEqual([`commit:project:${TREX}:dddddddd`, `commit:project:${TREX}:eeeeeeee`])
+    expect(commits.find((b) => b.id.endsWith(':dddddddd'))!.sourceKey).toBe('r-trex')
+    expect(lane.blocks[0].hover).toMatch(/ · 2 commits\n/)
   })
 })
 
@@ -128,8 +119,8 @@ describe('commit ids', () => {
       [{ key: 'r-wt', label: 'lmt-4', repo_root: WT4, blocks: [turn('2026-11-02T15:00:00Z', '2026-11-02T15:30:00Z', 's1')] }],
       [commit('dddddddd', 'r-wt', '2026-11-02T15:10:00Z'), commit('dddddddd', 'r-trex', '2026-11-02T15:10:00Z')],
     )
-    const commitsOf = (cat: Catalog) => projectLanes(day, cat).flatMap((l) => l.blocks.filter((b) => b.kind === 'commit').map((b) => [b.id, b.sourceKey]))
-    const loading = commitsOf({ ...catalog, reposPending: true })
+    const commitsOf = (cat: Catalog) => projectLanes(day, cat).flatMap((l) => l.blocks.flatMap((b) => b.commits!.map((c) => [c.id, c.sourceKey])))
+    const loading = commitsOf(catalog)
     const loaded = commitsOf({ ...catalog, repos: [{ id: 'r-trex', name: 'trex-pilot', root: TREX }, { id: 'r-wt', name: 'lmt-4', root: WT4 }] })
     expect(loading).toEqual([[`commit:project:${TREX}:dddddddd`, 'r-wt']])
     expect(loaded).toEqual([[`commit:project:${TREX}:dddddddd`, 'r-trex']])
@@ -249,14 +240,14 @@ describe('spans in a project lane', () => {
     expect(span.kind).toBe('span')
     expect(span.roleDescription).toBe('Claude activity')
     expect(span.title).toBe('main, feat')
-    expect(span.label).toMatch(/^Claude activity in trex-pilot on main and feat, .*, 2 turns, maps to /)
-    expect(span.hover.split('\n')).toEqual(['trex-pilot', 'Branches: main, feat', expect.stringMatching(/ · 2 turns$/), expect.stringMatching(/^Maps to /)])
+    expect(span.label).toMatch(/^Claude activity in trex-pilot on main and feat, .*, 2 turns, 1 h active, maps to /)
+    expect(span.hover.split('\n')).toEqual(['trex-pilot', 'Branches: main, feat', expect.stringMatching(/ · 2 turns · 1 h active$/), expect.stringMatching(/^Maps to /)])
     expect(span.key).toEqual(P1)
     expect(span.joined).toEqual({ before: false, after: false })
   })
 
-  it('merges touching turns and keeps a gap between runs', () => {
-    const lane = laneOf([turn(at('15:00'), at('15:30'), 's1'), turn(at('15:30'), at('15:45'), 's2'), turn(at('16:00'), at('16:10'), 's3')])
+  it('merges touching turns and keeps a long pause between runs', () => {
+    const lane = laneOf([turn(at('15:00'), at('15:30'), 's1'), turn(at('15:30'), at('15:45'), 's2'), turn(at('16:01'), at('16:10'), 's3')])
     expect(lane.blocks.map((b) => [b.id, b.turns!.length])).toEqual([
       [`span:turn:dir:${TREX}:s1:s1-p`, 2],
       [`span:turn:dir:${TREX}:s3:s3-p`, 1],
@@ -318,7 +309,7 @@ describe('spans in a project lane', () => {
       ['15:50', '16:00', 'p1'],
     ])
     const middle = lane.blocks[1]
-    expect(middle.label).toMatch(/, 3 turns, maps to p2/)
+    expect(middle.label).toMatch(/, 3 turns, 40 min active, maps to p2/)
     expect(middle.owners!.map((b) => b.sourceKey)).toEqual([`dir:${WT4}`, `dir:${WT4}`])
     // "Remember this" on it uses its own (worktree) turns, not the longer turn of the other mapping.
     expect(ruleFrom([middle], 'prj')?.match).toEqual({ kind: 'dir', value: TREX })
@@ -415,13 +406,13 @@ describe('spans in a project lane', () => {
     expect(new Set(ids).size).toBe(ids.length)
   })
 
-  it('draws attention as one band per stretch, however many worktrees it came from', () => {
+  it('draws attention the spans do not cover as one band per stretch, however many worktrees it came from', () => {
     const lane = laneOf(
       [turn(at('15:00'), at('15:30'), 's1'), attention(at('15:00'), at('15:40'))],
       [attention(at('15:30'), at('15:50')), attention(at('16:30'), at('16:40'))],
     )
     expect(lane.underlays.map((u) => [u.start, u.end])).toEqual([
-      [parseInstant(at('15:00')), parseInstant(at('15:50'))],
+      [parseInstant(at('15:30')), parseInstant(at('15:50'))],
       [parseInstant(at('16:30')), parseInstant(at('16:40'))],
     ])
   })
@@ -441,5 +432,222 @@ describe('spans in a project lane', () => {
     }
     expect(repoAndWorktree(50, 10)).toEqual({ kind: 'repo', value: 'r-trex' })
     expect(repoAndWorktree(10, 50)).toEqual({ kind: 'dir', value: TREX })
+  })
+})
+
+describe('joining a lane’s spans across pauses', () => {
+  const P1: ProjectKey = { project_id: 'p1', billable: true }
+  const P2: ProjectKey = { project_id: 'p2', billable: true }
+  const P1nb: ProjectKey = { project_id: 'p1', billable: false }
+  const at = (hm: string) => `2026-11-02T${hm}:00Z`
+  const att = (start: string, end: string, session: string, key: ProjectKey): ActivityBlock => ({ ...turn(start, end, session, key), kind: 'attention', prompt_id: undefined })
+  const laneOf = (blocks: ActivityBlock[], commits: CommitMarker[] = [], settings: Partial<DayModel['settings']> = {}) => {
+    const day = withLanes([{ key: 'r-trex', label: 'trex-pilot', repo_root: TREX, blocks }], commits)
+    return projectLanes({ ...day, settings: { ...day.settings, ...settings } })[0]
+  }
+  const rangesOf = (lane: { blocks: TLBlock[] }) =>
+    lane.blocks.map((b) => [new Date(b.start).toISOString().slice(11, 16), new Date(b.end).toISOString().slice(11, 16), b.key?.project_id, b.turns!.length])
+  const T = (s: string) => `turn:r-trex:${s}:${s}-p`
+
+  it('joins a pause up to the engine’s idle_threshold (10 minutes by default) and not a longer one', () => {
+    expect(base.settings.idle_threshold).toBe('10m')
+    const pause = (start: string) => rangesOf(laneOf([turn(at('15:00'), at('15:30'), 's1', P1), turn(start, at('16:00'), 's2', P1)]))
+    expect(pause(at('15:39'))).toEqual([['15:00', '16:00', 'p1', 2]])
+    expect(pause(at('15:40'))).toEqual([['15:00', '16:00', 'p1', 2]])
+    expect(pause('2026-11-02T15:40:00.018Z')).toEqual([
+      ['15:00', '15:30', 'p1', 1],
+      ['15:40', '16:00', 'p1', 1],
+    ])
+  })
+
+  it('takes the threshold from idle_threshold, never from the snap grid', () => {
+    const blocks = [turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:30'), at('15:40'), 's2', P1)]
+    expect(laneOf(blocks).blocks).toHaveLength(2)
+    expect(laneOf(blocks, [], { idle_threshold: '30m' }).blocks).toHaveLength(1)
+    expect(laneOf(blocks, [], { idle_threshold: '5m' }).blocks).toHaveLength(2)
+    expect(laneOf(blocks, [], { grid_minutes: 60 }).blocks).toHaveLength(2)
+    expect(laneOf([turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:15'), at('15:20'), 's2', P1)], [], { grid_minutes: 5 }).blocks).toHaveLength(1)
+  })
+
+  it('does not join a short pause another mapping’s attention reaches into, and shows that attention as a band', () => {
+    // s1 and s3 map to p1 with a 10-minute pause, but p2's session s2 held the attention then.
+    const lane = laneOf([turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:20'), at('15:30'), 's3', P1), att(at('15:10'), at('15:20'), 's2', P2)])
+    expect(rangesOf(lane)).toEqual([
+      ['15:00', '15:10', 'p1', 1],
+      ['15:20', '15:30', 'p1', 1],
+    ])
+    expect(lane.underlays.map((u) => [u.start, u.end])).toEqual([[parseInstant(at('15:10')), parseInstant(at('15:20'))]])
+    // Partly is enough to refuse.
+    expect(laneOf([turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:20'), at('15:30'), 's3', P1), att(at('15:12'), at('15:14'), 's2', P2)]).blocks).toHaveLength(2)
+  })
+
+  it('joins a long pause of time two projects shared only when the attention of both covers it', () => {
+    // split_even: s1 (p1) and s2 (p2) share 15:00–15:10 and 15:40–15:50, a 30-minute pause between.
+    const shared = (start: string, end: string) => [
+      turn(at(start), at(end), 's1', P1),
+      turn(at(start), at(end), 's2', P2),
+      { ...att(at(start), at(end), 's1', P1), weight: 0.5 },
+      { ...att(at(start), at(end), 's2', P2), weight: 0.5 },
+    ]
+    const both = [...shared('15:00', '15:10'), ...shared('15:40', '15:50')]
+    const oneSide = laneOf([...both, att(at('15:10'), at('15:40'), 's1', P1)])
+    expect(rangesOf(oneSide)).toEqual([
+      ['15:00', '15:10', undefined, 2],
+      ['15:40', '15:50', undefined, 2],
+    ])
+    const bothSides = laneOf([...both, { ...att(at('15:10'), at('15:40'), 's1', P1), weight: 0.5 }, { ...att(at('15:10'), at('15:40'), 's2', P2), weight: 0.5 }])
+    expect(rangesOf(bothSides)).toEqual([['15:00', '15:50', undefined, 4]])
+  })
+
+  it('joins a pause of any length that the engine’s attention of the same mapping covers, with no band left over', () => {
+    const lane = laneOf([turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:50'), at('16:00'), 's1', P1), att(at('15:00'), at('16:00'), 's1', P1)])
+    expect(rangesOf(lane)).toEqual([['15:00', '16:00', 'p1', 2]])
+    expect(lane.blocks[0].active).toBe(60 * 60_000)
+    expect(lane.underlays).toEqual([])
+    // Without the attention the same 40-minute pause splits.
+    expect(laneOf([turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:50'), at('16:00'), 's1', P1)]).blocks).toHaveLength(2)
+  })
+
+  it('does not join across attention another mapping won, and shows that attention as a band', () => {
+    const lane = laneOf([turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:50'), at('16:00'), 's1', P1), att(at('15:10'), at('15:50'), 's2', P2)])
+    expect(rangesOf(lane)).toEqual([
+      ['15:00', '15:10', 'p1', 1],
+      ['15:50', '16:00', 'p1', 1],
+    ])
+    expect(lane.underlays.map((u) => [u.start, u.end])).toEqual([[parseInstant(at('15:10')), parseInstant(at('15:50'))]])
+  })
+
+  it('never joins across a change of project, task or billable', () => {
+    for (const other of [P2, { ...P1, task_id: 't9' }, P1nb]) {
+      const lane = laneOf([turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:15'), at('15:20'), 's2', other), turn(at('15:25'), at('15:30'), 's3', P1)])
+      expect(lane.blocks.map((b) => b.key), JSON.stringify(other)).toEqual([P1, other, P1])
+      expect(lane.blocks.map((b) => b.joined)).toEqual([
+        { before: false, after: false },
+        { before: false, after: false },
+        { before: false, after: false },
+      ])
+    }
+  })
+
+  it('merges same-mapping pieces after a split into one span, named after its first piece', () => {
+    // p1 hands over to p2 flush at 15:10; p2's two turns then join across a 5-minute pause.
+    const lane = laneOf([turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:10'), at('15:20'), 's2', P2), turn(at('15:25'), at('15:30'), 's3', P2)])
+    expect(rangesOf(lane)).toEqual([
+      ['15:00', '15:10', 'p1', 1],
+      ['15:10', '15:30', 'p2', 2],
+    ])
+    expect(lane.blocks.map((b) => [b.id, b.joined])).toEqual([
+      [`span:${T('s1')}`, { before: false, after: true }],
+      [`span:${T('s2')}:after:${T('s1')}`, { before: true, after: false }],
+    ])
+    expect(lane.blocks[1].owners!.map((b) => b.id)).toEqual([T('s2'), T('s3')])
+    expect(lane.blocks[1].active).toBe(15 * 60_000)
+  })
+
+  it('keeps its first piece’s id as later turns join it', () => {
+    const one = laneOf([turn(at('15:00'), at('15:30'), 's1', P1)])
+    const more = laneOf([turn(at('15:00'), at('15:30'), 's1', P1), turn(at('15:40'), at('15:50'), 's2', P1), turn(at('16:00'), at('16:05'), 's3', P1)])
+    expect(more.blocks.map((b) => b.id)).toEqual(one.blocks.map((b) => b.id))
+  })
+
+  it('counts active minutes as its turns’ time, not the pauses, in the hover, label and field', () => {
+    const lane = laneOf([turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:20'), at('15:30'), 's2', P1), turn(at('15:40'), at('15:52'), 's3', P1)])
+    const [span] = lane.blocks
+    expect([span.start, span.end]).toEqual([parseInstant(at('15:00')), parseInstant(at('15:52'))])
+    expect(span.active).toBe(32 * 60_000)
+    expect(span.hover.split('\n')[1]).toBe('9:00–9:52 am · 3 turns · 32 min active')
+    expect(span.label).toMatch(/, 9:00–9:52 am, 3 turns, 32 min active, maps to p1$/)
+  })
+
+  it('counts the attention the engine gave the mapping inside a span, overlaps once', () => {
+    // Turns 15:00–15:10 and 15:20–15:30 (a short pause, joined); attention runs on to 15:15.
+    const lane = laneOf([turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:20'), at('15:30'), 's1', P1), att(at('15:00'), at('15:15'), 's1', P1)])
+    expect(lane.blocks[0].active).toBe(25 * 60_000)
+  })
+
+  it('takes the union of its pieces’ conflicts, and Remember this the longest turn of any piece', () => {
+    const conflict = (id: string, session: string, start: string, end: string): Conflict => ({
+      id,
+      kind: 'multitasking',
+      start: at(start),
+      end: at(end),
+      session_ids: [session],
+      entry_ids: [],
+      proposal_ids: [],
+      occurrence_keys: [],
+      candidates: [],
+    })
+    const day = {
+      ...withLanes(
+        [
+          { key: 'r-trex', label: 'trex-pilot', repo_root: TREX, blocks: [turn(at('15:00'), at('15:05'), 's1', P1)] },
+          dirLane(WT4, [turn(at('15:15'), at('15:45'), 's2', P1)]),
+        ],
+        [],
+      ),
+      conflicts: [conflict('c1', 's1', '15:02', '15:04'), conflict('c2', 's2', '15:40', '15:42')],
+    }
+    const [lane] = projectLanes(day)
+    expect(lane.blocks).toHaveLength(1)
+    expect(lane.blocks[0].conflictIds).toEqual(['c1', 'c2'])
+    expect(ruleFrom(lane.blocks, 'prj')?.match).toEqual({ kind: 'dir', value: TREX })
+  })
+
+  it('says how many commits fall in it, and lists them', () => {
+    const lane = laneOf(
+      [turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:20'), at('15:30'), 's2', P1), turn(at('17:00'), at('17:10'), 's3', P1)],
+      [commit('aaaaaaa1', 'r-trex', at('15:05')), commit('bbbbbbb2', 'r-trex', at('15:15')), commit('ccccccc3', 'r-trex', at('17:10')), commit('ddddddd4', 'r-trex', at('18:00'))],
+    )
+    const [first, second] = lane.blocks
+    expect(first.hover.split('\n')[1]).toBe('9:00–9:30 am · 2 turns · 20 min active · 2 commits')
+    expect(first.label).toMatch(/, 20 min active, 2 commits, maps to p1$/)
+    expect(first.commits!.map((c) => c.hover)).toEqual(['aaaaaaa subject aaaaaaa1', 'bbbbbbb subject bbbbbbb2'])
+    expect(second.hover).toMatch(/ · 1 commit\n/)
+    // A commit outside every span is in none.
+    expect(lane.blocks.flatMap((b) => b.commits!.map((c) => c.id.slice(-8)))).toEqual(['aaaaaaa1', 'bbbbbbb2', 'ccccccc3'])
+    const none = laneOf([turn(at('15:00'), at('15:10'), 's1', P1)])
+    expect(none.blocks[0].hover).not.toMatch(/commit/)
+    expect(none.blocks[0].commits).toEqual([])
+  })
+
+  it('counts a commit at the instant two flush spans meet once, in the earlier span', () => {
+    const lane = laneOf([turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:10'), at('15:20'), 's2', P2)], [commit('aaaaaaa1', 'r-trex', at('15:10'))])
+    expect(lane.blocks.map((b) => [b.key?.project_id, b.joined, b.commits!.map((c) => c.id.slice(-8))])).toEqual([
+      ['p1', { before: false, after: true }, ['aaaaaaa1']],
+      ['p2', { before: true, after: false }, []],
+    ])
+    expect(lane.blocks[1].hover).not.toMatch(/commit/)
+  })
+})
+
+describe('evidence for an entry', () => {
+  const at = (hm: string) => `2026-11-02T${hm}:00Z`
+  const day = withLanes(
+    [{ key: 'r-api', label: 'acme-api', repo_root: '/src/acme-api', blocks: [turn(at('15:00'), at('15:30'), 's1')] }],
+    // Out of time order, and the worktree's copy of ccccccc3 first: the copy outside it must still win.
+    [commit('ddddddd4', 'r-web', at('16:40')), commit('ccccccc3', 'r-web-wt', at('16:10')), commit('ccccccc3', 'r-web', at('16:10')), commit('aaaaaaa1', 'r-api', at('15:10'))],
+  )
+  const repos: RepoRef[] = [
+    { id: 'r-web', name: 'acme-web', root: '/src/acme-web' },
+    { id: 'r-web-wt', name: 'w1', root: '/src/acme-web/.claude/worktrees/w1' },
+  ]
+  const cat = { ...catalog, repos }
+  const lanes = buildLanes(day, day.entries, cat, new Set())
+
+  it('lists the day’s commits in its range once per sha, in time order, also from a repo with no Claude activity', () => {
+    const ev = evidenceFor({ start: parseInstant(at('15:00')), end: parseInstant(at('17:00')) }, lanes, day, cat)
+    const commits = ev.filter((b) => b.kind === 'commit')
+    expect(commits.map((b) => [b.id, b.sourceKey])).toEqual([
+      ['commit:aaaaaaa1', 'r-api'],
+      ['commit:ccccccc3', 'r-web'],
+      ['commit:ddddddd4', 'r-web'],
+    ])
+    expect(commits[1].label).toMatch(/^Commit ccccccc in acme-web: subject ccccccc3, /)
+    expect(ev.some((b) => b.kind === 'turn')).toBe(true)
+  })
+
+  it('names an unknown repo’s commit without a repo', () => {
+    const ev = evidenceFor({ start: parseInstant(at('16:00')), end: parseInstant(at('16:30')) }, lanes, day, catalog)
+    expect(ev.map((b) => b.label)).toEqual([expect.stringMatching(/^Commit ccccccc: subject ccccccc3, /)])
   })
 })
