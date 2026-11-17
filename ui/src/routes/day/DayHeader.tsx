@@ -51,8 +51,9 @@ export function DayHeader(p: DayHeaderProps) {
 
   return (
     <div className="flex flex-col gap-2 border-b px-4 py-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <nav aria-label="Day navigation" className="flex items-center gap-1">
+      {/* One line: a badge appearing (Approved, Ready for review) never wraps it. */}
+      <div className="flex min-w-0 items-center gap-2">
+        <nav aria-label="Day navigation" className="flex shrink-0 items-center gap-1">
           <Link to="/day/$date" params={{ date: addDays(day.date, -1) }} className={navClass} aria-label="Previous day">
             <ChevronLeftIcon aria-hidden />
           </Link>
@@ -63,14 +64,14 @@ export function DayHeader(p: DayHeaderProps) {
             <ChevronRightIcon aria-hidden />
           </Link>
         </nav>
-        <h1 className="font-heading text-lg font-semibold" data-testid="day-title">
+        <h1 className="min-w-0 truncate font-heading text-lg font-semibold" data-testid="day-title">
           {formatLongDate(day.date)}
         </h1>
-        <Badge variant={approved ? 'default' : 'outline'} data-testid="day-status">
+        <Badge variant={approved ? 'default' : 'outline'} className="shrink-0" data-testid="day-status">
           {approved ? 'Approved' : 'Open'}
         </Badge>
         {p.readyForReview && (
-          <Badge variant="secondary" data-testid="ready-badge">
+          <Badge variant="secondary" className="shrink-0" data-testid="ready-badge">
             <ClipboardCheckIcon aria-hidden />
             Ready for review
           </Badge>
@@ -93,6 +94,9 @@ export function DayHeader(p: DayHeaderProps) {
           <CircleHelpIcon aria-hidden />
         </Button>
       </div>
+      {/* Controls and day actions. Every item keeps one footprint whatever the day's state (the
+          Saving… slot is reserved, Approve and Reopen share a width, the Review count has a fixed
+          slot), so a state change never re-wraps this row and the page below never moves. */}
       <div className="flex flex-wrap items-center gap-3">
         <ToggleGroup
           aria-label="Zoom"
@@ -127,26 +131,10 @@ export function DayHeader(p: DayHeaderProps) {
             ))}
           </SelectContent>
         </Select>
-        <p className="text-sm tabular-nums" data-testid="day-total">
-          <span className="font-medium">{formatHours(day.totals.entry_seconds)}</span> tracked
-          {day.totals.proposed_seconds > 0 && <span className="text-muted-foreground"> · {formatHours(day.totals.proposed_seconds)} suggested</span>}
-          {day.totals.gap_seconds > 0 && <span className="text-muted-foreground"> · {formatHours(day.totals.gap_seconds)} gaps</span>}
-        </p>
-        {projects.length > 0 && (
-          <ul aria-label="Per-project totals" className="flex flex-wrap gap-2 text-xs text-muted-foreground tabular-nums">
-            {projects.map((b) => (
-              <li key={b.project_id ?? 'none'}>
-                {keyLabel({ project_id: b.project_id, billable: false }, p.catalog)} {formatHours(b.entry_seconds)}
-              </li>
-            ))}
-          </ul>
-        )}
         <span className="flex-1" />
-        {p.pending && (
-          <span className="text-xs text-muted-foreground" role="status">
-            Saving…
-          </span>
-        )}
+        <span className="w-14 text-right text-xs text-muted-foreground" role="status" data-testid="day-saving">
+          {p.pending ? 'Saving…' : ''}
+        </span>
         <Toggle
           variant="outline"
           size="sm"
@@ -156,22 +144,20 @@ export function DayHeader(p: DayHeaderProps) {
           data-testid="review-toggle"
         >
           Review
-          {p.unresolved.count > 0 && (
-            <Badge variant="secondary" className="ml-1 tabular-nums">
-              {p.unresolved.count}
-            </Badge>
-          )}
+          <Badge variant="secondary" className={cn('ml-1 min-w-6 justify-center tabular-nums', p.unresolved.count === 0 && 'invisible')} aria-hidden>
+            {p.unresolved.count > 99 ? '99+' : p.unresolved.count}
+          </Badge>
         </Toggle>
         <Button size="sm" variant="outline" isDisabled={!canAcceptAll(day, p.hiddenProposals)} onPress={() => void p.commands.accept('all')}>
           Accept all suggestions
         </Button>
         {approved ? (
-          <Button size="sm" variant="outline" isDisabled={actions.busy} onPress={() => void actions.reopen()}>
+          <Button size="sm" variant="outline" className="min-w-28" isDisabled={actions.busy} onPress={() => void actions.reopen()}>
             Reopen day
           </Button>
         ) : (
           // Pending edits would change entries_hash: approve what the server has, once it has it.
-          <Button size="sm" isDisabled={actions.busy || p.settling} onPress={() => void actions.approve()}>
+          <Button size="sm" className="min-w-28" isDisabled={actions.busy || p.settling} onPress={() => void actions.approve()}>
             Approve day
           </Button>
         )}
@@ -180,12 +166,34 @@ export function DayHeader(p: DayHeaderProps) {
           Export
         </Button>
       </div>
-      {actions.exported && (
-        <p className="text-xs text-muted-foreground" role="status" data-testid="export-path">
-          {actions.exported.reused ? 'Already exported: ' : 'Exported to '}
-          <code className="break-all">{actions.exported.artifact}</code>
+      {/* Totals, and the last export: one line that never wraps, so new totals cannot push the
+          timeline down. Whatever does not fit is cut off, with the full text on hover. */}
+      <div className="flex h-5 min-w-0 items-center gap-3 overflow-hidden text-sm whitespace-nowrap">
+        <p className="shrink-0 tabular-nums" data-testid="day-total">
+          <span className="font-medium">{formatHours(day.totals.entry_seconds)}</span> tracked
+          {day.totals.proposed_seconds > 0 && <span className="text-muted-foreground"> · {formatHours(day.totals.proposed_seconds)} suggested</span>}
+          {day.totals.gap_seconds > 0 && <span className="text-muted-foreground"> · {formatHours(day.totals.gap_seconds)} gaps</span>}
         </p>
-      )}
+        {projects.length > 0 && (
+          <ul
+            aria-label="Per-project totals"
+            className="flex min-w-0 gap-2 truncate text-xs text-muted-foreground tabular-nums"
+            title={projects.map((b) => `${keyLabel({ project_id: b.project_id, billable: false }, p.catalog)} ${formatHours(b.entry_seconds)}`).join(', ')}
+          >
+            {projects.map((b) => (
+              <li key={b.project_id ?? 'none'} className="shrink-0">
+                {keyLabel({ project_id: b.project_id, billable: false }, p.catalog)} {formatHours(b.entry_seconds)}
+              </li>
+            ))}
+          </ul>
+        )}
+        {actions.exported && (
+          <p className="ml-auto min-w-0 truncate text-xs text-muted-foreground" role="status" data-testid="export-path" title={actions.exported.artifact}>
+            {actions.exported.reused ? 'Already exported: ' : 'Exported to '}
+            <code>{actions.exported.artifact}</code>
+          </p>
+        )}
+      </div>
     </div>
   )
 }
