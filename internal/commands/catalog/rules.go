@@ -293,7 +293,7 @@ func (s *Service) TestRule(ctx context.Context, id string, date model.LocalDate)
 	shadow, ties := map[string]bool{}, map[string]bool{}
 	type blockKey struct{ session, prompt, ref string }
 	fullRule := map[blockKey]string{}
-	for _, l := range full.Lanes.Claude {
+	for _, l := range full.Lanes.Agents {
 		for _, b := range l.Blocks {
 			if b.Kind == model.ActivityTurn {
 				fullRule[blockKey{b.SessionID, b.PromptID, ""}] = b.RuleID
@@ -308,7 +308,7 @@ func (s *Service) TestRule(ctx context.Context, id string, date model.LocalDate)
 			shadow[w] = true
 		}
 	}
-	for _, l := range only.Lanes.Claude {
+	for _, l := range only.Lanes.Agents {
 		for _, b := range l.Blocks {
 			if b.Kind != model.ActivityTurn || b.RuleID != id {
 				continue

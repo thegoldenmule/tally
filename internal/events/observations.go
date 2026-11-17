@@ -10,6 +10,7 @@ import (
 const (
 	TypeClaudeHook            = "claude.hook"
 	TypeClaudeTranscriptSeen  = "claude.transcript_seen"
+	TypeCodexRolloutSeen      = "codex.rollout_seen"
 	TypeRepoDiscovered        = "repo.discovered"
 	TypeGitCommitSeen         = "git.commit_seen"
 	TypeCalendarSourceAdded   = "calendar.source_added"
@@ -117,6 +118,70 @@ type ClaudeTranscriptSeenV1 struct {
 	TranscriptPath string    `json:"transcript_path" doc:"file the line came from"`
 }
 
+// CodexRolloutKind is the kind of a [CodexRolloutSeenV1]: which session-file
+// line it was made from (docs/CODEX-PLAN.md §3.2).
+type CodexRolloutKind string
+
+// CodexRolloutKind values.
+const (
+	// CodexKindSession is line 0's session_meta.
+	CodexKindSession CodexRolloutKind = "session"
+	// CodexKindTurnStarted is event_msg task_started (At = started_at).
+	CodexKindTurnStarted CodexRolloutKind = "turn_started"
+	// CodexKindTurnCompleted is event_msg task_complete (At = completed_at).
+	CodexKindTurnCompleted CodexRolloutKind = "turn_completed"
+	// CodexKindTurnAborted is event_msg turn_aborted (At = line timestamp).
+	CodexKindTurnAborted CodexRolloutKind = "turn_aborted"
+	// CodexKindCwd is a turn_context whose cwd differs from the previous one.
+	CodexKindCwd CodexRolloutKind = "cwd"
+	// CodexKindActivity is any other item_completed (a heartbeat); a
+	// CommandExecution carries its cwd and command blob.
+	CodexKindActivity CodexRolloutKind = "activity"
+	// CodexKindPrompt is item_completed UserMessage (At = started_at_ms).
+	CodexKindPrompt CodexRolloutKind = "prompt"
+)
+
+// CodexRolloutSeenV1 is one relevant line of a Codex session file
+// ($CODEX_HOME/sessions/**/rollout-*.jsonl, or its .jsonl.zst), read by the
+// codex-sessions reader (docs/CODEX-PLAN.md §3.1, §3.2). Stream
+// "codex:<root_thread_id>" ([CodexStream]); envelope source backfill for the
+// first import and rollout afterwards. The event id is a hash of
+// (thread_id, ordinal), or of (thread_id, line number, timestamp) when the
+// line has no ordinal, so a re-read appends nothing.
+//
+// Free text never appears here: the user prompt, the command and the last
+// assistant message are each stored as a blob (random ULID id) in the same
+// store.Command transaction as the event, only when the event id is new and
+// the line is inside the prompt_retention_days window (§3.3).
+type CodexRolloutSeenV1 struct {
+	Kind CodexRolloutKind `json:"kind" enum:"session,turn_started,turn_completed,turn_aborted,cwd,activity,prompt" doc:"which line the event was made from"`
+	// ThreadID is the thread of the file; RootThreadID is the session tally
+	// counts (a helper thread's activity joins its root's turn).
+	ThreadID       string `json:"thread_id" doc:"session_meta.id of the file's thread"`
+	RootThreadID   string `json:"root_thread_id" doc:"session_meta.session_id: the root thread; the tally session id"`
+	ParentThreadID string `json:"parent_thread_id,omitempty" doc:"session_meta.parent_thread_id (helper threads)"`
+	TurnID         string `json:"turn_id,omitempty" doc:"turn_id of the line"`
+	ParentTurnID   string `json:"parent_turn_id,omitempty" doc:"task_started turn_attribution.parent_turn_id: maps helper activity to the root turn"`
+	// At is the exact instant: started_at, completed_at or the item's ms
+	// timestamps when the line has them, else the line timestamp.
+	At       time.Time `json:"at" doc:"started_at / completed_at / item ms timestamps, else the line timestamp (UTC)"`
+	Cwd      string    `json:"cwd,omitempty" doc:"session_meta, turn_context or CommandExecution cwd"`
+	RepoRoot string    `json:"repo_root,omitempty" doc:"git root of cwd (FindGit)"`
+	RepoID   string    `json:"repo_id,omitempty" doc:"model.RepoIDForRoot(repo_root)"`
+	Branch   string    `json:"branch,omitempty" doc:"session_meta.git.branch, else FindGit(cwd)"`
+	// Provenance, from session_meta.
+	Originator   string `json:"originator,omitempty" doc:"session_meta.originator: codex-tui, codex_exec, …"`
+	ThreadSource string `json:"thread_source,omitempty" doc:"session_meta.thread_source: user|subagent"`
+	CLIVersion   string `json:"cli_version,omitempty" doc:"session_meta.cli_version"`
+	Trigger      string `json:"trigger,omitempty" doc:"task_started turn_attribution.turn_trigger: user|…"`
+	// Blob ids (random ULIDs, never content hashes). A purged blob leaves a
+	// dangling id.
+	PromptBlob    string `json:"prompt_blob,omitempty" doc:"blob id of the UserMessage text"`
+	CommandBlob   string `json:"command_blob,omitempty" doc:"blob id of CommandExecution.command"`
+	AssistantBlob string `json:"assistant_blob,omitempty" doc:"blob id of task_complete.last_agent_message"`
+	RolloutPath   string `json:"rollout_path" doc:"session file the line came from"`
+}
+
 // RepoDiscoveredV1 is emitted when ingest first sees a repo_root.
 type RepoDiscoveredV1 struct {
 	Root      string `json:"root"`
@@ -184,6 +249,8 @@ func init() {
 		WithDoc("One Claude Code hook event, normalized from a spool record. Event id = spool id; occurred_at = received_at. Free text is stored in blobs."))
 	Register[ClaudeTranscriptSeenV1](TypeClaudeTranscriptSeen, 1, obs, WithStream("session:<session_id>"),
 		WithDoc("A transcript line seen by backfill (user/assistant). The turns projection uses it to fill holes not covered by hook events."))
+	Register[CodexRolloutSeenV1](TypeCodexRolloutSeen, 1, obs, WithStream("codex:<root_thread_id>"),
+		WithDoc("One relevant line of a Codex session file (session start, turn start/end/abort, cwd change, activity, prompt). Event id = hash of (thread_id, ordinal). Free text is stored in blobs."))
 	Register[RepoDiscoveredV1](TypeRepoDiscovered, 1, obs, WithStream("repo:<repo_id>"),
 		WithDoc("A git repository seen for the first time in a hook event."))
 	Register[GitCommitSeenV1](TypeGitCommitSeen, 1, obs, WithStream("repo:<repo_id>"),

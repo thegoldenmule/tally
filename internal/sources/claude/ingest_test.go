@@ -16,6 +16,7 @@ import (
 
 	"github.com/thegoldenmule/tally/internal/app"
 	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
 	"github.com/thegoldenmule/tally/internal/projections/builtin"
 	"github.com/thegoldenmule/tally/internal/projections/repos"
 	"github.com/thegoldenmule/tally/internal/projections/turns"
@@ -102,6 +103,33 @@ func normalize(t *testing.T, v any) any {
 	return out
 }
 
+// claudeByDefault sets "agent": "claude" on each decoded turn or interaction
+// that has none. The day fixtures leave the agent out, which means claude
+// (model.Agent.OrClaude); the projections store and return it explicitly.
+func claudeByDefault(v any) any {
+	list, ok := v.([]any)
+	if !ok {
+		return v
+	}
+	out := make([]any, len(list))
+	for i, x := range list {
+		m, ok := x.(map[string]any)
+		if !ok {
+			out[i] = x
+			continue
+		}
+		c := make(map[string]any, len(m)+1)
+		for k, v := range m {
+			c[k] = v
+		}
+		if _, ok := c["agent"]; !ok {
+			c["agent"] = string(model.AgentClaude)
+		}
+		out[i] = c
+	}
+	return out
+}
+
 // sortByRoot returns a copy of a decoded repo list ordered by "root".
 func sortByRoot(v any) any {
 	list, ok := v.([]any)
@@ -177,6 +205,9 @@ func TestIngestDayScenarios(t *testing.T) {
 			for field, got := range map[string]any{"turns": gotTurns, "interactions": gotInter, "repos": gotRepos} {
 				g := normalize(t, got)
 				w := want[field]
+				if field != "repos" {
+					w = claudeByDefault(w)
+				}
 				if field == "repos" {
 					// The engine canonicalizes repo order, so fixtures may list
 					// repos in any order; compare them sorted by root.

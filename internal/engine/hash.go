@@ -66,13 +66,13 @@ func inputsHash(day model.LocalDate, tz string, in model.Inputs, s model.Setting
 		w.strs(t.FilePaths)
 		w.int(t.ToolCount)
 		w.int(t.SubagentCount)
-		w.str(t.Source)
+		w.str(t.Source, string(t.Agent.OrClaude()))
 	}
 	w.int(len(in.Interactions))
 	for _, x := range in.Interactions {
 		w.str(x.SessionID)
 		w.time(x.At)
-		w.str(string(x.Kind), x.Detail, x.PromptID, x.Cwd, x.RepoID)
+		w.str(string(x.Kind), x.Detail, x.PromptID, x.Cwd, x.RepoID, string(x.Agent.OrClaude()))
 	}
 	w.int(len(in.Meetings))
 	for _, m := range in.Meetings {

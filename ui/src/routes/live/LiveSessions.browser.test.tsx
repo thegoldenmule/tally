@@ -31,6 +31,7 @@ describe('LiveSessions', () => {
           sessions={[
             {
               session_id: 's1',
+              agent: 'claude',
               surface: 'cli',
               attended: true,
               cwd: '/work/acme-api',
@@ -44,6 +45,7 @@ describe('LiveSessions', () => {
             },
             {
               session_id: 's2',
+              agent: 'claude',
               surface: 'sdk-cli',
               attended: false,
               cwd: '/work/scratch',
@@ -73,7 +75,7 @@ describe('LiveSessions', () => {
 
   it('shows the session start in the settings zone, not the browser zone (WP P5-time)', () => {
     const session = {
-      session_id: 's1', surface: 'cli', attended: true, cwd: '/w', started_at: '2026-11-03T12:00:00Z',
+      session_id: 's1', agent: 'claude' as const, surface: 'cli', attended: true, cwd: '/w', started_at: '2026-11-03T12:00:00Z',
       last_seen_at: '2026-11-03T12:00:00Z', last_hook_event: 'Stop', plugin_version: '0.3.0',
     }
     act(() => root.render(<LiveSessions sessions={[session]} now={now} tz="Asia/Kathmandu" />))

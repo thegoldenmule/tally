@@ -218,7 +218,7 @@ func (q *Queries) GetRule(ctx context.Context, id string) (Rule, error) {
 const getSession = `-- name: GetSession :one
 
 SELECT session_id, started_at, ended_at, end_reason, last_seen_at, surface, attended,
-       first_cwd, transcript_path, plugin_version_last
+       first_cwd, transcript_path, plugin_version_last, agent
 FROM sessions WHERE session_id = ?1
 `
 
@@ -237,6 +237,7 @@ func (q *Queries) GetSession(ctx context.Context, sessionID string) (Session, er
 		&i.FirstCwd,
 		&i.TranscriptPath,
 		&i.PluginVersionLast,
+		&i.Agent,
 	)
 	return i, err
 }
@@ -265,7 +266,7 @@ func (q *Queries) GetTask(ctx context.Context, id string) (Task, error) {
 const getTurn = `-- name: GetTurn :one
 
 SELECT session_id, prompt_id, started_at, ended_at, end_kind, last_heartbeat_at, repo_id, branch,
-       attended, tool_count, subagent_count, file_paths_json, cwd_changes_json, source
+       attended, tool_count, subagent_count, file_paths_json, cwd_changes_json, source, agent
 FROM turns WHERE session_id = ?1 AND prompt_id = ?2
 `
 
@@ -293,6 +294,7 @@ func (q *Queries) GetTurn(ctx context.Context, arg GetTurnParams) (Turn, error) 
 		&i.FilePathsJson,
 		&i.CwdChangesJson,
 		&i.Source,
+		&i.Agent,
 	)
 	return i, err
 }
@@ -328,9 +330,9 @@ func (q *Queries) InsertIgnoredConflict(ctx context.Context, arg InsertIgnoredCo
 }
 
 const insertInteraction = `-- name: InsertInteraction :exec
-INSERT INTO interactions (event_id, session_id, at, kind, detail, prompt_id, cwd, repo_id)
+INSERT INTO interactions (event_id, session_id, at, kind, detail, prompt_id, cwd, repo_id, agent)
 VALUES (?1, ?2, ?3, ?4, ?5,
-        ?6, ?7, ?8)
+        ?6, ?7, ?8, ?9)
 ON CONFLICT (event_id) DO NOTHING
 `
 
@@ -343,6 +345,7 @@ type InsertInteractionParams struct {
 	PromptID  string
 	Cwd       string
 	RepoID    string
+	Agent     string
 }
 
 func (q *Queries) InsertInteraction(ctx context.Context, arg InsertInteractionParams) error {
@@ -355,6 +358,7 @@ func (q *Queries) InsertInteraction(ctx context.Context, arg InsertInteractionPa
 		arg.PromptID,
 		arg.Cwd,
 		arg.RepoID,
+		arg.Agent,
 	)
 	return err
 }
@@ -362,10 +366,10 @@ func (q *Queries) InsertInteraction(ctx context.Context, arg InsertInteractionPa
 const insertTurnFact = `-- name: InsertTurnFact :exec
 
 INSERT INTO turn_facts (event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch,
-                        attended, file_paths_json)
+                        attended, file_paths_json, agent)
 VALUES (?1, ?2, ?3, ?4, ?5,
         ?6, ?7, ?8, ?9, ?10,
-        ?11)
+        ?11, ?12)
 ON CONFLICT (event_id) DO NOTHING
 `
 
@@ -381,6 +385,7 @@ type InsertTurnFactParams struct {
 	Branch        string
 	Attended      int64
 	FilePathsJson string
+	Agent         string
 }
 
 // ---------------------------------------------------------------- turn facts
@@ -397,6 +402,7 @@ func (q *Queries) InsertTurnFact(ctx context.Context, arg InsertTurnFactParams) 
 		arg.Branch,
 		arg.Attended,
 		arg.FilePathsJson,
+		arg.Agent,
 	)
 	return err
 }
@@ -604,7 +610,7 @@ func (q *Queries) ListIgnoredConflicts(ctx context.Context, date string) ([]stri
 }
 
 const listInteractionsBetween = `-- name: ListInteractionsBetween :many
-SELECT event_id, session_id, at, kind, detail, prompt_id, cwd, repo_id
+SELECT event_id, session_id, at, kind, detail, prompt_id, cwd, repo_id, agent
 FROM interactions
 WHERE at >= ?1 AND at < ?2
 ORDER BY at, session_id, event_id
@@ -633,6 +639,7 @@ func (q *Queries) ListInteractionsBetween(ctx context.Context, arg ListInteracti
 			&i.PromptID,
 			&i.Cwd,
 			&i.RepoID,
+			&i.Agent,
 		); err != nil {
 			return nil, err
 		}
@@ -756,7 +763,7 @@ func (q *Queries) ListRules(ctx context.Context) ([]Rule, error) {
 
 const listSessionsSeenAfter = `-- name: ListSessionsSeenAfter :many
 SELECT session_id, started_at, ended_at, end_reason, last_seen_at, surface, attended,
-       first_cwd, transcript_path, plugin_version_last
+       first_cwd, transcript_path, plugin_version_last, agent
 FROM sessions WHERE last_seen_at >= ?1 ORDER BY started_at, session_id
 `
 
@@ -780,6 +787,7 @@ func (q *Queries) ListSessionsSeenAfter(ctx context.Context, since string) ([]Se
 			&i.FirstCwd,
 			&i.TranscriptPath,
 			&i.PluginVersionLast,
+			&i.Agent,
 		); err != nil {
 			return nil, err
 		}
@@ -860,7 +868,7 @@ func (q *Queries) ListTasks(ctx context.Context) ([]Task, error) {
 
 const listTurnFacts = `-- name: ListTurnFacts :many
 SELECT event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch, attended,
-       file_paths_json
+       file_paths_json, agent
 FROM turn_facts
 WHERE session_id = ?1 AND prompt_id = ?2
 ORDER BY at, event_id
@@ -892,6 +900,7 @@ func (q *Queries) ListTurnFacts(ctx context.Context, arg ListTurnFactsParams) ([
 			&i.Branch,
 			&i.Attended,
 			&i.FilePathsJson,
+			&i.Agent,
 		); err != nil {
 			return nil, err
 		}
@@ -908,7 +917,7 @@ func (q *Queries) ListTurnFacts(ctx context.Context, arg ListTurnFactsParams) ([
 
 const listTurnsStartedBetween = `-- name: ListTurnsStartedBetween :many
 SELECT session_id, prompt_id, started_at, ended_at, end_kind, last_heartbeat_at, repo_id, branch,
-       attended, tool_count, subagent_count, file_paths_json, cwd_changes_json, source
+       attended, tool_count, subagent_count, file_paths_json, cwd_changes_json, source, agent
 FROM turns
 WHERE started_at >= ?1 AND started_at < ?2
 ORDER BY started_at, session_id, prompt_id
@@ -943,6 +952,7 @@ func (q *Queries) ListTurnsStartedBetween(ctx context.Context, arg ListTurnsStar
 			&i.FilePathsJson,
 			&i.CwdChangesJson,
 			&i.Source,
+			&i.Agent,
 		); err != nil {
 			return nil, err
 		}
@@ -1318,15 +1328,15 @@ func (q *Queries) UpsertRule(ctx context.Context, arg UpsertRuleParams) error {
 
 const upsertSession = `-- name: UpsertSession :exec
 INSERT INTO sessions (session_id, started_at, ended_at, end_reason, last_seen_at, surface, attended,
-                      first_cwd, transcript_path, plugin_version_last)
+                      first_cwd, transcript_path, plugin_version_last, agent)
 VALUES (?1, ?2, ?3, ?4,
         ?5, ?6, ?7, ?8,
-        ?9, ?10)
+        ?9, ?10, ?11)
 ON CONFLICT (session_id) DO UPDATE SET
   started_at = excluded.started_at, ended_at = excluded.ended_at, end_reason = excluded.end_reason,
   last_seen_at = excluded.last_seen_at, surface = excluded.surface, attended = excluded.attended,
   first_cwd = excluded.first_cwd, transcript_path = excluded.transcript_path,
-  plugin_version_last = excluded.plugin_version_last
+  plugin_version_last = excluded.plugin_version_last, agent = excluded.agent
 `
 
 type UpsertSessionParams struct {
@@ -1340,6 +1350,7 @@ type UpsertSessionParams struct {
 	FirstCwd          string
 	TranscriptPath    string
 	PluginVersionLast string
+	Agent             string
 }
 
 func (q *Queries) UpsertSession(ctx context.Context, arg UpsertSessionParams) error {
@@ -1354,6 +1365,7 @@ func (q *Queries) UpsertSession(ctx context.Context, arg UpsertSessionParams) er
 		arg.FirstCwd,
 		arg.TranscriptPath,
 		arg.PluginVersionLast,
+		arg.Agent,
 	)
 	return err
 }
@@ -1412,17 +1424,18 @@ func (q *Queries) UpsertTask(ctx context.Context, arg UpsertTaskParams) error {
 
 const upsertTurn = `-- name: UpsertTurn :exec
 INSERT INTO turns (session_id, prompt_id, started_at, ended_at, end_kind, last_heartbeat_at, repo_id,
-                   branch, attended, tool_count, subagent_count, file_paths_json, cwd_changes_json, source)
+                   branch, attended, tool_count, subagent_count, file_paths_json, cwd_changes_json, source,
+                   agent)
 VALUES (?1, ?2, ?3, ?4,
         ?5, ?6, ?7, ?8,
         ?9, ?10, ?11, ?12,
-        ?13, ?14)
+        ?13, ?14, ?15)
 ON CONFLICT (session_id, prompt_id) DO UPDATE SET
   started_at = excluded.started_at, ended_at = excluded.ended_at, end_kind = excluded.end_kind,
   last_heartbeat_at = excluded.last_heartbeat_at, repo_id = excluded.repo_id, branch = excluded.branch,
   attended = excluded.attended, tool_count = excluded.tool_count, subagent_count = excluded.subagent_count,
   file_paths_json = excluded.file_paths_json, cwd_changes_json = excluded.cwd_changes_json,
-  source = excluded.source
+  source = excluded.source, agent = excluded.agent
 `
 
 type UpsertTurnParams struct {
@@ -1440,6 +1453,7 @@ type UpsertTurnParams struct {
 	FilePathsJson   string
 	CwdChangesJson  string
 	Source          string
+	Agent           string
 }
 
 func (q *Queries) UpsertTurn(ctx context.Context, arg UpsertTurnParams) error {
@@ -1458,6 +1472,7 @@ func (q *Queries) UpsertTurn(ctx context.Context, arg UpsertTurnParams) error {
 		arg.FilePathsJson,
 		arg.CwdChangesJson,
 		arg.Source,
+		arg.Agent,
 	)
 	return err
 }

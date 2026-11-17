@@ -176,7 +176,7 @@ function idleThreshold(day: DayModel): number {
  * logs its main repo's history too), and a copy from outside a worktree wins.
  */
 function onePerSha(cs: readonly CommitMarker[], day: DayModel, repos: readonly RepoRef[] | undefined): CommitMarker[] {
-  const inWorktree = (c: CommitMarker) => isWorktree(commitRepoRoot(c, day.lanes.claude, repos) ?? '')
+  const inWorktree = (c: CommitMarker) => isWorktree(commitRepoRoot(c, day.lanes.agents, repos) ?? '')
   const bySha = new Map<string, CommitMarker>()
   for (const c of cs) {
     const prev = bySha.get(c.sha)
@@ -194,7 +194,7 @@ export function dayCommits(day: DayModel, cat: Catalog): TLBlock[] {
   return onePerSha(day.lanes.commits, day, cat.repos)
     .map((c) => {
       const at = t(c.at)
-      const lane = day.lanes.claude.find((l) => l.key === c.repo_id)
+      const lane = day.lanes.agents.find((l) => l.key === c.repo_id)
       const repo = cat.repos?.find((r) => r.id === c.repo_id)
       const name = lane ? laneProjectName(lane) : repo ? repoProjectName(repo) : undefined
       return {
@@ -269,31 +269,31 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
   // 2. One lane per repo or folder with Claude activity, Claude Code worktrees folded in: its
   // activity (merged across the attribution keys in that folder) as spans, with the folder's
   // commits as their evidence. Commits in a folder without Claude activity have no lane.
-  type Group = { name: string; root?: string; claude: ActivityLane[]; commits: CommitMarker[]; repoRoots: string[] }
+  type Group = { name: string; root?: string; agents: ActivityLane[]; commits: CommitMarker[]; repoRoots: string[] }
   const groups = new Map<string, Group>()
-  for (const lane of day.lanes.claude) {
+  for (const lane of day.lanes.agents) {
     const key = laneGroupKey(lane)
     let g = groups.get(key)
-    if (!g) groups.set(key, (g = { name: laneProjectName(lane), root: laneRoot(lane) ? key : undefined, claude: [], commits: [], repoRoots: [] }))
-    g.claude.push(lane)
+    if (!g) groups.set(key, (g = { name: laneProjectName(lane), root: laneRoot(lane) ? key : undefined, agents: [], commits: [], repoRoots: [] }))
+    g.agents.push(lane)
   }
   const repos = cat.repos
-  const rootOf = (c: CommitMarker) => commitRepoRoot(c, day.lanes.claude, repos)
+  const rootOf = (c: CommitMarker) => commitRepoRoot(c, day.lanes.agents, repos)
   for (const c of day.lanes.commits) {
     // A commit whose repo is unknown (or still loading), or in a folder without Claude activity, is left out.
-    const place = commitPlace(c, day.lanes.claude, repos)
+    const place = commitPlace(c, day.lanes.agents, repos)
     const g = place ? groups.get(place.group) : undefined
     if (!g) continue
     g.commits.push(c)
     const root = rootOf(c)
-    if (root && !g.claude.some((l) => l.key === c.repo_id) && !g.repoRoots.includes(normPath(root))) g.repoRoots.push(normPath(root))
+    if (root && !g.agents.some((l) => l.key === c.repo_id) && !g.repoRoots.includes(normPath(root))) g.repoRoots.push(normPath(root))
   }
   const labels = disambiguate(new Map([...groups].map(([k, g]) => [k, { name: g.name, root: g.root }])))
   ;[...groups].forEach(([key, g], i) => {
     const id = `project:${key}`
     const name = labels.get(key) ?? g.name
     const colour = i % 6
-    const turns: TLBlock[] = g.claude.flatMap((lane) => {
+    const turns: TLBlock[] = g.agents.flatMap((lane) => {
       const worktree = lane.repo_root ?? dirOfKey(lane.key)
       const where = worktree && isWorktree(worktree) ? `${name} (worktree ${baseName(worktree)})` : name
       // A turn cut at a cwd change can leave two blocks of one prompt in a lane: the later ones
@@ -336,7 +336,7 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
           }
         })
     })
-    const attention = g.claude.flatMap((lane) => lane.blocks.filter((b) => b.kind === 'attention'))
+    const attention = g.agents.flatMap((lane) => lane.blocks.filter((b) => b.kind === 'attention'))
     const commits: TLBlock[] = onePerSha(g.commits, day, repos).map((c) => {
       const at = t(c.at)
       return {
@@ -358,7 +358,7 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
     })
     commits.sort(byStart)
     const spans = spanBlocks(turns, attention, commits, { name, laneId: id, colour, idle }, day.conflicts, cat, tz)
-    const paths = [...new Set([...g.claude.map((l) => laneRoot(l) ?? l.label), ...g.repoRoots])]
+    const paths = [...new Set([...g.agents.map((l) => laneRoot(l) ?? l.label), ...g.repoRoots])]
     lanes.push({
       id,
       kind: 'project',

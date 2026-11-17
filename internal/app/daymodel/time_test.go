@@ -123,7 +123,7 @@ func TestHookTurnsAcrossMidnight(t *testing.T) {
 		}
 		dms = append(dms, dm)
 		per[date] = map[string]edge{}
-		for _, ln := range dm.Lanes.Claude {
+		for _, ln := range dm.Lanes.Agents {
 			for _, blk := range ln.Blocks {
 				if blk.Start.Before(dm.Start) || blk.End.After(dm.End) || !blk.Start.Before(blk.End) {
 					t.Errorf("%s: block %v–%v outside [%v, %v)", date, blk.Start, blk.End, dm.Start, dm.End)
@@ -207,6 +207,9 @@ func TestLiveIgnoresFactsStampedAfterNow(t *testing.T) {
 	for _, s := range lm.Sessions {
 		if s.SessionID == first.SessionID {
 			found = s.CurrentTurn != nil && s.CurrentTurn.PromptID == first.PromptID
+		}
+		if s.Agent != model.AgentClaude {
+			t.Errorf("session %s: agent %q, want claude", s.SessionID, s.Agent)
 		}
 	}
 	if !found {
