@@ -167,10 +167,14 @@ func (s *Service) SetMCP(ctx context.Context, register, replace bool) error {
 	return cliErr(s.CLI.Unregister(ctx))
 }
 
-// cliErr maps a vanished codex executable to system.ErrCodexCLIMissing.
+// cliErr maps a vanished codex executable to system.ErrCodexCLIMissing and
+// another process holding the Codex lock to system.ErrCodexBusy.
 func cliErr(err error) error {
-	if errors.Is(err, codexcli.ErrCLINotFound) {
+	switch {
+	case errors.Is(err, codexcli.ErrCLINotFound):
 		return fmt.Errorf("%w: %v", system.ErrCodexCLIMissing, err)
+	case errors.Is(err, codexcli.ErrBusy):
+		return fmt.Errorf("%w: %v", system.ErrCodexBusy, err)
 	}
 	return err
 }
