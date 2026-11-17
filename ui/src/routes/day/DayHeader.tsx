@@ -51,7 +51,8 @@ export function DayHeader(p: DayHeaderProps) {
   const today = useLocalToday(day.timezone)
 
   return (
-    <div className="flex flex-col gap-2 border-b px-4 py-3">
+    // A container: the narrow-width variants (@2xl:, @3xl:) follow the header's own width.
+    <div className="@container flex flex-col gap-2 border-b px-4 py-3">
       {/* The rows may wrap with the window's width, but never with the day's state: each item has
           one footprint (the status badge one width, the Ready badge's place kept while hidden). */}
       <div className="flex flex-wrap items-center gap-2">
@@ -174,23 +175,25 @@ export function DayHeader(p: DayHeaderProps) {
           Export
         </Button>
       </div>
-      {/* The status line: review mode's bar, or the approved notice and the totals; then the last export.
-          One line of fixed height that never wraps, so none of it can push the timeline down:
-          whatever does not fit is cut off, with the full text on hover. */}
-      <div className="flex h-8 min-w-0 items-center gap-3 overflow-hidden text-sm whitespace-nowrap">
+      {/* The status line: review mode's bar, or the approved notice and the totals; then the last
+          export. One line of fixed height that never wraps, so none of it can push the timeline
+          down. Buttons never shrink; the text around them does (cut with an ellipsis, the full
+          text on hover), and in a header narrower than @3xl the export path gives way to review mode's bar. */}
+      <div className="flex h-8 min-w-0 items-center gap-3 overflow-hidden text-sm whitespace-nowrap" data-testid="status-line">
         {p.review ? (
           <ReviewBar day={day} unresolved={p.unresolved} actions={actions} pending={p.settling} onExit={() => p.onReview(false)} />
         ) : (
           <>
             {approved && (
               <div className="flex shrink-0 items-center gap-2 text-muted-foreground" data-testid="approved-banner">
-                <span>This day is approved. Reopen it to make changes.</span>
+                <span className="@2xl:hidden">Approved.</span>
+                <span className="hidden @2xl:inline">This day is approved. Reopen it to make changes.</span>
                 <Button size="xs" variant="outline" isDisabled={actions.busy} onPress={() => void actions.reopen()}>
                   Reopen day
                 </Button>
               </div>
             )}
-            <p className="shrink-0 tabular-nums" data-testid="day-total">
+            <p className="min-w-16 truncate tabular-nums" data-testid="day-total" title={totalsText(day)}>
               <span className="font-medium">{formatHours(day.totals.entry_seconds)}</span> tracked
               {day.totals.proposed_seconds > 0 && <span className="text-muted-foreground"> · {formatHours(day.totals.proposed_seconds)} suggested</span>}
               {day.totals.gap_seconds > 0 && <span className="text-muted-foreground"> · {formatHours(day.totals.gap_seconds)} gaps</span>}
@@ -198,7 +201,7 @@ export function DayHeader(p: DayHeaderProps) {
             {projects.length > 0 && (
               <ul
                 aria-label="Per-project totals"
-                className="min-w-0 truncate text-xs text-muted-foreground tabular-nums"
+                className="min-w-0 shrink-[2] truncate text-xs text-muted-foreground tabular-nums"
                 title={projects.map((b) => `${keyLabel({ project_id: b.project_id, billable: false }, p.catalog)} ${formatHours(b.entry_seconds)}`).join(', ')}
               >
                 {projects.map((b) => (
@@ -211,7 +214,12 @@ export function DayHeader(p: DayHeaderProps) {
           </>
         )}
         {actions.exported && (
-          <p className="ml-auto max-w-[45%] min-w-0 shrink truncate text-xs text-muted-foreground" role="status" data-testid="export-path" title={actions.exported.artifact}>
+          <p
+            className={cn('ml-auto max-w-[40%] min-w-16 truncate text-xs text-muted-foreground', p.review && 'hidden @3xl:block')}
+            role="status"
+            data-testid="export-path"
+            title={actions.exported.artifact}
+          >
             {actions.exported.reused ? 'Already exported: ' : 'Exported to '}
             <code>{actions.exported.artifact}</code>
           </p>
@@ -219,4 +227,16 @@ export function DayHeader(p: DayHeaderProps) {
       </div>
     </div>
   )
+}
+
+/** The day's totals as one line of text, for the totals' hover. */
+function totalsText(day: DayModel): string {
+  const t = day.totals
+  return [
+    `${formatHours(t.entry_seconds)} tracked`,
+    t.proposed_seconds > 0 ? `${formatHours(t.proposed_seconds)} suggested` : '',
+    t.gap_seconds > 0 ? `${formatHours(t.gap_seconds)} gaps` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
 }
