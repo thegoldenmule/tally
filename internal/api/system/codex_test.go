@@ -85,6 +85,7 @@ func TestCodexIntegration(t *testing.T) {
 		{system.ErrCodexCLIMissing, http.StatusFailedDependency, `"code":"codex_cli_missing"`},
 		{fmt.Errorf("%w (/opt/x)", system.ErrCodexForeign), http.StatusConflict, `"code":"codex_mcp_foreign"`},
 		{errors.New("codexcli: codex mcp add: exit status 1"), http.StatusFailedDependency, `"code":"codex_action_failed"`},
+		{fmt.Errorf("%w: lock held", system.ErrCodexBusy), http.StatusConflict, "another Codex action is running"},
 	} {
 		f.err = c.err
 		resp := api.Post("/api/integrations/codex/mcp", map[string]any{"action": "register"})

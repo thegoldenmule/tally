@@ -218,6 +218,9 @@ var (
 	// ErrCodexForeign: Codex has a server named tally that is not this
 	// install's, and the request did not ask to replace it (409).
 	ErrCodexForeign = errors.New("codex has an MCP server named tally that is not this install's")
+	// ErrCodexBusy: another tally process (such as `tally codex mcp on`)
+	// holds the Codex lock (409).
+	ErrCodexBusy = errors.New("another tally process is changing Codex's MCP servers")
 )
 
 // Problem codes of the Codex actions.
@@ -321,6 +324,8 @@ func (h *handlers) setCodexMCP(ctx context.Context, in *CodexMCPInput) (*CodexSt
 				"the codex CLI was not found; install Codex, then register tally's MCP server here or with `tally codex mcp on`")
 		case errors.Is(err, ErrCodexForeign):
 			return nil, newCodedError(http.StatusConflict, CodeCodexForeign, err.Error())
+		case errors.Is(err, ErrCodexBusy):
+			return nil, huma.Error409Conflict("another Codex action is running")
 		}
 		return nil, newCodedError(http.StatusFailedDependency, CodeCodexActionFailed, err.Error())
 	}
