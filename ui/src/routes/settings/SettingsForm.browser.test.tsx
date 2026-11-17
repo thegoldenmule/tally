@@ -46,6 +46,22 @@ describe('SettingsForm', () => {
     await expect.element(save()).toBeDisabled()
   })
 
+  it('labels meeting precedence after agents and saves the stored value', async () => {
+    mount()
+    const sel = page.getByLabelText('Meeting precedence')
+    const options = Array.from((sel.element() as HTMLSelectElement).querySelectorAll('option'), (o) => [o.value, o.textContent])
+    expect(options).toEqual([
+      ['meeting_over_claude', 'Meeting over agent'],
+      ['claude_over_meeting', 'Agent over meeting'],
+      ['conflict', 'conflict'],
+    ])
+    const other = settings.meeting_precedence === 'claude_over_meeting' ? 'meeting_over_claude' : 'claude_over_meeting'
+    await sel.selectOptions(other)
+    await save().click()
+    await vi.waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+    expect(onSave.mock.calls[0][0]).toEqual({ meeting_precedence: other })
+  })
+
   it('validates as you type and saves the typed values', async () => {
     mount()
     const grid = page.getByLabelText('Grid')

@@ -3,6 +3,7 @@ import type { Conflict, DayModel, Entry, ProjectKey } from '@/api/types'
 import type { ConflictParty as Party } from '@/timeline/commands'
 import { parseInstant } from '@/lib/intervals'
 import { formatDuration, formatRange } from '@/lib/time'
+import { agentsOf, agentsText } from '@/lib/agents'
 import { entryProjectLabel, keyLabel, type Catalog } from '@/timeline/model'
 
 /** How many recent projects the gap popover offers. */
@@ -29,11 +30,20 @@ export function recentKeys(days: DayModel[], catalog: Catalog, limit = RECENT_LI
   return out
 }
 
-/** Human name of a conflict kind. */
-export function conflictKindText(kind: Conflict['kind']): string {
+/**
+ * The coding agents of a conflict's sessions in the day's lanes ("Claude", "Codex" or "Claude and
+ * Codex"); Claude when none of its sessions is in the lanes.
+ */
+export function conflictAgentsText(c: Pick<Conflict, 'session_ids'>, day: Pick<DayModel, 'lanes'>): string {
+  const ids = new Set(c.session_ids)
+  return agentsText(agentsOf(day.lanes.agents.flatMap((l) => l.blocks.filter((b) => ids.has(b.session_id)).map((b) => b.agent))))
+}
+
+/** Human name of a conflict kind; `agents` names who was prompted during a meeting (default Claude). */
+export function conflictKindText(kind: Conflict['kind'], agents = 'Claude'): string {
   switch (kind) {
     case 'multitasking':
-      return 'Claude during a meeting'
+      return `${agents} during a meeting`
     case 'overlap':
       return 'Overlapping entries'
     case 'fragmented':

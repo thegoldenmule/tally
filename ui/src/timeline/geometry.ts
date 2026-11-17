@@ -1,5 +1,5 @@
 // Time <-> position maths for the horizontal axis, row packing for overlapping blocks, and the
-// merging of a project lane's Claude turns into spans.
+// merging of a project lane's agent turns into spans.
 import type { DayModel } from '@/api/types'
 import { grid, intersect, parseInstant, type Instant, type Interval } from '@/lib/intervals'
 import { clockText, fromWallClock } from '@/lib/time'

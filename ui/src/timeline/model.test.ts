@@ -8,7 +8,7 @@ import { parseInstant } from '@/lib/intervals'
 import { scenarios } from '@/mocks/fixtures'
 import { buildLanes, type Catalog, type TLBlock } from './model'
 import type { RepoRef } from './projectLanes'
-import { evidenceFor, ruleFrom, withTurns } from './SelectionPanel'
+import { evidenceFor, proposalEvidence, ruleFrom, withTurns } from './SelectionPanel'
 
 const TREX = '/Users/x/projects/oci/trex-pilot'
 const WT4 = `${TREX}/.claude/worktrees/lmt-4`
@@ -53,9 +53,9 @@ describe('buildLanes project lanes', () => {
 
   it('has one lane per folder with Claude activity, in first-appearance order, and none for commits alone', () => {
     expect(lanes.map((l) => l.id)).toEqual(['calendar', `project:${TREX}`, 'project:/src/acme-api', 'suggested', 'timesheet'])
-    expect(projects.map((l) => [l.label, l.a11yLabel, l.badge, l.colour])).toEqual([
-      ['trex-pilot', 'Claude activity in trex-pilot', 'claude', 0],
-      ['acme-api', 'Claude activity in acme-api', 'claude', 1],
+    expect(projects.map((l) => [l.label, l.a11yLabel, l.agents, l.colour])).toEqual([
+      ['trex-pilot', 'Claude activity in trex-pilot', ['claude'], 0],
+      ['acme-api', 'Claude activity in acme-api', ['claude'], 1],
     ])
     // acme-web only has a commit that day: no lane, and in no span.
     expect(lanes.flatMap((l) => l.blocks.flatMap((b) => [b, ...(b.commits ?? [])])).some((b) => b.id.includes('ccccccc3'))).toBe(false)
@@ -650,5 +650,54 @@ describe('evidence for an entry', () => {
   it('names an unknown repo’s commit without a repo', () => {
     const ev = evidenceFor({ start: parseInstant(at('16:00')), end: parseInstant(at('16:30')) }, lanes, day, catalog)
     expect(ev.map((b) => b.label)).toEqual([expect.stringMatching(/^Commit ccccccc: subject ccccccc3, /)])
+  })
+})
+
+describe('buildLanes agents (Claude and Codex)', () => {
+  const codex = (start: string, end: string, session: string): ActivityBlock => ({ ...turn(start, end, session), agent: 'codex' })
+
+  it('names a Codex-only lane, its spans and turns after Codex', () => {
+    const [lane] = projectLanes(withLanes([dirLane(TREX, [codex('2026-11-02T15:00:00Z', '2026-11-02T15:30:00Z', 'c1')])], []))
+    expect([lane.a11yLabel, lane.agents]).toEqual(['Codex activity in trex-pilot', ['codex']])
+    const span = lane.blocks[0]
+    expect(span.agents).toEqual(['codex'])
+    expect(span.roleDescription).toBe('Codex activity')
+    expect(span.label).toMatch(/^Codex activity in trex-pilot, /)
+    expect(span.turns!.map((b) => [b.roleDescription, b.agents])).toEqual([['Codex turn', ['codex']]])
+    expect(span.turns![0].label).toMatch(/^Codex turn in trex-pilot, /)
+  })
+
+  it('gives a lane and a span both agents when Claude and Codex worked in one project at once', () => {
+    const [lane] = projectLanes(
+      withLanes(
+        [dirLane(TREX, [codex('2026-11-02T15:00:00Z', '2026-11-02T15:30:00Z', 'c1')]), dirLane(WT4, [turn('2026-11-02T15:10:00Z', '2026-11-02T15:40:00Z', 's1')])],
+        [],
+      ),
+    )
+    expect([lane.a11yLabel, lane.agents]).toEqual(['Claude and Codex activity in trex-pilot', ['claude', 'codex']])
+    expect(lane.blocks).toHaveLength(1)
+    const span = lane.blocks[0]
+    expect([span.agents, span.roleDescription]).toEqual([['claude', 'codex'], 'Claude and Codex activity'])
+    expect(span.turns!.map((b) => b.roleDescription).sort()).toEqual(['Claude turn', 'Codex turn'])
+  })
+
+  it('keeps Claude-only wording for a Claude-only lane', () => {
+    const [lane] = projectLanes(withLanes([dirLane(TREX, [turn('2026-11-02T15:00:00Z', '2026-11-02T15:30:00Z', 's1')])], []))
+    expect([lane.a11yLabel, lane.agents, lane.blocks[0].roleDescription, lane.blocks[0].agents]).toEqual([
+      'Claude activity in trex-pilot',
+      ['claude'],
+      'Claude activity',
+      ['claude'],
+    ])
+  })
+
+  it('names a suggestion’s turn evidence after the agent of its session', () => {
+    const codexDay = scenarios['codex-alone'].day
+    const items = codexDay.proposals.flatMap((p) => proposalEvidence(p, codexDay))
+    expect(items.filter((i) => !i.text.startsWith('Commit')).every((i) => i.text.startsWith('Codex turn: '))).toBe(true)
+    const claudeDay = scenarios['meeting-overlap'].day
+    const claudeItems = claudeDay.proposals.flatMap((p) => proposalEvidence(p, claudeDay)).filter((i) => i.text.includes(' turn: '))
+    expect(claudeItems.length).toBeGreaterThan(0)
+    expect(claudeItems.every((i) => i.text.startsWith('Claude turn: '))).toBe(true)
   })
 })

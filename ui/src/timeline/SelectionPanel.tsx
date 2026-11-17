@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { overlaps, parseInstant, type Instant, type Interval } from '@/lib/intervals'
+import { agentName } from '@/lib/agents'
 import { clockValue, formatClock, formatClockAt, formatDuration, formatInputTime, formatRange, fromWallClock, isAmbiguousClock, parseClockText, wallClockCandidates, zoneAbbrev } from '@/lib/time'
 import type { DayCommands } from './commands'
 import { entryInterval } from './entryOps'
@@ -290,21 +291,24 @@ function evidenceItems(blocks: TLBlock[], within?: Interval) {
   }))
 }
 
-function proposalEvidence(p: Proposal) {
+export function proposalEvidence(p: Proposal, day: DayModel) {
+  // A turn's ref is "<session_id>/<prompt_id>"; its agent is that session's in the day's lanes.
+  const agentOf = new Map(day.lanes.agents.flatMap((l) => l.blocks.map((b) => [b.session_id, b.agent] as const)))
   return p.evidence.map((e: Evidence, i) => ({
     key: `${e.ref}-${i}`,
-    text: `${evidenceKind(e.kind)}: ${e.label ?? e.ref}`,
+    text: `${evidenceKind(e, agentOf)}: ${e.label ?? e.ref}`,
     detail: e.seconds ? formatDuration(e.seconds * 1000) : undefined,
   }))
 }
 
-function evidenceKind(k: Evidence['kind']) {
-  return k === 'turn' ? 'Claude turn' : k === 'meeting' ? 'Meeting' : 'Commit'
+function evidenceKind(e: Evidence, agentOf: ReadonlyMap<string, string>) {
+  if (e.kind === 'turn') return `${agentName(agentOf.get(e.ref.split('/')[0]))} turn`
+  return e.kind === 'meeting' ? 'Meeting' : 'Commit'
 }
 
 /**
  * Builds a rule matching the strongest evidence of a block, or undefined when none fits. The
- * longest Claude turn (spans count as their turns) wins, by its own attribution key (a project
+ * longest agent turn (spans count as their turns) wins, by its own attribution key (a project
  * lane can merge several keys):
  * `dir:<path>` gives a `dir` rule and anything else a `repo` rule. A worktree's key would go dead
  * with the worktree, so the rule targets the project it belongs to: the folder without the
@@ -593,7 +597,7 @@ function EvidencePanel(p: SelectionPanelProps & { block: TLBlock; onRemember: On
               <h3 id="evidence-h" className="text-xs font-semibold">
                 Why this suggestion
               </h3>
-              <EvidenceList items={proposalEvidence(b.ref as Proposal)} />
+              <EvidenceList items={proposalEvidence(b.ref as Proposal, p.day)} />
             </section>
           )}
           {b.kind === 'span' && (

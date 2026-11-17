@@ -11,7 +11,7 @@ import { parseInstant } from '@/lib/intervals'
 import { formatRange } from '@/lib/time'
 import type { ConflictParty, ConflictResolution, DayCommands } from '@/timeline/commands'
 import type { Catalog } from '@/timeline/model'
-import { conflictKindText, conflictParties } from './dayItems'
+import { conflictAgentsText, conflictKindText, conflictParties } from './dayItems'
 
 /** Props of {@link ConflictsDrawer}. */
 export interface ConflictsDrawerProps {
@@ -81,7 +81,7 @@ export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, bus
                 <p id={titleId} className="flex items-center gap-1 font-medium">
                   <TriangleAlertIcon aria-hidden className="size-4 shrink-0 text-conflict" />
                   <span>
-                    Conflict: {conflictKindText(c.kind)}, <span className="tabular-nums">{when}</span>
+                    Conflict: {conflictKindText(c.kind, conflictAgentsText(c, day))}, <span className="tabular-nums">{when}</span>
                   </span>
                 </p>
                 {c.detail && <p className="text-xs text-muted-foreground">{c.detail}</p>}
