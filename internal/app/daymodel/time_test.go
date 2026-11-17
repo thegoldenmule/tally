@@ -216,3 +216,55 @@ func TestLiveIgnoresFactsStampedAfterNow(t *testing.T) {
 		t.Fatalf("mid-turn: the turn whose Stop is still ahead must be current: %+v", lm.Sessions)
 	}
 }
+
+// TestLiveCodexSessions: Codex sessions are listed with agent codex, the
+// newest line's kind and the newest root-thread cwd; a turn is current from
+// its turn_started until its turn_completed or turn_aborted.
+func TestLiveCodexSessions(t *testing.T) {
+	root, err := scenario.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc, err := scenario.Load(filepath.Join(root, "codex-alone"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := load(t, sc)
+	ts := sc.Inputs.Turns // tui turns 1–3, then the exec session's turn
+	if len(ts) != 4 || ts[1].EndKind != model.TurnEndInterrupted {
+		t.Fatalf("test premise: %+v", ts)
+	}
+	var now time.Time
+	b := &daymodel.Builder{DB: d.ReadDB(), UpdateSource: model.UpdateSourceOff, Now: func() time.Time { return now }}
+	ctx := context.Background()
+	live := func() map[string]model.LiveSession {
+		t.Helper()
+		lm, err := b.Live(ctx, d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]model.LiveSession{}
+		for _, s := range lm.Sessions {
+			out[s.SessionID] = s
+		}
+		return out
+	}
+
+	now = ts[1].PromptAt.Add(5 * time.Minute) // inside the interrupted turn
+	ss := live()
+	tui, ok := ss[ts[1].SessionID]
+	if len(ss) != 1 || !ok || tui.Agent != model.AgentCodex || tui.CurrentTurn == nil || tui.CurrentTurn.PromptID != ts[1].PromptID ||
+		tui.Surface != "codex-tui" || !tui.Attended || tui.LastHookEvent == "" || tui.Cwd != "/Users/me/src/acme-web" ||
+		tui.RepoName != "acme-web" || tui.Branch != "main" {
+		t.Fatalf("mid-turn: %+v", ss)
+	}
+	now = ts[1].EndedAt.Add(time.Minute) // after turn_aborted: no current turn
+	if s := live()[ts[1].SessionID]; s.CurrentTurn != nil {
+		t.Fatalf("after the abort: %+v", s.CurrentTurn)
+	}
+	now = ts[3].PromptAt.Add(time.Minute) // the exec session's turn
+	ex, ok := live()[ts[3].SessionID]
+	if !ok || ex.Agent != model.AgentCodex || ex.Attended || ex.Surface != "codex_exec" || ex.CurrentTurn == nil || ex.Cwd != "/Users/me/notes" {
+		t.Fatalf("exec session: %+v", ex)
+	}
+}
