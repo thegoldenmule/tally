@@ -64,10 +64,10 @@ test.describe('the scrolling day', () => {
       return b.x + b.width
     }
     const visibleRight = () => scroller.evaluate((el) => el.getBoundingClientRect().left + el.clientWidth)
-    // The fixture day is in Chicago: 8 am is 14:00Z, 5 pm 23:00Z. Each sits 32 px inside its edge,
+    // The fixture day is in Chicago: 8 am is 14:00Z, 5 pm 23:00Z. Each sits 48 px inside its edge,
     // clear of the 24 px auto-scroll zones.
-    expect(Math.abs((await xAt(page, '2026-11-02T14:00:00Z')) - ((await visibleLeft()) + 32))).toBeLessThan(2)
-    expect(Math.abs((await xAt(page, '2026-11-02T23:00:00Z')) - ((await visibleRight()) - 32))).toBeLessThan(2)
+    expect(Math.abs((await xAt(page, '2026-11-02T14:00:00Z')) - ((await visibleLeft()) + 48))).toBeLessThan(2)
+    expect(Math.abs((await xAt(page, '2026-11-02T23:00:00Z')) - ((await visibleRight()) - 48))).toBeLessThan(2)
     expect(await page.locator('[data-hour]').allTextContents()).toHaveLength(24)
 
     // Scrolling to the evening keeps the lane headers where they were.

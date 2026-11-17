@@ -363,9 +363,9 @@ describe('project lanes', () => {
 
 describe('horizontal scroll', () => {
   // The fixture day is in Chicago (CST, UTC-6): 8 am is 14:00Z and 5 pm is 23:00Z. At 8 am–5 pm
-  // the workday fills the visible track less a 32 px margin at each end (clear of the 24 px
-  // auto-scroll zones), and the day opens with 8 am 32 px inside the left edge.
-  const MARGIN = 32
+  // the workday fills the visible track less a 48 px margin at each end (twice the 24 px
+  // auto-scroll zones), and the day opens with 8 am 48 px inside the left edge.
+  const MARGIN = 48
   const scroller = () => host.querySelector<HTMLElement>('[data-testid="timeline-scroller"]')!
   /** The part of the track in sight, in client x: right of the lane headers. */
   const visible = () => ({
@@ -436,19 +436,50 @@ describe('horizontal scroll', () => {
     expect(Math.abs(xOf('2026-11-02T14:00:00Z') - (visible().left + MARGIN))).toBeLessThan(1)
   })
 
-  it('counts the blocks out of sight at each end, and a press on the count scrolls there', async () => {
-    render({ ...day, entries: [...day.entries, late] })
-    const after = () => host.querySelector<HTMLElement>('[data-testid="offscreen-after"]')
+  const after = () => host.querySelector<HTMLElement>('[data-testid="offscreen-after"]')
+  const before = () => host.querySelector<HTMLElement>('[data-testid="offscreen-before"]')
+
+  it('counts the blocks out of sight at each end from the first paint, and a press on the count scrolls there', () => {
+    // A fresh day view: the counts are right before any scroll event.
+    remount({ ...day, entries: [...day.entries, late] })
     expect(after()?.textContent).toBe('1 ›')
     expect(after()?.getAttribute('aria-hidden')).toBe('true')
-    expect(host.querySelector('[data-testid="offscreen-before"]')).toBeNull()
+    expect(before()).toBeNull()
+    // Clear of the 5 pm label.
+    expect(after()!.getBoundingClientRect().left).toBeGreaterThan(host.querySelector('[data-hour="5 pm"]')!.getBoundingClientRect().right)
     act(() => after()!.click())
     const r = host.querySelector('[data-block-id="entry:late"]')!.getBoundingClientRect()
     expect(r.left).toBeGreaterThanOrEqual(visible().left)
     expect(r.right).toBeLessThanOrEqual(visible().right)
-    // The counts follow the scroll.
-    await vi.waitFor(() => expect(after()).toBeNull())
-    expect(Number(host.querySelector('[data-testid="offscreen-before"]')?.textContent?.slice(2))).toBeGreaterThan(0)
+    expect(after()).toBeNull()
+    expect(Number(before()?.textContent?.slice(2))).toBeGreaterThan(0)
+  })
+
+  it('does not count a block that reaches into sight at the left edge', () => {
+    const entry = host.querySelector<HTMLElement>(`[data-block-id="${ENTRY}"]`)!
+    scrollTo('2026-11-02T19:37:00Z') // 1:37 pm: the 1–2 pm entry overlaps the left edge
+    act(() => void scroller().dispatchEvent(new Event('scroll')))
+    expect(entry.getBoundingClientRect().left).toBeLessThan(visible().left)
+    expect(entry.getBoundingClientRect().right).toBeGreaterThan(visible().left)
+    // Every block (gaps aside) wholly left of the edge, and no other.
+    const left = visible().left
+    const wholly = Array.from(host.querySelectorAll<HTMLElement>('[data-block-id]')).filter(
+      (el) => el.dataset.kind !== 'gap' && el.getBoundingClientRect().right <= left + 0.5,
+    )
+    expect(wholly.length).toBeGreaterThan(0)
+    expect(before()?.textContent).toBe(`‹ ${wholly.length}`)
+  })
+
+  it('a press on a count leaves focus, and a keyboard grab, where they were', async () => {
+    render({ ...day, entries: [...day.entries, late] })
+    const entry = host.querySelector<HTMLElement>(`[data-block-id="${ENTRY}"]`)!
+    act(() => entry.focus())
+    await userEvent.keyboard('{Enter}')
+    expect(entry.getAttribute('aria-label')).toMatch(/grabbed/)
+    await userEvent.click(after()!)
+    expect(document.activeElement).toBe(entry)
+    expect(entry.getAttribute('aria-label')).toMatch(/grabbed/)
+    await userEvent.keyboard('{Escape}')
   })
 
   it('keeps the lane headers in place, on top, while the axis and tracks scroll under them', () => {
@@ -534,6 +565,51 @@ describe('horizontal scroll', () => {
     expect(Math.abs(xOf(end) - edge)).toBeLessThan(40)
   })
 
+  it('a new press that starts in an edge zone does not inherit the last press\'s arming', async () => {
+    const y = midY(timesheet())
+    const sc = scroller()
+    const edge = visible().right - 2
+    // First press: armed (outside, then in the zone), released at once.
+    pointer('pointerdown', timesheet(), xOf('2026-11-02T22:10:00Z'), y)
+    pointer('pointermove', tracks(), xOf('2026-11-02T22:40:00Z'), y)
+    pointer('pointermove', tracks(), edge, y)
+    pointer('pointerup', tracks(), edge, y)
+    const at = sc.scrollLeft
+    // Second press, in the zone from the start.
+    pointer('pointerdown', timesheet(), edge, y)
+    pointer('pointermove', tracks(), edge - 10, y)
+    pointer('pointermove', tracks(), edge, y)
+    await sleep(600)
+    expect(sc.scrollLeft).toBe(at)
+    pointer('pointerup', tracks(), edge, y)
+  })
+
+  it('leaving an edge zone restarts its dwell', async () => {
+    // A controlled clock for the dwell (performance.now): real frames, fake time.
+    let clock = 1_000_000
+    const spy = vi.spyOn(performance, 'now').mockImplementation(() => clock)
+    try {
+      const y = midY(timesheet())
+      const sc = scroller()
+      const at = sc.scrollLeft
+      const edge = visible().right - 2
+      pointer('pointerdown', timesheet(), xOf('2026-11-02T22:10:00Z'), y)
+      pointer('pointermove', tracks(), xOf('2026-11-02T22:40:00Z'), y)
+      pointer('pointermove', tracks(), edge, y) // in the zone at t
+      clock += 150
+      pointer('pointermove', tracks(), xOf('2026-11-02T22:40:00Z'), y) // out at t + 150
+      pointer('pointermove', tracks(), edge, y) // back in at t + 150
+      clock += 150 // t + 300: 300 ms since the first entry, but only 150 since this one
+      await sleep(150)
+      expect(sc.scrollLeft).toBe(at)
+      clock += 150 // 300 ms since this entry
+      await vi.waitFor(() => expect(sc.scrollLeft).toBeGreaterThan(at))
+      pointer('pointerup', tracks(), edge, y)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it('scrolls while a drag is held at the left edge', async () => {
     const y = midY(timesheet())
     const sc = scroller()
@@ -572,6 +648,22 @@ describe('horizontal scroll', () => {
     const r = el().getBoundingClientRect()
     expect(r.left).toBeGreaterThanOrEqual(visible().left)
     expect(r.right).toBeLessThanOrEqual(visible().right)
+  })
+
+  it('does not pull the track back when the focused block changes by itself', async () => {
+    // Focus a block from the keyboard, scroll elsewhere, then let its range change (a live span
+    // growing, an edit from the CLI): the track stays where the user put it.
+    const entry = host.querySelector<HTMLElement>(`[data-block-id="${ENTRY}"]`)!
+    act(() => entry.focus())
+    await userEvent.keyboard(' ') // keyboard input: selects it
+    expect(document.activeElement).toBe(entry)
+    scrollTo('2026-11-03T01:00:00Z') // 7 pm
+    const at = scroller().scrollLeft
+    const moved = day.entries.map((e) => (`entry:${e.id}` === ENTRY ? { ...e, start: '2026-11-02T18:30:00Z', end: '2026-11-02T20:00:00Z', version: e.version + 1 } : e))
+    render({ ...day, entries: moved })
+    expect(entry.getAttribute('aria-label')).toMatch(/12:30–2:00 pm/)
+    expect(document.activeElement).toBe(entry)
+    expect(scroller().scrollLeft).toBe(at)
   })
 
   it('follows a grabbed entry moved with the arrow keys past the edge', async () => {
