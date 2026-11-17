@@ -157,8 +157,11 @@ const t = parseInstant
 const DEFAULT_IDLE = 10 * MINUTE
 
 /**
- * The longest pause a project lane's span joins across without attention: the engine's
- * `idle_threshold`, the pause it bridges within a session as continuous work (PLAN.md §6.1 step 1).
+ * The longest pause a project lane's span joins across without attention: the `idle_threshold`
+ * setting, applied to a pause between any of the folder's sessions, whether or not tally counted
+ * it. The engine itself only bridges pauses within one session (PLAN.md §6.1 step 1), and those
+ * are already attention. A span's active time leaves the pauses out; an entry made from it covers
+ * them.
  */
 function idleThreshold(day: DayModel): number {
   try {
@@ -169,20 +172,26 @@ function idleThreshold(day: DayModel): number {
 }
 
 /**
- * The day's commits as evidence blocks, one per sha (a worktree logs its main repo's history too:
- * the copy from outside a worktree wins), in time order. Read from the day, not the lanes, so a
- * commit in a repo with no Claude activity is evidence too.
+ * One copy of each commit: the same commit reaches the day once per repo that has it (a worktree
+ * logs its main repo's history too), and a copy from outside a worktree wins.
  */
-export function dayCommits(day: DayModel, cat: Catalog): TLBlock[] {
-  const tz = day.timezone
-  const rootOf = (c: CommitMarker) => commitRepoRoot(c, day.lanes.claude, cat.repos)
-  const inWorktree = (c: CommitMarker) => isWorktree(rootOf(c) ?? '')
+function onePerSha(cs: readonly CommitMarker[], day: DayModel, repos: readonly RepoRef[] | undefined): CommitMarker[] {
+  const inWorktree = (c: CommitMarker) => isWorktree(commitRepoRoot(c, day.lanes.claude, repos) ?? '')
   const bySha = new Map<string, CommitMarker>()
-  for (const c of day.lanes.commits) {
+  for (const c of cs) {
     const prev = bySha.get(c.sha)
     if (!prev || (inWorktree(prev) && !inWorktree(c))) bySha.set(c.sha, c)
   }
   return [...bySha.values()]
+}
+
+/**
+ * The day's commits as evidence blocks, one per sha ({@link onePerSha}), in time order. Read from
+ * the day, not the lanes, so a commit in a repo with no Claude activity is evidence too.
+ */
+export function dayCommits(day: DayModel, cat: Catalog): TLBlock[] {
+  const tz = day.timezone
+  return onePerSha(day.lanes.commits, day, cat.repos)
     .map((c) => {
       const at = t(c.at)
       const lane = day.lanes.claude.find((l) => l.key === c.repo_id)
@@ -280,17 +289,6 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
     if (root && !g.claude.some((l) => l.key === c.repo_id) && !g.repoRoots.includes(normPath(root))) g.repoRoots.push(normPath(root))
   }
   const labels = disambiguate(new Map([...groups].map(([k, g]) => [k, { name: g.name, root: g.root }])))
-  // The same commit reaches the day once per repo that has it (a worktree logs its main repo's
-  // history too): keep one per lane, preferring a copy from outside a worktree.
-  const inWorktree = (c: CommitMarker) => isWorktree(rootOf(c) ?? '')
-  const dedupe = (cs: CommitMarker[]) => {
-    const bySha = new Map<string, CommitMarker>()
-    for (const c of cs) {
-      const prev = bySha.get(c.sha)
-      if (!prev || (inWorktree(prev) && !inWorktree(c))) bySha.set(c.sha, c)
-    }
-    return [...bySha.values()]
-  }
   ;[...groups].forEach(([key, g], i) => {
     const id = `project:${key}`
     const name = labels.get(key) ?? g.name
@@ -339,7 +337,7 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
         })
     })
     const attention = g.claude.flatMap((lane) => lane.blocks.filter((b) => b.kind === 'attention'))
-    const commits: TLBlock[] = dedupe(g.commits).map((c) => {
+    const commits: TLBlock[] = onePerSha(g.commits, day, repos).map((c) => {
       const at = t(c.at)
       return {
         // Lane and sha only: which repo's copy survives the dedupe can change when the repo
@@ -511,7 +509,7 @@ interface SpanLane {
   name: string
   laneId: string
   colour: number
-  /** Pauses up to this long (ms) join: the engine's `idle_threshold`. */
+  /** Pauses up to this long (ms) join: the `idle_threshold` setting ({@link idleThreshold}). */
   idle: number
 }
 
