@@ -33,7 +33,7 @@ func init() { registrars = append(registrars, (*Server).registerCatalogTools) }
 func (s *Server) registerCatalogTools(srv *mcp.Server) {
 	addTool(s, srv, toolSpec{name: "suggest_rule", title: "Suggest a rule (Remember this)", tier: tierR,
 		description: "Step 1 of \"Remember this\": drafts an attribution rule from the evidence under one entry or suggestion. " +
-			"The Claude activity that overlaps it most gives a repo rule (or a dir rule outside git); otherwise the counted meeting that overlaps it most " +
+			"The coding-agent activity (Claude Code, Codex) that overlaps it most gives a repo rule (or a dir rule outside git); otherwise the counted meeting that overlaps it most " +
 			"gives a calendar title rule. The rule maps to the item's own project unless project is given. Nothing is saved: show the user the draft, " +
 			"and only after they confirm pass create_rule_args to create_rule. duplicate_of means an identical rule already exists."},
 		s.suggestRule)

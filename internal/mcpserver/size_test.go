@@ -98,9 +98,9 @@ func measure(t *testing.T, cs *mcp.ClientSession, crunch model.LocalDate, rep pe
 			t.Fatalf("%s: %s", detail, txt)
 		}
 		day := ok[dayOut](t, cs, "get_day", map[string]any{"date": crunch.String(), "detail": detail})
-		t.Logf("get_day %s, heavy day %s (%d hook events): %d bytes (~%d tokens); %d entries, %d suggestions, %d gaps, %d conflicts, %d meetings, %d claude rows, %d commits, truncated %v",
+		t.Logf("get_day %s, heavy day %s (%d hook events): %d bytes (~%d tokens); %d entries, %d suggestions, %d gaps, %d conflicts, %d meetings, %d agent rows, %d commits, truncated %v",
 			detail, label, rep.HookEvents[crunch], len(txt), len(txt)/4, len(day.Entries), len(day.Suggestions), len(day.Gaps), len(day.Conflicts),
-			len(day.Meetings), len(day.Claude), len(day.Commits), day.Truncated)
+			len(day.Meetings), len(day.Agents), len(day.Commits), day.Truncated)
 		if detail == "summary" && len(txt) >= summaryBudget {
 			t.Fatalf("summary is %d bytes, over the %d-byte budget", len(txt), summaryBudget)
 		}
