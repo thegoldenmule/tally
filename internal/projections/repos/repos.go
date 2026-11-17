@@ -1,7 +1,7 @@
 // Package repos is the repos projector (PLAN.md §5.4): one row per git
 // repository, from repo.discovered (root, remote, name, user email),
-// repo.updated (the user's ignore toggle) and claude.hook (first and last
-// activity).
+// repo.updated (the user's ignore toggle), and claude.hook and
+// codex.rollout_seen (first and last activity).
 package repos
 
 import (
@@ -30,12 +30,13 @@ func New() Projector { return Projector{} }
 // Name implements projections.Projector.
 func (Projector) Name() string { return Name }
 
-// SchemaVersion implements projections.Projector.
-func (Projector) SchemaVersion() int { return 1 }
+// SchemaVersion implements projections.Projector. Version 2
+// (wp/codex-projections) adds codex.rollout_seen.
+func (Projector) SchemaVersion() int { return 2 }
 
 // Handles implements projections.Projector.
 func (Projector) Handles() []string {
-	return []string{events.TypeRepoDiscovered, events.TypeRepoUpdated, events.TypeClaudeHook}
+	return []string{events.TypeRepoDiscovered, events.TypeRepoUpdated, events.TypeClaudeHook, events.TypeCodexRolloutSeen}
 }
 
 // Tables implements projections.Projector.
@@ -61,6 +62,21 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 		}
 		// upsert's rules for a hook event in one statement (WP P5-perf).
 		return q.TouchRepo(ctx, db.TouchRepoParams{ID: id, Root: p.RepoRoot, Name: baseName(p.RepoRoot), Seen: pjutil.Time(env.OccurredAt)})
+	case events.CodexRolloutSeenV1:
+		// A Codex line in a repo widens its first/last seen like a hook
+		// event, at the line's exact time.
+		if p.RepoRoot == "" {
+			return nil
+		}
+		id := p.RepoID
+		if id == "" {
+			id = model.RepoIDForRoot(p.RepoRoot)
+		}
+		at := p.At
+		if at.IsZero() {
+			at = env.OccurredAt
+		}
+		return q.TouchRepo(ctx, db.TouchRepoParams{ID: id, Root: p.RepoRoot, Name: baseName(p.RepoRoot), Seen: pjutil.Time(at)})
 	case events.RepoDiscoveredV1:
 		id, err := pjutil.StreamID(env, "repo")
 		if err != nil {

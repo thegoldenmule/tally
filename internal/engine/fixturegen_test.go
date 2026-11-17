@@ -105,6 +105,7 @@ type builder struct {
 	base   string
 	now    time.Time
 	events []genEvent
+	codex  []genCodexEvent
 }
 
 // at sets the time of the next events: "HH:MM:SS[.fff]" on the base UTC
@@ -364,9 +365,11 @@ func generate(t *testing.T, sp genSpec) {
 	}
 	_ = os.Remove(filepath.Join(dir, "expected.json"))
 	var recs []*spool.Record
+	var codexRecs []codexRecord
 	extra := sp.extra
 	if sp.copySpool != "" {
 		recs = readSpool(t, filepath.Join(daysDir, sp.copySpool))
+		codexRecs = readCodex(t, filepath.Join(daysDir, sp.copySpool))
 		readJSON(t, filepath.Join(daysDir, sp.copySpool, "extra.json"), &extra)
 	} else {
 		base := sp.base
@@ -379,6 +382,10 @@ func generate(t *testing.T, sp genSpec) {
 		for i, e := range b.events {
 			recs = append(recs, b.record(i, e))
 		}
+		slices.SortStableFunc(b.codex, func(x, y genCodexEvent) int { return x.at.Compare(y.at) })
+		for i, e := range b.codex {
+			codexRecs = append(codexRecs, b.codexRecord(i, e))
+		}
 		if len(extra.Catalog.Projects) == 0 {
 			extra.Catalog = baseCatalog(t)
 		}
@@ -387,9 +394,10 @@ func generate(t *testing.T, sp genSpec) {
 	for i, r := range recs {
 		writeJSON(t, filepath.Join(dir, "spool", fmt.Sprintf("%03d.json", i+1)), r)
 	}
+	writeCodex(t, dir, codexRecs)
 	writeJSON(t, filepath.Join(dir, "extra.json"), extra)
 
-	d := deriveInputs(t, recs)
+	d := mergeDerived(deriveInputs(t, recs), deriveCodex(t, codexRecs), len(codexRecs) > 0)
 	in := model.Inputs{
 		Turns: d.Turns, Interactions: d.Interactions, Meetings: extra.Meetings, Commits: extra.Commits,
 		Suspended: extra.Suspended, Entries: extra.Entries, GapMarks: extra.GapMarks, Rules: extra.Rules,

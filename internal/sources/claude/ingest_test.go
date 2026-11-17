@@ -153,9 +153,16 @@ func scenarios(t *testing.T) []string {
 	}
 	var out []string
 	for _, e := range ents {
-		if e.IsDir() {
-			out = append(out, e.Name())
+		if !e.IsDir() {
+			continue
 		}
+		// Scenarios with Codex lines (codex/*.json) have inputs the spool
+		// alone does not give; internal/app/daymodel and compose check them
+		// through every projector.
+		if codex, _ := filepath.Glob(filepath.Join(daysDir, e.Name(), "codex", "*.json")); len(codex) > 0 {
+			continue
+		}
+		out = append(out, e.Name())
 	}
 	if len(out) < 3 {
 		t.Fatalf("expected the C5 day scenarios, found %v", out)

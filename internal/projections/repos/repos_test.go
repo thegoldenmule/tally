@@ -55,3 +55,26 @@ func TestRepos(t *testing.T) {
 		t.Fatal("non-git hook created a repo")
 	}
 }
+
+// A Codex line in a repo widens first/last seen at the line's own time.
+func TestCodexTouchesRepo(t *testing.T) {
+	h := projtest.New(t, New())
+	root := "/Users/me/src/acme-web"
+	t0 := time.Date(2026, 11, 2, 15, 0, 0, 0, time.UTC)
+	line := func(at time.Time, root string) events.Draft {
+		d, err := events.NewDraft(events.CodexStream("r"), events.CodexRolloutSeenV1{Kind: events.CodexKindActivity, ThreadID: "r",
+			RootThreadID: "r", At: at, Cwd: root, RepoRoot: root}, events.Meta{Source: events.SourceRollout, OccurredAt: t0.Add(48 * time.Hour)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	h.Append(line(t0.Add(time.Hour), root), line(t0, root), line(t0.Add(30*time.Minute), ""))
+	got, err := List(context.Background(), h.DB)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("repos %+v %v", got, err)
+	}
+	if r := got[0]; r.ID != model.RepoIDForRoot(root) || r.Name != "acme-web" || !r.FirstSeen.Equal(t0) || !r.LastSeen.Equal(t0.Add(time.Hour)) {
+		t.Fatalf("repo %+v", r)
+	}
+}
