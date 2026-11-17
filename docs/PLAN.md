@@ -268,7 +268,7 @@ Unknown payload fields are kept on purpose, so new Claude Code fields are captur
 | Gap | Mitigation |
 |---|---|
 | Hooks not installed yet, or daemon down | The spool survives. Transcript backfill (§7.2) covers history within Claude's retention window |
-| Managed policy blocks user hooks (`allowManagedHooksOnly`, `disableAllHooks`, `strictPluginOnlyCustomization`) | The Integrations page detects and explains it. Backfill still works |
+| Managed policy blocks user hooks (`allowManagedHooksOnly`, `disableAllHooks`, `strictPluginOnlyCustomization`) | Settings → Integrations detects and explains it. Backfill still works |
 | Cloud sessions, desktop-app WSL sessions | Out of scope; documented in the UI |
 | Brief window during a Windows self-update when the exe is being renamed | Rare lost events; backfill reconciles them |
 | Interrupted turns emit no `Stop` | Close the turn at the next prompt or `SessionEnd`, or after the idle cap |
@@ -524,7 +524,7 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
   - Turn `user` records with human text into synthetic `UserPromptSubmit`-equivalent interactions, and later `assistant` records into heartbeats. *Implemented as:* heartbeats are thinned to one per 30 s per prompt (plus the latest), and lines without a `promptId` (older Claude Code) are stamped with the key of the prompt before them, in file order.
   - Emit `claude.transcript_seen`.
   - The turns projection deduplicates: if hook events already cover a session's time range, transcript events only fill holes. The tolerance is ±2 s on the same `session_id`.
-- **Retention:** Claude deletes transcripts after `cleanupPeriodDays` (default 30). The Integrations page shows the current value and offers a one-click change to 365. That action makes a backup of `~/.claude/settings.json`, edits only that key, and requires an explicit confirmation. Nothing is changed automatically.
+- **Retention:** Claude deletes transcripts after `cleanupPeriodDays` (default 30). Settings → Integrations shows the current value and offers a one-click change to 365. That action makes a backup of `~/.claude/settings.json`, edits only that key, and requires an explicit confirmation. Nothing is changed automatically.
 
 ### 7.3 Calendars (v1: no app registration; package `internal/sources/calendar`)
 | Source | How |
@@ -548,7 +548,7 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
 - **Normalized occurrence fields:** `occurrence_key`, `start`, `end`, `all_day`, `title`, `status`, `my_rsvp` (from `ATTENDEE;PARTSTAT` matched against the user's configured emails), `transparency` (`TRANSP` and `X-MICROSOFT-CDO-BUSYSTATUS`), `organizer_is_me`, `attendee_count`, `meeting_url` (regex over LOCATION/DESCRIPTION).
 - **Secrets:**
   - `zalando/go-keyring`. On Windows, entries are limited to about 2.5 KB, so long secrets are split into chunks.
-  - Headless Linux without Secret Service falls back to `<data>/secrets.json`, mode 0600, with a visible warning in `doctor` and the Sources page. An autostarted daemon cannot ask for a passphrase, so passphrase encryption is not offered.
+  - Headless Linux without Secret Service falls back to `<data>/secrets.json`, mode 0600, with a visible warning in `doctor` and Settings → Sources. An autostarted daemon cannot ask for a passphrase, so passphrase encryption is not offered.
   - On macOS, `go-keyring` shells out to `/usr/bin/security`, so the keychain item's trusted app is `security`, not our binary. Unsigned self-updates should therefore not trigger new keychain prompts. `[verify]` in F.
 
 ### 7.4 Git commits (package `internal/sources/git`)
@@ -574,17 +574,20 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
 ## 8. Web UI
 
 ### 8.1 Screens (TanStack Router, hash history)
+The top bar has Day, Week and Live, then a Settings gear (current on every `#/settings/*` route) and the theme switch; every other screen is a section of Settings.
+
 | Route | Purpose |
 |---|---|
 | `#/day/:date` (home = today) | The timeline editor (§8.2) and review |
 | `#/week/:isoWeek` | Days × projects totals, day status chips, unresolved counts; click through to a day |
 | `#/live` | What is being tracked right now: open Claude and Codex sessions with an agent badge, repo, branch, turn timer, last hook event, plugin version per Claude session |
-| `#/projects` | Clients, projects and tasks catalog (with `external_refs` for later). Internal non-billable work (admin, learning) is ordinary projects with `billable=false`. Archive is reversible: "Show archived" lists archived items with an Unarchive action |
-| `#/rules` | Rule list, priority ordering, test a rule against a past day |
-| `#/sources` | Calendars (add ICS, file or CalDAV; test; sync now) and repos (discovered; ignore toggle) |
-| `#/integrations` | Claude plugin status and actions (§11.4), transcript retention, backfill coverage; the Codex card (reader switch and status, MCP registration; CODEX-PLAN.md §3.7) |
-| `#/settings` | Grid, thresholds, work hours, time zone, retention, update channel |
-| `#/system` | Version, update available, release notes, install/rollback, data dir, DB size, backups, event log viewer (`/api/events`), `doctor` output |
+| `#/settings` | The Settings area: a side list of the sections below (`nav` "Settings"; a wrapping row above the page below `md`), plus a link to the Playground (`#/settings/playground`) in development builds. The top bar's gear opens it; `#/settings` itself redirects to `#/settings/preferences`. The sections' older top-level routes (`#/projects`, `#/rules`, `#/sources`, `#/integrations`, `#/system`) redirect, replacing the history entry, to `#/settings/<section>` (and `#/dev/playground` to `#/settings/playground`). An address under `#/settings/` that is no section says "No such section" beside the side list |
+| `#/settings/preferences` | Grid, thresholds, work hours, time zone, retention, update channel |
+| `#/settings/projects` | Clients, projects and tasks catalog (with `external_refs` for later). Internal non-billable work (admin, learning) is ordinary projects with `billable=false`. Archive is reversible: "Show archived" lists archived items with an Unarchive action |
+| `#/settings/rules` | Rule list, priority ordering, test a rule against a past day |
+| `#/settings/sources` | Calendars (add ICS, file or CalDAV; test; sync now) and repos (discovered; ignore toggle) |
+| `#/settings/integrations` | Claude plugin status and actions (§11.4), transcript retention, backfill coverage; the Codex card (reader switch and status, MCP registration; CODEX-PLAN.md §3.7) |
+| `#/settings/system` | Version, update available, release notes, install/rollback, data dir, DB size, backups, event log viewer (`/api/events`), `doctor` output |
 
 ### 8.2 Day timeline editor
 
@@ -671,7 +674,7 @@ The API is code-first. `tally openapi > api/openapi.yaml` generates the spec, an
 | `GET /api/integrations/claude`, `POST …/install` · `…/repair` · `…/uninstall` · `…/retention` | §11 |
 | `GET /api/integrations/codex`, `POST /api/integrations/codex/mcp` | The Codex reader's status and the MCP registration in Codex (`{action: register\|unregister, replace?}`; 409 `codex_mcp_foreign`, 424 `codex_cli_missing` or `codex_action_failed`). The reader's switch is `codex.enabled` through `PUT /api/settings` (CODEX-PLAN.md §3.6) |
 | `GET /api/system`, `POST /api/system/update/check` · `…/apply` · `…/rollback` | §12 |
-| `GET /api/system/doctor` | The doctor report, run inside the daemon (the System page shows it) |
+| `GET /api/system/doctor` | The doctor report, run inside the daemon (Settings → System shows it) |
 | `POST /api/system/rebuild` · `POST /api/system/purge` · `POST /api/system/backup` | Rebuild projections (404 unknown projection, 409 while one runs), purge blobs (`before` is a required RFC 3339 instant; an empty `kind` means every text kind), take a backup now (`backups/manual-<ts>.db`) |
 | `GET /api/events?after_seq=&limit=` | Audit log viewer |
 | `POST /api/export` | `{from, to, format: csv|json}` → file in `exports/` (approved days only). Durations are exported as stored, with no extra rounding; the grid already governs them |
@@ -776,7 +779,7 @@ What `tally install` does:
   - ICS URLs allow their own host plus any redirect target the user approves the first time in the Sources UI.
   - Every followed redirect drops the `Referer` header, and a redirect to another host also drops `Authorization` and `Cookie`.
 - The update check sends a plain GET with `User-Agent: tally/<version>` and no machine identifiers.
-- The dialer resolves names itself and refuses link-local, unspecified and multicast addresses, and loopback for a non-loopback name. Private (RFC 1918, ULA) addresses are allowed only for IP-literal or `.local`/`.lan` rule hosts, or when the rule sets `AllowRule.AllowPrivate` (a self-hosted CalDAV server on a normal DNS name). *Implemented as:* the Sources page has a per-source switch, "Allow a private (LAN) address" (`allow_private` on the calendar source), that sets `AllowPrivate` on **that source's own host rule only**. Approved redirect hosts and the `*.icloud.com` wildcard never get it. Environment proxies are ignored.
+- The dialer resolves names itself and refuses link-local, unspecified and multicast addresses, and loopback for a non-loopback name. Private (RFC 1918, ULA) addresses are allowed only for IP-literal or `.local`/`.lan` rule hosts, or when the rule sets `AllowRule.AllowPrivate` (a self-hosted CalDAV server on a normal DNS name). *Implemented as:* Settings → Sources has a per-source switch, "Allow a private (LAN) address" (`allow_private` on the calendar source), that sets `AllowPrivate` on **that source's own host rule only**. Approved redirect hosts and the `*.icloud.com` wildcard never get it. Environment proxies are ignored.
 - A unit test asserts that the transport rejects any other host.
 
 ### 10.7 Logging

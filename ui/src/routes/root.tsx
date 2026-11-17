@@ -1,23 +1,14 @@
 // The app shell: navigation, theme toggle and the routed page (PLAN.md §8.1, §8.4).
 import { createRootRoute, Link, Outlet } from '@tanstack/react-router'
-import { MoonIcon, SunIcon, MonitorIcon } from 'lucide-react'
+import { MoonIcon, SunIcon, MonitorIcon, SettingsIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Toaster } from '@/app/Toaster'
 import { useEventStream } from '@/lib/sse'
 import { applyTheme, storedTheme, type ThemeChoice } from '@/lib/theme'
 import { isoWeekOf } from '@/lib/time'
+import { cn } from '@/lib/utils'
 import { useTodayReview } from '@/timeline/review'
-
-const NAV: { to: string; label: string; params?: Record<string, string> }[] = [
-  { to: '/live', label: 'Live' },
-  { to: '/projects', label: 'Projects' },
-  { to: '/rules', label: 'Rules' },
-  { to: '/sources', label: 'Sources' },
-  { to: '/integrations', label: 'Integrations' },
-  { to: '/settings', label: 'Settings' },
-  { to: '/system', label: 'System' },
-]
 
 const linkClass =
   'rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-muted hover:text-foreground aria-[current=page]:bg-muted aria-[current=page]:font-medium aria-[current=page]:text-foreground'
@@ -72,16 +63,14 @@ function Shell() {
           <Link to="/week/$isoWeek" params={{ isoWeek: isoWeekOf(today) }} className={linkClass}>
             Week
           </Link>
-          {NAV.map((n) => (
-            <Link key={n.to} to={n.to} className={linkClass}>
-              {n.label}
-            </Link>
-          ))}
-          {import.meta.env.DEV && (
-            <Link to="/dev/playground" className={linkClass}>
-              Playground
-            </Link>
-          )}
+          <Link to="/live" className={linkClass}>
+            Live
+          </Link>
+          {/* Every other screen is a section of Settings (its side list); the gear matches them all. */}
+          <Link to="/settings" className={cn(linkClass, 'ml-auto inline-flex items-center gap-1.5')} data-testid="nav-settings">
+            <SettingsIcon aria-hidden className="size-4" />
+            <span className="max-sm:sr-only">Settings</span>
+          </Link>
         </nav>
         <ThemeToggle />
       </header>

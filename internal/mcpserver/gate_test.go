@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -40,8 +41,8 @@ func TestOffSwitch(t *testing.T) {
 	now = now.Add(cacheTTL)
 	args := map[string]map[string]any{"test_rule": {"rule_id": "01X", "date": "2026-11-02"}}
 	for _, tool := range []string{"get_day", "get_week", "list_projects", "list_rules", "test_rule"} {
-		if got := fails(t, cs, tool, args[tool]); got != offText {
-			t.Fatalf("%s: %q, want the off text", tool, got)
+		if got := fails(t, cs, tool, args[tool]); got != offText || !strings.Contains(got, "Settings → Integrations") {
+			t.Fatalf("%s: %q, want the off text, naming where the switch is", tool, got)
 		}
 	}
 	if st := ok[statusOut](t, cs, "status", nil); st.MCPEnabled {

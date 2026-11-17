@@ -31,7 +31,7 @@ const (
 // keyring (go-keyring). Long values are split into chunks so they fit the
 // Windows limit. When no keyring is usable (headless Linux without Secret
 // Service) it falls back to <data>/secrets.json with mode 0600; [SecretStore.Warning]
-// then returns a message for `doctor` and the Sources page.
+// then returns a message for `doctor` and Settings → Sources.
 type SecretStore struct {
 	dir string
 
@@ -108,7 +108,7 @@ func (s *SecretStore) Delete(ref string) error {
 }
 
 // Warning is non-empty when secrets are stored in the plain 0600 file instead
-// of a keyring. doctor and the Sources page show it.
+// of a keyring. doctor and Settings → Sources show it.
 func (s *SecretStore) Warning() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -48,7 +48,7 @@ func codexEnabled(ctx context.Context, env doctor.Env) bool {
 
 func checkCodexSessions(ctx context.Context, env doctor.Env) doctor.Result {
 	if !codexEnabled(ctx, env) {
-		return doctor.Result{Status: doctor.Skip, Detail: "the Codex reader is off (codex.enabled); turn it on on the Integrations page"}
+		return doctor.Result{Status: doctor.Skip, Detail: "the Codex reader is off (codex.enabled); turn it on in Settings → Integrations"}
 	}
 	dg, res := diagnostics(ctx, env)
 	if res != nil {

@@ -115,7 +115,7 @@ func GitResult(dg compose.Diagnostics) doctor.Result {
 	case len(noEmail) > 0:
 		return doctor.Result{Status: doctor.Warn,
 			Detail: detail + "; skipped, no author email known: " + strings.Join(noEmail, ", "),
-			Fix:    "add your email under identity emails on the Sources page, or run git config user.email in those repos"}
+			Fix:    "add your email under identity emails in Settings → Sources, or run git config user.email in those repos"}
 	case len(failed) > 0:
 		return doctor.Result{Status: doctor.Warn, Detail: detail + "; failed: " + strings.Join(failed, "; "), Fix: "check that git is installed and on PATH"}
 	}

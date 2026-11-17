@@ -89,7 +89,7 @@ type Options struct {
 }
 
 // Stats is what the reader did since start, for status, doctor and the
-// Integrations page (docs/CODEX-PLAN.md §3.6). No field holds content.
+// Settings → Integrations (docs/CODEX-PLAN.md §3.6). No field holds content.
 type Stats struct {
 	// Enabled is codex.enabled at the last pass.
 	Enabled bool `json:"enabled"`

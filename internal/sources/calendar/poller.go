@@ -312,7 +312,7 @@ func (p *Poller) dropRemoved(srcs []Source) {
 	}
 }
 
-// SyncSource syncs one source now (the Sources page "sync" button).
+// SyncSource syncs one source now (the "sync" button in Settings → Sources).
 func (p *Poller) SyncSource(ctx context.Context, id string) error {
 	srcs, err := p.cfg.Repo.Sources(ctx)
 	if err != nil {

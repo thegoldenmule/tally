@@ -74,7 +74,7 @@ export function RememberThisDialog({ rule, catalog, onClose }: RememberThisDialo
       const shown = kind === 'repo' ? (repoName(body.match.value) ?? body.match.value) : body.match.value
       toast(
         broad
-          ? `Rule created disabled: ${info.label.toLowerCase()} “${shown}” maps to ${target}. Test it under Rules, then enable it.`
+          ? `Rule created disabled: ${info.label.toLowerCase()} “${shown}” maps to ${target}. Test it in Settings → Rules, then enable it.`
           : `Rule created: ${info.label.toLowerCase()} “${shown}” maps to ${target}.`,
         'success',
       )
@@ -135,7 +135,7 @@ export function RememberThisDialog({ rule, catalog, onClose }: RememberThisDialo
         </dl>
         {broad && reach && (
           <p id={`${id}-broad`} className="rounded-md border border-dashed px-2 py-1.5 text-sm text-muted-foreground" data-testid="remember-broad">
-            {describeReach(reach)} So it is created disabled: test it on a day under Rules, then enable it.
+            {describeReach(reach)} So it is created disabled: test it on a day in Settings → Rules, then enable it.
           </p>
         )}
         {error && (

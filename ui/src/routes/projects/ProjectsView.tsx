@@ -1,4 +1,4 @@
-// `#/projects` (PLAN.md §8.1): the client → project → task catalog. Archiving hides an item from
+// `#/settings/projects` (PLAN.md §8.1): the client → project → task catalog. Archiving hides an item from
 // pickers but old entries keep showing it; "Show archived" lists archived items with an Unarchive
 // action (CCR MCP-2).
 import { useQueryClient } from '@tanstack/react-query'
