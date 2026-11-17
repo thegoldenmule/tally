@@ -10,6 +10,7 @@ import { scenarios } from '@/mocks/fixtures'
 import { parseInstant } from '@/lib/intervals'
 import type { DayCommands } from './commands'
 import { emptySelection, selectionReducer, type SelectionState } from './selection'
+import type { Zoom } from './geometry'
 import { Timeline } from './Timeline'
 
 const day: DayModel = scenarios['sample:meeting-overlap'].day
@@ -51,6 +52,7 @@ let onEntryCreated: ReturnType<typeof vi.fn<(id: string) => void>>
 
 let shown: DayModel = day
 let grid: GridMinutes = 15
+let zoom: Zoom = 'work'
 
 function render(d: DayModel = shown, g: GridMinutes = grid) {
   shown = d
@@ -63,7 +65,7 @@ function render(d: DayModel = shown, g: GridMinutes = grid) {
         hiddenProposals={new Set()}
         catalog={catalog}
         gridMinutes={grid}
-        zoom="work"
+        zoom={zoom}
         now={parseInstant('2026-11-02T16:30:00Z')}
         commands={commands}
         selection={selection}
@@ -83,6 +85,7 @@ beforeEach(() => {
   document.body.append(host)
   root = createRoot(host)
   grid = 15
+  zoom = 'work'
   commands = fakeCommands()
   selection = emptySelection
   onEntryCreated = vi.fn<(id: string) => void>()
@@ -353,5 +356,100 @@ describe('project lanes', () => {
     expect(titleOf('[data-block-id="proposal:p-1"]')).toMatch(/\n\d{1,2}:\d{2}( [ap]m)?–\d{1,2}:\d{2} [ap]m$/)
     expect(titleOf(`[data-block-id="${ENTRY}"]`)).toMatch(/\n\d{1,2}:\d{2}( [ap]m)?–\d{1,2}:\d{2} [ap]m$/)
     expect(titleOf('[data-kind="span"]')).toMatch(/^acme-api\nBranch: feature\/ABC-123\n.* · 1 turn · 20 min active\nMaps to /)
+  })
+})
+
+describe('horizontal scroll', () => {
+  // The fixture day is in Chicago (CST, UTC-6): 8 am is 14:00Z and 5 pm is 23:00Z.
+  const scroller = () => host.querySelector<HTMLElement>('[data-testid="timeline-scroller"]')!
+  /** The part of the track in sight, in client x: right of the lane headers. */
+  const visible = () => ({
+    left: host.querySelector<HTMLElement>('[data-testid="lane-headers"]')!.getBoundingClientRect().right,
+    right: scroller().getBoundingClientRect().left + scroller().clientWidth,
+  })
+  const timesheet = () => host.querySelector<HTMLElement>('[role=group][data-lane-id="timesheet"]')!
+  const midY = (el: Element) => {
+    const r = el.getBoundingClientRect()
+    return r.top + r.height / 2
+  }
+  /** Scrolls so `iso` is at the visible track's left edge. */
+  const scrollTo = (iso: string) => act(() => void (scroller().scrollLeft += xOf(iso) - visible().left))
+  // The host is wider than the test viewport: focus in an earlier test can leave the page scrolled.
+  beforeEach(() => window.scrollTo(0, 0))
+
+  it('opens at 8 am, with 8 am–5 pm filling the visible track and an hour label every hour', () => {
+    const v = visible()
+    expect(xOf('2026-11-02T14:00:00Z')).toBeCloseTo(v.left, 0)
+    expect(xOf('2026-11-02T23:00:00Z')).toBeCloseTo(v.right, 0)
+    expect(scroller().scrollWidth).toBeGreaterThan(scroller().clientWidth * 2)
+    expect(Array.from(host.querySelectorAll('[data-hour]')).map((e) => e.textContent)).toHaveLength(24)
+  })
+
+  it('keeps the lane headers in place, on top, while the axis and tracks scroll under them', () => {
+    const header = host.querySelector<HTMLElement>('[data-testid="lane-header-timesheet"]')!
+    const at = header.getBoundingClientRect().left
+    // Scroll the fixture entry (1–2 pm) under the headers.
+    const entry = host.querySelector<HTMLElement>(`[data-block-id="${ENTRY}"]`)!
+    act(() => void (scroller().scrollLeft += entry.getBoundingClientRect().left - (at + 20)))
+    expect(header.getBoundingClientRect().left).toBe(at)
+    expect(entry.getBoundingClientRect().left).toBeLessThan(at + 30)
+    expect(header.contains(document.elementFromPoint(at + 40, midY(entry)))).toBe(true)
+    // The axis moved with the tracks: each label is centred on its hour.
+    const label = host.querySelector('[data-hour="3 pm"]')!.getBoundingClientRect()
+    expect(label.left + label.width / 2).toBeCloseTo(xOf('2026-11-02T21:00:00Z'), 0)
+    act(() => void (scroller().scrollLeft = scroller().scrollWidth))
+    expect(header.getBoundingClientRect().left).toBe(at)
+    expect(xOf(day.end)).toBeCloseTo(visible().right, 0)
+  })
+
+  it('creates from a drag after scrolling, at the times under the pointer', async () => {
+    scrollTo('2026-11-03T00:00:00Z') // 6 pm at the left edge
+    const y = midY(timesheet())
+    drag(timesheet(), [xOf('2026-11-03T01:10:00Z'), y], [xOf('2026-11-03T01:40:00Z'), y])
+    await vi.waitFor(() => expect(commands.create).toHaveBeenCalled())
+    const [range] = commands.create.mock.calls[0] as unknown as [{ start: number; end: number }]
+    expect([range.start, range.end].map((t) => new Date(t).toISOString())).toEqual(['2026-11-03T01:00:00.000Z', '2026-11-03T01:45:00.000Z'])
+  })
+
+  it('scrolls while a drag is held at the visible edge, and the drag follows', async () => {
+    const y = midY(timesheet())
+    const sc = scroller()
+    const before = sc.scrollLeft
+    const edge = visible().right - 2
+    pointer('pointerdown', timesheet(), xOf('2026-11-02T22:10:00Z'), y)
+    pointer('pointermove', tracks(), edge - 20, y)
+    pointer('pointermove', tracks(), edge, y)
+    await vi.waitFor(() => expect(sc.scrollLeft).toBeGreaterThan(before + 200))
+    pointer('pointerup', tracks(), edge, y)
+    await vi.waitFor(() => expect(commands.create).toHaveBeenCalled())
+    const [range] = commands.create.mock.calls[0] as unknown as [{ start: number; end: number }]
+    expect(new Date(range.start).toISOString()).toBe('2026-11-02T22:00:00.000Z')
+    // The track scrolled past 5 pm, and the entry runs to the time now under the pointer.
+    expect(range.end).toBeGreaterThan(parseInstant('2026-11-02T23:30:00Z'))
+    expect(Math.abs(xOf(new Date(range.end).toISOString()) - edge)).toBeLessThan(40)
+  })
+
+  it('scrolls a block reached with the arrow keys into view', async () => {
+    const late = { ...day.entries[0], id: 'late', start: '2026-11-03T03:00:00Z', end: '2026-11-03T04:00:00Z' } // 9–10 pm
+    render({ ...day, entries: [...day.entries, late] })
+    const el = () => host.querySelector<HTMLElement>('[data-block-id="entry:late"]')!
+    expect(el().getBoundingClientRect().left).toBeGreaterThan(visible().right)
+    act(() => host.querySelector<HTMLElement>(`[data-block-id="${ENTRY}"]`)!.focus())
+    for (let i = 0; i < 6 && document.activeElement !== el(); i++) await userEvent.keyboard('{ArrowRight}')
+    expect(document.activeElement).toBe(el())
+    const r = el().getBoundingClientRect()
+    expect(r.left).toBeGreaterThanOrEqual(visible().left)
+    expect(r.right).toBeLessThanOrEqual(visible().right)
+  })
+
+  it('fits the whole day at 24 h with nothing to scroll, and opens at 8 am again on return', () => {
+    zoom = 'day'
+    render()
+    expect(scroller().scrollWidth).toBeLessThanOrEqual(scroller().clientWidth)
+    expect(xOf(day.start)).toBeCloseTo(visible().left, 0)
+    expect(xOf(day.end)).toBeCloseTo(visible().right, 0)
+    zoom = 'work'
+    render()
+    expect(xOf('2026-11-02T14:00:00Z')).toBeCloseTo(visible().left, 0)
   })
 })
