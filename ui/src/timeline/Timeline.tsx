@@ -13,7 +13,7 @@ import { overlaps, parseInstant, type Instant, type Interval } from '@/lib/inter
 import { formatClock, formatDuration, formatRange } from '@/lib/time'
 import { canAcceptAll, type BaseVersions, type DayCommands } from './commands'
 import { entryInterval, snapRange, splitPoint, stepMove, stepResize, nextEntry, type SnapContext } from './entryOps'
-import { axisLines, packRows, pct, scrollFor, timeAt, trackWidth, viewWindow, workdayWindow, type Zoom } from './geometry'
+import { axisLines, openingScroll, packRows, pct, scrollFor, timeAt, trackWidth, viewWindow, workdayWindow, type Zoom } from './geometry'
 import { buildLanes, entryIdOf, findBlock, proposalIdOf, type BlockFilter, type Catalog, type TLBlock, type TLLane } from './model'
 import { beginPress, endPress, updatePress, type Outcome, type Press, type Preview } from './pointer'
 import { resolveId } from './overlay'
@@ -83,6 +83,13 @@ const HEADER_AIR_PX = 4
 const AUTO_SCROLL_EDGE_PX = 24
 /** The fastest auto-scroll, px per frame (reached at the edge itself). */
 const AUTO_SCROLL_MAX_PX = 16
+/** Drag auto-scroll arms only after the pointer has stayed this long (ms) in an edge zone. */
+const AUTO_SCROLL_DELAY_MS = 250
+/**
+ * Room kept at each end of the workday at `work` zoom, px: more than the auto-scroll zone, so a
+ * drag to 8 am or 5 pm does not scroll.
+ */
+const WORKDAY_MARGIN_PX = AUTO_SCROLL_EDGE_PX + 8
 /** Room kept between a block scrolled into view and the visible track's edge. */
 const REVEAL_PAD_PX = 12
 
@@ -214,13 +221,21 @@ export function Timeline(props: TimelineProps) {
     return () => ro.disconnect()
   }, [])
   const visiblePx = Math.max(0, box.width - box.header)
-  const trackPx = trackWidth(view, focus, visiblePx, zoom)
+  const trackPx = trackWidth(view, focus, visiblePx, zoom, WORKDAY_MARGIN_PX)
   const scrolls = zoom === 'work' && visiblePx > 0
+  const timeOfPx = (px: number) => view.start + (px / trackPx) * (view.end - view.start)
 
   /** The instant at the visible track's left edge, kept across resizes. */
   const leftAt = useRef<Instant | null>(null)
-  /** The day and zoom the track was last scrolled to WORKDAY for. */
+  /** The track's scroll offset, px, for the off-screen cues (state: they re-render with it). */
+  const [scrollX, setScrollX] = useState(0)
+  /** The day and zoom the track was last opened for (openingScroll). */
   const scrolledFor = useRef<string | null>(null)
+  // Where a day opens: read once per day and zoom, not on every refresh (the effect reads them through this ref).
+  const opening = useRef({ now, blocks: [] as Interval[] })
+  useLayoutEffect(() => {
+    opening.current = { now, blocks: lanes.flatMap((l) => l.blocks.filter((b) => b.kind !== 'gap').map((b) => ({ start: b.start, end: b.end }))) }
+  })
   useLayoutEffect(() => {
     const sc = scrollerRef.current
     if (!sc) return
@@ -228,28 +243,46 @@ export function Timeline(props: TimelineProps) {
       scrolledFor.current = null
       return
     }
-    // A new day or a switch to `work` zoom opens at WORKDAY's start; a resize keeps what was at the left edge.
+    // A new day or a switch to `work` zoom opens where openingScroll says; a resize keeps what was at the left edge.
     const key = `${view.start}|${zoom}`
-    const at = scrolledFor.current === key && leftAt.current !== null ? leftAt.current : focus.start
-    scrolledFor.current = key
-    leftAt.current = at
-    sc.scrollLeft = scrollFor(at, view, trackPx)
-  }, [scrolls, trackPx, view, focus.start, zoom])
+    if (scrolledFor.current === key && leftAt.current !== null) {
+      sc.scrollLeft = scrollFor(leftAt.current, view, trackPx)
+    } else {
+      const { now: at, blocks } = opening.current
+      sc.scrollLeft = openingScroll({ view, focus, now: at, blocks, trackPx, visiblePx, marginPx: WORKDAY_MARGIN_PX })
+      scrolledFor.current = key
+    }
+    leftAt.current = view.start + (sc.scrollLeft / trackPx) * (view.end - view.start)
+  }, [scrolls, trackPx, view, focus, zoom, visiblePx])
+  /** The last pointer x over the tracks while not pressing, so a scroll can re-read the time under it (S splits there). */
+  const hoverX = useRef<number | null>(null)
   const onScroll = () => {
     const sc = scrollerRef.current
-    if (sc && scrolls && trackPx > 0) leftAt.current = view.start + (sc.scrollLeft / trackPx) * (view.end - view.start)
+    if (!sc || !scrolls || trackPx <= 0) return
+    leftAt.current = timeOfPx(sc.scrollLeft)
+    setScrollX(sc.scrollLeft)
+    if (hoverX.current !== null) cursorRef.current = tAt(hoverX.current)
   }
 
-  /** The visible part of the track in client x: right of the sticky headers, left of the scroller's edge. */
+  /**
+   * The visible part of the track in client x: right of the sticky headers, left of the scroller's
+   * edge, and inside any scrolling ancestor (a narrow page can scroll the whole timeline too).
+   */
   const visibleX = useCallback(() => {
     const sc = scrollerRef.current
     const col = headerColRef.current
     if (!sc || !col) return undefined
     const r = sc.getBoundingClientRect()
-    return {
-      left: col.getBoundingClientRect().right,
-      right: r.left + sc.clientLeft + sc.clientWidth,
+    let left = col.getBoundingClientRect().right
+    let right = r.left + sc.clientLeft + sc.clientWidth
+    for (let el = sc.parentElement; el && el !== document.body; el = el.parentElement) {
+      if (getComputedStyle(el).overflowX === 'visible') continue
+      const a = el.getBoundingClientRect()
+      left = Math.max(left, a.left + el.clientLeft)
+      right = Math.min(right, a.left + el.clientLeft + el.clientWidth)
     }
+    right = Math.min(right, document.documentElement.clientWidth)
+    return { left, right: Math.max(left, right) }
   }, [])
 
   /**
@@ -288,11 +321,7 @@ export function Timeline(props: TimelineProps) {
   const [preview, setPreview] = useState<Preview | null>(null)
   const [menu, setMenu] = useState<MenuState | null>(null)
   /** The open quick-fill popover, anchored to the part of its gap in sight when it opened (a gap can run far off-screen). */
-  const [gapPopover, setGapPopover] = useState<{
-    gap: Gap
-    blockId: string
-    at: ClientBox
-  } | null>(null)
+  const [gapPopover, setGapPopover] = useState<{ gap: Gap; blockId: string; at: ClientBox } | null>(null)
   const gapAnchorRef = useRef<HTMLDivElement>(null)
   const pressRef = useRef<Press | null>(null)
   /** Entry versions when the current press started (sent as expected_version). */
@@ -311,7 +340,7 @@ export function Timeline(props: TimelineProps) {
   // A focused block can vanish (deleted, merged, temporary id replaced): treat it as unfocused.
   const focusId = rawFocusId && findBlock(lanes, rawFocusId) ? rawFocusId : null
 
-  // A block selected from outside the timeline (the side panel, a conflict, review) that is out of sight scrolls in.
+  // A block selected from outside the timeline (the details panel below the timeline, a conflict, review) that is out of sight scrolls in.
   const onlySelected = selection.selected.length === 1 ? selection.selected[0] : undefined
   useEffect(() => {
     if (onlySelected) reveal(blockRefs.current.get(onlySelected), true)
@@ -328,7 +357,7 @@ export function Timeline(props: TimelineProps) {
       }
       setGapPopover({ gap: b.ref as Gap, blockId: b.id, at })
     },
-    [visibleX],
+    [visibleX, setGapPopover],
   )
 
   useEffect(() => {
@@ -346,7 +375,7 @@ export function Timeline(props: TimelineProps) {
     setFocusId(id)
     setLaneMemory((m) => (m[laneId] === id ? m : { ...m, [laneId]: id }))
     blockRefs.current.get(id)?.focus()
-  }, [])
+  }, [setFocusId, setLaneMemory])
 
   // A focused gap that the quick-fill popover filled (WP L) is replaced by the entry or gap mark
   // that starts where it did: move focus there instead of leaving it on <body>.
@@ -537,9 +566,14 @@ export function Timeline(props: TimelineProps) {
   }
 
   // Auto-scroll: a drag held near the visible track's left or right edge scrolls the track, faster
-  // nearer the edge, and the drag follows the time now under the (still) pointer.
+  // nearer the edge, and the drag follows the time now under the (still) pointer. It arms only
+  // once the pointer has been outside the edge zones during this drag and has then stayed in one
+  // for AUTO_SCROLL_DELAY_MS, so a drag that starts in a zone, or only passes through one, does
+  // not run the day away.
   const lastPointer = useRef<{ x: number; y: number; alt: boolean } | null>(null)
   const autoFrame = useRef(0)
+  /** `outside`: the pointer has left the edge zones during this press; `since`: when it then entered one (0: not in one). */
+  const autoArm = useRef({ outside: false, since: 0 })
   const edgeSpeed = (clientX: number) => {
     const sc = scrollerRef.current
     const vis = visibleX()
@@ -555,13 +589,16 @@ export function Timeline(props: TimelineProps) {
       autoFrame.current = 0
       const sc = scrollerRef.current
       const p = lastPointer.current
-      if (!sc || !p || !pressRef.current?.started) return
+      const arm = autoArm.current
+      if (!sc || !p || !pressRef.current?.started || !arm.since) return
       const v = edgeSpeed(p.x)
       if (!v) return
-      const before = sc.scrollLeft
-      sc.scrollLeft += v
-      if (sc.scrollLeft === before) return
-      advance(sampleAt(p.x, p.y, p.alt))
+      if (performance.now() - arm.since >= AUTO_SCROLL_DELAY_MS) {
+        const before = sc.scrollLeft
+        sc.scrollLeft += v
+        if (sc.scrollLeft === before) return
+        advance(sampleAt(p.x, p.y, p.alt))
+      }
       autoFrame.current = requestAnimationFrame(() => autoScrollStep.current())
     }
   })
@@ -569,15 +606,20 @@ export function Timeline(props: TimelineProps) {
     if (autoFrame.current) cancelAnimationFrame(autoFrame.current)
     autoFrame.current = 0
     lastPointer.current = null
+    autoArm.current = { outside: false, since: 0 }
   }, [])
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    hoverX.current = e.clientX
     cursorRef.current = tAt(e.clientX)
     const press = pressRef.current
     if (!press || press.pointerId !== e.pointerId) return
     advance(sample(e))
     lastPointer.current = { x: e.clientX, y: e.clientY, alt: e.altKey }
-    if (pressRef.current?.started && !autoFrame.current && edgeSpeed(e.clientX)) autoFrame.current = requestAnimationFrame(() => autoScrollStep.current())
+    const arm = autoArm.current
+    if (!edgeSpeed(e.clientX)) autoArm.current = { outside: true, since: 0 }
+    else if (arm.outside && !arm.since) arm.since = performance.now()
+    if (pressRef.current?.started && autoArm.current.since && !autoFrame.current) autoFrame.current = requestAnimationFrame(() => autoScrollStep.current())
   }
 
   /** Ends the current press without committing it (Esc, pointercancel, lost capture). */
@@ -597,7 +639,7 @@ export function Timeline(props: TimelineProps) {
       }
       if (announceIt) announce('Drag cancelled.', 'polite')
     },
-    [stopAutoScroll],
+    [stopAutoScroll, setPressing, setPreview],
   )
   useEffect(() => stopAutoScroll, [stopAutoScroll])
 
@@ -948,6 +990,27 @@ export function Timeline(props: TimelineProps) {
     return { start: b.start, end: b.end }
   }
 
+  // A keyboard move (grab and arrows, arrows on several selected entries, G) can carry the focused
+  // block out of sight: follow it. Pointer drags auto-scroll instead.
+  const focusBlockNow = focusId ? findBlock(lanes, focusId) : undefined
+  const focusRange = focusBlockNow ? rangeOf(focusBlockNow) : undefined
+  useLayoutEffect(() => {
+    if (!focusId || pointerInput.current) return
+    const el = blockRefs.current.get(focusId)
+    if (el && el === document.activeElement) reveal(el, false)
+  }, [focusId, focusRange?.start, focusRange?.end, reveal])
+
+  // Off-screen cues at `work` zoom: how many blocks (gaps aside) lie wholly before or after what
+  // shows, and a press that scrolls to the nearest of them.
+  const cues = (() => {
+    if (!scrolls || trackPx <= 0) return undefined
+    const from = timeOfPx(scrollX)
+    const to = timeOfPx(scrollX + visiblePx)
+    const all = lanes.flatMap((l) => l.blocks.filter((b) => b.kind !== 'gap')).sort((a, b) => a.start - b.start || a.end - b.end)
+    return { before: all.filter((b) => b.end <= from).sort((a, b) => a.end - b.end), after: all.filter((b) => b.start >= to) }
+  })()
+  const revealBlock = (b: TLBlock) => reveal(blockRefs.current.get(b.id), false)
+
   const tabStop = (lane: TLLane): string | undefined => {
     if (lane.blocks.length === 0) return undefined
     if (focusId && lane.blocks.some((b) => b.id === focusId)) return focusId
@@ -964,18 +1027,26 @@ export function Timeline(props: TimelineProps) {
   const menuBlock = menu ? findBlock(lanes, menu.blockId) : undefined
 
   return (
-    <div className="flex min-w-[44rem] flex-col select-none" data-testid="timeline">
+    // At 24 h the whole day must stay legible, so the timeline keeps a minimum width (the page then
+    // scrolls it); at 8 am–5 pm it scrolls itself and fits any width.
+    <div className={cn('flex flex-col select-none', zoom === 'day' && 'min-w-[44rem]')} data-testid="timeline">
       <p id="tl-instructions" className="sr-only">
         Arrow keys move between blocks and lanes. Enter grabs an entry to move or resize it. S splits, M merges with the next
         entry, D duplicates, Delete removes, A accepts a suggestion, G snaps to the grid, N adds an entry. Control or Command Z
         undoes. Press question mark for all shortcuts.
       </p>
       {/* One scroller for the axis and the lanes, so they scroll together; the lane headers (and the
-          corner above them) are sticky. Native focus scrolling keeps clear of them (scroll-padding). */}
+          corner above them) are sticky. Native focus scrolling keeps clear of them (scroll-padding),
+          and overscroll-x-contain keeps a sideways swipe at either end from navigating back. */}
+      <div className="relative">
+      {cues && cues.before.length > 0 && (
+        <OffscreenCue side="before" count={cues.before.length} onPress={() => revealBlock(cues.before[cues.before.length - 1])} style={{ right: `calc(100% - ${box.header}px)` }} />
+      )}
+      {cues && cues.after.length > 0 && <OffscreenCue side="after" count={cues.after.length} onPress={() => revealBlock(cues.after[0])} style={{ right: 0 }} />}
       <div
         ref={scrollerRef}
         onScroll={onScroll}
-        className="overflow-x-auto overflow-y-hidden"
+        className="overflow-x-auto overflow-y-hidden overscroll-x-contain"
         style={{ scrollPaddingLeft: box.header }}
         data-testid="timeline-scroller"
         data-zoom={zoom}
@@ -989,9 +1060,8 @@ export function Timeline(props: TimelineProps) {
             } as React.CSSProperties
           }
         >
-          {/* Hides the labels scrolled past, but stops short of the track so the label at the left
-              edge (8 am when the day opens) shows whole. */}
-          <div aria-hidden className={cn('sticky left-0 z-30 h-6', scrolls && 'w-[calc(100%-1.5rem)] bg-background')} />
+          {/* Hides the labels scrolled past (the workday's margin keeps 8 am clear of it when the day opens). */}
+          <div aria-hidden className={cn('sticky left-0 z-30 h-6', scrolls && 'bg-background')} />
           <TimeAxis hours={axis.hours} view={view} tz={tz} width={scrolls ? trackPx : visiblePx} />
           <div ref={headerColRef} className="sticky left-0 z-30 flex flex-col bg-background" data-testid="lane-headers">
             {lanes.map((lane) => {
@@ -1038,6 +1108,9 @@ export function Timeline(props: TimelineProps) {
             className="relative touch-none overflow-x-clip"
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
+            onPointerLeave={() => {
+              hoverX.current = null
+            }}
             onPointerUp={(e) => finishPointer(e, false)}
             onPointerCancel={(e) => finishPointer(e, true)}
             onLostPointerCapture={(e) => {
@@ -1124,6 +1197,7 @@ export function Timeline(props: TimelineProps) {
             )}
           </div>
         </div>
+      </div>
       </div>
       {gapPopover && (
         <div
@@ -1331,6 +1405,29 @@ function AcceptShown(p: { day: DayModel; lane: TLLane; hidden: ReadonlySet<strin
       <CheckCheckIcon aria-hidden />
       Accept {ids.length}
     </Button>
+  )
+}
+
+/**
+ * A count of blocks out of sight at one end of the scrolled track ("‹ 2", "3 ›"), in the axis
+ * row; a press scrolls to the nearest. Hidden from assistive technology and not a tab stop: the
+ * keyboard reaches every block with the arrow keys, which scroll it into view.
+ */
+function OffscreenCue(p: { side: 'before' | 'after'; count: number; onPress: () => void; style: React.CSSProperties }) {
+  const what = `${p.count} ${p.count === 1 ? 'block' : 'blocks'} ${p.side === 'before' ? 'earlier' : 'later'}`
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      aria-hidden
+      title={`${what}: show`}
+      data-testid={`offscreen-${p.side}`}
+      className="absolute top-0 z-40 flex h-6 cursor-pointer items-center gap-0.5 rounded-sm bg-background px-1 text-[11px] text-muted-foreground tabular-nums hover:bg-muted hover:text-foreground"
+      style={p.style}
+      onClick={p.onPress}
+    >
+      {p.side === 'before' ? `‹ ${p.count}` : `${p.count} ›`}
+    </button>
   )
 }
 
