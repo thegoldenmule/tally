@@ -90,6 +90,50 @@ func fixtureSpecs() []genSpec {
 				Commits: []model.Commit{commit(apiRoot, "2026-11-03T15:42:00Z", "Show the branch in popovers", "ui/popover.tsx")}},
 		},
 		{
+			name: "client-precedence", date: "2026-11-03", tz: ct,
+			desc:     "Two minutes of tern-pilot client attention interrupt Team lunch. The remaining 28 minutes go to Northwind Internal. Internal coding during Initech DSU leaves the full meeting with Initech.",
+			settings: map[string]any{"lead_in": "0s", "tail_after_stop": "0s"},
+			events: func(b *builder) {
+				c := b.session("internal", apiRoot, false)
+				b.at("15:00:00").start(c, "startup")
+				b.at("15:02:00").prompt(c)
+				b.at("15:14:00").stop(c)
+				b.at("16:32:00").prompt(c)
+				b.at("16:45:00").stop(c)
+				b.at("16:46:00").end(c, "prompt_input_exit")
+				x := b.codexSession("client", ternRoot, "codex-tui")
+				b.at("15:06:00").codexStart(x)
+				b.at("15:07:00").codexTurn(x)
+				b.at("15:07:00").codexPrompt(x)
+				b.at("15:09:00").codexDone(x)
+				w := b.codexSession("internal-web", webRoot, "codex-tui")
+				b.at("16:37:00").codexStart(w)
+				b.at("16:38:00").codexTurn(w)
+				b.at("16:38:00").codexPrompt(w)
+				b.at("16:40:00").codexDone(w)
+			},
+			extra: extraFile{
+				Catalog: model.Catalog{
+					Clients: []model.Client{{ID: "cli-ini", Code: "INI", Name: "Initech"}},
+					Projects: []model.Project{
+						{ID: "prj-ini", ClientID: "cli-ini", Code: "INI", Name: "Initech", BillableDefault: true},
+						{ID: "prj-nw", Code: "NW", Name: "Northwind Internal"},
+					}, Tasks: []model.Task{},
+				},
+				Rules: []model.Rule{
+					rule("client/tern", 100, model.MatchRepo, model.RepoIDForRoot(ternRoot), "prj-ini", ""),
+					rule("client/internal", 100, model.MatchRepo, model.RepoIDForRoot(apiRoot), "prj-nw", ""),
+					rule("client/internal-web", 100, model.MatchRepo, model.RepoIDForRoot(webRoot), "prj-nw", ""),
+					rule("client/drop", 100, model.MatchCalendarTitleRegex, "Team lunch", "prj-nw", ""),
+					rule("client/dsu", 100, model.MatchCalendarTitleRegex, "Initech DSU", "prj-ini", ""),
+				},
+				Meetings: []model.CalendarOccurrence{
+					meeting("lunch", "Team lunch", "2026-11-03T15:00:00Z", "2026-11-03T15:30:00Z", nil),
+					meeting("dsu", "Initech DSU", "2026-11-03T16:30:00Z", "2026-11-03T17:00:00Z", nil),
+				},
+			},
+		},
+		{
 			name: "dst-spring-forward", date: "2026-03-08", tz: ct,
 			desc:     "Sunday 2026-03-08 in America/Chicago, a 23-hour day: 02:00 CST jumps to 03:00 CDT. A night session works across the jump with 30-minute cells; the cell from 01:30 CST to 03:00 CDT is 30 real minutes because 02:00 and 02:30 do not exist. Sunday work hours 00:00–04:00.",
 			settings: map[string]any{"grid_minutes": 30, "work_hours": map[string]any{"sun": []any{map[string]any{"start": "00:00", "end": "04:00"}}}},
@@ -343,12 +387,12 @@ func fixtureSpecs() []genSpec {
 		{
 			name: "meeting-claude-over-meeting", date: "2026-11-02", tz: ct, copySpool: "meeting-overlap",
 			desc:     "The meeting-overlap inputs with meeting_precedence = claude_over_meeting: Claude attention wins the overlap with the standup and the rest of the meeting is kept; prompting during it is still multitasking.",
-			settings: map[string]any{"meeting_precedence": "claude_over_meeting"},
+			settings: map[string]any{"conflicts": map[string]any{"prefer_client": false}, "meeting_precedence": "claude_over_meeting"},
 		},
 		{
 			name: "meeting-conflict", date: "2026-11-02", tz: ct, copySpool: "meeting-overlap",
 			desc:     "The meeting-overlap inputs with meeting_precedence = conflict: neither side wins the overlap; overlapping cells get no proposal and the standup is flagged multitasking.",
-			settings: map[string]any{"meeting_precedence": "conflict"},
+			settings: map[string]any{"conflicts": map[string]any{"prefer_client": false}, "meeting_precedence": "conflict"},
 		},
 		{
 			name: "rules-config", date: "2026-11-03", tz: ct,
@@ -494,7 +538,8 @@ func fixtureSpecs() []genSpec {
 				}},
 		},
 		{
-			name: "codex-meeting", date: "2026-11-03", tz: ct,
+			settings: map[string]any{"conflicts": map[string]any{"prefer_client": false}},
+			name:     "codex-meeting", date: "2026-11-03", tz: ct,
 			desc: "Codex work in acme-api around an accepted 09:30–09:45 standup, with a Codex prompt at 09:36 during it: the meeting wins the overlap (meeting_over_claude) and the multitasking conflict reads \"Prompted Codex during a meeting\". A calendar_title_regex rule maps the standup.",
 			events: func(b *builder) {
 				a := b.codexSession("a", apiRoot, "codex-tui")

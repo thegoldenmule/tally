@@ -128,6 +128,25 @@ func checkProperties(l loaded, dm model.DayModel) error {
 		edges[g] = true
 	}
 	edges[day.End] = true
+	if l.settings.Conflicts.PreferClient {
+		for _, m := range dm.Lanes.Calendar {
+			if !m.Counted {
+				continue
+			}
+			edges[m.Start], edges[m.End] = true, true
+			for _, lane := range dm.Lanes.Agents {
+				for _, b := range lane.Blocks {
+					if b.Kind != model.ActivityAttention {
+						continue
+					}
+					iv := intervals.Clip(intervals.New(b.Start, b.End), intervals.New(m.Start, m.End))
+					if !intervals.Empty(iv) {
+						edges[iv.Start], edges[iv.End] = true, true
+					}
+				}
+			}
+		}
+	}
 	var props []intervals.Interval
 	for i, p := range dm.Proposals {
 		iv := intervals.New(p.Start, p.End)
@@ -141,7 +160,7 @@ func checkProperties(l loaded, dm model.DayModel) error {
 			return fmt.Errorf("proposal %s %v overlaps an entry or gap mark at %v", p.ID, iv, ov[0])
 		}
 		if !edges[p.Start] || !edges[p.End] {
-			return fmt.Errorf("proposal %s boundary %v–%v is neither a grid line nor an entry/gap edge", p.ID, p.Start, p.End)
+			return fmt.Errorf("proposal %s boundary %v–%v is outside the grid, pinned edges and meeting/attention boundaries", p.ID, p.Start, p.End)
 		}
 		if i > 0 && p.Start.Before(dm.Proposals[i-1].End) {
 			return fmt.Errorf("proposals %s and %s overlap or are unsorted", dm.Proposals[i-1].ID, p.ID)
@@ -227,8 +246,8 @@ func randomInputs(rng *rand.Rand, date model.LocalDate, loc *time.Location, sess
 	span := intervals.Len(day) + 2*time.Hour
 	at := func() time.Time { return start.Add(time.Duration(rng.Int64N(int64(span/time.Second))) * time.Second) }
 	roots := []string{apiRoot, webRoot, docsRoot, ""}
-	in := model.Inputs{Catalog: model.Catalog{Projects: []model.Project{
-		{ID: "p1", BillableDefault: true}, {ID: "p2"}, {ID: "p3", BillableDefault: true},
+	in := model.Inputs{Catalog: model.Catalog{Clients: []model.Client{{ID: "client"}}, Projects: []model.Project{
+		{ID: "p1", ClientID: "client", BillableDefault: true}, {ID: "p2"}, {ID: "p3", BillableDefault: true},
 	}}}
 	for _, r := range roots[:3] {
 		in.Repos = append(in.Repos, model.Repo{ID: model.RepoIDForRoot(r), Root: r, Name: r[len("/Users/me/src/"):]})

@@ -1,0 +1,17 @@
+{
+  "name": "client-precedence",
+  "description": "Two minutes of tern-pilot client attention interrupt Team lunch. The remaining 28 minutes go to Northwind Internal. Internal coding during Initech DSU leaves the full meeting with Initech.",
+  "date": "2026-11-03",
+  "timezone": "America/Chicago",
+  "settings": {
+    "identity": {
+      "emails": [
+        "me@example.com"
+      ]
+    },
+    "lead_in": "0s",
+    "tail_after_stop": "0s",
+    "timezone": "America/Chicago"
+  },
+  "expected": "golden"
+}

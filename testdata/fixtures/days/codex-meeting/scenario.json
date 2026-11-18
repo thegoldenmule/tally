@@ -4,6 +4,9 @@
   "date": "2026-11-03",
   "timezone": "America/Chicago",
   "settings": {
+    "conflicts": {
+      "prefer_client": false
+    },
     "identity": {
       "emails": [
         "me@example.com"

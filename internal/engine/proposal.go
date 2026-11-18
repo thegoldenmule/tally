@@ -61,7 +61,7 @@ func (r *run) proposal(p *prop) model.Proposal {
 			a = &evAcc{kind: it.kind}
 			ev[it.ref] = a
 		}
-		a.units += u
+		a.units += u + int64(it.totalsAdjustment)*fullWeight
 		ruleUnits[it.m.ruleID] += u
 		if it.kind == model.EvidenceMeeting {
 			meetUnits += u
@@ -131,7 +131,7 @@ func (r *run) proposal(p *prop) model.Proposal {
 	if mt := sortedByUnits(meetingUnits); len(mt) > 0 {
 		vars["title"] = r.meetings[mt[0]].occ.Title
 	}
-	if meetUnits >= turnUnits && meetUnits > 0 {
+	if meetUnits >= turnUnits && len(meetingUnits) > 0 {
 		if tpl == "" {
 			tpl = meetingTemplate
 		}
