@@ -9,23 +9,24 @@ import (
 	"slices"
 	"time"
 
+	"github.com/thegoldenmule/tally/internal/intervals"
 	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // InputsHash returns the same review and cache key as Propose.
 func InputsHash(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Settings) string {
-	if tz == nil {
-		tz = time.UTC
-	}
-	in = canonical(in)
+	r := newRun(day, tz, in, s)
 	var changed bool
 	if s.Conflicts.PreferClient && len(in.Turns) > 0 && len(in.Meetings) > 0 && len(in.Catalog.Clients) > 0 {
-		r := prepareItems(day, tz, in, s)
+		r.prepareItems()
 		if len(r.settlements) > 0 {
 			_, changed = r.review()
 		}
+	} else if len(r.parents) > 0 {
+		r.indexSessions()
+		r.timeTurns()
 	}
-	return inputsHash(day, tz.String(), in, s, changed)
+	return r.inputsHash(changed)
 }
 
 // hashedSettings is model.Settings as the inputs hash sees it: without
@@ -48,26 +49,27 @@ type hashedSettings struct {
 // version, day, zone, settings (as JSON) and every field of the canonical
 // inputs, as 32 lowercase hex characters. TestHasherCoversInputs fails when
 // a model type gains a field this encoder does not write.
-func inputsHash(day model.LocalDate, tz string, in model.Inputs, s model.Settings, changed bool) string {
+func (r *run) inputsHash(changed bool) string {
+	in := r.in
 	version := ordinaryVersion
 	var settings any = struct {
 		hashedSettings
 		Conflicts *model.ConflictSettings `json:"conflicts,omitempty"`
-	}{hashedSettings: hashedSettings{Settings: s}}
+	}{hashedSettings: hashedSettings{Settings: r.s}}
 	if changed {
 		version = Version
-		settings = hashedSettings{Settings: s}
+		settings = hashedSettings{Settings: r.s}
 	}
 	w := &hasher{h: sha256.New(), buf: make([]byte, 0, 16<<10)}
 	w.str("tally/inputs/v1")
 	w.int(version)
-	w.str(day.String())
-	w.str(tz)
+	w.str(r.day.String())
+	w.str(r.loc.String())
 	encoded, _ := json.Marshal(settings) // a few hundred bytes; cannot fail
 	w.str(string(encoded))
 
 	w.int(len(in.Turns))
-	for _, t := range in.Turns {
+	for i, t := range in.Turns {
 		w.str(t.SessionID, t.PromptID)
 		w.time(t.PromptAt)
 		w.timep(t.EndedAt)
@@ -75,9 +77,18 @@ func inputsHash(day model.LocalDate, tz string, in model.Inputs, s model.Setting
 		w.time(t.LastHeartbeatAt)
 		w.bool(t.Attended)
 		w.int(len(t.Segments))
-		for _, sg := range t.Segments {
+		for j, sg := range t.Segments {
 			w.time(sg.At)
 			w.str(sg.Cwd, sg.RepoID, sg.RepoRoot, sg.Branch)
+			// Only tag folded time on this day. Padded inputs otherwise keep
+			// their original encoding, including when a turn changes checkout.
+			if parent, ok := r.parents[sg.RepoRoot]; ok && !r.repos[sg.RepoID].Ignored {
+				ti := &r.turns[i]
+				if intervals.Overlaps(ti.segmentInterval(j, ti.own), r.bounds) ||
+					intervals.Overlaps(ti.segmentInterval(j, ti.engaged), r.bounds) {
+					w.str("worktree-lane", parent.ID)
+				}
+			}
 		}
 		w.strs(t.FilePaths)
 		w.int(t.ToolCount)

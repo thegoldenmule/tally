@@ -26,6 +26,11 @@ components:
           type: string
         capped:
           type: boolean
+        checkout_repo_id:
+          description: Recorded repo id when folded into the parent lane
+          type: string
+        checkout_root:
+          type: string
         end:
           format: date-time
           type: string
@@ -2070,7 +2075,13 @@ components:
           type: string
         label:
           type: string
+        project_id:
+          description: Project assigned by the winning rule
+          type: string
         ref:
+          type: string
+        rule_id:
+          description: Winning rule for this segment with the tested rule enabled
           type: string
         seconds:
           format: int64

@@ -16,8 +16,8 @@ import (
 // ruleFrom (ui/src/timeline/SelectionPanel.tsx), which builds a rule from
 // the strongest evidence under a block. It differs from the UI in three
 // ways:
-//   - the agent lane is the one whose turns overlap the item the most (the
-//     UI takes the lane of the single longest turn block);
+//   - the agent repo or directory is the recorded one whose turns overlap
+//     the item the most (the UI takes the single longest turn block);
 //   - a lane keyed dir:<path> (activity outside git, model.DirKey) gives a
 //     dir rule on <path>; the UI turns it into a repo rule whose value is
 //     the lane key, which the API refuses as an unknown repo (the dir: fix);
@@ -56,30 +56,37 @@ type remembered struct {
 }
 
 // ruleFrom drafts a rule match for the item [start, end) of dm: the agent
-// lane whose turns overlap it the most, else the counted meeting that
+// repo or directory whose turns overlap it the most, else the counted meeting that
 // overlaps it the most. ok is false when neither exists.
 func ruleFrom(dm model.DayModel, start, end time.Time) (remembered, bool) {
 	var best remembered
+	// Compare overlap per recorded repo, as before checkout lanes were folded.
+	var bestKey string
 	for _, l := range dm.Lanes.Agents {
-		var ivs []span
+		byRepo := map[string][]span{}
 		for _, b := range l.Blocks {
 			if b.Kind != model.ActivityTurn {
 				continue
 			}
 			if iv, ok := clip(b.Start, b.End, start, end); ok {
-				ivs = append(ivs, iv)
+				key := cmp.Or(b.CheckoutRepoID, l.Key)
+				byRepo[key] = append(byRepo[key], iv)
 			}
 		}
-		total, lo, hi := union(ivs)
-		if total <= best.overlap {
-			continue
-		}
-		best = remembered{kind: "agent", laneKey: l.Key, label: l.Label, start: lo, end: hi, overlap: total,
-			priority: rememberActivityPriority}
-		if dir, ok := strings.CutPrefix(l.Key, "dir:"); ok {
-			best.match = model.RuleMatch{Kind: model.MatchDir, Value: dir}
-		} else {
-			best.match = model.RuleMatch{Kind: model.MatchRepo, Value: l.Key}
+		for key, ivs := range byRepo {
+			total, lo, hi := union(ivs)
+			// The original lanes were ordered by key on equal overlap.
+			if total < best.overlap || (total == best.overlap && key >= bestKey) {
+				continue
+			}
+			bestKey = key
+			best = remembered{kind: "agent", laneKey: l.Key, label: l.Label, start: lo, end: hi, overlap: total,
+				priority: rememberActivityPriority}
+			if dir, ok := strings.CutPrefix(key, "dir:"); ok {
+				best.match = model.RuleMatch{Kind: model.MatchDir, Value: dir}
+			} else {
+				best.match = model.RuleMatch{Kind: model.MatchRepo, Value: key}
+			}
 		}
 	}
 	if best.overlap > 0 {

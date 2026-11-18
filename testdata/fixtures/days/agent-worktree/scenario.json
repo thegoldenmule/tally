@@ -1,0 +1,15 @@
+{
+  "name": "agent-worktree",
+  "description": "A Claude turn in acme-api and a Codex turn in its agent worktree share the parent lane and repo rule. The Codex blocks retain their checkout path. The parent’s commit appears as a day marker while the Codex proposal cites its own checkout’s evidence.",
+  "date": "2026-11-03",
+  "timezone": "America/Chicago",
+  "settings": {
+    "identity": {
+      "emails": [
+        "me@example.com"
+      ]
+    },
+    "timezone": "America/Chicago"
+  },
+  "expected": "golden"
+}

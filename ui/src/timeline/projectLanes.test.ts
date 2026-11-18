@@ -12,7 +12,6 @@ import {
   laneProjectName,
   normPath,
   parentOf,
-  projectFolder,
   projectNameOfPath,
   projectRoot,
   type RepoRef,
@@ -25,20 +24,24 @@ describe('project names', () => {
   it('strips a Claude Code worktree suffix and anything below it', () => {
     expect(projectRoot(`${TREX}/.claude/worktrees/lmt-4`)).toBe(TREX)
     expect(projectRoot(`${TREX}/.claude/worktrees/lmt-4/src/app`)).toBe(TREX)
+    const nested = `${TREX}/.claude/worktrees/lmt-4/.claude/worktrees/inner`
+    expect(projectRoot(nested)).toBe(nested)
+    expect(projectRoot(nested + '/src')).toBe(nested + '/src')
     expect(projectRoot(`${TREX}/`)).toBe(TREX)
+    expect(projectRoot(`${TREX}/.claude/worktrees/~user`)).toBe(`${TREX}/.claude/worktrees/~user`)
     expect(projectRoot(`${TREX}/.claude`)).toBe(`${TREX}/.claude`)
     expect(projectNameOfPath(`${TREX}/.claude/worktrees/lmt-4`)).toBe('trex-pilot')
     expect(projectNameOfPath('C:\\work\\acme\\.claude\\worktrees\\a')).toBe('acme')
     expect(baseName('/')).toBe('/')
-    expect([parentOf('/a/b'), parentOf('/a'), parentOf('/'), parentOf('C:/x')]).toEqual(['/a', '/', undefined, 'c:'])
+    expect([parentOf('/a/b'), parentOf('/a'), parentOf('/'), parentOf('C:/x')]).toEqual(['/a', '/', undefined, 'C:'])
   })
 
-  it('normalises Windows paths, lower-casing the drive letter for grouping but not for rule values', () => {
-    expect(normPath('C:\\Users\\me\\proj\\')).toBe('c:/Users/me/proj')
+  it('normalises Windows paths, preserving recorded case for grouping and rule values', () => {
+    expect(normPath('C:\\Users\\me\\proj\\')).toBe('C:/Users/me/proj')
     expect(normPath('c:/Users/me/proj')).toBe('c:/Users/me/proj')
-    expect(projectRoot('C:\\Users\\me\\proj\\.claude\\worktrees\\w1')).toBe(projectRoot('c:/Users/me/proj'))
-    expect(projectFolder('C:\\Users\\me\\proj\\.claude\\worktrees\\w1')).toBe('C:/Users/me/proj')
-    expect(projectFolder(`${TREX}/.claude/worktrees/lmt-4/src`)).toBe(TREX)
+    expect(projectRoot('C:\\Users\\me\\proj\\.claude\\worktrees\\w1')).not.toBe(projectRoot('c:/Users/me/proj'))
+    expect(projectRoot('C:\\Users\\me\\proj\\.claude\\worktrees\\w1')).toBe('C:/Users/me/proj')
+    expect(projectRoot(`${TREX}/.claude/worktrees/lmt-4/src`)).toBe(TREX)
   })
 
   it('names a dir lane by its folder, and its worktrees by the same project', () => {
@@ -47,15 +50,16 @@ describe('project names', () => {
     expect(laneProjectName(dirLane(`${TREX}/packages/api`))).toBe('api')
   })
 
-  it('names a repo lane by its label, or by its root when the root is a worktree or the label is empty', () => {
+  it('names a repo lane by its engine label or the basename of its root', () => {
     expect(laneProjectName({ key: 'r1', label: 'acme-api', repo_root: '/src/acme-api' })).toBe('acme-api')
-    expect(laneProjectName({ key: 'r1', label: 'lmt-4', repo_root: `${TREX}/.claude/worktrees/lmt-4` })).toBe('trex-pilot')
+    expect(laneProjectName({ key: 'r1', label: 'lmt-4', repo_root: `${TREX}/.claude/worktrees/lmt-4` })).toBe('lmt-4')
     expect(laneProjectName({ key: 'r1', label: '', repo_root: '/src/acme-web/' })).toBe('acme-web')
   })
 
   it('groups a lane by its folder with worktrees folded in, or by its key without a folder', () => {
     expect(laneGroupKey(dirLane(`${TREX}/.claude/worktrees/lmt-4`))).toBe(TREX)
-    expect(laneGroupKey({ key: 'r1', repo_root: `${TREX}/.claude/worktrees/lmt-5` })).toBe(TREX)
+    const checkout = `${TREX}/.claude/worktrees/lmt-5`
+    expect(laneGroupKey({ key: 'r1', repo_root: checkout })).toBe(checkout)
     expect(laneGroupKey(dirLane('/work/acme/api'))).not.toBe(laneGroupKey(dirLane('/work/globex/api')))
     expect(laneGroupKey({ key: 'r1' })).toBe('r1')
   })
@@ -77,9 +81,17 @@ describe('commitPlace', () => {
   it('uses the lane keyed by the repo id', () => {
     expect(commitPlace({ repo_id: 'r-api' }, lanes, [])).toEqual({ group: '/src/acme-api', name: 'acme-api', root: '/src/acme-api' })
   })
-  it("uses the repo's project folder, which is the group of the lanes in it and its worktrees", () => {
+  it("uses each repo's own folder without a recorded fold", () => {
     expect(commitPlace({ repo_id: 'r-trex' }, lanes, repos)).toMatchObject({ group: TREX, name: 'trex-pilot' })
-    expect(commitPlace({ repo_id: 'r-trex-wt' }, lanes, repos)).toMatchObject({ group: TREX, name: 'trex-pilot' })
+    expect(commitPlace({ repo_id: 'r-trex-wt' }, lanes, repos)).toMatchObject({ group: `${TREX}/.claude/worktrees/lmt-9`, name: 'lmt-9' })
+  })
+  it("places a checkout commit only with the parent's recorded spelling", () => {
+    const checkout = { id: 'child', name: 'x', root: 'C:\\Src\\App\\.claude\\worktrees\\x' }
+    const parent = { key: 'parent', label: 'App', repo_root: 'C:/Src/App', blocks: [] }
+    const folds = new Map([['C:/Src/App/.claude/worktrees/x', parent]])
+    const group = commitPlace({ repo_id: checkout.id }, [parent], [checkout], folds)?.group
+    expect(group).toBe(laneGroupKey({ key: 'parent', repo_root: 'C:/Src/App' }))
+    expect(group).not.toBe(laneGroupKey({ key: 'other', repo_root: 'c:/Src/App' }))
   })
   it("does not put an outer repo's commits in a nested folder's lane", () => {
     expect(commitPlace({ repo_id: 'r-outer' }, lanes, repos)).toMatchObject({ group: '/src/outer', name: 'outer' })

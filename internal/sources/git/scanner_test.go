@@ -13,6 +13,7 @@ import (
 	"github.com/thegoldenmule/tally/internal/app/projectors"
 	"github.com/thegoldenmule/tally/internal/events"
 	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/projections/repos"
 	"github.com/thegoldenmule/tally/internal/sources/git"
 	"github.com/thegoldenmule/tally/internal/sources/git/projector"
 	"github.com/thegoldenmule/tally/internal/store"
@@ -279,7 +280,12 @@ func scanOnTurnEnd(t *testing.T, ends func(root, id string) []events.Draft) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	a := newRepo(t, "me@example.com")
+	a := &repo{t: t, root: filepath.Join(t.TempDir(), ".claude", "worktrees", "agent-x")}
+	if err := os.MkdirAll(a.root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a.git(nil, "init", "-q", "-b", "main")
+	a.git(nil, "config", "user.email", "me@example.com")
 	id := discover(t, d, a.root, "", false)
 	s = git.New(git.Options{Appender: d, Read: d.ReadDB(), Interval: func() time.Duration { return time.Hour }})
 	if err := s.Start(ctx); err != nil {
@@ -432,5 +438,40 @@ func TestScannerRescansWhenEmailsGrow(t *testing.T) {
 	}
 	if got := subjects(commits(t, d)); !slices.Equal(got, []string{"mine", "older work commit"}) {
 		t.Fatalf("after adding an email %v", got)
+	}
+}
+
+func TestAgentWorktreesHaveSeparateCatalogRowsAndScans(t *testing.T) {
+	isolateGit(t)
+	d := openStore(t)
+	now := time.Now().Add(-time.Minute)
+	const parentEmail, childEmail, sharedEmail = "main@example.com", "agent@example.com", "both@example.com"
+	parent := newRepo(t, parentEmail)
+	parent.git(nil, "config", "extensions.worktreeConfig", "true")
+	shared := parent.commit(sharedEmail, "a.go", "shared", now)
+	wt := &repo{t: t, root: filepath.Join(parent.root, ".claude", "worktrees", "agent-x")}
+	parent.git(nil, "worktree", "add", "-b", "agent-branch", wt.root)
+	wt.git(nil, "config", "--worktree", "user.email", childEmail)
+	only := wt.commit(childEmail, "b.go", "agent only", now)
+	childID := discover(t, d, wt.root, "", false)
+	listed, err := repos.List(ctx, d.ReadDB())
+	if err != nil || len(listed) != 1 || listed[0].ID != childID || listed[0].Root != wt.root {
+		t.Fatalf("before parent discovered: %+v, err %v", listed, err)
+	}
+	parentID := discover(t, d, parent.root, parentEmail, false)
+	s := git.New(git.Options{Appender: d, Read: d.ReadDB(), Emails: func() []string { return []string{sharedEmail} }})
+	if err := s.ScanAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := map[[2]string]bool{{parentID, shared}: true, {childID, shared}: true, {childID, only}: true}
+	for _, c := range commits(t, d) {
+		k := [2]string{c.RepoID, c.SHA}
+		if !want[k] {
+			t.Errorf("unexpected commit under %s: %s", c.RepoID, c.Subject)
+		}
+		delete(want, k)
+	}
+	if len(want) != 0 {
+		t.Errorf("missing commits: %v", want)
 	}
 }

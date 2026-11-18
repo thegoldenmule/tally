@@ -73,6 +73,23 @@ func fixtureSpecs() []genSpec {
 	ct := "America/Chicago"
 	return []genSpec{
 		{
+			name: "agent-worktree", date: "2026-11-03", tz: ct,
+			desc: "A Claude turn in acme-api and a Codex turn in its agent worktree share the parent lane and repo rule. The Codex blocks retain their checkout path. The parent’s commit appears as a day marker while the Codex proposal cites its own checkout’s evidence.",
+			events: func(b *builder) {
+				a := b.session("main", apiRoot, false)
+				b.at("15:00:00").start(a, "startup")
+				b.at("15:02:00").prompt(a)
+				b.at("15:15:00").stop(a)
+				x := b.codexSession("worktree", worktreeRoot+"/ui", "codex-tui")
+				b.at("15:30:00").codexStart(x)
+				b.at("15:31:00").codexTurn(x)
+				b.at("15:31:01").codexPrompt(x)
+				b.at("15:48:00").codexDone(x)
+			},
+			extra: extraFile{Rules: []model.Rule{apiRule("worktree")},
+				Commits: []model.Commit{commit(apiRoot, "2026-11-03T15:42:00Z", "Show the branch in popovers", "ui/popover.tsx")}},
+		},
+		{
 			name: "client-precedence", date: "2026-11-03", tz: ct,
 			desc:     "Two minutes of trex-pilot client attention interrupt School drop-off. The remaining 28 minutes go to OCI Internal. Internal coding during Mastercard DSU leaves the full meeting with Mastercard.",
 			settings: map[string]any{"lead_in": "0s", "tail_after_stop": "0s"},

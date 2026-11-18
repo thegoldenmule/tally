@@ -6,14 +6,14 @@ import { ArrowDownIcon, ArrowUpIcon, FlaskConicalIcon, PencilIcon, PlusIcon, Tra
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { $api, api } from '@/api/client'
 import { isPathQuery } from '@/api/queryKeys'
-import type { Project, Rule, RuleBody, Task } from '@/api/types'
+import type { Project, Rule, RuleBody, RuleTestResult, Task } from '@/api/types'
 import { FieldRow, NativeSelect, TextInput, fetchVersion, problemText, useItemVersion } from '@/components/form'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Switch } from '@/components/ui/switch'
 import { localDateOf } from '@/lib/intervals'
-import { formatDuration } from '@/lib/time'
+import { formatDuration, formatRange } from '@/lib/time'
 import { toast } from '@/lib/toast'
 import { useSettingsZone } from '@/timeline/review'
 import { MATCH_KINDS, describeMatch, describeTarget, moveRule, samePriority } from './ruleModel'
@@ -164,7 +164,7 @@ export function RulesView() {
           }}
         />
       )}
-      {testing && <TestDialog rule={testing} describe={(r) => describeMatch(r, repoName)} rules={rules} onClose={() => setTesting(null)} />}
+      {testing && <TestDialog projects={projects} rule={testing} describe={(r) => describeMatch(r, repoName)} rules={rules} onClose={() => setTesting(null)} />}
       <Dialog isOpen={deleting !== null} onOpenChange={(o) => !o && setDeleting(null)}>
         <DialogHeader>
           <DialogTitle>Delete this rule?</DialogTitle>
@@ -343,19 +343,18 @@ function RuleDialog({ rule, projects, tasks, repos, onClose, onSaved }: RuleDial
   )
 }
 
-interface TestResult {
-  matches: { kind: string; ref: string; start: string; end: string; label: string; seconds: number }[]
-  seconds: number
-  shadowed_by: string[]
-  ties: string[]
-}
-
-function TestDialog({ rule, rules, describe, onClose }: { rule: Rule; rules: Rule[]; describe: (r: Rule) => string; onClose: () => void }) {
+function TestDialog({ rule, rules, projects, describe, onClose }: {
+  rule: Rule
+  rules: Rule[]
+  projects: Project[]
+  describe: (r: Rule) => string
+  onClose: () => void
+}) {
   const zone = useSettingsZone()
   // Today in the settings zone until the user picks a day (the zone may arrive after mount).
   const [picked, setDate] = useState<string | null>(null)
   const date = picked ?? localDateOf(Date.now(), zone)
-  const [result, setResult] = useState<TestResult | null>(null)
+  const [result, setResult] = useState<RuleTestResult | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const name = (id: string) => {
@@ -404,9 +403,15 @@ function TestDialog({ rule, rules, describe, onClose }: { rule: Rule; rules: Rul
             {result.matches.length > 0 && (
               <ul className="max-h-48 divide-y overflow-y-auto rounded-md border text-sm">
                 {result.matches.map((m) => (
-                  <li key={`${m.kind}-${m.ref}`} className="flex items-center gap-2 px-2 py-1">
-                    <Badge variant="outline">{m.kind === 'meeting' ? 'Meeting' : 'Claude'}</Badge>
-                    <span className="flex-1 truncate">{m.label}</span>
+                  <li key={`${m.kind}-${m.ref}-${m.start}`} className="flex items-center gap-2 px-2 py-1">
+                    <Badge variant="outline">{m.kind === 'meeting' ? 'Meeting' : 'Turn'}</Badge>
+                    <div className="min-w-0 flex-1">
+                      <div>{m.label} · {formatRange(Date.parse(m.start), Date.parse(m.end), zone)}</div>
+                      <div className="text-muted-foreground">
+                        {m.rule_id ? name(m.rule_id) : 'No winning rule'}
+                        {m.project_id && ` → ${projects.find((p) => p.id === m.project_id)?.name ?? m.project_id}`}
+                      </div>
+                    </div>
                     <span className="tabular-nums text-muted-foreground">{formatDuration(m.seconds * 1000)}</span>
                   </li>
                 ))}
@@ -414,7 +419,7 @@ function TestDialog({ rule, rules, describe, onClose }: { rule: Rule; rules: Rul
             )}
             {result.shadowed_by.length > 0 && (
               <p className="text-sm text-muted-foreground">
-                Higher-priority rules win some of these: {result.shadowed_by.map(name).join('; ')}.
+                Other rules win some of these matches: {result.shadowed_by.map(name).join('; ')}.
               </p>
             )}
             {result.ties.length > 0 && (

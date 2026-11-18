@@ -65,6 +65,7 @@ type run struct {
 
 	rules    []compiledRule
 	mapCache map[string]*mapping
+	parents  map[string]model.Repo // recorded checkout root → parent catalog row
 	repos    map[string]model.Repo
 	projects map[string]model.Project
 	tasks    map[string]model.Task
@@ -97,6 +98,23 @@ type run struct {
 	dayGapMarks []model.GapMark
 }
 
+// newRun prepares canonical inputs shared by Propose and its cache hash.
+func newRun(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Settings) *run {
+	if tz == nil {
+		tz = time.UTC
+	}
+	in = canonical(in)
+	r := &run{
+		day: day, loc: tz, bounds: intervals.DayBounds(day, tz), s: s, in: in,
+		parents: worktreeParents(in),
+		repos:   make(map[string]model.Repo, len(in.Repos)),
+	}
+	for _, repo := range in.Repos {
+		r.repos[repo.ID] = repo
+	}
+	return r
+}
+
 // Propose computes the DayModel of local day `day` in time zone tz
 // (PLAN.md §6). tz nil means UTC. It is pure: no I/O, no clock reads, and
 // the inputs are not modified. ReadyForReview is left false; the API
@@ -111,19 +129,25 @@ type run struct {
 // idle_threshold on either side (see [model.Inputs]); items outside the
 // day only influence it through turn closing and bridging.
 func Propose(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Settings) model.DayModel {
-	if tz == nil {
-		tz = time.UTC
-	}
-	in = canonical(in)
-	r := prepareItems(day, tz, in, s)
+	r := newRun(day, tz, in, s)
+	r.prepareItems()
 	proposals, changed := r.review()
 	dm := r.model(proposals)
 	if changed {
 		dm.EngineVersion = Version
 		dm.Settings.Conflicts = s.Conflicts
 	}
-	dm.InputsHash = inputsHash(day, tz.String(), in, s, changed)
+	dm.InputsHash = r.inputsHash(changed)
 	return dm
+}
+
+// RuleTestEvidence keeps each recorded turn segment separate so its mapping
+// can be compared across rule sets, even when the timeline merges blocks.
+func RuleTestEvidence(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Settings) (model.Lanes, []model.Conflict) {
+	r := newRun(day, tz, in, s)
+	r.prepareItems()
+	r.review()
+	return r.lanes(false), r.conflicts
 }
 
 // Compare the visible review after dismissals and ignores. On ordinary days
@@ -151,29 +175,18 @@ func (r *run) score(ordinary *run) []model.Proposal {
 }
 
 // prepareItems maps and attributes canonical inputs through meeting precedence.
-func prepareItems(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Settings) *run {
-	r := &run{
-		day:      day,
-		loc:      tz,
-		bounds:   intervals.DayBounds(day, tz),
-		s:        s,
-		in:       in,
-		grid:     s.GridMinutes,
-		mapCache: map[string]*mapping{},
-		repos:    map[string]model.Repo{},
-		projects: map[string]model.Project{},
-		tasks:    map[string]model.Task{},
-		keyIdx:   map[model.ProjectKey]int{},
-	}
+func (r *run) prepareItems() {
+	r.grid = r.s.GridMinutes
+	r.mapCache = map[string]*mapping{}
+	r.projects = map[string]model.Project{}
+	r.tasks = map[string]model.Task{}
+	r.keyIdx = map[model.ProjectKey]int{}
 	if r.grid <= 0 || r.grid > 24*60 {
 		r.grid = 15
 	}
 	var err error
-	if r.ticket, err = regexp.Compile(s.TicketRegex); err != nil || s.TicketRegex == "" {
+	if r.ticket, err = regexp.Compile(r.s.TicketRegex); err != nil || r.s.TicketRegex == "" {
 		r.ticket = regexp.MustCompile(defaultTicketRegex)
-	}
-	for _, repo := range r.in.Repos {
-		r.repos[repo.ID] = repo
 	}
 	for _, p := range r.in.Catalog.Projects {
 		r.projects[p.ID] = p
@@ -198,7 +211,6 @@ func prepareItems(day model.LocalDate, tz *time.Location, in model.Inputs, s mod
 	r.buildAttention() // steps 2–3
 	r.buildMeetings()  // step 4 qualification (and step 5 for meetings)
 	r.buildItems()     // steps 4 and 6
-	return r
 }
 
 // model assembles the DayModel.
@@ -213,7 +225,7 @@ func (r *run) model(proposals []model.Proposal) model.DayModel {
 		ApprovedAt:           r.in.ApprovedAt,
 		EntriesHash:          r.in.EntriesHash,
 		WorkHours:            r.workHours(),
-		Lanes:                r.lanes(),
+		Lanes:                r.lanes(true),
 		Proposals:            proposals,
 		Entries:              nonNil(r.dayEntries),
 		GapMarks:             nonNil(r.dayGapMarks),
@@ -314,8 +326,8 @@ func (r *run) totals(dm model.DayModel) model.Totals {
 }
 
 // lanes builds the evidence lanes (PLAN.md §8.2).
-func (r *run) lanes() model.Lanes {
-	l := model.Lanes{Calendar: []model.MeetingBlock{}, Agents: []model.ActivityLane{}, Commits: []model.CommitMarker{}}
+func (r *run) lanes(mergeTurns bool) model.Lanes {
+	l := model.Lanes{Calendar: []model.MeetingBlock{}, Agents: []model.ActivityLane{}}
 	for _, mi := range r.meetings {
 		o := mi.occ
 		if !intervals.Overlaps(intervals.New(o.Start, o.End), r.bounds) {
@@ -334,13 +346,19 @@ func (r *run) lanes() model.Lanes {
 		sizes[r.pieces[a.piece].lane]++
 	}
 	for i := range r.turns {
-		for j := range r.turns[i].segs {
-			sizes[laneOf(&r.turns[i].segs[j])]++
+		for _, m := range r.turns[i].maps {
+			sizes[m.lane]++
 		}
 	}
+	foldedRepos := map[string]string{} // recorded checkout id → parent with activity today
 	lane := func(p *piece) *model.ActivityLane {
+		seg := *p.seg
+		if parent, ok := r.parents[seg.RepoRoot]; ok {
+			foldedRepos[seg.RepoID] = parent.ID
+			seg.RepoID, seg.RepoRoot = parent.ID, parent.Root
+		}
 		if lanes[p.lane] == nil {
-			lanes[p.lane] = &model.ActivityLane{Key: p.lane, Label: r.laneLabel(p.lane, p.seg), RepoRoot: p.seg.RepoRoot,
+			lanes[p.lane] = &model.ActivityLane{Key: p.lane, Label: r.laneLabel(p.lane, &seg), RepoRoot: seg.RepoRoot,
 				Blocks: make([]model.ActivityBlock, 0, sizes[p.lane])}
 		}
 		return lanes[p.lane]
@@ -351,42 +369,37 @@ func (r *run) lanes() model.Lanes {
 		segs := ti.segs
 		for j := range segs {
 			seg := &segs[j]
-			if seg.RepoID != "" && r.repos[seg.RepoID].Ignored {
+			m := ti.maps[j]
+			if r.repos[seg.RepoID].Ignored {
 				continue
 			}
-			s, e := ti.own.Start, ti.own.End
-			if j > 0 && seg.At.After(s) {
-				s = seg.At
-			}
-			if j+1 < len(segs) && segs[j+1].At.Before(e) {
-				e = segs[j+1].At
-			}
-			iv := intervals.Clip(intervals.New(s, e), r.bounds)
+			iv := intervals.Clip(ti.segmentInterval(j, ti.own), r.bounds)
 			if intervals.Empty(iv) {
 				continue
 			}
-			m := ti.maps[j]
-			ln := lane(&piece{lane: laneOf(seg), seg: seg})
-			if n := len(ln.Blocks); n > 0 {
+			ln := lane(&piece{lane: m.lane, seg: seg})
+			if n := len(ln.Blocks); mergeTurns && n > 0 {
 				b := &ln.Blocks[n-1]
 				if b.Kind == model.ActivityTurn && b.PromptID == ti.t.PromptID && b.SessionID == ti.t.SessionID &&
-					b.End.Equal(iv.Start) && b.Branch == seg.Branch && b.Key == m.key && b.RuleID == m.ruleID {
+					b.End.Equal(iv.Start) && b.CheckoutRoot == m.checkout && b.CheckoutRepoID == m.checkoutRepoID &&
+					b.Branch == seg.Branch && b.Key == m.key && b.RuleID == m.ruleID {
 					b.End = iv.End
 					continue
 				}
 			}
 			ln.Blocks = append(ln.Blocks, model.ActivityBlock{
 				Kind: model.ActivityTurn, SessionID: ti.t.SessionID, Agent: ti.t.Agent.OrClaude(), PromptID: ti.t.PromptID,
-				Start: iv.Start, End: iv.End, Branch: seg.Branch, Capped: ti.capped, Weight: 1, Key: m.key, RuleID: m.ruleID,
+				Start: iv.Start, End: iv.End, Branch: seg.Branch, CheckoutRoot: m.checkout, CheckoutRepoID: m.checkoutRepoID,
+				Capped: ti.capped, Weight: 1, Key: m.key, RuleID: m.ruleID,
 			})
 		}
 	}
 	// Attention blocks: the post-sweep, post-suspend attention per key.
 	type attKey struct {
-		lane, session, branch, ruleID string
-		agent                         model.Agent
-		key                           model.ProjectKey
-		w                             int64
+		lane, session, branch, ruleID, checkout, checkoutRepoID string
+		agent                                                   model.Agent
+		key                                                     model.ProjectKey
+		w                                                       int64
 	}
 	last := map[attKey]int{}
 	for _, a := range r.att {
@@ -397,7 +410,7 @@ func (r *run) lanes() model.Lanes {
 		p := &r.pieces[a.piece]
 		ln := lane(p)
 		agent := r.turns[p.turn].t.Agent.OrClaude()
-		k := attKey{p.lane, p.session, p.seg.Branch, p.m.ruleID, agent, p.m.key, a.w}
+		k := attKey{p.lane, p.session, p.seg.Branch, p.m.ruleID, p.m.checkout, p.m.checkoutRepoID, agent, p.m.key, a.w}
 		if j, ok := last[k]; ok && ln.Blocks[j].End.Equal(iv.Start) {
 			ln.Blocks[j].End = iv.End
 			continue
@@ -405,6 +418,7 @@ func (r *run) lanes() model.Lanes {
 		last[k] = len(ln.Blocks)
 		ln.Blocks = append(ln.Blocks, model.ActivityBlock{
 			Kind: model.ActivityAttention, SessionID: p.session, Agent: agent, Start: iv.Start, End: iv.End, Branch: p.seg.Branch,
+			CheckoutRoot: p.m.checkout, CheckoutRepoID: p.m.checkoutRepoID,
 			Capped: r.turns[p.turn].capped, Weight: float64(a.w) / float64(fullWeight), Key: p.m.key, RuleID: p.m.ruleID,
 		})
 	}
@@ -421,13 +435,32 @@ func (r *run) lanes() model.Lanes {
 		})
 		l.Agents = append(l.Agents, *ln)
 	}
+	l.Commits = r.commitMarkers(foldedRepos)
+	return l
+}
+
+// commitMarkers groups copies of a SHA from checkouts folded into a parent
+// today. The original commits still supply the evidence for their own checkout.
+func (r *run) commitMarkers(foldedRepos map[string]string) []model.CommitMarker {
+	type markerKey struct{ lane, sha string }
+	key := func(m model.CommitMarker) markerKey {
+		if parent, ok := foldedRepos[m.RepoID]; ok {
+			return markerKey{parent, m.SHA}
+		}
+		return markerKey{m.RepoID, m.SHA}
+	}
+	preferred := map[markerKey]string{}
+	markers := []model.CommitMarker{}
 	for _, c := range r.in.Commits {
-		if c.RepoID != "" && r.repos[c.RepoID].Ignored {
+		if r.repos[c.RepoID].Ignored || c.AuthorTime.Before(r.bounds.Start) || !c.AuthorTime.Before(r.bounds.End) {
 			continue
 		}
-		if !c.AuthorTime.Before(r.bounds.Start) && c.AuthorTime.Before(r.bounds.End) {
-			l.Commits = append(l.Commits, model.CommitMarker{RepoID: c.RepoID, SHA: c.SHA, At: c.AuthorTime, Subject: c.Subject})
+		m := model.CommitMarker{RepoID: c.RepoID, SHA: c.SHA, At: c.AuthorTime, Subject: c.Subject}
+		markers = append(markers, m)
+		k := key(m)
+		if _, seen := preferred[k]; !seen || m.RepoID == k.lane {
+			preferred[k] = m.RepoID
 		}
 	}
-	return l
+	return slices.DeleteFunc(markers, func(m model.CommitMarker) bool { return preferred[key(m)] != m.RepoID })
 }

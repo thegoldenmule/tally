@@ -97,7 +97,7 @@ describe('buildLanes project lanes', () => {
 
 describe('commits the main repo and its worktrees both log', () => {
   const day = withLanes(
-    [{ key: 'r-wt', label: 'lmt-4', repo_root: WT4, blocks: [turn('2026-11-02T15:00:00Z', '2026-11-02T15:30:00Z', 's1')] }],
+    [{ key: 'r-trex', label: 'trex-pilot', repo_root: TREX, blocks: [{ ...turn('2026-11-02T15:00:00Z', '2026-11-02T15:30:00Z', 's1'), checkout_root: WT4 }] }],
     [commit('dddddddd', 'r-wt', '2026-11-02T15:10:00Z'), commit('dddddddd', 'r-trex', '2026-11-02T15:10:00Z'), commit('eeeeeeee', 'r-wt', '2026-11-02T15:20:00Z')],
   )
   const repos: RepoRef[] = [
@@ -115,7 +115,32 @@ describe('commits the main repo and its worktrees both log', () => {
 })
 
 describe('commit ids', () => {
-  it('stay the same when the repo list arrives and another copy wins the dedupe', () => {
+  it('keeps nested checkout turns, commits and suggested rules on their engine lanes', () => {
+    const inner = WT4 + '/.claude/worktrees/inner'
+    const repos = [
+      { id: 'main', root: TREX, name: 'main' },
+      { id: 'outer', root: WT4, name: 'outer' },
+      { id: 'inner', root: inner, name: 'inner' },
+    ]
+    const b = turn('2026-11-02T15:00:00Z', '2026-11-02T15:30:00Z', 's1')
+    const day = withLanes([
+      { key: 'main', label: 'main', repo_root: TREX, blocks: [{ ...b, checkout_root: WT4 }] },
+      { key: 'inner', label: 'inner', repo_root: inner, blocks: [b] },
+    ], [commit('same', 'outer', b.start), commit('same', 'inner', b.start)])
+    const lanes = projectLanes(day, { ...catalog, repos })
+    expect(lanes.map(l => [l.id, l.blocks[0].commits?.map(c => c.sourceKey), ruleFrom(l.blocks, 'p', undefined, repos)?.match.value])).toEqual([
+      [`project:${TREX}`, ['outer'], 'main'],
+      [`project:${inner}`, ['inner'], 'inner'],
+    ])
+
+    // A previously folded block already carries its engine-selected parent key.
+    const prior = withLanes([{ key: 'outer', label: 'outer', repo_root: WT4, blocks: [{ ...b, checkout_root: inner }] }], [])
+    const [lane] = projectLanes(prior, { ...catalog, repos })
+    expect(lane.id).toBe(`project:${WT4}`)
+    expect(ruleFrom(lane.blocks, 'p', undefined, repos)?.match.value).toBe('outer')
+  })
+
+  it('stay on the unfolded checkout when the repo list arrives with another copy', () => {
     const day = withLanes(
       [{ key: 'r-wt', label: 'lmt-4', repo_root: WT4, blocks: [turn('2026-11-02T15:00:00Z', '2026-11-02T15:30:00Z', 's1')] }],
       [commit('dddddddd', 'r-wt', '2026-11-02T15:10:00Z'), commit('dddddddd', 'r-trex', '2026-11-02T15:10:00Z')],
@@ -123,8 +148,8 @@ describe('commit ids', () => {
     const commitsOf = (cat: Catalog) => projectLanes(day, cat).flatMap((l) => l.blocks.flatMap((b) => b.commits!.map((c) => [c.id, c.sourceKey])))
     const loading = commitsOf(catalog)
     const loaded = commitsOf({ ...catalog, repos: [{ id: 'r-trex', name: 'trex-pilot', root: TREX }, { id: 'r-wt', name: 'lmt-4', root: WT4 }] })
-    expect(loading).toEqual([[`commit:project:${TREX}:dddddddd`, 'r-wt']])
-    expect(loaded).toEqual([[`commit:project:${TREX}:dddddddd`, 'r-trex']])
+    expect(loading).toEqual([[`commit:project:${WT4}:dddddddd`, 'r-wt']])
+    expect(loaded).toEqual(loading)
   })
 })
 
@@ -154,7 +179,7 @@ describe('folders that share a name', () => {
     expect(projectLanes(day).map((l) => l.label)).toEqual(['tally (src)', 'tally (Downloads)'])
   })
 
-  it('treat Windows drive letters case-insensitively', () => {
+  it('keep different recorded drive letters in separate lanes', () => {
     const day = withLanes(
       [
         dirLane('C:\\Users\\me\\proj', [turn('2026-11-02T15:00:00Z', '2026-11-02T15:30:00Z', 's1')]),
@@ -162,7 +187,7 @@ describe('folders that share a name', () => {
       ],
       [],
     )
-    expect(projectLanes(day).map((l) => [l.id, l.label, l.blocks.length])).toEqual([['project:c:/Users/me/proj', 'proj', 2]])
+    expect(projectLanes(day).map((l) => l.id).sort()).toEqual(['project:C:/Users/me/proj', 'project:c:/Users/me/proj'])
   })
 })
 
@@ -193,9 +218,9 @@ describe('ruleFrom', () => {
     }
   })
 
-  it('targets the project behind a worktree turn, not the worktree', () => {
+  it('uses the directory project folder or the repo key supplied by the engine', () => {
     expect(ruleFrom([block(`dir:${WT4}/src`, 0, 30)], 'prj', undefined, repos)?.match).toEqual({ kind: 'dir', value: TREX })
-    expect(ruleFrom([block('r-wt', 0, 30)], 'prj', undefined, repos)?.match).toEqual({ kind: 'repo', value: 'r-trex' })
+    expect(ruleFrom([block('r-wt', 0, 30)], 'prj', undefined, repos)?.match).toEqual({ kind: 'repo', value: 'r-wt' })
     expect(ruleFrom([block('dir:C:/Users/me/proj/.claude/worktrees/w1', 0, 30)], 'prj', undefined, repos)?.match).toEqual({ kind: 'dir', value: 'C:/Users/me/proj' })
     // No known repo at the project folder: keep the worktree's own key.
     expect(ruleFrom([block('r-lone-wt', 0, 30)], 'prj', undefined, repos)?.match).toEqual({ kind: 'repo', value: 'r-lone-wt' })
@@ -245,6 +270,17 @@ describe('spans in a project lane', () => {
     expect(span.hover.split('\n')).toEqual(['trex-pilot', 'Branches: main, feat', expect.stringMatching(/ · 2 turns · 1 h active$/), expect.stringMatching(/^Maps to /)])
     expect(span.key).toEqual(P1)
     expect(span.joined).toEqual({ before: false, after: false })
+  })
+
+  it('keeps both recorded checkout paths when folded turns share a branch', () => {
+    const roots = [WT4, TREX + '/.claude/worktrees/second']
+    const blocks = roots.map((checkout_root, i) => ({ ...turn(at('15:00'), at('15:30'), 's' + i, P1, 'main'), checkout_root }))
+    const [span] = laneOf(blocks).blocks
+    expect(span.checkoutRoots).toEqual(roots)
+    for (const root of roots) {
+      expect(span.hover).toContain(root)
+      expect(span.turns!.some((t) => t.label.includes(root))).toBe(true)
+    }
   })
 
   it('merges touching turns and keeps a long pause between runs', () => {

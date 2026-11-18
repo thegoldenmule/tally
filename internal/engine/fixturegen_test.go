@@ -42,14 +42,16 @@ var genRepos = map[string]string{
 	"/Users/me/src/acme-api":  "feature/ABC-123",
 	"/Users/me/src/acme-web":  "main",
 	"/Users/me/src/acme-docs": "docs/DOC-42",
+	worktreeRoot:              "ui/popovers",
 }
 
 const (
-	trexRoot = "/Users/me/src/trex-pilot"
-	apiRoot  = "/Users/me/src/acme-api"
-	webRoot  = "/Users/me/src/acme-web"
-	docsRoot = "/Users/me/src/acme-docs"
-	notesDir = "/Users/me/notes"
+	trexRoot     = "/Users/me/src/trex-pilot"
+	apiRoot      = "/Users/me/src/acme-api"
+	worktreeRoot = apiRoot + "/.claude/worktrees/agent-x"
+	webRoot      = "/Users/me/src/acme-web"
+	docsRoot     = "/Users/me/src/acme-docs"
+	notesDir     = "/Users/me/notes"
 )
 
 // genSession is one Claude Code session of a generated scenario.
@@ -227,12 +229,13 @@ func templatePath(e genEvent) string {
 func encodeDir(dir string) string { return strings.ReplaceAll(dir, "/", "-") }
 
 func gitFor(cwd string) *spool.Git {
+	var best *spool.Git
 	for root, branch := range genRepos {
-		if cwd == root || strings.HasPrefix(cwd, root+"/") {
-			return &spool.Git{RepoRoot: root, Branch: branch}
+		if (cwd == root || strings.HasPrefix(cwd, root+"/")) && (best == nil || len(root) > len(best.RepoRoot)) {
+			best = &spool.Git{RepoRoot: root, Branch: branch}
 		}
 	}
-	return nil
+	return best
 }
 
 // record renders event i of a scenario as a spool record.
