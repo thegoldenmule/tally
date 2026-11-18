@@ -14,6 +14,7 @@ import '@/index.css'
 import { Toaster } from '@/app/Toaster'
 import { MockDb } from '@/mocks/db'
 import { makeHandlers } from '@/mocks/handlers'
+import { handleStreamEvent } from '@/lib/sse'
 import { toastQueue } from '@/lib/toast'
 import { resetCommandState } from '@/timeline/commands'
 import { emptyUndo, undoStore } from '@/timeline/undoStack'
@@ -201,6 +202,142 @@ describe('conflicts drawer', () => {
     })
   }
 
+  it.each(['First branch', 'Second branch'])('gives time to %s when same-key candidates reorder, and undoes it', async (name) => {
+    await loaded()
+    const getDay = db.getDay.bind(db)
+    let reordered = false
+    const spy = vi.spyOn(db, 'getDay').mockImplementation((date) => {
+      const model = getDay(date)
+      const conflict = model.conflicts.find((c) => c.id === 'c-1')
+      if (conflict) {
+        const activity = conflict.candidates[1]
+        const first = { ...activity, candidate_id: 'cc-first', label: 'First branch' }
+        const second = { ...activity, candidate_id: 'cc-second', label: 'Second branch' }
+        conflict.candidates = reordered ? [second, first] : [first, second]
+      }
+      return model
+    })
+    onTestFinished(() => spy.mockRestore())
+    await act(() => qc.invalidateQueries())
+    const button = drawer().getByRole('button', { name: `Give 9:30–10:00 am to ${name}` })
+    await expect.element(button).toBeEnabled()
+    const original = button.element()
+    const rows = () => conflictItem('c-1')!.querySelectorAll('[aria-label="Competing for this time"] > li')
+    const originalRow = rows()[name === 'First branch' ? 0 : 1]
+
+    reordered = true
+    act(() => handleStreamEvent(qc, 'day.changed', { date: D }))
+    await vi.waitFor(() => expect(rows()[0].textContent).toContain('Second branch'))
+    expect(button.element()).toBe(original)
+    expect(rows()[name === 'First branch' ? 1 : 0]).toBe(originalRow)
+
+    const resolve = vi.spyOn(db, 'resolveConflict')
+    onTestFinished(() => resolve.mockRestore())
+    await userEvent.click(button)
+    await vi.waitFor(() => expect(conflictItem('c-1')).toBeNull())
+    expect(resolve).toHaveBeenCalledWith(D, 'c-1', { resolution: 'give', candidate_id: name === 'First branch' ? 'cc-first' : 'cc-second' })
+    expect(day().entries.find((e) => e.start === '2026-11-02T15:30:00Z')).toMatchObject({
+      end: '2026-11-02T16:00:00Z',
+      project_id: 'prj-acme-api',
+      description: name,
+    })
+
+    await userEvent.click(page.getByRole('button', { name: 'Undo' }))
+    await expect.element(button).toBeEnabled()
+    expect(day().entries.map((e) => e.id)).toEqual([ENTRY])
+  })
+
+  it('refetches when the selected candidate ID changed under the same conflict', async () => {
+    await loaded()
+    const getDay = db.getDay.bind(db)
+    const spy = vi.spyOn(db, 'getDay').mockImplementation((date) => {
+      const model = getDay(date)
+      const candidate = model.conflicts.find((c) => c.id === 'c-1')!.candidates[1]
+      candidate.candidate_id = 'cc-replacement'
+      candidate.label = 'Replacement branch'
+      return model
+    })
+    onTestFinished(() => spy.mockRestore())
+    await userEvent.click(drawer().getByRole('button', { name: 'Give 9:30–10:00 am to acme-api' }))
+    await expect.element(page.getByText('This conflict changed; here is the latest')).toBeVisible()
+    await expect.element(drawer().getByRole('button', { name: 'Give 9:30–10:00 am to Replacement branch' })).toBeEnabled()
+    expect(day().entries.map((e) => e.id)).toEqual([ENTRY])
+  })
+
+  it('preserves drawer nodes, focus and enabled actions through repeated stream refetches', async () => {
+    await loaded()
+    const list = drawer().element()
+    const cards = Array.from(list.querySelectorAll('[data-testid="conflict-item"]'))
+    const give = drawer().getByRole('button', { name: 'Give 9:30–10:00 am to Team standup' })
+    const button = give.element() as HTMLButtonElement
+    const panel = page.getByTestId('day-summary-panel').element()
+    act(() => button.focus())
+    await expect.element(give).toHaveFocus()
+    const height = panel.getBoundingClientRect().height
+    const opacity = getComputedStyle(button).opacity
+
+    const expectSteady = () => {
+      expect(drawer().element()).toBe(list)
+      const current = list.querySelectorAll('[data-testid="conflict-item"]')
+      expect(current).toHaveLength(cards.length)
+      cards.forEach((card, i) => expect(current[i]).toBe(card))
+      expect(give.element()).toBe(button)
+      expect(document.activeElement).toBe(button)
+      expect(list.querySelector('button:disabled')).toBeNull()
+      expect(getComputedStyle(button).opacity).toBe(opacity)
+      expect(getComputedStyle(drawer().getByText('Updating…', { exact: true }).element()).visibility).toBe('hidden')
+      expect(panel.getBoundingClientRect().height).toBe(height)
+    }
+
+    for (let i = 0; i < 3; i++) {
+      let release = () => {}
+      let started = () => {}
+      const pending = new Promise<void>((resolve) => { release = resolve })
+      const requested = new Promise<void>((resolve) => { started = resolve })
+      worker.use(http.get('/api/days/:date', async () => {
+        started()
+        await pending
+        return HttpResponse.json(day())
+      }, { once: true }))
+      try {
+        await act(async () => {
+          handleStreamEvent(qc, 'day.changed', { date: D })
+          await requested
+        })
+        expect(qc.isFetching()).toBe(1)
+        expectSteady()
+      } finally {
+        release()
+      }
+      await vi.waitFor(() => expect(qc.isFetching()).toBe(0))
+      expectSteady()
+    }
+  })
+
+  it('shows a refresh error alongside the cached cards at the same summary height', async () => {
+    host.style.width = '390px'
+    await loaded()
+    const card = conflictItem('c-1')
+    const panel = page.getByTestId('day-summary-panel').element()
+    const height = panel.getBoundingClientRect().height
+    const give = drawer().getByRole('button', { name: 'Give 9:30–10:00 am to Team standup' })
+    act(() => (give.element() as HTMLButtonElement).focus())
+    worker.use(http.get('/api/days/:date', () => HttpResponse.json({ title: 'Refresh failed' }, { status: 500 }), { once: true }))
+    await act(() => qc.invalidateQueries())
+    const note = drawer().getByRole('status')
+    await expect.element(note).toHaveTextContent('Refresh failed. Showing the last loaded day.')
+    expect(conflictItem('c-1')).toBe(card)
+    expect(panel.getBoundingClientRect().height).toBe(height)
+    await expect.element(give).toBeEnabled()
+    await expect.element(give).toHaveFocus()
+
+    await act(() => qc.invalidateQueries())
+    await vi.waitFor(() => expect(note.element().textContent).toBe(''))
+    expect(conflictItem('c-1')).toBe(card)
+    expect(panel.getBoundingClientRect().height).toBe(height)
+    await expect.element(give).toHaveFocus()
+  })
+
   it('waits while a resolve runs: every action is disabled until it settles', async () => {
     await expect.element(drawer()).toBeVisible()
     db.latencyMs = 400
@@ -214,7 +351,7 @@ describe('conflicts drawer', () => {
     await expect.element(drawer()).toBeVisible()
     db.ignoreConflict(D, 'c-1') // elsewhere, after this view loaded
     await userEvent.click(page.getByRole('button', { name: 'Split 9:30–10:00 am evenly' }))
-    await expect.element(page.getByText('That conflict was already resolved. Showing the latest version.')).toBeVisible()
+    await expect.element(page.getByText('This conflict changed; here is the latest')).toBeVisible()
     await vi.waitFor(() => expect(conflictItem('c-1')).toBeNull())
   })
 

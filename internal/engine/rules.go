@@ -14,6 +14,8 @@ import (
 type mapping struct {
 	key    model.ProjectKey
 	ruleID string
+	// activitySubject identifies the cached mapping that groups meeting-overlap claims.
+	activitySubject string
 	// tpl is the matching rule's description_template, if any.
 	tpl string
 	// tie lists the enabled rules that share the highest matching priority
@@ -212,6 +214,7 @@ func (r *run) mapActivity(t *model.Turn, seg *model.TurnSegment) *mapping {
 		return m
 	}
 	m := r.evaluate(&subject{repoID: seg.RepoID, repoRoot: seg.RepoRoot, cwd: seg.Cwd, branch: seg.Branch, paths: t.FilePaths})
+	m.activitySubject = ck
 	r.mapCache[ck] = m
 	return m
 }

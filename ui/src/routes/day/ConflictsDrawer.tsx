@@ -21,18 +21,17 @@ export interface ConflictsDrawerProps {
   catalog: Catalog
   commands: DayCommands
   readOnly: boolean
-  /**
-   * The day is refetching or has edits in flight: what the drawer shows may be about to change,
-   * so its actions wait (a click would act on a conflict that may be gone or reordered).
-   */
+  /** This tab has day edits in flight. */
   busy?: boolean
+  /** The latest background refresh failed and the cached day is still shown. */
+  refreshFailed?: boolean
 }
 
 /**
  * The drawer in the Day summary. Its cards sit in a
  * grid that fits as many 18rem columns as the panel has room for, so a long list stays short.
  */
-export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, busy = false }: ConflictsDrawerProps) {
+export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, busy = false, refreshFailed = false }: ConflictsDrawerProps) {
   const headingId = useId()
   const headingRef = useRef<HTMLHeadingElement>(null)
   const tz = day.timezone
@@ -53,12 +52,15 @@ export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, bus
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-2" data-testid="conflicts-drawer">
       <div className="flex items-center gap-2">
-        <h3 id={headingId} ref={headingRef} tabIndex={-1} className="flex items-center gap-1 text-xs font-semibold outline-none">
+        <h3 id={headingId} ref={headingRef} tabIndex={-1} className="flex shrink-0 items-center gap-1 text-xs font-semibold outline-none">
           {n > 0 && <TriangleAlertIcon aria-hidden className="size-4 text-conflict" />}
           {n === 0 ? 'No conflicts' : n === 1 ? '1 conflict' : `${n} conflicts`}
         </h3>
-        <span className="text-xs text-muted-foreground" aria-hidden>
+        <span className="shrink-0 text-xs text-muted-foreground" aria-hidden>
           <span className={waiting && n > 0 ? undefined : 'invisible'}>Updating…</span>
+        </span>
+        <span role="status" className="min-w-0 truncate text-xs text-muted-foreground">
+          {refreshFailed && 'Refresh failed. Showing the last loaded day.'}
         </span>
       </div>
       {readOnly && n > 0 && <p className="text-xs text-muted-foreground">The day is approved: reopen it to give time away. Ignoring still works.</p>}
@@ -88,7 +90,7 @@ export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, bus
                 {parties.length > 0 && (
                   <ul aria-label="Competing for this time" className="list-disc pl-5 text-xs">
                     {parties.map((p) => (
-                      <li key={p.index}>{p.description}</li>
+                      <li key={p.id}>{p.description}</li>
                     ))}
                   </ul>
                 )}
@@ -98,7 +100,7 @@ export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, bus
                 <div className="flex flex-wrap gap-1 pt-1">
                   {parties.map((p) => (
                     <Button
-                      key={p.index}
+                      key={p.id}
                       size="sm"
                       variant="outline"
                       isDisabled={readOnly || waiting}

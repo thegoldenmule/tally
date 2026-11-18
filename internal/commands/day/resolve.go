@@ -41,10 +41,11 @@ type Resolution struct {
 	Kind ResolutionKind
 	// EntryID is the entry that gets the time of an overlap conflict (give).
 	EntryID string
-	// Key is the candidate that gets the time of any other conflict (give).
-	Key *model.ProjectKey
-	// RuleID tells apart candidates with the same key (a rule tie); empty
-	// matches any rule.
+	// CandidateID names the candidate that gets the time (give).
+	CandidateID string
+	// Key and RuleID are the legacy selector when CandidateID is omitted.
+	// An empty RuleID matches any rule. Exactly one candidate must match.
+	Key    *model.ProjectKey
 	RuleID string
 }
 
@@ -63,7 +64,7 @@ type Resolution struct {
 //     overlap and the other entry the second half.
 //
 // The parties of every other conflict with candidates (multitasking,
-// fragmented, a rule tie) are its candidates (Resolution.Key and RuleID).
+// fragmented, a rule tie) are its candidates (Resolution.CandidateID).
 // The conflict's time that no entry or gap mark covers yet becomes entries:
 //   - give to A: entries with A's key over all of it;
 //   - split evenly: consecutive equal shares, one per candidate in the
@@ -102,6 +103,8 @@ func (s *Service) ResolveConflict(ctx context.Context, date model.LocalDate, id 
 		}
 		cf := dm.Conflicts[i]
 		switch {
+		case r.Kind == ResolveGive && r.CandidateID != "":
+			return c.resolveCandidates(date, cf, snap, r)
 		case cf.Kind == model.ConflictOverlap && len(cf.EntryIDs) == 2:
 			return c.resolveOverlap(cf, r)
 		case len(cf.Candidates) > 0:
@@ -213,14 +216,10 @@ func (c *tx) resolveCandidates(date model.LocalDate, cf model.Conflict, snap day
 	n := len(cf.Candidates)
 	to := -1
 	if r.Kind == ResolveGive {
-		if r.Key == nil {
-			return invalid("key", "give needs the key of the candidate that gets the time")
-		}
-		switch to = findCandidate(cf.Candidates, *r.Key, r.RuleID); to {
-		case -1:
-			return partyGone("candidate " + keyText(*r.Key))
-		case -2:
-			return invalid("rule_id", "several candidates have that key; name the rule_id")
+		var err error
+		to, err = giveCandidate(cf.Candidates, r)
+		if err != nil {
+			return err
 		}
 	} else if n < 2 {
 		return invalid("resolution", "splitting needs at least two candidates")
@@ -268,6 +267,28 @@ func (c *tx) resolveCandidates(date model.LocalDate, cf model.Conflict, snap day
 		}
 	}
 	return nil
+}
+
+// giveCandidate selects against the current candidates in the resolve transaction.
+func giveCandidate(cands []model.ConflictCandidate, r Resolution) (int, error) {
+	if r.CandidateID != "" {
+		i := slices.IndexFunc(cands, func(c model.ConflictCandidate) bool { return c.CandidateID == r.CandidateID })
+		if i < 0 {
+			return -1, partyGone("candidate " + r.CandidateID)
+		}
+		return i, nil
+	}
+	if r.Key == nil {
+		return -1, invalid("candidate_id", "give needs the candidate_id or key of the candidate that gets the time")
+	}
+	i := findCandidate(cands, *r.Key, r.RuleID)
+	switch i {
+	case -1:
+		return -1, partyGone("candidate " + keyText(*r.Key))
+	case -2:
+		return -1, invalid("candidate_id", "several candidates match the legacy selector. Use candidate_id")
+	}
+	return i, nil
 }
 
 func keyText(k model.ProjectKey) string {

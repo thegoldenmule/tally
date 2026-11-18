@@ -237,7 +237,7 @@ func (h *handlers) unignoreConflict(ctx context.Context, in *ConflictInput) (*ap
 
 func (h *handlers) resolveConflict(ctx context.Context, in *ResolveConflictInput) (*apitypes.CommandOutput, error) {
 	return h.command("resolveConflict", func(s *day.Service) (day.Result, error) {
-		return s.ResolveConflict(ctx, in.Date, in.ID, day.Resolution{Kind: in.Body.Resolution, EntryID: in.Body.EntryID, Key: in.Body.Key, RuleID: in.Body.RuleID})
+		return s.ResolveConflict(ctx, in.Date, in.ID, day.Resolution{Kind: in.Body.Resolution, EntryID: in.Body.EntryID, CandidateID: in.Body.CandidateID, Key: in.Body.Key, RuleID: in.Body.RuleID})
 	})
 }
 

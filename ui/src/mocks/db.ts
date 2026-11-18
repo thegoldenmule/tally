@@ -11,7 +11,6 @@ import type {
   GapMark,
   PatchEntryBody,
   Project,
-  ProjectKey,
   Proposal,
   Rule,
   RuleBody,
@@ -31,6 +30,7 @@ import {
   type Interval,
 } from '@/lib/intervals'
 import { fromWallClock } from '@/lib/time'
+import type { ResolveConflictBodyT } from './bodies'
 import { DEFAULT_SCENARIO, scenarios, type Scenario } from './fixtures'
 import { CodexMock } from './codex'
 
@@ -545,18 +545,21 @@ export class MockDb {
    * uncovered time becomes entries of the chosen candidate (split evenly: consecutive equal
    * shares). One correlation id.
    */
-  resolveConflict(
-    date: string,
-    id: string,
-    body: { resolution: 'give' | 'split_even'; entry_id?: string; key?: ProjectKey; rule_id?: string },
-  ): MockReply {
+  resolveConflict(date: string, id: string, body: ResolveConflictBodyT): MockReply {
+    if (body.resolution !== 'give' && body.resolution !== 'split_even') {
+      return problem(422, 'Unprocessable Entity', 'resolution must be "give" or "split_even"')
+    }
     const lock = this.locked(date)
     if (lock) return lock
     const c = this.getDay(date).conflicts.find((x) => x.id === id)
     if (!c) return conflict('conflict_gone', `conflict ${id} is no longer a conflict of ${date}`)
     const ch = this.begin(date)
     const range = iv(c)
-    if (c.kind === 'overlap' && c.entry_ids.length === 2) {
+    const byId = body.resolution === 'give' && !!body.candidate_id
+    if (c.kind === 'overlap' && c.entry_ids.length === 2 && !byId) {
+      if (body.resolution === 'give' && !body.entry_id) {
+        return problem(422, 'Unprocessable Entity', 'give needs the entry_id that gets the time')
+      }
       const es = c.entry_ids.map((x) => this.find(x)?.e)
       if (!es[0] || !es[1]) return problem(404, 'Not Found', 'entry not found')
       const party = body.resolution === 'give' ? c.entry_ids.indexOf(body.entry_id ?? '') : 0
@@ -581,11 +584,26 @@ export class MockDb {
       return this.commit(ch)
     }
     const n = c.candidates.length
-    if (n === 0) return problem(422, 'Unprocessable Entity', `a ${c.kind} conflict has nothing to give its time to`)
-    const sameKey = (k?: ProjectKey) =>
-      !!k && (body.key?.project_id ?? '') === (k.project_id ?? '') && (body.key?.task_id ?? '') === (k.task_id ?? '') && !!body.key?.billable === k.billable
-    const party = body.resolution === 'give' ? c.candidates.findIndex((x) => sameKey(x.key) && (!body.rule_id || x.rule_id === body.rule_id)) : 0
-    if (party < 0) return conflict('party_gone', 'that candidate is no longer a party of the conflict')
+    if (n === 0 && !byId) return problem(422, 'Unprocessable Entity', `a ${c.kind} conflict has nothing to give its time to`)
+    let party = -1
+    if (byId) {
+      party = c.candidates.findIndex((x) => x.candidate_id === body.candidate_id)
+      if (party < 0) return conflict('party_gone', `candidate ${body.candidate_id} is no longer a party of the conflict`)
+    } else if (body.resolution === 'give') {
+      const key = body.key
+      if (!key) return problem(422, 'Unprocessable Entity', 'give needs the candidate_id or key of the candidate that gets the time')
+      const matches = c.candidates.flatMap((x, i) =>
+        (key.project_id ?? '') === (x.key.project_id ?? '') &&
+        (key.task_id ?? '') === (x.key.task_id ?? '') &&
+        key.billable === x.key.billable &&
+        (!body.rule_id || x.rule_id === body.rule_id) ? [i] : [],
+      )
+      if (matches.length === 0) return conflict('party_gone', 'that candidate is no longer a party of the conflict')
+      if (matches.length > 1) return problem(422, 'Unprocessable Entity', 'several candidates match the legacy selector. Use candidate_id')
+      party = matches[0]
+    } else if (n < 2) {
+      return problem(422, 'Unprocessable Entity', 'splitting needs at least two candidates')
+    }
     const s = this.state(date)
     const free = subtract([range], [...s.entries.map(iv), ...s.gapMarks.map(iv)])
     const total = free.reduce((t, f) => t + f.end - f.start, 0)

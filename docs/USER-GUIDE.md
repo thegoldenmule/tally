@@ -142,7 +142,9 @@ The drawer shows **No conflicts** on a clean day and a warning icon beside the c
 | Needs a project | Activity that no rule maps to a project |
 | Meeting without a project | A meeting no rule maps to a project |
 
-Give and split work on overlaps and on conflicts with candidate projects; for the last three kinds there is nothing to choose between, so fix them by assigning a project or adding a rule. A resolution is one command and one undo step. Give and split are disabled on an approved day; Ignore is not. If the conflict was already resolved elsewhere, the day refreshes with a message.
+Use **Give to** on overlaps and conflicts that list candidates. **Split evenly** needs at least two parties. For conflicts with no parties, use **Ignore** or edit the affected blocks. A resolution takes one undo step. On an approved day, **Ignore** is available. Reopen the day to give or split time. Each **Give to** button selects its own candidate, even when several candidates map to the same project and rule. If the conflict or the selected candidate changed, you’ll see “This conflict changed; here is the latest” and the day refreshes.
+
+Live updates and window focus refresh the drawer in the background. Your own edits temporarily pause its actions while they save. If a refresh fails, the drawer keeps showing the last loaded day and displays a short status note.
 
 ### Review mode
 

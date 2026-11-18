@@ -75,7 +75,9 @@ func Register(api huma.API, d Deps) {
 	huma.Register(api, huma.Operation{OperationID: "unignoreConflict", Method: http.MethodPost, Path: "/api/days/{date}/conflicts/{id}/unignore", Tags: tag,
 		Summary: "Show an ignored conflict again (conflict.unignored)", Errors: apitypes.ErrsCommand}, h.unignoreConflict)
 	huma.Register(api, huma.Operation{OperationID: "resolveConflict", Method: http.MethodPost, Path: "/api/days/{date}/conflicts/{id}/resolve", Tags: tag,
-		Summary: "Resolve a conflict: give its time to one party or split it evenly (one correlation id)", Errors: apitypes.ErrsCommand}, h.resolveConflict)
+		Summary:     "Resolve a conflict: give its time to one party or split it evenly (one correlation id)",
+		Description: "Give uses entry_id for an overlap and candidate_id for a candidate. A legacy key with an optional rule_id must match exactly one candidate when candidate_id is omitted. A missing conflict returns 409 conflict_gone and a stale or unknown candidate_id returns 409 party_gone. Refetch the day after either response. Ambiguous legacy selectors return 422.",
+		Errors:      apitypes.ErrsCommand}, h.resolveConflict)
 	huma.Register(api, huma.Operation{OperationID: "markGap", Method: http.MethodPost, Path: "/api/gaps", Tags: tag, DefaultStatus: http.StatusCreated,
 		Summary: "Mark a gap (break, personal, non-billable, unknown)", Errors: apitypes.ErrsCommand}, h.markGap)
 	huma.Register(api, huma.Operation{OperationID: "unmarkGap", Method: http.MethodDelete, Path: "/api/gaps/{gap_id}", Tags: tag,
@@ -287,17 +289,19 @@ type ConflictInput struct {
 // "give" gives the conflict's time to one party, named by value (never by
 // position, which live capture can change): for an overlap, entry_id (one
 // of the conflict's entry_ids), whose overlapping entry then loses the
-// overlap; otherwise the candidate's key (plus rule_id for a rule tie),
-// whose key the conflict's uncovered time is booked to. "split_even"
+// overlap; otherwise candidate_id selects whose key to book the conflict's
+// uncovered time to. Legacy key and optional rule_id are accepted when
+// candidate_id is omitted and exactly one candidate matches. "split_even"
 // divides the time evenly among the parties (an overlap: the earlier entry
 // keeps the first half). A conflict that is no longer current is a 409
 // (reason conflict_gone), a party that is no longer one of its parties a
 // 409 (reason party_gone); a conflict with no parties is a 422.
 type ResolveConflictBody struct {
-	Resolution day.ResolutionKind `json:"resolution" enum:"give,split_even"`
-	EntryID    string             `json:"entry_id,omitempty" doc:"give, overlap: the entry that gets the time"`
-	Key        *model.ProjectKey  `json:"key,omitempty" doc:"give, candidates: the candidate key that gets the time"`
-	RuleID     string             `json:"rule_id,omitempty" doc:"give, candidates: the candidate's rule (tells a rule tie apart)"`
+	Resolution  day.ResolutionKind `json:"resolution" enum:"give,split_even"`
+	EntryID     string             `json:"entry_id,omitempty" doc:"give, overlap: the entry that gets the time"`
+	CandidateID string             `json:"candidate_id,omitempty" doc:"give, candidates: the candidate_id from the conflict's current candidates. Takes precedence over key and rule_id."`
+	Key         *model.ProjectKey  `json:"key,omitempty" doc:"give, legacy candidate selector: the candidate key, used when candidate_id is omitted"`
+	RuleID      string             `json:"rule_id,omitempty" doc:"give, legacy candidate selector: optional rule to narrow the key to one candidate"`
 }
 
 // ResolveConflictInput is the resolveConflict request.

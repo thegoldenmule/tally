@@ -115,6 +115,57 @@ func TestMultitaskingClaimsSeeReorderedItems(t *testing.T) {
 	}
 }
 
+func TestMultitaskingCandidateIDsSurviveReordering(t *testing.T) {
+	s := reviewSettings()
+	s.LeadIn, s.TailAfterStop = 0, 0
+	turn := stopTurn("session", "prompt", apiRoot, "09:00:00", "09:20:00")
+	first, second := turn.Segments[0], turn.Segments[0]
+	second.At, second.Cwd = at("09:15:00"), apiRoot+"/subdir"
+	turn.Segments = []model.TurnSegment{first, second}
+	in := model.Inputs{
+		Turns: []model.Turn{turn}, Rules: reviewRules(),
+		Meetings: []model.CalendarOccurrence{{
+			OccurrenceKey: "sync", Start: at("09:00:00"), End: at("09:20:00"), Title: "Sync",
+			Status: model.MeetingConfirmed, MyRSVP: model.RSVPAccepted, Transparency: model.Opaque,
+		}},
+	}
+	getConflict := func() model.Conflict {
+		for _, c := range Propose(reviewDay, time.UTC, in, s).Conflicts {
+			if c.Kind == model.ConflictMultitasking && len(c.Candidates) == 3 {
+				return c
+			}
+		}
+		t.Fatal("want one meeting candidate and two activity claims")
+		return model.Conflict{}
+	}
+	before := getConflict()
+	a, b := before.Candidates[1], before.Candidates[2]
+	if a.Key != b.Key || a.RuleID != b.RuleID || a.Label != b.Label || a.Refs[0] != b.Refs[0] {
+		t.Fatalf("want matching displayed claims from the same turn: %+v / %+v", a, b)
+	}
+	if a.CandidateID == "" || b.CandidateID == "" || a.CandidateID == b.CandidateID {
+		t.Fatalf("want distinct candidate IDs: %+v / %+v", a, b)
+	}
+
+	// Live capture moves the cwd transition and updates the turn ref. The same
+	// mapping claims remain, but their relative coverage and order reverse.
+	in.Turns[0].Segments[1].At = at("09:05:00")
+	in.Turns[0].PromptID = "new-prompt-ref"
+	after := getConflict()
+	if before.ID != after.ID || before.Candidates[0].CandidateID == "" ||
+		before.Candidates[0].CandidateID != after.Candidates[0].CandidateID ||
+		a.CandidateID != after.Candidates[2].CandidateID || b.CandidateID != after.Candidates[1].CandidateID {
+		t.Fatalf("candidate identities changed across recompute: %+v / %+v", before, after)
+	}
+	in.Meetings[0].OccurrenceKey = "other-sync"
+	other := getConflict()
+	for i, c := range after.Candidates {
+		if c.CandidateID == other.Candidates[i].CandidateID {
+			t.Fatalf("candidate %s reused for a different meeting occurrence", c.CandidateID)
+		}
+	}
+}
+
 // Finding 3: a free piece of a winning cell that the winner does not cover
 // is not proposed.
 func TestNoEvidencelessPartialPiece(t *testing.T) {
