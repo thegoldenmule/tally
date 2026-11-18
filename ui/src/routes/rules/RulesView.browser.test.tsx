@@ -47,8 +47,12 @@ const worker = setupWorker(
     const date = new URL(request.url).searchParams.get('date')
     return HttpResponse.json({
       date,
-      matches: [{ kind: 'meeting', ref: 'm1', start: '2026-11-02T09:00:00Z', end: '2026-11-02T10:00:00Z', label: 'Standup', seconds: 3600 }],
-      seconds: 3600,
+      matches: [
+        { kind: 'turn', ref: 's/p', start: '2026-11-02T09:00:00Z', end: '2026-11-02T09:30:00Z', label: 'app · feature', seconds: 1800, rule_id: 'hi', project_id: 'p2' },
+        { kind: 'turn', ref: 's/p', start: '2026-11-02T09:30:00Z', end: '2026-11-02T10:00:00Z', label: 'app · main', seconds: 1800, rule_id: 'lo1', project_id: 'p1' },
+        { kind: 'turn', ref: 's/p', start: '2026-11-02T10:00:00Z', end: '2026-11-02T10:15:00Z', label: 'app · release', seconds: 900 },
+      ],
+      seconds: 4500,
       shadowed_by: ['hi'],
       ties: ['lo2'],
     })
@@ -63,16 +67,16 @@ beforeAll(async () => {
 })
 afterAll(() => worker.stop())
 
-const rule = (id: string, priority: number, value: string): Rule => ({
+const rule = (id: string, priority: number, value: string, project = 'p1'): Rule => ({
   id,
   priority,
   enabled: true,
-  match: { kind: 'calendar_title_regex', value },
-  then: { project_id: 'p1' },
+  match: { kind: 'branch_regex', value },
+  then: { project_id: project },
 })
 
 beforeEach(() => {
-  rules = [rule('hi', 200, '^Planning$'), rule('lo1', 100, '^Standup$'), rule('lo2', 100, 'Stand')]
+  rules = [rule('hi', 200, '^feature$', 'p2'), rule('lo1', 100, '.*'), rule('lo2', 100, '^release$')]
   patched = []
   created = []
   host = document.createElement('div')
@@ -98,7 +102,7 @@ describe('RulesView', () => {
     const rows = page.getByTestId('rule-row')
     await expect.element(rows.first()).toBeVisible()
     expect(rows.elements()).toHaveLength(3)
-    expect(rows.first().element().textContent).toContain('Planning')
+    expect(rows.first().element().textContent).toContain('^feature$')
     const tied = page.getByText('Same priority as 1 other')
     expect(tied.elements()).toHaveLength(2)
   })
@@ -143,8 +147,13 @@ describe('RulesView', () => {
     const result = page.getByTestId('rule-test-result')
     await expect.element(result).toBeVisible()
     const text = result.element().textContent ?? ''
-    expect(text).toContain('Standup')
-    expect(text).toContain('Higher-priority rules win some of these')
+    const rows = result.getByRole('listitem').elements()
+    expect(rows.map((r) => r.textContent)).toEqual([
+      expect.stringContaining('^feature$ → Admin'),
+      expect.stringContaining('.* → Website'),
+      expect.stringContaining('No winning rule'),
+    ])
+    expect(text).toContain('Other rules win some of these matches')
     expect(text).toContain('Same priority and also matching')
   })
 

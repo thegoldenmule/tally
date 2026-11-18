@@ -123,6 +123,18 @@ func newRun(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Set
 // idle_threshold on either side (see [model.Inputs]); items outside the
 // day only influence it through turn closing and bridging.
 func Propose(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Settings) model.DayModel {
+	r := computeDay(day, tz, in, s)
+	return r.model(r.inputsHash())
+}
+
+// RuleTestEvidence keeps each recorded turn segment separate so its mapping
+// can be compared across rule sets, even when the timeline merges blocks.
+func RuleTestEvidence(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Settings) (model.Lanes, []model.Conflict) {
+	r := computeDay(day, tz, in, s)
+	return r.lanes(false), r.conflicts
+}
+
+func computeDay(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Settings) *run {
 	r := newRun(day, tz, in, s)
 	r.grid = s.GridMinutes
 	r.mapCache = map[string]*mapping{}
@@ -162,7 +174,7 @@ func Propose(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Se
 	r.buildCells()     // step 7
 	r.buildProposals() // step 8
 	r.buildConflicts() // step 10 (needs the surviving proposals)
-	return r.model(r.inputsHash())
+	return r
 }
 
 // model assembles the DayModel.
@@ -178,7 +190,7 @@ func (r *run) model(hash string) model.DayModel {
 		ApprovedAt:           r.in.ApprovedAt,
 		EntriesHash:          r.in.EntriesHash,
 		WorkHours:            r.workHours(),
-		Lanes:                r.lanes(),
+		Lanes:                r.lanes(true),
 		Proposals:            make([]model.Proposal, 0, len(r.props)),
 		Entries:              nonNil(r.dayEntries),
 		GapMarks:             nonNil(r.dayGapMarks),
@@ -278,7 +290,7 @@ func (r *run) totals(dm model.DayModel) model.Totals {
 }
 
 // lanes builds the evidence lanes (PLAN.md §8.2).
-func (r *run) lanes() model.Lanes {
+func (r *run) lanes(mergeTurns bool) model.Lanes {
 	l := model.Lanes{Calendar: []model.MeetingBlock{}, Agents: []model.ActivityLane{}}
 	for _, mi := range r.meetings {
 		o := mi.occ
@@ -330,26 +342,28 @@ func (r *run) lanes() model.Lanes {
 				continue
 			}
 			ln := lane(&piece{lane: m.lane, seg: seg})
-			if n := len(ln.Blocks); n > 0 {
+			if n := len(ln.Blocks); mergeTurns && n > 0 {
 				b := &ln.Blocks[n-1]
 				if b.Kind == model.ActivityTurn && b.PromptID == ti.t.PromptID && b.SessionID == ti.t.SessionID &&
-					b.End.Equal(iv.Start) && b.CheckoutRoot == m.checkout && b.Branch == seg.Branch && b.Key == m.key && b.RuleID == m.ruleID {
+					b.End.Equal(iv.Start) && b.CheckoutRoot == m.checkout && b.CheckoutRepoID == m.checkoutRepoID &&
+					b.Branch == seg.Branch && b.Key == m.key && b.RuleID == m.ruleID {
 					b.End = iv.End
 					continue
 				}
 			}
 			ln.Blocks = append(ln.Blocks, model.ActivityBlock{
 				Kind: model.ActivityTurn, SessionID: ti.t.SessionID, Agent: ti.t.Agent.OrClaude(), PromptID: ti.t.PromptID,
-				Start: iv.Start, End: iv.End, Branch: seg.Branch, CheckoutRoot: m.checkout, Capped: ti.capped, Weight: 1, Key: m.key, RuleID: m.ruleID,
+				Start: iv.Start, End: iv.End, Branch: seg.Branch, CheckoutRoot: m.checkout, CheckoutRepoID: m.checkoutRepoID,
+				Capped: ti.capped, Weight: 1, Key: m.key, RuleID: m.ruleID,
 			})
 		}
 	}
 	// Attention blocks: the post-sweep, post-suspend attention per key.
 	type attKey struct {
-		lane, session, branch, ruleID, checkout string
-		agent                                   model.Agent
-		key                                     model.ProjectKey
-		w                                       int64
+		lane, session, branch, ruleID, checkout, checkoutRepoID string
+		agent                                                   model.Agent
+		key                                                     model.ProjectKey
+		w                                                       int64
 	}
 	last := map[attKey]int{}
 	for _, a := range r.att {
@@ -360,14 +374,15 @@ func (r *run) lanes() model.Lanes {
 		p := &r.pieces[a.piece]
 		ln := lane(p)
 		agent := r.turns[p.turn].t.Agent.OrClaude()
-		k := attKey{p.lane, p.session, p.seg.Branch, p.m.ruleID, p.m.checkout, agent, p.m.key, a.w}
+		k := attKey{p.lane, p.session, p.seg.Branch, p.m.ruleID, p.m.checkout, p.m.checkoutRepoID, agent, p.m.key, a.w}
 		if j, ok := last[k]; ok && ln.Blocks[j].End.Equal(iv.Start) {
 			ln.Blocks[j].End = iv.End
 			continue
 		}
 		last[k] = len(ln.Blocks)
 		ln.Blocks = append(ln.Blocks, model.ActivityBlock{
-			Kind: model.ActivityAttention, SessionID: p.session, Agent: agent, Start: iv.Start, End: iv.End, Branch: p.seg.Branch, CheckoutRoot: p.m.checkout,
+			Kind: model.ActivityAttention, SessionID: p.session, Agent: agent, Start: iv.Start, End: iv.End, Branch: p.seg.Branch,
+			CheckoutRoot: p.m.checkout, CheckoutRepoID: p.m.checkoutRepoID,
 			Capped: r.turns[p.turn].capped, Weight: float64(a.w) / float64(fullWeight), Key: p.m.key, RuleID: p.m.ruleID,
 		})
 	}

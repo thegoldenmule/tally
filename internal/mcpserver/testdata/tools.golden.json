@@ -764,7 +764,7 @@
       "readOnlyHint": true,
       "title": "Test a rule"
     },
-    "description": "What one rule would map on a day, as if it were enabled: the matching evidence, the minutes, and the rules that shadow it (higher priority) or tie with it.",
+    "description": "What one rule would map on a day, as if it were enabled: the matching evidence, the minutes, each segment's winning rule and project, and the rules that shadow or tie with the tested rule.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

@@ -45,6 +45,7 @@
             "end": "2026-11-03T15:51:00Z",
             "branch": "ui/popovers",
             "checkout_root": "/Users/me/src/acme-api/.claude/worktrees/agent-x",
+            "checkout_repo_id": "587294f70901e13a",
             "capped": false,
             "weight": 1,
             "key": {
@@ -80,6 +81,7 @@
             "end": "2026-11-03T15:51:00Z",
             "branch": "ui/popovers",
             "checkout_root": "/Users/me/src/acme-api/.claude/worktrees/agent-x",
+            "checkout_repo_id": "587294f70901e13a",
             "capped": false,
             "weight": 1,
             "key": {

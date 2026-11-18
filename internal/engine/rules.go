@@ -15,9 +15,9 @@ type mapping struct {
 	key    model.ProjectKey
 	ruleID string
 	// root and branch group coding claims after cwd and file rules have matched.
-	root, branch string
-	lane         string // attribution key, shared by the turn and its attention blocks
-	checkout     string // recorded root when folded into a parent lane
+	root, branch             string
+	lane                     string // attribution key, shared by the turn and its attention blocks
+	checkout, checkoutRepoID string // recorded root and repo id when folded into a parent lane
 	// tpl is the matching rule's description_template, if any.
 	tpl string
 	// tie lists the enabled rules that share the highest matching priority
@@ -243,7 +243,8 @@ func (r *run) mapActivity(t *model.Turn, seg *model.TurnSegment) *mapping {
 		m.root = laneOf(seg)
 	}
 	if folded {
-		m.lane, m.root, m.checkout = parent.ID, cleanSlash(parent.Root), seg.RepoRoot
+		m.lane, m.root = parent.ID, cleanSlash(parent.Root)
+		m.checkout, m.checkoutRepoID = seg.RepoRoot, seg.RepoID
 	}
 	m.branch = seg.Branch
 	r.mapCache[ck] = m

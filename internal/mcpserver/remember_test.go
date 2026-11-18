@@ -139,6 +139,40 @@ func TestRuleFrom(t *testing.T) {
 	})
 }
 
+// A checkout rule is evaluated before any parent fallback, even one with
+// higher priority. Saving the draft must therefore change the checkout turn.
+func TestRememberFoldedCheckout(t *testing.T) {
+	sc := loadScenario(t, "agent-worktree")
+	turn := sc.Inputs.Turns[1]
+	checkout := turn.Segments[0]
+	branch := model.Rule{ID: "branch", Enabled: true, Priority: 50,
+		Match: model.RuleMatch{Kind: model.MatchBranchRegex, RepoID: checkout.RepoID, Value: "^ui/"},
+		Then:  model.RuleThen{ProjectID: "prj-acme-web"}}
+	sc.Inputs.Rules = append(sc.Inputs.Rules, branch)
+	day := func() model.DayModel {
+		dm, err := sc.Want(turn.PromptAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dm
+	}
+	draft, ok := ruleFrom(day(), turn.PromptAt, *turn.EndedAt)
+	if !ok || draft.match != (model.RuleMatch{Kind: model.MatchRepo, Value: checkout.RepoID}) {
+		t.Fatalf("drafted match %+v, want repo %s", draft.match, checkout.RepoID)
+	}
+	sc.Inputs.Rules = append(sc.Inputs.Rules, model.Rule{ID: "saved", Enabled: true, Priority: draft.priority,
+		Match: draft.match, Then: model.RuleThen{ProjectID: "prj-acme-docs"}})
+	for _, b := range day().Lanes.Agents[0].Blocks {
+		if b.Kind == model.ActivityTurn && b.PromptID == turn.PromptID {
+			if b.RuleID != "saved" || b.Key.ProjectID != "prj-acme-docs" {
+				t.Fatalf("checkout after saving draft: %+v", b)
+			}
+			return
+		}
+	}
+	t.Fatal("missing checkout turn")
+}
+
 // TestDirReach: which dir rules are broad (a file system root, the home
 // directory or above it, or at or above a known repo root).
 func TestDirReach(t *testing.T) {
