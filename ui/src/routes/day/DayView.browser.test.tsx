@@ -86,10 +86,13 @@ const conflictItem = (id: string) => drawer().element().querySelector(`[data-con
 
 async function loaded() {
   await expect.element(page.getByTestId('timeline')).toBeVisible()
-  // The catalog loads after the day: until it does, the summary names projects by id
-  // (prj-…), and the longer names that replace them can change its height. Layout
-  // snapshots must start from the loaded page.
+  // The catalog (projects, then tasks) loads after the day: until every query settles, the
+  // summary names projects and tasks by id or not at all, and the longer names that replace
+  // them can change its height. Layout snapshots must start from the loaded page.
   await vi.waitFor(() => expect(page.getByTestId('day-summary-panel').element().textContent).not.toMatch(/\bprj-/))
+  await vi.waitFor(() => expect(qc.isFetching()).toBe(0))
+  // Under load the web font can arrive after the first paint and re-wrap the text once.
+  await document.fonts.ready
 }
 
 async function openGap(start: string) {
