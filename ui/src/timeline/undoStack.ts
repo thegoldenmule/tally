@@ -4,12 +4,12 @@
 // {correlation_id} for each id in reverse order; redo sends POST /api/redo in forward order. The stack lives in module state, so it
 // is per tab and survives route changes, but not reloads.
 import { useSyncExternalStore } from 'react'
-import type { ConflictRef } from './conflictActions'
 
 /** The correlation ids of one user action, in the order they were applied. */
 export interface UndoStep {
   ids: readonly string[]
-  conflict?: ConflictRef
+  /** Refetch this day even when replay from another day fails before returning affected dates. */
+  conflictDate?: string
 }
 
 /** Undoable steps (last = most recent) and redoable ones. */

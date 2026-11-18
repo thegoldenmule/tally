@@ -1,6 +1,6 @@
 // The command queue against the in-memory mock backend: undo/redo ordering, expected-version
 // capture and chaining, cache/refetch races, multi-delete as one undo step, and 409/423 handling.
-import { QueryClient, QueryObserver } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryObserver } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { dayQueryKey } from '@/api/queryKeys'
 import type { CommandResult, DayModel } from '@/api/types'
@@ -116,6 +116,8 @@ const D = '2026-11-02'
 const E = '01M6F4DGR04RE2FNA6Z78Y6YCF'
 const HOUR = 3600_000
 let qc: QueryClient
+
+const cardActions = () => qc.getQueryData(['conflict-actions']) ?? []
 
 function seed() {
   qc.setQueryData(dayQueryKey(D), h.db.getDay(D))
@@ -600,6 +602,93 @@ describe('gaps and conflicts (WP L)', () => {
     expect(pending(second.id)).toBe(false)
   })
 
+  it.each(['paused', 'offline', 'timeout', 'error'] as const)('releases a card with feedback when confirmation ends in %s', async (reason) => {
+    vi.useFakeTimers()
+    const c = createDayCommands(qc, D)
+    const { id } = multitasking()
+    const read = vi.fn(async (): Promise<DayModel> => {
+      if (reason === 'error') throw new Error('unavailable')
+      return new Promise(() => {})
+    })
+    const observer = new QueryObserver(qc, { queryKey: dayQueryKey(D), queryFn: read, refetchOnMount: false, retry: false })
+    const unsubscribe = observer.subscribe(() => {})
+    try {
+      if (reason === 'paused') onlineManager.setOnline(false)
+      expect(await c.ignoreConflict(id)).toBe(true)
+      if (reason === 'paused') {
+        expect(observer.getCurrentResult().isPaused).toBe(true)
+        expect(read).not.toHaveBeenCalled()
+      }
+      if (reason === 'offline') {
+        expect(read).toHaveBeenCalledOnce()
+        onlineManager.setOnline(false)
+      }
+      if (reason === 'timeout') {
+        expect(conflictPending(qc, { date: D, id })).toBe(true)
+        await vi.advanceTimersByTimeAsync(10_000)
+      }
+      expect(conflictPending(qc, { date: D, id })).toBe(false)
+      expect(cardActions()).toContainEqual(expect.objectContaining({ id, status: 'failed' }))
+    } finally {
+      unsubscribe()
+      await qc.cancelQueries()
+      onlineManager.setOnline(true)
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['navigate', 'unmount'] as const)('clears pending and failed marks on %s, even if a write replies later', async (leave) => {
+    const c = createDayCommands(qc, D)
+    const [first, second] = h.db.getDay(D).conflicts
+    const observer = new QueryObserver(qc, { queryKey: dayQueryKey(D), queryFn: () => h.db.getDay(D), refetchOnMount: false })
+    const unsubscribe = observer.subscribe(() => {})
+    onTestFinished(unsubscribe)
+    vi.spyOn(h.db, 'ignoreConflict').mockImplementationOnce(() => { throw new Error('unavailable') })
+    expect(await c.ignoreConflict(first.id)).toBe(false)
+    h.hold = true
+    const write = c.ignoreConflict(second.id)
+    expect(cardActions()).toHaveLength(2)
+    if (leave === 'navigate') {
+      const next = '2026-11-03'
+      observer.setOptions({ queryKey: dayQueryKey(next), queryFn: () => h.db.getDay(next) })
+    } else unsubscribe()
+    expect(cardActions()).toEqual([])
+    expect(await c.ignoreConflict(second.id)).toBe(false)
+    await drain(write)
+    expect(cardActions()).toEqual([])
+  })
+
+  it('rejects duplicate writes even when a slow write outlives the feedback deadline', async () => {
+    vi.useFakeTimers()
+    try {
+      const c = createDayCommands(qc, D)
+      const { id } = multitasking()
+      h.hold = true
+      const first = c.ignoreConflict(id)
+      expect(await c.ignoreConflict(id)).toBe(false)
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(conflictPending(qc, { date: D, id })).toBe(false)
+      expect(await c.ignoreConflict(id)).toBe(false)
+      expect(calls('/api/days/{date}/conflicts/{id}/ignore')).toHaveLength(1)
+      h.gates.shift()!()
+      expect(await first).toBe(true)
+      expect(conflictPending(qc, { date: D, id })).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('drops a stale write failure when the confirming read removes the card', async () => {
+    const c = createDayCommands(qc, D)
+    const { id } = multitasking()
+    const observer = new QueryObserver(qc, { queryKey: dayQueryKey(D), queryFn: () => h.db.getDay(D), refetchOnMount: false })
+    onTestFinished(observer.subscribe(() => {}))
+    h.db.ignoreConflict(D, id)
+    expect(await c.resolveConflict(id, 'give', { candidate_id: 'stale' })).toBe(false)
+    await vi.waitFor(() => expect(observer.getCurrentResult().data?.conflicts.some((card) => card.id === id)).toBe(false))
+    expect(cardActions()).toEqual([])
+  })
+
   it('releases a failed write immediately even while its day refresh is in flight', async () => {
     const c = createDayCommands(qc, D)
     const seen = multitasking()
@@ -657,14 +746,15 @@ describe('gaps and conflicts (WP L)', () => {
     expect(conflictPending(qc, { date: D, id: seen.id })).toBe(false)
   })
 
-  it('keeps tracking the same card when undo and redo are retried after network failures', async () => {
+  it('locks every visible card while undo or redo and its confirming read are in flight', async () => {
     const c = createDayCommands(qc, D)
     const seen = multitasking()
+    const other = h.db.getDay(D).conflicts.find((card) => card.id !== seen.id)!
     const read = vi.fn(async () => h.db.getDay(D))
     const observer = new QueryObserver(qc, { queryKey: dayQueryKey(D), queryFn: read, refetchOnMount: false })
     onTestFinished(observer.subscribe(() => {}))
     const present = () => observer.getCurrentResult().data?.conflicts.some((card) => card.id === seen.id)
-    const pending = () => conflictPending(qc, { date: D, id: seen.id })
+    const pending = () => conflictPending(qc, { date: D, id: other.id })
     await c.ignoreConflict(seen.id)
     await vi.waitFor(() => expect(present()).toBe(false))
 
@@ -678,12 +768,42 @@ describe('gaps and conflicts (WP L)', () => {
       let release!: () => void
       const gate = new Promise<void>((resolve) => { release = resolve })
       read.mockImplementationOnce(() => gate.then(() => h.db.getDay(D)))
-      await history[dir]()
+      h.hold = true
+      const write = history[dir]()
+      expect(pending()).toBe(true)
+      expect(await c.ignoreConflict(other.id)).toBe(false)
+      await drain(write)
+      h.hold = false
       expect(pending()).toBe(true)
       expect(present()).toBe(dir === 'redo')
       release()
       await vi.waitFor(() => expect(pending()).toBe(false))
       expect(present()).toBe(dir === 'undo')
+    }
+  })
+
+  it('bounds confirmation for history from an ordinary entry edit', async () => {
+    vi.useFakeTimers()
+    const c = createDayCommands(qc, D)
+    const { id } = multitasking()
+    const observer = new QueryObserver(qc, {
+      queryKey: dayQueryKey(D), queryFn: (): Promise<DayModel> => new Promise(() => {}), refetchOnMount: false,
+    })
+    const unsubscribe = observer.subscribe(() => {})
+    try {
+      await c.move([E], HOUR, 'moved')
+      const write = c.undo()
+      expect(conflictPending(qc, { date: D, id })).toBe(true)
+      await write
+      expect(observer.getCurrentResult().isFetching).toBe(true)
+      expect(conflictPending(qc, { date: D, id })).toBe(true)
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(conflictPending(qc, { date: D, id })).toBe(false)
+      expect(cardActions()).toContainEqual(expect.objectContaining({ date: D, status: 'failed' }))
+    } finally {
+      unsubscribe()
+      await qc.cancelQueries()
+      vi.useRealTimers()
     }
   })
 
