@@ -75,17 +75,16 @@ function snapContext(day: DayModel, gridMinutes?: GridMinutes): SnapContext {
 /** "Time entry" and its range: the dialog's name, e.g. "Time entry, Acme API, 9:00–10:15 am". */
 function Header({ id, kind, title, range, extra }: { id: string; kind: string; title?: string; range: string; extra?: string }) {
   return (
-    <h2 id={id} tabIndex={-1} data-block-heading className="flex flex-col outline-none">
-      <span className="font-heading text-sm font-semibold">
-        {kind}
-        {title && <span className="sr-only">, </span>}
-      </span>
-      {title && (
-        <span className="break-words">
-          {title}
-          <span className="sr-only">, </span>
-        </span>
-      )}
+    // Named as one phrase: the stacked lines would otherwise read with stray spaces before commas.
+    <h2
+      id={id}
+      tabIndex={-1}
+      data-block-heading
+      aria-label={[kind, title, range, extra].filter(Boolean).join(', ')}
+      className="flex flex-col outline-none"
+    >
+      <span className="font-heading text-sm font-semibold">{kind}</span>
+      {title && <span className="break-words">{title}</span>}
       <span className="text-xs font-normal text-muted-foreground tabular-nums">
         {range}
         {extra && ` · ${extra}`}

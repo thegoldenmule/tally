@@ -2,9 +2,9 @@
 // timesheet lane, one pointer state machine with setPointerCapture, and a full keyboard model.
 import { announce } from '@react-aria/live-announcer'
 import { CheckCheckIcon, CircleHelpIcon, SquareCodeIcon, SquareTerminalIcon, TimerOffIcon, TriangleAlertIcon } from 'lucide-react'
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useKeyboard } from 'react-aria'
-import { Dialog as AriaDialog, Menu, Popover } from 'react-aria-components'
+import { Dialog as AriaDialog, Header, Menu, MenuSection, Popover } from 'react-aria-components'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu'
@@ -12,6 +12,7 @@ import type { DayModel, Entry, Gap, GapMark, GridMinutes, Proposal } from '@/api
 import { overlaps, parseInstant, type Instant, type Interval } from '@/lib/intervals'
 import { formatClock, formatDuration, formatRange } from '@/lib/time'
 import { agentName, type Agent } from '@/lib/agents'
+import { BlockPopover, type ClientBox } from './BlockPopover'
 import { canAcceptAll, type BaseVersions, type DayCommands } from './commands'
 import { GAP_MARK_ICONS } from './gapMarkIcons'
 import { entryInterval, snapRange, splitPoint, stepMove, stepResize, nextEntry, type SnapContext } from './entryOps'
@@ -43,8 +44,67 @@ export interface TimelineProps {
   filter?: BlockFilter
   /** WP L slot: the quick-fill popover for a clicked gap. Without it a gap click selects the gap. */
   renderGapPopover?: (gap: Gap, close: () => void) => ReactNode
-  /** Called after a click-drag (or N), or a shared span with no project, creates an entry, to open the project picker. */
-  onEntryCreated?: (entryId: string) => void
+  /**
+   * The body of a block's popover (PLAN.md redesign §B), opened by a click, Enter or Space; the
+   * day view puts BlockDetails here. Without it a click only selects.
+   */
+  renderBlockPopover?: (target: BlockPopoverTarget, api: BlockPopoverApi) => ReactNode
+}
+
+/** What a block popover shows: one block, or (`selected`, two or more ids) the selection it is part of. */
+export interface BlockPopoverTarget {
+  block: TLBlock
+  selected?: string[]
+}
+
+/** What the Timeline gives a block popover's body. */
+export interface BlockPopoverApi {
+  /** Closes the popover and puts focus back on the block. */
+  close: () => void
+  /** The id the body must give its heading: it names the dialog and takes focus on open. */
+  headingId: string
+  /** The entry body's project picker, focused after a create. */
+  pickerRef: RefObject<HTMLButtonElement | null>
+  /** After the body created an entry: selects it, and opens it to choose a project if it has none. */
+  onCreated: (entryId: string) => void
+}
+
+/** The open block popover. */
+interface PopState {
+  /** The block it belongs to (a temporary entry id resolves to the server's once confirmed). */
+  blockId: string
+  /** Opened with Enter or Space on a block of a selection of two or more: the selection's popover. */
+  multi: boolean
+  /** The part of the block in sight when it opened. */
+  at?: ClientBox
+  /** The timeline's scroll when it opened: a scroll of the timeline closes it. */
+  scrollLeft: number
+  /** The block has been on the timeline since it opened (a new entry may not be there yet). */
+  seen: boolean
+  /** Opened for a new entry: focus the project picker. */
+  focusPicker: boolean
+  /** Opened for a new entry: it shows only if the entry needs a project. */
+  created: boolean
+  /** A serial number, so each opening is a fresh popover. */
+  n: number
+}
+
+/** A block id with a confirmed temporary entry id replaced by the server's. */
+function resolveBlockId(id: string): string {
+  const e = entryIdOf(id)
+  return e ? `entry:${resolveId(e)}` : id
+}
+
+/** The element under <body> that holds `el` (the app's root, or one overlay's portal). */
+function topOf(el: Element | null): Element | null {
+  let at = el
+  while (at?.parentElement && at.parentElement !== document.body) at = at.parentElement
+  return at
+}
+
+/** "1 entry", "3 entries". */
+function count(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`
 }
 
 // A project lane holds full-height spans of Claude activity (its commits are their evidence, not drawn).
@@ -103,10 +163,10 @@ function laneLabelId(lane: TLLane): string {
 }
 
 const KEYS = {
-  entry: 'Enter S M D G Delete Space Shift+F10',
-  proposal: 'Enter A Delete Space Shift+F10',
-  evidence: 'Enter Space Shift+F10',
-  gap: 'Enter N',
+  entry: 'Enter Space Shift+Enter Shift+Space S M D G Delete Shift+F10',
+  proposal: 'Enter Space Shift+Space A Delete Shift+F10',
+  evidence: 'Enter Space Shift+Space Shift+F10',
+  gap: 'Enter Space N',
 }
 
 interface Grab {
@@ -116,14 +176,6 @@ interface Grab {
   range: Interval
   /** The entry's version when it was grabbed (sent as expected_version). */
   version: number
-}
-
-/** A box in client (viewport) coordinates. */
-interface ClientBox {
-  left: number
-  top: number
-  width: number
-  height: number
 }
 
 interface MenuState {
@@ -136,7 +188,10 @@ interface MenuState {
 /** Whether a key would edit the day (what an approved day refuses), on block `b` of `laneId`. */
 function isEditKey(e: KeyboardEvent, b: TLBlock | undefined, laneId: string): boolean {
   if (e.key === 'Delete' || e.key === 'Backspace') return b?.kind === 'entry' || b?.kind === 'proposal'
-  if (e.key === 'Enter') return b ? b.kind !== 'gapmark' : laneId === 'timesheet'
+  // Enter and Space open a block's details, which an approved day shows read-only; Shift+Enter
+  // grabs an entry. A gap's quick fill only edits.
+  if (e.key === 'Enter' && e.shiftKey) return b?.kind === 'entry'
+  if (e.key === 'Enter' || (e.key === ' ' && !e.shiftKey)) return b ? b.kind === 'gap' : e.key === 'Enter' && laneId === 'timesheet'
   if (e.metaKey || e.ctrlKey || e.altKey) return false
   switch (e.key.toLowerCase()) {
     case 's':
@@ -305,6 +360,9 @@ export function Timeline(props: TimelineProps) {
     leftAt.current = timeOfPx(sc.scrollLeft)
     updateCues(sc.scrollLeft)
     if (hoverX.current !== null) cursorRef.current = tAt(hoverX.current)
+    // The popover's anchor was the block's place in sight: scrolled away, it closes.
+    const open = popRef.current
+    if (open && Math.abs(sc.scrollLeft - open.scrollLeft) > 1) closePopover(true)
   }
 
   /**
@@ -372,6 +430,24 @@ export function Timeline(props: TimelineProps) {
   /** The open quick-fill popover, anchored to the part of its gap in sight when it opened (a gap can run far off-screen). */
   const [gapPopover, setGapPopover] = useState<{ gap: Gap; blockId: string; at: ClientBox } | null>(null)
   const gapAnchorRef = useRef<HTMLDivElement>(null)
+  /** The open block popover. */
+  const [pop, setPop] = useState<PopState | null>(null)
+  const popRef = useRef(pop)
+  useLayoutEffect(() => {
+    popRef.current = pop
+  })
+  const popSerial = useRef(0)
+  /** A press on the block whose popover it closed: its click must not open it again. */
+  const pressClosed = useRef<string | null>(null)
+  const pickerRef = useRef<HTMLButtonElement>(null)
+  const popHeadingId = useId()
+  const rootRef = useRef<HTMLDivElement>(null)
+  /** A block to focus without scrolling anything (after a popover closes). */
+  const quietFocus = useRef<string | null>(null)
+  /** Set while focusing quietly: the block's focus handler then does not scroll it into view. */
+  const noReveal = useRef(false)
+  /** The block last focused, with its lane and start, to focus its nearest neighbour if it vanishes. */
+  const lastFocus = useRef<{ id: string; laneId: string; start: Instant } | null>(null)
   const pressRef = useRef<Press | null>(null)
   /** Entry versions when the current press started (sent as expected_version). */
   const pressVersions = useRef<BaseVersions>({})
@@ -395,18 +471,54 @@ export function Timeline(props: TimelineProps) {
     if (onlySelected) reveal(blockRefs.current.get(onlySelected), true)
   }, [onlySelected, reveal])
 
-  const openGapPopover = useCallback(
-    (b: TLBlock) => {
-      const r = blockRefs.current.get(b.id)?.getBoundingClientRect()
+  /** The part of a block in sight, in client coordinates (a block can run far off-screen). */
+  const anchorBox = useCallback(
+    (blockId: string): ClientBox => {
+      const r = blockRefs.current.get(blockId)?.getBoundingClientRect()
       const vis = visibleX()
       let at: ClientBox = r ? { left: r.left, top: r.top, width: r.width, height: r.height } : { left: 0, top: 0, width: 0, height: 0 }
       if (r && vis && Math.min(r.right, vis.right) > Math.max(r.left, vis.left)) {
         const left = Math.max(r.left, vis.left)
         at = { ...at, left, width: Math.min(r.right, vis.right) - left }
       }
-      setGapPopover({ gap: b.ref as Gap, blockId: b.id, at })
+      return at
     },
-    [visibleX, setGapPopover],
+    [visibleX],
+  )
+
+  /**
+   * Closes the block popover; `refocus` puts focus back on its block (without scrolling). A
+   * control focused in it is blurred first, so a description being typed is saved.
+   */
+  const closePopover = useCallback((refocus: boolean) => {
+    const open = popRef.current
+    if (!open) return
+    const a = document.activeElement
+    if (a instanceof HTMLElement && a.closest('[data-block-popover]')) a.blur()
+    popRef.current = null
+    setPop(null)
+    if (refocus) quietFocus.current = resolveBlockId(open.blockId)
+  }, [])
+
+  const openGapPopover = useCallback(
+    (b: TLBlock) => {
+      closePopover(false)
+      setGapPopover({ gap: b.ref as Gap, blockId: b.id, at: anchorBox(b.id) })
+    },
+    [anchorBox, setGapPopover, closePopover],
+  )
+
+  /** Opens block `b`'s popover (`multi`: the popover of the selection it is part of). */
+  const openPopover = useCallback(
+    (b: TLBlock, multi: boolean) => {
+      if (!props.renderBlockPopover) return
+      setGapPopover(null)
+      setMenu(null)
+      const next: PopState = { blockId: b.id, multi, at: anchorBox(b.id), scrollLeft: scrollerRef.current?.scrollLeft ?? 0, seen: true, focusPicker: false, created: false, n: ++popSerial.current }
+      popRef.current = next
+      setPop(next)
+    },
+    [props.renderBlockPopover, anchorBox],
   )
 
   useEffect(() => {
@@ -419,12 +531,69 @@ export function Timeline(props: TimelineProps) {
     }
   })
 
+  /** The open popover's block, as the timeline shows it now (undefined: not, or no longer, shown). */
+  const popBlock = pop ? findBlock(lanes, resolveBlockId(pop.blockId)) : undefined
+
+  /**
+   * Pointer presses and focus moves that close the popover: those on the page, apart from the
+   * tracks (whose own press handler closes it), not those in another overlay's portal (the
+   * project list, the Remember this dialog, a toast).
+   */
+  const closesOn = useCallback((el: Element) => !tracksRef.current?.contains(el) && topOf(el) === topOf(rootRef.current), [])
+
+  // After a popover closes: back to its block, without scrolling the page or the track (a scroll
+  // may be what closed it).
+  useEffect(() => {
+    const id = quietFocus.current
+    if (!id) return
+    quietFocus.current = null
+    const el = blockRefs.current.get(id)
+    if (!el) return
+    noReveal.current = true
+    try {
+      el.focus({ preventScroll: true })
+    } finally {
+      noReveal.current = false
+    }
+  })
+
   const focusBlock = useCallback((id: string, laneId: string) => {
     pendingFocus.current = id
     setFocusId(id)
     setLaneMemory((m) => (m[laneId] === id ? m : { ...m, [laneId]: id }))
     blockRefs.current.get(id)?.focus()
   }, [setFocusId, setLaneMemory])
+
+  // The popover's lifecycle. A new entry's popover shows once the entry is on the timeline, and
+  // only if it needs a project; any other popover closes when its block leaves the timeline
+  // (deleted, merged away, accepted, or resolved and so hidden in review mode) or, for the
+  // selection's, when fewer than two blocks are left selected.
+  useLayoutEffect(() => {
+    if (!pop) return
+    if (popBlock) {
+      if (pop.seen) {
+        if (pop.multi && !(selection.selected.length > 1 && selection.selected.includes(popBlock.id))) closePopover(true)
+        return
+      }
+      const entry = entryById.get(entryIdOf(popBlock.id) ?? '')
+      focusBlock(popBlock.id, popBlock.laneId)
+      if (entry?.project_id) {
+        popRef.current = null
+        setPop(null)
+        return
+      }
+      announce('Entry created. Choose its project.', 'polite')
+      const next = { ...pop, seen: true, at: anchorBox(popBlock.id), scrollLeft: scrollerRef.current?.scrollLeft ?? 0 }
+      popRef.current = next
+      setPop(next)
+      return
+    }
+    if (!pop.seen) return
+    popRef.current = null
+    setPop(null)
+    const hidden = !!findBlock(allLanes, resolveBlockId(pop.blockId))
+    announce(hidden ? 'Resolved; hidden in review mode.' : 'Closed: the block is no longer on the timeline.', 'polite')
+  }, [pop, popBlock, selection.selected, entryById, allLanes, anchorBox, focusBlock, closePopover])
 
   // A focused gap that the quick-fill popover filled (WP L) is replaced by the entry or gap mark
   // that starts where it did: move focus there instead of leaving it on <body>.
@@ -448,6 +617,25 @@ export function Timeline(props: TimelineProps) {
     if (!document.activeElement || document.activeElement === document.body) focusBlock(b.id, b.laneId)
   }, [lanes, rawFocusId, focusBlock])
 
+  // Any other focused block that vanished with focus on it (accepted, deleted, merged away, or
+  // hidden by review mode, from a popover or anywhere else): focus its nearest neighbour in the
+  // same lane, or the lane, instead of leaving focus on <body>.
+  useEffect(() => {
+    const last = lastFocus.current
+    if (!last || findBlock(lanes, last.id) || findBlock(lanes, resolveBlockId(last.id)) || last.id.startsWith('gap:')) return
+    if (document.activeElement && document.activeElement !== document.body) return
+    lastFocus.current = null
+    const lane = lanes.find((l) => l.id === last.laneId)
+    if (!lane) return
+    if (lane.blocks.length === 0) {
+      pendingFocus.current = lane.id
+      laneRefs.current.get(lane.id)?.focus({ preventScroll: true })
+      return
+    }
+    const near = lane.blocks.reduce((best, b) => (Math.abs(b.start - last.start) < Math.abs(best.start - last.start) ? b : best), lane.blocks[0])
+    focusBlock(near.id, lane.id)
+  }, [lanes, focusBlock])
+
   const rect = () =>
     tracksRef.current?.getBoundingClientRect() ?? {
       left: 0,
@@ -466,6 +654,25 @@ export function Timeline(props: TimelineProps) {
 
   const selectedEntryIds = selectedOf(selection, 'entry:')
 
+  /**
+   * After a create: select the new entry and focus it; if it has no project, open its popover with
+   * the project picker focused (once the entry is on the timeline).
+   */
+  const afterCreate = useCallback(
+    (id: string) => {
+      onSelection({ type: 'set', ids: [`entry:${id}`] })
+      if (!props.renderBlockPopover) {
+        pendingFocus.current = `entry:${id}`
+        return
+      }
+      setGapPopover(null)
+      const next: PopState = { blockId: `entry:${id}`, multi: false, scrollLeft: 0, seen: false, focusPicker: true, created: true, n: ++popSerial.current }
+      popRef.current = next
+      setPop(next)
+    },
+    [onSelection, props.renderBlockPopover],
+  )
+
   const createFrom = useCallback(
     async (b: TLBlock) => {
       if (readOnly) return
@@ -480,12 +687,10 @@ export function Timeline(props: TimelineProps) {
         billable: b.key?.billable,
         description: b.kind === 'meeting' ? b.title : undefined,
       })
-      if (!id) return
-      onSelection({ type: 'set', ids: [`entry:${id}`] })
       // A span whose time several projects shared (split_even) has no default: the user picks.
-      if (b.kind === 'span' && !b.key) props.onEntryCreated?.(id)
+      if (id) afterCreate(id)
     },
-    [commands, ctx, onSelection, readOnly, props],
+    [commands, ctx, readOnly, afterCreate],
   )
 
   const runOutcome = useCallback(
@@ -503,7 +708,11 @@ export function Timeline(props: TimelineProps) {
           if (o.additive) onSelection({ type: 'toggle', id: b.id })
           else onSelection({ type: 'set', ids: [b.id] })
           focusBlock(b.id, b.laneId)
-          if (b.kind === 'gap' && props.renderGapPopover && !readOnly) openGapPopover(b)
+          // Shift-click only selects; a press that closed this block's popover leaves it closed.
+          if (o.additive || pressClosed.current === b.id) return
+          if (b.kind === 'gap') {
+            if (props.renderGapPopover && !readOnly) openGapPopover(b)
+          } else openPopover(b, false)
           return
         }
         case 'move': {
@@ -517,10 +726,7 @@ export function Timeline(props: TimelineProps) {
           return
         case 'create': {
           const id = await commands.create(o.range)
-          if (id) {
-            onSelection({ type: 'set', ids: [`entry:${id}`] })
-            props.onEntryCreated?.(id)
-          }
+          if (id) afterCreate(id)
           return
         }
         case 'marquee': {
@@ -548,7 +754,7 @@ export function Timeline(props: TimelineProps) {
         }
       }
     },
-    [lanes, onSelection, focusBlock, commands, tz, createFrom, props, readOnly, openGapPopover],
+    [lanes, onSelection, focusBlock, commands, tz, createFrom, props.renderGapPopover, readOnly, openGapPopover, openPopover, afterCreate],
   )
 
   // ------------------------------------------------------------------------------------------
@@ -557,8 +763,18 @@ export function Timeline(props: TimelineProps) {
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     pointerInput.current = true
     followFocus.current = false
-    if (e.button !== 0 || menu) return
     const target = e.target as HTMLElement
+    // A press anywhere on the tracks closes the block popover and goes on to do what it does (a
+    // drag starts, a click selects and opens what it hits); on the open block's own block it
+    // only closes it.
+    pressClosed.current = null
+    const open = popRef.current
+    if (open) {
+      const at = target.closest<HTMLElement>('[data-block-id]')?.dataset.blockId
+      if (at && resolveBlockId(at) === resolveBlockId(open.blockId)) pressClosed.current = at
+      closePopover(true)
+    }
+    if (e.button !== 0 || menu) return
     if (target.closest('button, [data-no-drag]')) return
     const blockEl = target.closest<HTMLElement>('[data-block-id]')
     const laneEl = target.closest<HTMLElement>('[data-lane-id]')
@@ -797,10 +1013,24 @@ export function Timeline(props: TimelineProps) {
     const from = b ? b.end : parseInstant(day.work_hours[0]?.start ?? day.start)
     const range = snapRange({ start: from, end: from + gridMinutes * 60_000 }, ctx)
     const id = await commands.create(range)
-    if (id) {
-      onSelection({ type: 'set', ids: [`entry:${id}`] })
-      props.onEntryCreated?.(id)
+    if (id) afterCreate(id)
+  }
+
+  /**
+   * Enter, Space or a synthesized click on a block: opens its popover (the selection's, when it
+   * is one of two or more selected), or a gap's quick fill.
+   */
+  const activate = (b: TLBlock) => {
+    if (b.kind === 'gap') {
+      if (readOnly) return
+      if (props.renderGapPopover) openGapPopover(b)
+      else void commands.create(snapRange({ start: b.start, end: b.end }, ctx)).then((id) => id && afterCreate(id))
+      return
     }
+    if (!props.renderBlockPopover) return
+    const multi = selection.selected.length > 1 && selected.has(b.id)
+    if (!multi && !(selection.selected.length === 1 && selected.has(b.id))) onSelection({ type: 'set', ids: [b.id] })
+    openPopover(b, multi)
   }
 
   const onBlockKey = (e: KeyboardEvent, b: TLBlock | undefined, laneId: string) => {
@@ -890,6 +1120,10 @@ export function Timeline(props: TimelineProps) {
         return true
       }
       case ' ':
+        if (!e.shiftKey) {
+          activate(b)
+          return true
+        }
         onSelection({ type: 'toggle', id: b.id })
         announce(selected.has(b.id) ? 'Deselected.' : `Selected. ${selection.selected.length + 1} selected.`, 'polite')
         return true
@@ -901,29 +1135,20 @@ export function Timeline(props: TimelineProps) {
         }
         return false
       case 'Enter': {
-        if (readOnly) return true
-        if (b.kind === 'entry') {
-          const en = entryById.get(entryIdOf(b.id)!)
-          if (!en) return true
-          const orig = entryInterval(en)
-          setGrab({ blockId: b.id, entryId: en.id, orig, range: orig, version: en.version })
-          announce(
-            `Grabbed ${b.title}, ${formatRange(orig.start, orig.end, tz)}. Arrow keys move it, Shift+arrows resize the end, Alt+arrows resize the start. Enter saves, Escape cancels.`,
-            'polite',
-          )
-        } else if (b.kind === 'meeting' || b.kind === 'span' || b.kind === 'proposal') {
-          void createFrom(b)
-        } else if (b.kind === 'gap') {
-          if (props.renderGapPopover) openGapPopover(b)
-          else {
-            void commands.create(snapRange({ start: b.start, end: b.end }, ctx)).then((id) => {
-              if (id) {
-                onSelection({ type: 'set', ids: [`entry:${id}`] })
-                props.onEntryCreated?.(id)
-              }
-            })
-          }
+        if (!e.shiftKey) {
+          activate(b)
+          return true
         }
+        // Shift+Enter grabs an entry to move or resize it from the keyboard.
+        if (readOnly || b.kind !== 'entry') return true
+        const en = entryById.get(entryIdOf(b.id)!)
+        if (!en) return true
+        const orig = entryInterval(en)
+        setGrab({ blockId: b.id, entryId: en.id, orig, range: orig, version: en.version })
+        announce(
+          `Grabbed ${b.title}, ${formatRange(orig.start, orig.end, tz)}. Arrow keys move it, Shift+arrows resize the end, Alt+arrows resize the start. Enter saves, Escape cancels.`,
+          'polite',
+        )
         return true
       }
       case 'F10':
@@ -1002,13 +1227,35 @@ export function Timeline(props: TimelineProps) {
     },
   })
 
+  /** The selection a context menu on `b` acts on: two or more selected, `b` among them. */
+  const menuMulti = (b: TLBlock) => {
+    const on = selection.selected.length > 1 && selected.has(b.id)
+    return { on, entries: on ? selectedEntryIds : [], proposals: on ? selectedOf(selection, 'proposal:') : [] }
+  }
+
   const onMenuAction = (key: React.Key) => {
     const m = menu
     setMenu(null)
     if (!m) return
     const b = findBlock(lanes, m.blockId)
     if (!b) return
+    const multi = menuMulti(b)
     switch (key) {
+      case 'snap-all':
+        if (!readOnly && multi.entries.length) void commands.snap(multi.entries, gridMinutes, ctx)
+        break
+      case 'delete-all':
+        if (!readOnly && multi.entries.length) {
+          onSelection({ type: 'clear' })
+          void commands.remove(multi.entries)
+        }
+        break
+      case 'accept-all':
+        if (!readOnly && multi.proposals.length) void commands.accept(multi.proposals)
+        break
+      case 'dismiss-all':
+        if (!readOnly && multi.proposals.length) void commands.dismiss(multi.proposals)
+        break
       case 'split':
         splitBlock(b, m.at)
         break
@@ -1094,12 +1341,14 @@ export function Timeline(props: TimelineProps) {
 
   const nowPct = pct(now, view)
   const menuBlock = menu ? findBlock(lanes, menu.blockId) : undefined
+  const menuSel = menuBlock ? menuMulti(menuBlock) : undefined
 
   return (
     // Fits any width: the timeline's own scroller is its only horizontal scroller, at either zoom.
-    <div className="flex min-w-0 flex-col select-none" data-testid="timeline">
+    <div ref={rootRef} className="flex min-w-0 flex-col select-none" data-testid="timeline">
       <p id="tl-instructions" className="sr-only">
-        Arrow keys move between blocks and lanes. Enter grabs an entry to move or resize it. S splits, M merges with the next
+        Arrow keys move between blocks and lanes. Enter or Space opens a block's details; Escape closes them. Shift+Enter
+        grabs an entry to move or resize it, Shift+Space adds a block to the selection. S splits, M merges with the next
         entry, D duplicates, Delete removes, A accepts a suggestion, G snaps to the grid, N adds an entry. Control or Command Z
         undoes. Press question mark for all shortcuts.
       </p>
@@ -1185,6 +1434,15 @@ export function Timeline(props: TimelineProps) {
               if (pressRef.current?.pointerId === e.pointerId) finishPointer(e, true)
             }}
             onContextMenu={onContextMenu}
+            onClick={(e) => {
+              // A click with no pointer behind it (a screen reader's browse mode activating the
+              // block) opens it like Enter; pointer clicks went through the press above.
+              if (e.detail !== 0) return
+              const b = findBlock(lanes, (e.target as HTMLElement).closest<HTMLElement>('[data-block-id]')?.dataset.blockId)
+              if (!b) return
+              focusBlock(b.id, b.laneId)
+              activate(b)
+            }}
             {...keyboardProps}
             data-testid="timeline-tracks"
             data-view-start={view.start}
@@ -1220,8 +1478,10 @@ export function Timeline(props: TimelineProps) {
                 }}
                 onFocusBlock={(b) => {
                   // Focus from the keyboard (arrows, Tab, a command) brings the block into sight;
-                  // after a click it only scrolls when the block is out of sight altogether.
-                  reveal(blockRefs.current.get(b.id), pointerInput.current)
+                  // after a click it only scrolls when the block is out of sight altogether; back
+                  // from a popover it stays where it is.
+                  if (!noReveal.current) reveal(blockRefs.current.get(b.id), pointerInput.current)
+                  lastFocus.current = { id: b.id, laneId: lane.id, start: b.start }
                   setFocusId(b.id)
                   setLaneMemory((m) => (m[lane.id] === b.id ? m : { ...m, [lane.id]: b.id }))
                 }}
@@ -1232,6 +1492,8 @@ export function Timeline(props: TimelineProps) {
                   }
                 }}
                 readOnly={!!readOnly}
+                popup={{ block: !!props.renderBlockPopover, gap: !!props.renderGapPopover && !readOnly }}
+                expandedId={popBlock && pop?.seen ? popBlock.id : gapPopover?.blockId}
                 readout={moving && lane.blocks.some((b) => b.id === moving.blockId) ? moving : undefined}
                 createPreview={lane.id === 'timesheet' && preview?.mode === 'create' ? preview.range : undefined}
                 dropPreview={lane.id === 'timesheet' && preview?.mode === 'drop' && preview.over ? preview.range : undefined}
@@ -1292,8 +1554,40 @@ export function Timeline(props: TimelineProps) {
         placement="bottom start"
         className="z-50 min-w-44 rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none"
       >
-        <Menu aria-label={menuBlock ? `Actions for ${menuBlock.title}` : 'Actions'} onAction={onMenuAction} autoFocus="first" className="outline-none">
-          {menuBlock?.kind === 'entry' && (
+        <Menu
+          aria-label={menuBlock ? (menuSel?.on ? `Actions for ${selection.selected.length} selected` : `Actions for ${menuBlock.title}`) : 'Actions'}
+          onAction={onMenuAction}
+          autoFocus="first"
+          className="outline-none"
+        >
+          {menuSel?.on && (
+            <MenuSection>
+              <Header className="px-1.5 py-1 text-xs font-medium text-muted-foreground" data-testid="menu-selection-header">
+                {selection.selected.length} selected
+              </Header>
+              {menuSel.entries.length > 0 && (
+                <>
+                  <ContextMenuItem id="snap-all" isDisabled={readOnly}>
+                    Snap {count(menuSel.entries.length, 'entry', 'entries')} to grid
+                  </ContextMenuItem>
+                  <ContextMenuItem id="delete-all" variant="destructive" isDisabled={readOnly}>
+                    Delete {count(menuSel.entries.length, 'entry', 'entries')}
+                  </ContextMenuItem>
+                </>
+              )}
+              {menuSel.proposals.length > 0 && (
+                <>
+                  <ContextMenuItem id="accept-all" isDisabled={readOnly}>
+                    Accept {count(menuSel.proposals.length, 'suggestion', 'suggestions')}
+                  </ContextMenuItem>
+                  <ContextMenuItem id="dismiss-all" isDisabled={readOnly}>
+                    Dismiss {count(menuSel.proposals.length, 'suggestion', 'suggestions')}
+                  </ContextMenuItem>
+                </>
+              )}
+            </MenuSection>
+          )}
+          {menuBlock?.kind === 'entry' && !menuSel?.on && (
             <>
               <ContextMenuItem id="split" isDisabled={readOnly}>
                 {menu?.at !== undefined ? `Split at ${formatClock(splitPoint({ start: menuBlock.start, end: menuBlock.end }, ctx, menu.at) ?? menu.at, tz)}` : 'Split'}
@@ -1313,7 +1607,7 @@ export function Timeline(props: TimelineProps) {
               </ContextMenuItem>
             </>
           )}
-          {menuBlock?.kind === 'proposal' && (
+          {menuBlock?.kind === 'proposal' && !menuSel?.on && (
             <>
               <ContextMenuItem id="accept" isDisabled={readOnly}>
                 Accept suggestion
@@ -1323,7 +1617,7 @@ export function Timeline(props: TimelineProps) {
               </ContextMenuItem>
             </>
           )}
-          {(menuBlock?.kind === 'meeting' || menuBlock?.kind === 'span') && (
+          {(menuBlock?.kind === 'meeting' || menuBlock?.kind === 'span') && !menuSel?.on && (
             <ContextMenuItem id="create" isDisabled={readOnly}>
               Create entry from this
             </ContextMenuItem>
@@ -1351,6 +1645,22 @@ export function Timeline(props: TimelineProps) {
           </AriaDialog>
         </Popover>
       )}
+      {pop?.seen && pop.at && popBlock && props.renderBlockPopover && (
+        <BlockPopover
+          key={pop.n}
+          at={pop.at}
+          headingId={popHeadingId}
+          onClose={(how) => closePopover(how === 'dismiss')}
+          closesOn={closesOn}
+          focusPicker={pop.focusPicker}
+          pickerRef={pickerRef}
+        >
+          {props.renderBlockPopover(
+            { block: popBlock, selected: pop.multi ? selection.selected : undefined },
+            { close: () => closePopover(true), headingId: popHeadingId, pickerRef, onCreated: afterCreate },
+          )}
+        </BlockPopover>
+      )}
     </div>
   )
 }
@@ -1369,6 +1679,10 @@ interface LaneTrackProps {
   onFocusBlock: (b: TLBlock) => void
   onBlurBlock: (b: TLBlock) => void
   readOnly: boolean
+  /** Which blocks open a popover: gaps (the quick fill) and the rest (their details). */
+  popup: { block: boolean; gap: boolean }
+  /** The block whose popover is open. */
+  expandedId?: string
   /** The range of the block (or blocks) in this lane being moved or resized, for the time readout. */
   readout?: { range: Interval; count: number }
   createPreview?: Interval
@@ -1421,6 +1735,8 @@ function LaneTrack(p: LaneTrackProps) {
           onFocus={() => p.onFocusBlock(b)}
           onBlur={() => p.onBlurBlock(b)}
           readOnly={p.readOnly}
+          popup={b.kind === 'gap' ? p.popup.gap : p.popup.block}
+          expanded={p.expandedId === b.id}
         />
       ))}
       {p.readout && <TimeReadout range={p.readout.range} count={p.readout.count} view={view} tz={p.tz} />}
@@ -1569,6 +1885,10 @@ interface BlockViewProps {
   onFocus: () => void
   onBlur: () => void
   readOnly: boolean
+  /** It opens a popover dialog (its details, or a gap's quick fill). */
+  popup: boolean
+  /** Its popover is open. */
+  expanded: boolean
 }
 
 /**
@@ -1591,6 +1911,8 @@ function BlockView(p: BlockViewProps) {
     'aria-roledescription': b.roleDescription,
     'aria-label': p.grabbed ? `${b.label}, grabbed` : b.label,
     'aria-pressed': p.selected,
+    'aria-haspopup': p.popup ? 'dialog' : undefined,
+    'aria-expanded': p.popup ? p.expanded : undefined,
     'aria-keyshortcuts':
       b.kind === 'entry' ? KEYS.entry : b.kind === 'proposal' ? KEYS.proposal : b.kind === 'gap' ? KEYS.gap : KEYS.evidence,
     'aria-describedby': 'tl-instructions',
