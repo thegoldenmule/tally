@@ -38,6 +38,8 @@ func FindGit(cwd string) *spool.Git {
 	}
 	dir := gitmeta.CanonicalRoot(cwd)
 	physical := dir != ""
+	reported := filepath.Clean(cwd)
+	aliased := physical && reported != dir
 	if !physical {
 		dir = filepath.Clean(cwd)
 	}
@@ -65,6 +67,9 @@ func FindGit(cwd string) *spool.Git {
 			if meta.CommonRoot != "" {
 				g.CheckoutID, g.RepoID = g.RepoID, gitmeta.RepoIDForRoot(meta.CommonRoot)
 			}
+			if aliased || root != dir {
+				g.ReportedRoot = reportedRoot(reported, root)
+			}
 			return g
 		}
 		parent := filepath.Dir(dir)
@@ -74,6 +79,25 @@ func FindGit(cwd string) *spool.Git {
 		dir = parent
 	}
 	return nil
+}
+
+// Walk the spelling the old hook walked. A symlink into a subdirectory
+// can have an unrelated repository above it in the reported path.
+func reportedRoot(dir, physical string) string {
+	for range MaxGitDepth {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			if dir != physical && gitmeta.CanonicalRoot(dir) == physical {
+				return dir
+			}
+			break
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return ""
 }
 
 func checkoutMetadata(root string, fi os.FileInfo, now time.Time) gitmeta.Metadata {

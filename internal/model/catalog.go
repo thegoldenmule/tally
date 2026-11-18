@@ -96,7 +96,7 @@ type Rule struct {
 
 // Repo is a git repository discovered from hook events (PLAN.md §5.3 repo.discovered).
 type Repo struct {
-	ID        string    `json:"id" doc:"RepoIDForRoot(root)"`
+	ID        string    `json:"id" doc:"Stable repository ID, retained when a symlinked root acquires its physical spelling"`
 	Root      string    `json:"root"`
 	RemoteURL string    `json:"remote_url,omitempty"`
 	Name      string    `json:"name"`
@@ -108,8 +108,8 @@ type Repo struct {
 
 // RepoIDForRoot returns the stable repo id for a repository root: the first 16
 // hex characters of SHA-256 over the cleaned, slash-separated path. The repo
-// event stream is "repo:" + RepoIDForRoot(root). Capture resolves physical
-// paths before calling it.
+// event stream uses the ID established at capture. New repositories use the
+// physical root. Existing repositories retain the ID of their original root.
 func RepoIDForRoot(root string) string {
 	return gitmeta.RepoIDForRoot(root)
 }

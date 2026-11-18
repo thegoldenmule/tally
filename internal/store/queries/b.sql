@@ -104,6 +104,9 @@ ON CONFLICT (id) DO UPDATE SET
 SELECT id, root, remote_url, name, user_email, first_seen, last_seen, ignored
 FROM repos ORDER BY name, id;
 
+-- name: BindPhysicalRepoRoot :exec
+UPDATE repos SET root = sqlc.arg(root) WHERE id = sqlc.arg(id) AND root <> sqlc.arg(root);
+
 -- name: CarryWorktreeIgnore :execrows
 -- Claim an ignored legacy checkout's preference once per verified pair.
 INSERT INTO repo_worktree_ignores (checkout_id, repo_id)

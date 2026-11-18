@@ -1804,7 +1804,7 @@ components:
           format: date-time
           type: string
         id:
-          description: RepoIDForRoot(root)
+          description: Stable repository ID, retained when a symlinked root acquires its physical spelling
           type: string
         ignored:
           type: boolean

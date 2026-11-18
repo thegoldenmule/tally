@@ -86,7 +86,11 @@ func TestCodexEndToEnd(t *testing.T) {
 	if _, err := e.d.Wired.Codex.Pass(ctx); err != nil {
 		t.Fatal(err)
 	}
-	repo := model.RepoIDForRoot(filepath.Join(e.work, "work", "acme-api"))
+	root, err := filepath.EvalSymlinks(filepath.Join(e.work, "work", "acme-api"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := model.RepoIDForRoot(root)
 	web := model.DirKey(filepath.Join(e.work, "work", "acme-web"))
 	client := model.DirKey(filepath.Join(e.work, "work", "acme-web", "packages", "client"))
 	// With lead_in and tail_after_stop 0, a turn block is the turn: its
@@ -116,7 +120,7 @@ func TestCodexEndToEnd(t *testing.T) {
 		if strings.Contains(l.Key, "replayed-cwd") {
 			t.Errorf("a helper's replayed prefix made lane %s", l.Key)
 		}
-		if l.Key == repo && (l.Label != "acme-api" || l.RepoRoot != filepath.Join(e.work, "work", "acme-api")) {
+		if l.Key == repo && (l.Label != "acme-api" || l.RepoRoot != root) {
 			t.Errorf("repo lane %+v", l)
 		}
 	}

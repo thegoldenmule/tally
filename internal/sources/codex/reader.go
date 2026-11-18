@@ -31,6 +31,7 @@ import (
 	"github.com/thegoldenmule/tally/internal/hook"
 	"github.com/thegoldenmule/tally/internal/model"
 	"github.com/thegoldenmule/tally/internal/sources/claude"
+	"github.com/thegoldenmule/tally/internal/sources/repoidentity"
 	"github.com/thegoldenmule/tally/internal/spool"
 	"github.com/thegoldenmule/tally/internal/store"
 	"github.com/thegoldenmule/tally/internal/store/db"
@@ -728,6 +729,10 @@ func (r *Reader) file(ctx context.Context, f sessionFile, offsets map[string]db.
 	if r.opts.RetentionDays != nil {
 		days = r.opts.RetentionDays(ctx)
 	}
+	catalog, err := repoidentity.Load(ctx, r.opts.Read)
+	if err != nil {
+		return storeError{err}
+	}
 	var pending []lineOut
 	flush := func() error {
 		if len(pending) == 0 {
@@ -775,7 +780,7 @@ func (r *Reader) file(ctx context.Context, f sessionFile, offsets map[string]db.
 				if out.Ev.At.IsZero() {
 					out.Ev.At = f.MTime.UTC()
 				}
-				r.enrich(&out, st, memo, source != events.SourceBackfill)
+				r.enrich(&out, st, memo, catalog, source != events.SourceBackfill)
 				if out.Ev.At.After(ps.activity) {
 					ps.activity = out.Ev.At
 				}
@@ -875,7 +880,7 @@ func headHash(f *os.File, n int64) (string, error) {
 // false) in the session's own cwd, which takes session_meta.git's. A live
 // line takes the current branch: session_meta's may be days old (a
 // resumed session) or changed by a checkout mid-session.
-func (r *Reader) enrich(out *lineOut, st *fileState, memo map[string]*spool.Git, live bool) {
+func (r *Reader) enrich(out *lineOut, st *fileState, memo map[string]*spool.Git, catalog *repoidentity.Catalog, live bool) {
 	cwd := out.Ev.Cwd
 	if cwd == "" {
 		return
@@ -889,10 +894,11 @@ func (r *Reader) enrich(out *lineOut, st *fileState, memo map[string]*spool.Git,
 		return
 	}
 	out.Ev.RepoRoot, out.Ev.CommonRoot = g.RepoRoot, g.CommonRoot
-	out.Ev.RepoID, out.Ev.CheckoutID = g.RepoID, g.CheckoutID
-	if out.Ev.RepoID == "" {
-		out.Ev.RepoID = model.RepoIDForRoot(out.Ev.IdentityRoot())
+	id := g.RepoID
+	if id == "" {
+		id = model.RepoIDForRoot(out.Ev.IdentityRoot())
 	}
+	out.Ev.RepoID, out.Ev.CheckoutID = catalog.IDs(g.RepoRoot, g.CommonRoot, g.ReportedRoot, id, g.CheckoutID)
 	out.Ev.Branch = g.Branch
 	if !live && st.SessionBranch != "" && filepath.Clean(cwd) == filepath.Clean(st.SessionCwd) {
 		out.Ev.Branch = st.SessionBranch

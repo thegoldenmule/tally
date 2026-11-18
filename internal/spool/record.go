@@ -173,9 +173,11 @@ type Record struct {
 // walks up from cwd (at most 64 levels) to a .git directory or gitdir file
 // and reads HEAD without spawning git.
 type Git struct {
-	RepoRoot   string `json:"repo_root"`
-	RepoID     string `json:"repo_id,omitempty"`
-	CheckoutID string `json:"checkout_id,omitempty"`
+	RepoRoot string `json:"repo_root"`
+	RepoID   string `json:"repo_id,omitempty"`
+	// ReportedRoot is the verified pre-symlink spelling of RepoRoot, when different.
+	ReportedRoot string `json:"reported_root,omitempty"`
+	CheckoutID   string `json:"checkout_id,omitempty"`
 	// CommonRoot is the main checkout of a linked worktree.
 	CommonRoot string `json:"common_root,omitempty"`
 	// Branch is the short branch name from "ref: refs/heads/<branch>"; empty
@@ -344,6 +346,9 @@ func (r *Record) Validate() error {
 		bad("git.repo_root is empty (omit git outside a repo)")
 	} else if r.Git != nil && !absPath(r.Git.RepoRoot) {
 		bad("git.repo_root is not an absolute path")
+	}
+	if r.Git != nil && r.Git.ReportedRoot != "" && !absPath(r.Git.ReportedRoot) {
+		bad("git.reported_root is not an absolute path")
 	}
 	if r.Git != nil && r.Git.CommonRoot != "" && !absPath(r.Git.CommonRoot) {
 		bad("git.common_root is not an absolute path")

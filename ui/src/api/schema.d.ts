@@ -1817,7 +1817,7 @@ export interface components {
         Repo: {
             /** Format: date-time */
             first_seen: string;
-            /** @description RepoIDForRoot(root) */
+            /** @description Stable repository ID, retained when a symlinked root acquires its physical spelling */
             id: string;
             ignored: boolean;
             /** Format: date-time */

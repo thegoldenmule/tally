@@ -2,6 +2,7 @@ package git_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,8 +18,10 @@ import (
 	"github.com/thegoldenmule/tally/internal/model"
 	"github.com/thegoldenmule/tally/internal/projections/repos"
 	"github.com/thegoldenmule/tally/internal/runtime/gitmeta"
+	"github.com/thegoldenmule/tally/internal/sources/claude"
 	"github.com/thegoldenmule/tally/internal/sources/git"
 	"github.com/thegoldenmule/tally/internal/sources/git/projector"
+	"github.com/thegoldenmule/tally/internal/spool"
 	"github.com/thegoldenmule/tally/internal/store"
 )
 
@@ -613,5 +616,139 @@ func TestBareRepositoryWorktreeFoldsAndScans(t *testing.T) {
 	}
 	if got := commits(t, d); len(got) != 1 || got[0].RepoID != id || got[0].SHA != sha {
 		t.Fatalf("bare repository commits: %+v", got)
+	}
+}
+
+// A periodic scan can run before the first hook or rollout after upgrade.
+func TestScannerKeepsLegacySymlinkIDOnFirstScan(t *testing.T) {
+	isolateGit(t)
+	d := openStore(t)
+	main := newRepo(t, "me@example.com")
+	sha := main.commit("me@example.com", "file.go", "from the physical checkout", time.Now().Add(-time.Minute))
+	alias := filepath.Join(t.TempDir(), "repo")
+	if err := os.Symlink(main.root, alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	id := discover(t, d, alias, "me@example.com", false)
+	if err := git.New(git.Options{Appender: d, Read: d.ReadDB()}).ScanAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := commits(t, d); len(got) != 1 || got[0].RepoID != id || got[0].SHA != sha {
+		t.Fatalf("scanner commit %+v", got)
+	}
+	catalog, err := repos.List(ctx, d.ReadDB())
+	if err != nil || len(catalog) != 1 || catalog[0].ID != id || catalog[0].Root != main.root {
+		t.Fatalf("catalog after scan %+v: %v", catalog, err)
+	}
+}
+
+func TestSymlinkUpgradeKeepsRepoHistoryRulesAndIgnore(t *testing.T) {
+	isolateGit(t)
+	d := openStore(t)
+	main := newRepo(t, "me@example.com")
+	alias := filepath.Join(t.TempDir(), "repo")
+	if err := os.Symlink(main.root, alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	id := discover(t, d, alias, "me@example.com", true)
+	at := time.Date(2026, 11, 18, 12, 0, 0, 0, time.Local)
+	user := events.Meta{Source: events.SourceUser, Actor: events.ActorUser, OccurredAt: at}
+	rule := model.Rule{ID: "old-rule", Enabled: true, Match: model.RuleMatch{Kind: model.MatchRepo, Value: id}, Then: model.RuleThen{ProjectID: "project"}}
+	old := events.ClaudeHookV1{HookEvent: "UserPromptSubmit", SessionID: "old", PromptID: "p1", Cwd: alias, RepoID: id, RepoRoot: alias}
+	if _, err := d.Append(ctx, []events.Draft{
+		mustDraft(t, events.SessionStream("old"), old, events.Meta{Source: events.SourceHook, OccurredAt: at}),
+		mustDraft(t, events.RuleStream(rule.ID), events.RuleCreatedV1{Rule: rule}, user),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Remove the symlink between hook capture and daemon ingestion. The spool
+	// carries the verified spelling, and the event must carry the chosen ID.
+	g := hook.FindGit(alias)
+	if g == nil || g.RepoRoot != main.root || g.RepoID != model.RepoIDForRoot(main.root) {
+		t.Fatalf("capture did not find physical repo: %+v", g)
+	}
+	const eventID = "01K00000000000000000000001"
+	spoolDir := t.TempDir()
+	queue := func(eventID, session, cwd string, at time.Time, g *spool.Git) {
+		t.Helper()
+		payload, err := json.Marshal(map[string]string{"hook_event_name": "UserPromptSubmit", "session_id": session, "prompt_id": "p2",
+			"cwd": cwd, "transcript_path": filepath.Join(main.root, "session.jsonl")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := spool.Write(spoolDir, &spool.Record{SpoolV: spool.Version, ID: eventID, Git: g,
+			ReceivedAt: at.UTC(), OS: "darwin", Env: map[string]string{}, Payload: payload}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	queue(eventID, "new", alias, at.Add(time.Hour), g)
+	if err := os.Remove(alias); err != nil {
+		t.Fatal(err)
+	}
+	queue("01K00000000000000000000002", "physical", main.root, at.Add(2*time.Hour), hook.FindGit(main.root))
+	ingester := claude.New(claude.Options{Store: d, Spool: spoolDir, Settle: -1})
+	if stats, err := ingester.IngestOnce(ctx); err != nil || stats.Ingested != 2 {
+		t.Fatalf("ingest %+v: %v", stats, err)
+	}
+	env, err := d.EventByID(ctx, eventID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := events.DecodeAs[events.ClaudeHookV1](events.Default, env)
+	if err != nil || h.RepoID != id || h.RepoRoot != main.root {
+		t.Fatalf("recorded identity %+v: %v", h, err)
+	}
+	scanner := git.New(git.Options{Appender: d, Read: d.ReadDB()})
+	if err := scanner.ScanAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if scans := scanner.Report().Repos; len(scans) != 1 || scans[0].RepoID != id || scans[0].Skipped != git.SkipIgnored {
+		t.Fatalf("scanner lost ignore: %+v", scans)
+	}
+	for _, ignored := range []bool{true, false} {
+		if !ignored {
+			if _, err := d.Append(ctx, []events.Draft{mustDraft(t, events.RepoStream(id), events.RepoUpdatedV1{}, user)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, rebuild := range []bool{false, true} {
+			if rebuild {
+				if _, err := d.Rebuild(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			catalog, err := repos.List(ctx, d.ReadDB())
+			if err != nil || len(catalog) != 1 || catalog[0].ID != id || catalog[0].Root != main.root || catalog[0].Ignored != ignored {
+				t.Fatalf("catalog %+v: %v", catalog, err)
+			}
+			b := daymodel.Builder{DB: d.ReadDB()}
+			day, err := b.Day(ctx, model.DateOf(at))
+			if err != nil {
+				t.Fatal(err)
+			}
+			lanes := day.Lanes.Agents
+			if ignored {
+				if len(lanes) != 0 {
+					t.Fatalf("ignored lanes %+v", lanes)
+				}
+				continue
+			}
+			if len(lanes) != 1 || lanes[0].Key != id {
+				t.Fatalf("lanes %+v", lanes)
+			}
+			var sessions []string
+			for _, block := range lanes[0].Blocks {
+				if block.Kind == model.ActivityTurn {
+					if block.RuleID != rule.ID || block.Key.ProjectID != rule.Then.ProjectID {
+						t.Fatalf("rule lost on %+v", block)
+					}
+					sessions = append(sessions, block.SessionID)
+				}
+			}
+			if !slices.Equal(sessions, []string{"old", "new", "physical"}) {
+				t.Fatalf("turns in legacy repo lane: %v", sessions)
+			}
+		}
 	}
 }

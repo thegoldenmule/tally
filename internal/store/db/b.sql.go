@@ -10,6 +10,20 @@ import (
 	"database/sql"
 )
 
+const bindPhysicalRepoRoot = `-- name: BindPhysicalRepoRoot :exec
+UPDATE repos SET root = ?1 WHERE id = ?2 AND root <> ?1
+`
+
+type BindPhysicalRepoRootParams struct {
+	Root string
+	ID   string
+}
+
+func (q *Queries) BindPhysicalRepoRoot(ctx context.Context, arg BindPhysicalRepoRootParams) error {
+	_, err := q.db.ExecContext(ctx, bindPhysicalRepoRoot, arg.Root, arg.ID)
+	return err
+}
+
 const carryWorktreeIgnore = `-- name: CarryWorktreeIgnore :execrows
 INSERT INTO repo_worktree_ignores (checkout_id, repo_id)
 SELECT ?1, ?2

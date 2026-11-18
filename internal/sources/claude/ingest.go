@@ -2,6 +2,7 @@ package claude
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/thegoldenmule/tally/internal/app/safego"
 	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/sources/repoidentity"
 	"github.com/thegoldenmule/tally/internal/spool"
 	"github.com/thegoldenmule/tally/internal/store"
 	"github.com/thegoldenmule/tally/internal/store/db"
@@ -43,6 +45,8 @@ const (
 type Options struct {
 	// Store receives the events. Required.
 	Store store.Store
+	// Read is the repository catalog. It defaults to Store's SQLite read pool.
+	Read db.DBTX
 	// Spool is <data>/spool. Required.
 	Spool string
 	// GitInfo looks up remote URL and user email for repo.discovered
@@ -132,6 +136,11 @@ type Ingester struct {
 
 // New returns an ingester; call Start to run it, or IngestOnce directly.
 func New(opts Options) *Ingester {
+	if opts.Read == nil {
+		if s, ok := opts.Store.(interface{ ReadDB() *sql.DB }); ok {
+			opts.Read = s.ReadDB()
+		}
+	}
 	if opts.GitInfo == nil {
 		opts.GitInfo = DefaultGitInfo
 	}
@@ -526,8 +535,19 @@ func (i *Ingester) commit(ctx context.Context, items []spool.Item) (Stats, error
 	// Look up git details outside the write transaction: it may exec git.
 	infos := map[string]repoInfo{}
 	normalized := make([]events.ClaudeHookV1, len(items))
+	var catalog *repoidentity.Catalog
 	for n, it := range items {
 		h := Normalize(it.Record)
+		if g := it.Record.Git; g != nil && g.RepoID != "" {
+			if catalog == nil {
+				var err error
+				catalog, err = repoidentity.Load(ctx, i.opts.Read)
+				if err != nil {
+					return Stats{}, err
+				}
+			}
+			h.RepoID, h.CheckoutID = catalog.IDs(h.RepoRoot, h.CommonRoot, g.ReportedRoot, h.RepoID, h.CheckoutID)
+		}
 		normalized[n] = h
 		if h.RepoID != "" && !i.isKnown(h.RepoID) {
 			infos[h.IdentityRoot()] = repoInfo{}

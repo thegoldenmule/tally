@@ -21,6 +21,7 @@ import (
 	"github.com/thegoldenmule/tally/internal/app/safego"
 	"github.com/thegoldenmule/tally/internal/events"
 	"github.com/thegoldenmule/tally/internal/hook"
+	"github.com/thegoldenmule/tally/internal/sources/repoidentity"
 	"github.com/thegoldenmule/tally/internal/spool"
 	"github.com/thegoldenmule/tally/internal/store"
 	"github.com/thegoldenmule/tally/internal/store/db"
@@ -565,6 +566,10 @@ func TranscriptEventID(sessionID, uuid string) string {
 }
 
 func (b *Backfill) append(ctx context.Context, lines []events.ClaudeTranscriptSeenV1) error {
+	catalog, err := repoidentity.Load(ctx, b.opts.Read)
+	if err != nil {
+		return err
+	}
 	gitByCwd := make(map[string]*spool.Git)
 	for len(lines) > 0 {
 		n := min(len(lines), backfillBatch)
@@ -573,6 +578,9 @@ func (b *Backfill) append(ctx context.Context, lines []events.ClaudeTranscriptSe
 			g, ok := gitByCwd[l.Cwd]
 			if !ok {
 				g = hook.FindGit(l.Cwd)
+				if g != nil {
+					g.RepoID, g.CheckoutID = catalog.IDs(g.RepoRoot, g.CommonRoot, g.ReportedRoot, g.RepoID, g.CheckoutID)
+				}
 				gitByCwd[l.Cwd] = g
 			}
 			if g != nil {

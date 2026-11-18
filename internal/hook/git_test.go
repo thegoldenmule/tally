@@ -114,9 +114,13 @@ func TestFindGitCanonicalizesSymlinkedCwd(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := FindGit(repo)
-	for _, cwd := range []string{filepath.Join(alias, "repo"), toSub} {
+	if want == nil {
+		t.Fatal("missing physical checkout")
+	}
+	for cwd, reported := range map[string]string{filepath.Join(alias, "repo", "src"): filepath.Join(alias, "repo"), toSub: ""} {
+		want.ReportedRoot = reported
 		got := FindGit(cwd)
-		if got == nil || want == nil || *got != *want || got.RepoRoot != repo || got.RepoID != gitmeta.RepoIDForRoot(repo) {
+		if got == nil || *got != *want || got.RepoRoot != repo || got.RepoID != gitmeta.RepoIDForRoot(repo) {
 			t.Errorf("FindGit(%q) = %+v, physical checkout %+v", cwd, got, want)
 		}
 	}

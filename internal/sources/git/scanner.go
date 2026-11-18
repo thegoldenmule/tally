@@ -44,6 +44,7 @@ import (
 	"github.com/thegoldenmule/tally/internal/runtime/gitmeta"
 	"github.com/thegoldenmule/tally/internal/runtime/safefile"
 	"github.com/thegoldenmule/tally/internal/sources/git/projector"
+	"github.com/thegoldenmule/tally/internal/sources/repoidentity"
 	"github.com/thegoldenmule/tally/internal/store"
 	"github.com/thegoldenmule/tally/internal/store/db"
 )
@@ -372,6 +373,7 @@ func (s *Scanner) scanTargets(ctx context.Context, only []string) ([]scanTarget,
 	for _, r := range known {
 		byID[r.ID] = r
 	}
+	catalog := repoidentity.New(known)
 	targets := make([]scanTarget, 0, len(known))
 	positions := make(map[string]int, len(known))
 	var discoveries []events.Draft
@@ -384,13 +386,16 @@ func (s *Scanner) scanTargets(ctx context.Context, only []string) ([]scanTarget,
 			continue
 		}
 		target := currentTarget(r)
+		if target.skip == "" {
+			target.repo.ID = catalog.ID(target.repo.Root, "", target.repo.ID)
+		}
 		id := target.repo.ID
 		// Resolve ignored checkout rows even when scanning only their main
 		// repo so an older preference is carried before that scan starts.
 		if !requested && !slices.Contains(only, id) {
 			continue
 		}
-		if id != r.ID && (byID[id].Root == "" || r.Ignored) {
+		if (id != r.ID && (byID[id].Root == "" || r.Ignored)) || (id == r.ID && target.repo.Root != r.Root) {
 			p := events.RepoDiscoveredV1{Root: target.repo.Root, Name: target.repo.Name,
 				RemoteURL: target.repo.RemoteURL, UserEmail: target.repo.UserEmail, CheckoutRoot: target.checkoutRoot, Branch: target.branch}
 			if existing := byID[id]; existing.Root != "" {

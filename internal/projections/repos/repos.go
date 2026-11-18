@@ -30,8 +30,8 @@ func New() Projector { return Projector{} }
 // Name implements projections.Projector.
 func (Projector) Name() string { return Name }
 
-// SchemaVersion implements projections.Projector. Version 4 uses captured repository IDs.
-func (Projector) SchemaVersion() int { return 4 }
+// SchemaVersion implements projections.Projector. Version 5 retains physical roots recorded under legacy IDs.
+func (Projector) SchemaVersion() int { return 5 }
 
 // Handles implements projections.Projector.
 func (Projector) Handles() []string {
@@ -95,6 +95,13 @@ func touch(ctx context.Context, q *db.Queries, id, root, commonRoot, checkoutID 
 	}
 	if err := q.TouchRepo(ctx, db.TouchRepoParams{ID: id, Root: root, Name: baseName(root), Seen: pjutil.Time(at)}); err != nil {
 		return err
+	}
+	// When capture kept an older ID, bind the new physical spelling to that
+	// row so a later capture through the physical path keeps it too.
+	if id != model.RepoIDForRecordedRoot(root) {
+		if err := q.BindPhysicalRepoRoot(ctx, db.BindPhysicalRepoRootParams{ID: id, Root: root}); err != nil {
+			return err
+		}
 	}
 	return carryIgnore(ctx, q, id, checkoutID)
 }
