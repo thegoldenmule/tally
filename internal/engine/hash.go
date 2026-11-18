@@ -12,16 +12,18 @@ import (
 	"github.com/thegoldenmule/tally/internal/model"
 )
 
-// InputsHash returns DayModel.InputsHash for these arguments without
-// running the engine, so a caller can key its in-memory proposal cache
-// (PLAN.md §5.4) and check the accept command's inputs_hash before calling
-// [Propose]. It is order-independent like Propose: the inputs are put into
-// canonical order first.
+// InputsHash returns the same review and cache key as Propose. A disabled
+// preference matters only when enabling it could settle part of a meeting.
 func InputsHash(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Settings) string {
 	if tz == nil {
 		tz = time.UTC
 	}
-	return inputsHash(day, tz.String(), canonical(in), s)
+	in = canonical(in)
+	var hasClientContest bool
+	if !s.Conflicts.PreferClient && len(in.Turns) != 0 && len(in.Meetings) != 0 && len(in.Catalog.Clients) != 0 {
+		hasClientContest = prepareItems(day, tz, in, s).hasClientContest
+	}
+	return inputsHash(day, tz.String(), in, s, hasClientContest)
 }
 
 // hashedSettings is model.Settings as the inputs hash sees it: without
@@ -44,7 +46,11 @@ type hashedSettings struct {
 // version, day, zone, settings (as JSON) and every field of the canonical
 // inputs, as 32 lowercase hex characters. TestHasherCoversInputs fails when
 // a model type gains a field this encoder does not write.
-func inputsHash(day model.LocalDate, tz string, in model.Inputs, s model.Settings) string {
+func inputsHash(day model.LocalDate, tz string, in model.Inputs, s model.Settings, hasClientContest bool) string {
+	// Use the existing default-on hash for both settings on unaffected days.
+	if !hasClientContest {
+		s.Conflicts.PreferClient = true
+	}
 	w := &hasher{h: sha256.New(), buf: make([]byte, 0, 16<<10)}
 	w.str("tally/inputs/v1")
 	w.int(Version)

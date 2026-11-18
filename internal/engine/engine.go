@@ -80,7 +80,8 @@ type run struct {
 	contested []intervals.Interval // meeting_precedence = conflict overlap
 	cells     []cellInfo
 
-	precedenceEdges []time.Time // exact boundaries of settled meeting and attention time
+	hasClientContest bool        // client precedence could settle time in this run
+	precedenceEdges  []time.Time // exact boundaries of settled meeting and attention time
 
 	props           []*prop
 	dismissedRanges []intervals.Interval
@@ -109,12 +110,21 @@ func Propose(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Se
 	if tz == nil {
 		tz = time.UTC
 	}
+	r := prepareItems(day, tz, canonical(in), s)
+	r.buildCells()     // step 7
+	r.buildProposals() // step 8
+	r.buildConflicts() // step 10 (needs the surviving proposals)
+	return r.model(inputsHash(day, tz.String(), r.in, s, r.hasClientContest))
+}
+
+// prepareItems maps and attributes canonical inputs through meeting precedence.
+func prepareItems(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Settings) *run {
 	r := &run{
 		day:      day,
 		loc:      tz,
 		bounds:   intervals.DayBounds(day, tz),
 		s:        s,
-		in:       canonical(in),
+		in:       in,
 		grid:     s.GridMinutes,
 		mapCache: map[string]*mapping{},
 		repos:    map[string]model.Repo{},
@@ -155,10 +165,7 @@ func Propose(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Se
 	r.buildAttention() // steps 2–3
 	r.buildMeetings()  // step 4 qualification (and step 5 for meetings)
 	r.buildItems()     // steps 4 and 6
-	r.buildCells()     // step 7
-	r.buildProposals() // step 8
-	r.buildConflicts() // step 10 (needs the surviving proposals)
-	return r.model(inputsHash(day, tz.String(), r.in, s))
+	return r
 }
 
 // model assembles the DayModel.
