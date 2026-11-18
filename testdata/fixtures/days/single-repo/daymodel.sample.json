@@ -347,6 +347,9 @@
     "max_unattended_turn": "30m",
     "parallel_attribution": "last_prompt",
     "meeting_precedence": "meeting_over_claude",
+    "conflicts": {
+      "prefer_client": true
+    },
     "count_tentative": true,
     "work_hours": {
       "mon": [

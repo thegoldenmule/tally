@@ -134,6 +134,11 @@ type CodexSettings struct {
 	Home string `json:"home" doc:"Codex home to read instead of $CODEX_HOME or ~/.codex; empty = default"`
 }
 
+// ConflictSettings controls automatic resolution of competing claims.
+type ConflictSettings struct {
+	PreferClient bool `json:"prefer_client" default:"true" doc:"Prefer billable work for a catalog client over overlapping internal work before applying meeting precedence"`
+}
+
 // Settings holds every user setting in PLAN.md Appendix B. The JSON shape
 // nests dotted keys: "update.source" is {"update": {"source": …}}. The
 // settings.changed event uses the dotted key names listed in [SettingKeys].
@@ -146,6 +151,7 @@ type Settings struct {
 	MaxUnattendedTurn   Duration            `json:"max_unattended_turn" doc:"Cap on a single turn's length (5m–4h)"`
 	ParallelAttribution ParallelAttribution `json:"parallel_attribution" enum:"last_prompt,split_even,longest"`
 	MeetingPrecedence   MeetingPrecedence   `json:"meeting_precedence" enum:"meeting_over_claude,claude_over_meeting,conflict"`
+	Conflicts           ConflictSettings    `json:"conflicts"`
 	CountTentative      bool                `json:"count_tentative" doc:"Count tentative meetings (low confidence)"`
 	WorkHours           WorkHours           `json:"work_hours"`
 	Timezone            string              `json:"timezone" doc:"IANA zone name or \"system\""`
@@ -185,6 +191,7 @@ func DefaultSettings(updateSource string) Settings {
 		MaxUnattendedTurn:   Duration(30 * time.Minute),
 		ParallelAttribution: AttributionLastPrompt,
 		MeetingPrecedence:   MeetingOverClaude,
+		Conflicts:           ConflictSettings{PreferClient: true},
 		CountTentative:      true,
 		WorkHours:           DefaultWorkHours(),
 		Timezone:            TimezoneSystem,
@@ -211,7 +218,7 @@ func DefaultSettings(updateSource string) Settings {
 // names carried by the settings.changed event.
 var SettingKeys = []string{
 	"grid_minutes", "min_cell_fill", "lead_in", "tail_after_stop", "idle_threshold",
-	"max_unattended_turn", "parallel_attribution", "meeting_precedence", "count_tentative",
+	"max_unattended_turn", "parallel_attribution", "meeting_precedence", "conflicts.prefer_client", "count_tentative",
 	"work_hours", "timezone", "review_time", "ticket_regex", "identity.emails",
 	"description_template", "prompt_retention_days", "calendar_poll", "git_scan",
 	"update.source", "update.channel", "update.check_interval", "server.preferred_port",

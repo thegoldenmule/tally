@@ -47,6 +47,14 @@ type cellInfo struct {
 
 func (r *run) buildCells() {
 	lines := intervals.DayGridLines(r.day, r.loc, r.grid)
+	if len(r.precedenceEdges) > 0 {
+		lines = append(lines, r.precedenceEdges...)
+		slices.SortFunc(lines, time.Time.Compare)
+		lines = slices.CompactFunc(lines, time.Time.Equal)
+		if lines[len(lines)-1].Equal(r.bounds.End) {
+			lines = lines[:len(lines)-1]
+		}
+	}
 	r.cells = make([]cellInfo, len(lines))
 	for i, l := range lines {
 		end := r.bounds.End

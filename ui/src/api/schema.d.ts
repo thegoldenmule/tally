@@ -1330,6 +1330,13 @@ export interface components {
             /** @enum {string} */
             source: "turn" | "meeting" | "commit";
         };
+        ConflictSettings: {
+            /**
+             * @description Prefer billable work for a catalog client over overlapping internal work before applying meeting precedence
+             * @default true
+             */
+            prefer_client: boolean;
+        };
         CorrelationBody: {
             correlation_id: string;
         };
@@ -1924,6 +1931,7 @@ export interface components {
             /** @description Calendar poll interval (5m–1h) */
             calendar_poll: string;
             codex: components["schemas"]["CodexSettings"];
+            conflicts: components["schemas"]["ConflictSettings"];
             /** @description Count tentative meetings (low confidence) */
             count_tentative: boolean;
             /** @description Template for proposal descriptions (PLAN.md §6.5) */
@@ -1975,6 +1983,7 @@ export interface components {
             /** @description Calendar poll interval (5m–1h) */
             calendar_poll: string;
             codex: components["schemas"]["CodexSettings"];
+            conflicts: components["schemas"]["ConflictSettings"];
             /** @description Count tentative meetings (low confidence) */
             count_tentative: boolean;
             /** @description Template for proposal descriptions (PLAN.md §6.5) */

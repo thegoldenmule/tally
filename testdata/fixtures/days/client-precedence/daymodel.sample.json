@@ -1,0 +1,440 @@
+{
+  "date": "2026-11-03",
+  "timezone": "America/Chicago",
+  "start": "2026-11-03T06:00:00Z",
+  "end": "2026-11-04T06:00:00Z",
+  "engine_version": 2,
+  "inputs_hash": "a90491a31fa9c9066548e37bf6ae1e46",
+  "status": "open",
+  "ready_for_review": false,
+  "work_hours": [
+    {
+      "start": "2026-11-03T14:00:00Z",
+      "end": "2026-11-04T00:00:00Z"
+    }
+  ],
+  "lanes": {
+    "calendar": [
+      {
+        "occurrence_key": "school@example.com/2026-11-03T15:00:00Z",
+        "source_id": "01KAZ7M3R5QW8V2N4T6Y9B1C3D",
+        "title": "School drop-off",
+        "start": "2026-11-03T15:00:00Z",
+        "end": "2026-11-03T15:30:00Z",
+        "all_day": false,
+        "status": "confirmed",
+        "my_rsvp": "accepted",
+        "transparency": "opaque",
+        "counted": true,
+        "key": {
+          "project_id": "prj-oci",
+          "billable": false
+        },
+        "rule_id": "01M3VNBWG047MQ6H925STHT21H",
+        "meeting_url": "https://meet.example.com/school"
+      },
+      {
+        "occurrence_key": "dsu@example.com/2026-11-03T16:30:00Z",
+        "source_id": "01KAZ7M3R5QW8V2N4T6Y9B1C3D",
+        "title": "Mastercard DSU",
+        "start": "2026-11-03T16:30:00Z",
+        "end": "2026-11-03T17:00:00Z",
+        "all_day": false,
+        "status": "confirmed",
+        "my_rsvp": "accepted",
+        "transparency": "opaque",
+        "counted": true,
+        "key": {
+          "project_id": "prj-mc",
+          "billable": true
+        },
+        "rule_id": "01M3VNBWG03D640WBD47DHN94P",
+        "meeting_url": "https://meet.example.com/dsu"
+      }
+    ],
+    "agents": [
+      {
+        "key": "58eabe78a00ce179",
+        "label": "trex-pilot",
+        "repo_root": "/Users/me/src/trex-pilot",
+        "blocks": [
+          {
+            "kind": "attention",
+            "session_id": "019addad-77c3-7e6c-890f-09ba282fdf87",
+            "agent": "codex",
+            "start": "2026-11-03T15:07:00Z",
+            "end": "2026-11-03T15:09:00Z",
+            "branch": "main",
+            "capped": false,
+            "weight": 1,
+            "key": {
+              "project_id": "prj-mc",
+              "billable": true
+            },
+            "rule_id": "01M3VNBWG0EW34F37978Y3G9FD"
+          },
+          {
+            "kind": "turn",
+            "session_id": "019addad-77c3-7e6c-890f-09ba282fdf87",
+            "agent": "codex",
+            "prompt_id": "019a161d-4b74-752d-8ef4-c0f5216c81df",
+            "start": "2026-11-03T15:07:00Z",
+            "end": "2026-11-03T15:09:00Z",
+            "branch": "main",
+            "capped": false,
+            "weight": 1,
+            "key": {
+              "project_id": "prj-mc",
+              "billable": true
+            },
+            "rule_id": "01M3VNBWG0EW34F37978Y3G9FD"
+          }
+        ]
+      },
+      {
+        "key": "8bdd20c5d03f682d",
+        "label": "acme-web",
+        "repo_root": "/Users/me/src/acme-web",
+        "blocks": [
+          {
+            "kind": "attention",
+            "session_id": "019aae85-8767-7ad6-82b2-e00cb3800523",
+            "agent": "codex",
+            "start": "2026-11-03T16:38:00Z",
+            "end": "2026-11-03T16:40:00Z",
+            "branch": "main",
+            "capped": false,
+            "weight": 1,
+            "key": {
+              "project_id": "prj-oci",
+              "billable": false
+            },
+            "rule_id": "01M3VNBWG00ABY70YW9JAD0DEZ"
+          },
+          {
+            "kind": "turn",
+            "session_id": "019aae85-8767-7ad6-82b2-e00cb3800523",
+            "agent": "codex",
+            "prompt_id": "019a64ac-f193-740b-8f8e-5355646965a4",
+            "start": "2026-11-03T16:38:00Z",
+            "end": "2026-11-03T16:40:00Z",
+            "branch": "main",
+            "capped": false,
+            "weight": 1,
+            "key": {
+              "project_id": "prj-oci",
+              "billable": false
+            },
+            "rule_id": "01M3VNBWG00ABY70YW9JAD0DEZ"
+          }
+        ]
+      },
+      {
+        "key": "d3bcb7a418f29e5d",
+        "label": "acme-api",
+        "repo_root": "/Users/me/src/acme-api",
+        "blocks": [
+          {
+            "kind": "attention",
+            "session_id": "e8a0f79a-6b0c-4693-a264-e45763d0bd4e",
+            "agent": "claude",
+            "start": "2026-11-03T15:02:00Z",
+            "end": "2026-11-03T15:07:00Z",
+            "branch": "feature/ABC-123",
+            "capped": false,
+            "weight": 1,
+            "key": {
+              "project_id": "prj-oci",
+              "billable": false
+            },
+            "rule_id": "01M3VNBWG03660TPDSM8W5VZQT"
+          },
+          {
+            "kind": "attention",
+            "session_id": "e8a0f79a-6b0c-4693-a264-e45763d0bd4e",
+            "agent": "claude",
+            "start": "2026-11-03T15:09:00Z",
+            "end": "2026-11-03T15:14:00Z",
+            "branch": "feature/ABC-123",
+            "capped": false,
+            "weight": 1,
+            "key": {
+              "project_id": "prj-oci",
+              "billable": false
+            },
+            "rule_id": "01M3VNBWG03660TPDSM8W5VZQT"
+          },
+          {
+            "kind": "attention",
+            "session_id": "e8a0f79a-6b0c-4693-a264-e45763d0bd4e",
+            "agent": "claude",
+            "start": "2026-11-03T16:32:00Z",
+            "end": "2026-11-03T16:38:00Z",
+            "branch": "feature/ABC-123",
+            "capped": false,
+            "weight": 1,
+            "key": {
+              "project_id": "prj-oci",
+              "billable": false
+            },
+            "rule_id": "01M3VNBWG03660TPDSM8W5VZQT"
+          },
+          {
+            "kind": "attention",
+            "session_id": "e8a0f79a-6b0c-4693-a264-e45763d0bd4e",
+            "agent": "claude",
+            "start": "2026-11-03T16:40:00Z",
+            "end": "2026-11-03T16:45:00Z",
+            "branch": "feature/ABC-123",
+            "capped": false,
+            "weight": 1,
+            "key": {
+              "project_id": "prj-oci",
+              "billable": false
+            },
+            "rule_id": "01M3VNBWG03660TPDSM8W5VZQT"
+          },
+          {
+            "kind": "turn",
+            "session_id": "e8a0f79a-6b0c-4693-a264-e45763d0bd4e",
+            "agent": "claude",
+            "prompt_id": "c44c102b-f5a2-4839-a149-375576c9c84a",
+            "start": "2026-11-03T15:02:00Z",
+            "end": "2026-11-03T15:14:00Z",
+            "branch": "feature/ABC-123",
+            "capped": false,
+            "weight": 1,
+            "key": {
+              "project_id": "prj-oci",
+              "billable": false
+            },
+            "rule_id": "01M3VNBWG03660TPDSM8W5VZQT"
+          },
+          {
+            "kind": "turn",
+            "session_id": "e8a0f79a-6b0c-4693-a264-e45763d0bd4e",
+            "agent": "claude",
+            "prompt_id": "ac62c532-4dec-4bf5-a3b3-434305fdb527",
+            "start": "2026-11-03T16:32:00Z",
+            "end": "2026-11-03T16:45:00Z",
+            "branch": "feature/ABC-123",
+            "capped": false,
+            "weight": 1,
+            "key": {
+              "project_id": "prj-oci",
+              "billable": false
+            },
+            "rule_id": "01M3VNBWG03660TPDSM8W5VZQT"
+          }
+        ]
+      }
+    ],
+    "commits": []
+  },
+  "proposals": [
+    {
+      "id": "p-7bc0217fc9ec0a3aca3240ddc6eb8230",
+      "start": "2026-11-03T15:00:00Z",
+      "end": "2026-11-03T15:07:00Z",
+      "key": {
+        "project_id": "prj-oci",
+        "billable": false
+      },
+      "description": "School drop-off",
+      "confidence": "high",
+      "evidence": [
+        {
+          "kind": "meeting",
+          "ref": "school@example.com/2026-11-03T15:00:00Z",
+          "seconds": 420,
+          "label": "School drop-off"
+        }
+      ],
+      "rule_id": "01M3VNBWG047MQ6H925STHT21H",
+      "conflict_ids": []
+    },
+    {
+      "id": "p-b16890adc86752a656a5331cabbc967b",
+      "start": "2026-11-03T15:07:00Z",
+      "end": "2026-11-03T15:09:00Z",
+      "key": {
+        "project_id": "prj-mc",
+        "billable": true
+      },
+      "description": "trex-pilot · main",
+      "confidence": "high",
+      "evidence": [
+        {
+          "kind": "turn",
+          "ref": "019addad-77c3-7e6c-890f-09ba282fdf87/019a161d-4b74-752d-8ef4-c0f5216c81df",
+          "seconds": 120,
+          "label": "trex-pilot · main"
+        }
+      ],
+      "rule_id": "01M3VNBWG0EW34F37978Y3G9FD",
+      "conflict_ids": []
+    },
+    {
+      "id": "p-df50107d8b3308a1511776abdd82f774",
+      "start": "2026-11-03T15:09:00Z",
+      "end": "2026-11-03T15:30:00Z",
+      "key": {
+        "project_id": "prj-oci",
+        "billable": false
+      },
+      "description": "School drop-off",
+      "confidence": "high",
+      "evidence": [
+        {
+          "kind": "meeting",
+          "ref": "school@example.com/2026-11-03T15:00:00Z",
+          "seconds": 1260,
+          "label": "School drop-off"
+        }
+      ],
+      "rule_id": "01M3VNBWG047MQ6H925STHT21H",
+      "conflict_ids": []
+    },
+    {
+      "id": "p-f55bab5552d5106d97c0bd9876fcbd41",
+      "start": "2026-11-03T16:30:00Z",
+      "end": "2026-11-03T17:00:00Z",
+      "key": {
+        "project_id": "prj-mc",
+        "billable": true
+      },
+      "description": "Mastercard DSU",
+      "confidence": "high",
+      "evidence": [
+        {
+          "kind": "meeting",
+          "ref": "dsu@example.com/2026-11-03T16:30:00Z",
+          "seconds": 1800,
+          "label": "Mastercard DSU"
+        }
+      ],
+      "rule_id": "01M3VNBWG03D640WBD47DHN94P",
+      "conflict_ids": []
+    }
+  ],
+  "entries": [],
+  "gap_marks": [],
+  "gaps": [
+    {
+      "start": "2026-11-03T14:00:00Z",
+      "end": "2026-11-03T15:00:00Z",
+      "seconds": 3600
+    },
+    {
+      "start": "2026-11-03T15:30:00Z",
+      "end": "2026-11-03T16:30:00Z",
+      "seconds": 3600
+    },
+    {
+      "start": "2026-11-03T17:00:00Z",
+      "end": "2026-11-04T00:00:00Z",
+      "seconds": 25200
+    }
+  ],
+  "conflicts": [],
+  "dismissed_proposal_ids": [],
+  "ignored_conflict_ids": [],
+  "totals": {
+    "entry_seconds": 0,
+    "proposed_seconds": 3600,
+    "gap_seconds": 32400,
+    "marked_seconds": 0,
+    "by_project": [
+      {
+        "project_id": "prj-mc",
+        "entry_seconds": 0,
+        "proposed_seconds": 1920,
+        "billable_seconds": 0
+      },
+      {
+        "project_id": "prj-oci",
+        "entry_seconds": 0,
+        "proposed_seconds": 1680,
+        "billable_seconds": 0
+      }
+    ]
+  },
+  "settings": {
+    "grid_minutes": 15,
+    "min_cell_fill": 0.34,
+    "lead_in": "0s",
+    "tail_after_stop": "0s",
+    "idle_threshold": "10m",
+    "max_unattended_turn": "30m",
+    "parallel_attribution": "last_prompt",
+    "meeting_precedence": "meeting_over_claude",
+    "conflicts": {
+      "prefer_client": true
+    },
+    "count_tentative": true,
+    "work_hours": {
+      "mon": [
+        {
+          "start": "08:00",
+          "end": "18:00"
+        }
+      ],
+      "tue": [
+        {
+          "start": "08:00",
+          "end": "18:00"
+        }
+      ],
+      "wed": [
+        {
+          "start": "08:00",
+          "end": "18:00"
+        }
+      ],
+      "thu": [
+        {
+          "start": "08:00",
+          "end": "18:00"
+        }
+      ],
+      "fri": [
+        {
+          "start": "08:00",
+          "end": "18:00"
+        }
+      ],
+      "sat": [],
+      "sun": []
+    },
+    "timezone": "America/Chicago",
+    "review_time": "17:30",
+    "ticket_regex": "[A-Z][A-Z0-9]+-\\d+",
+    "identity": {
+      "emails": [
+        "me@example.com"
+      ]
+    },
+    "description_template": "{repo} · {branch_ticket|branch} — {top_commit_subjects|top_paths}",
+    "prompt_retention_days": 90,
+    "calendar_poll": "10m",
+    "git_scan": "15m",
+    "update": {
+      "source": "off",
+      "channel": "stable",
+      "check_interval": "24h"
+    },
+    "server": {
+      "preferred_port": 47615
+    },
+    "backups": {
+      "daily_keep": 7
+    },
+    "mcp": {
+      "enabled": true
+    },
+    "codex": {
+      "enabled": true,
+      "home": ""
+    }
+  }
+}

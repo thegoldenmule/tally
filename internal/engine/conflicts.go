@@ -221,46 +221,52 @@ func (r *run) multitasking() {
 		if !mi.counted || intervals.Empty(mi.inDay) {
 			continue
 		}
-		free := intervals.Subtract([]intervals.Interval{mi.inDay}, r.blocked)
-		if len(free) == 0 {
-			continue
+		for _, contest := range mi.contests {
+			r.meetingConflict(mi, contest, agents)
 		}
-		contested := false
-		if len(r.contested) > 0 {
-			for _, c := range r.cells {
-				if c.contested && intervals.Overlaps(c.iv, mi.inDay) {
-					contested = true
-					break
-				}
+	}
+}
+
+func (r *run) meetingConflict(mi *meetingInfo, contest meetingContest, agents sessionAgentMap) {
+	free := intervals.Subtract([]intervals.Interval{contest.iv}, r.blocked)
+	if len(free) == 0 {
+		return
+	}
+	contested := false
+	if len(r.contested) > 0 {
+		for _, c := range r.cells {
+			if c.contested && intervals.Overlaps(c.iv, contest.iv) {
+				contested = true
+				break
 			}
 		}
-		if len(mi.prompts) == 0 && !contested {
-			continue
-		}
-		cands := []model.ConflictCandidate{{
-			CandidateID: candidateID(model.ConflictMultitasking, mi.m.key, string(model.EvidenceMeeting), mi.m.ruleID, mi.occ.OccurrenceKey),
-			Key:         mi.m.key, RuleID: mi.m.ruleID, Source: model.EvidenceMeeting, Refs: []string{mi.occ.OccurrenceKey},
-			Seconds: int64(intervals.Total(free) / time.Second), Label: mi.occ.Title,
-		}}
-		sessions := slices.Clone(mi.prompts)
-		for _, cl := range r.claims[j] {
-			refs := sortedKeys(cl.refs)
-			sessions = append(sessions, sortedKeys(cl.sessions)...)
-			key := r.keys[cl.key]
-			id := candidateID(model.ConflictMultitasking, key, string(model.EvidenceTurn), cl.m.ruleID, cl.m.root, cl.m.branch)
-			cands = append(cands, model.ConflictCandidate{CandidateID: id, Key: key, RuleID: cl.m.ruleID, Source: model.EvidenceTurn,
-				Refs: refs, Seconds: secondsOf(cl.units), Label: cl.label})
-		}
-		sortCandidates(cands[1:])
-		detail := "Prompted " + agents.names(mi.prompts) + " during a meeting"
-		if len(mi.prompts) == 0 {
-			detail = agents.names(sessions) + " activity overlaps a meeting (meeting_precedence = conflict); the overlapping cells have no proposal"
-		}
-		r.addConflict(conflictDraft{c: model.Conflict{
-			Kind: model.ConflictMultitasking, Start: mi.inDay.Start, End: mi.inDay.End,
-			SessionIDs: sessions, OccurrenceKeys: []string{mi.occ.OccurrenceKey}, Candidates: cands, Detail: detail,
-		}})
 	}
+	if len(contest.prompts) == 0 && !contested {
+		return
+	}
+	cands := []model.ConflictCandidate{{
+		CandidateID: candidateID(model.ConflictMultitasking, mi.m.key, string(model.EvidenceMeeting), mi.m.ruleID, mi.occ.OccurrenceKey),
+		Key:         mi.m.key, RuleID: mi.m.ruleID, Source: model.EvidenceMeeting, Refs: []string{mi.occ.OccurrenceKey},
+		Seconds: int64(intervals.Total(free) / time.Second), Label: mi.occ.Title,
+	}}
+	sessions := slices.Clone(contest.prompts)
+	for _, cl := range contest.claims {
+		refs := sortedKeys(cl.refs)
+		sessions = append(sessions, sortedKeys(cl.sessions)...)
+		key := r.keys[cl.key]
+		id := candidateID(model.ConflictMultitasking, key, string(model.EvidenceTurn), cl.m.ruleID, cl.m.root, cl.m.branch)
+		cands = append(cands, model.ConflictCandidate{CandidateID: id, Key: key, RuleID: cl.m.ruleID, Source: model.EvidenceTurn,
+			Refs: refs, Seconds: secondsOf(cl.units), Label: cl.label})
+	}
+	sortCandidates(cands[1:])
+	detail := "Prompted " + agents.names(contest.prompts) + " during a meeting"
+	if len(contest.prompts) == 0 {
+		detail = agents.names(sessions) + " activity overlaps a meeting (meeting_precedence = conflict); the overlapping cells have no proposal"
+	}
+	r.addConflict(conflictDraft{c: model.Conflict{
+		Kind: model.ConflictMultitasking, Start: contest.iv.Start, End: contest.iv.End,
+		SessionIDs: sessions, OccurrenceKeys: []string{mi.occ.OccurrenceKey}, Candidates: cands, Detail: detail,
+	}})
 }
 
 // sessionAgentMap maps session ids to their coding agent.

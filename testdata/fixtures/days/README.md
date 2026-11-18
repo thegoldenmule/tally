@@ -172,6 +172,7 @@ WP C scenarios (`America/Chicago`; settings beyond `timezone` and `identity.emai
 | `dismissed-ignored-suspended` | A `system.suspended` interval inside a turn, a dismissed proposal (its time is a gap), and two overlapping entry pairs (`overlap`), one of them ignored. |
 | `codex-alone` | Codex only (`codex/`, no `spool/`): a turn with a helper thread (one subagent, its commands as tools and heartbeats) and a command in a subdirectory; a turn moved to acme-web by its own `cwd` line and interrupted (`turn_aborted`, ends like a Stop); a turn after an idle gap that inherits acme-web and has no end; a `codex_exec` session in `/Users/me/notes` (unattended, `needs_project`). |
 | `claude-codex-overlap` | A Claude session in acme-api and a Codex session in acme-web at the same time: the attention sweep splits them like two Claude sessions; blocks carry their agent. |
+| `client-precedence` | Two minutes of client coding during School drop-off and internal coding during Mastercard DSU, with the default client preference on. The meeting-overlap, meeting-claude-over-meeting, meeting-conflict and codex-meeting scenarios turn that preference off to exercise ordinary meeting precedence. |
 | `codex-meeting` | Codex prompts around an accepted standup, one during it: `multitasking` with "Prompted Codex during a meeting"; a `calendar_title_regex` rule maps the standup. |
 
 The Codex scenarios (wp/codex-projections) are generated the same way, from `builder.codex*` calls in the specs.

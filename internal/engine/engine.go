@@ -7,7 +7,7 @@
 // DayModel JSON whatever the order (or time.Location) of the input slices,
 // because Propose first copies the inputs into a canonical order and UTC.
 //
-// The algorithm is PLAN.md §6.1, engine_version 1:
+// The algorithm is PLAN.md §6.1, engine_version 2:
 //
 //  1. Turns become engaged intervals per session with the single turn-close
 //     rule (see [model.Turn]), the max_unattended_turn cap, lead_in and
@@ -16,7 +16,7 @@
 //  2. A sweep resolves overlap across sessions with parallel_attribution
 //     (last_prompt, split_even or longest).
 //  3. system.suspended intervals are subtracted.
-//  4. Qualifying meetings are applied with meeting_precedence.
+//  4. Client precedence resolves eligible meeting overlaps, then meeting_precedence applies.
 //  5. Rules map every piece and meeting to a (project, task, billable) key.
 //  6. Entries and gap marks are subtracted: user edits always win.
 //  7. Every grid cell of the local day goes to the key with the most
@@ -45,7 +45,7 @@ import (
 
 // Version is the engine_version of the algorithm (PLAN.md §6.1). Bump it
 // whenever the output for the same inputs changes.
-const Version = 1
+const Version = 2
 
 // defaultTicketRegex is used when settings.ticket_regex does not compile.
 const defaultTicketRegex = `[A-Z][A-Z0-9]+-\d+`
@@ -75,11 +75,12 @@ type run struct {
 	hasPieces []bool
 	att       []attSeg
 	meetings  []meetingInfo
-	claims    [][]*overlapClaim
 	items     []item
 	blocked   []intervals.Interval // entries ∪ gap marks, inside the day
 	contested []intervals.Interval // meeting_precedence = conflict overlap
 	cells     []cellInfo
+
+	precedenceEdges []time.Time // exact boundaries of settled meeting and attention time
 
 	props           []*prop
 	dismissedRanges []intervals.Interval

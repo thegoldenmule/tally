@@ -3,8 +3,8 @@
   "timezone": "America/Chicago",
   "start": "2026-11-02T06:00:00Z",
   "end": "2026-11-03T06:00:00Z",
-  "engine_version": 1,
-  "inputs_hash": "2ef8aa7b385a4f069c02ffdb3723fff4",
+  "engine_version": 2,
+  "inputs_hash": "33172d7a15bfbee5fde6d25c01c4350d",
   "status": "open",
   "ready_for_review": false,
   "work_hours": [
@@ -366,6 +366,9 @@
     "max_unattended_turn": "30m",
     "parallel_attribution": "last_prompt",
     "meeting_precedence": "meeting_over_claude",
+    "conflicts": {
+      "prefer_client": true
+    },
     "count_tentative": true,
     "work_hours": {
       "mon": [

@@ -653,6 +653,16 @@ components:
         - refs
         - seconds
       type: object
+    ConflictSettings:
+      additionalProperties: false
+      properties:
+        prefer_client:
+          default: true
+          description: Prefer billable work for a catalog client over overlapping internal work before applying meeting precedence
+          type: boolean
+      required:
+        - prefer_client
+      type: object
     CorrelationBody:
       additionalProperties: false
       properties:
@@ -2049,6 +2059,8 @@ components:
           type: string
         codex:
           $ref: "#/components/schemas/CodexSettings"
+        conflicts:
+          $ref: "#/components/schemas/ConflictSettings"
         count_tentative:
           description: Count tentative meetings (low confidence)
           type: boolean
@@ -2132,6 +2144,7 @@ components:
         - max_unattended_turn
         - parallel_attribution
         - meeting_precedence
+        - conflicts
         - count_tentative
         - work_hours
         - timezone
@@ -2158,6 +2171,8 @@ components:
           type: string
         codex:
           $ref: "#/components/schemas/CodexSettings"
+        conflicts:
+          $ref: "#/components/schemas/ConflictSettings"
         count_tentative:
           description: Count tentative meetings (low confidence)
           type: boolean
@@ -2245,6 +2260,7 @@ components:
         - max_unattended_turn
         - parallel_attribution
         - meeting_precedence
+        - conflicts
         - count_tentative
         - work_hours
         - timezone
