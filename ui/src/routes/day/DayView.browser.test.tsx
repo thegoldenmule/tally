@@ -98,7 +98,11 @@ async function loaded() {
     const tasks = qc.getQueryCache().findAll({ predicate: (q) => JSON.stringify(q.queryKey).includes('/api/tasks') })
     expect(tasks.length > 0 && tasks.every((q) => q.state.status === 'success' && q.state.data !== undefined)).toBe(true)
   })
-  // Under load the web font can arrive after the first paint and re-wrap the text once.
+  // Under load the web font can arrive after the first paint and re-wrap the text once. Geist
+  // is split into unicode-range subsets loaded on first use (→, –, · …), so load the faces for
+  // every character on the page, then wait for any load still in flight.
+  await document.fonts.load('400 16px "Geist Variable"', document.body.textContent ?? '')
+  await document.fonts.load('600 16px "Geist Variable"', document.body.textContent ?? '')
   await document.fonts.ready
 }
 
