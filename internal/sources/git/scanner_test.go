@@ -280,7 +280,12 @@ func scanOnTurnEnd(t *testing.T, ends func(root, id string) []events.Draft) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	a := newRepo(t, "me@example.com")
+	a := &repo{t: t, root: filepath.Join(t.TempDir(), ".claude", "worktrees", "agent-x")}
+	if err := os.MkdirAll(a.root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a.git(nil, "init", "-q", "-b", "main")
+	a.git(nil, "config", "user.email", "me@example.com")
 	id := discover(t, d, a.root, "", false)
 	s = git.New(git.Options{Appender: d, Read: d.ReadDB(), Interval: func() time.Duration { return time.Hour }})
 	if err := s.Start(ctx); err != nil {
@@ -436,58 +441,37 @@ func TestScannerRescansWhenEmailsGrow(t *testing.T) {
 	}
 }
 
-func TestAgentWorktreeScannedThroughParent(t *testing.T) {
+func TestAgentWorktreesHaveSeparateCatalogRowsAndScans(t *testing.T) {
 	isolateGit(t)
 	d := openStore(t)
 	now := time.Now().Add(-time.Minute)
-	const email = "me@example.com"
-	parent := newRepo(t, email)
-	parent.commit(email, "a.go", "main commit", now)
+	const parentEmail, childEmail, sharedEmail = "main@example.com", "agent@example.com", "both@example.com"
+	parent := newRepo(t, parentEmail)
+	parent.git(nil, "config", "extensions.worktreeConfig", "true")
+	shared := parent.commit(sharedEmail, "a.go", "shared", now)
 	wt := &repo{t: t, root: filepath.Join(parent.root, ".claude", "worktrees", "agent-x")}
 	parent.git(nil, "worktree", "add", "-b", "agent-branch", wt.root)
-	sha := wt.commit(email, "b.go", "only on agent-branch", now)
-	parentID := model.RepoIDForRoot(parent.root)
-	// The only discovery (and an old ignore toggle) can both belong to the checkout.
-	discover(t, d, wt.root, email, true)
-	checkList := func(ignored bool) {
-		t.Helper()
-		listed, err := repos.List(ctx, d.ReadDB()) // GET /api/repos and the scanner
-		if err != nil || len(listed) != 1 || listed[0].ID != parentID || listed[0].Ignored != ignored ||
-			filepath.Clean(listed[0].Root) != parent.root || listed[0].Name != filepath.Base(parent.root) {
-			t.Fatalf("repos: %+v, err %v", listed, err)
+	wt.git(nil, "config", "--worktree", "user.email", childEmail)
+	only := wt.commit(childEmail, "b.go", "agent only", now)
+	childID := discover(t, d, wt.root, "", false)
+	listed, err := repos.List(ctx, d.ReadDB())
+	if err != nil || len(listed) != 1 || listed[0].ID != childID || listed[0].Root != wt.root {
+		t.Fatalf("before parent discovered: %+v, err %v", listed, err)
+	}
+	parentID := discover(t, d, parent.root, parentEmail, false)
+	s := git.New(git.Options{Appender: d, Read: d.ReadDB(), Emails: func() []string { return []string{sharedEmail} }})
+	if err := s.ScanAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := map[[2]string]bool{{parentID, shared}: true, {childID, shared}: true, {childID, only}: true}
+	for _, c := range commits(t, d) {
+		k := [2]string{c.RepoID, c.SHA}
+		if !want[k] {
+			t.Errorf("unexpected commit under %s: %s", c.RepoID, c.Subject)
 		}
+		delete(want, k)
 	}
-	checkList(false)
-	s := git.New(git.Options{Appender: d, Read: d.ReadDB()})
-	if err := s.ScanAll(ctx); err != nil {
-		t.Fatal(err)
+	if len(want) != 0 {
+		t.Errorf("missing commits: %v", want)
 	}
-	cs := commits(t, d)
-	if len(cs) != 2 || !slices.ContainsFunc(cs, func(c model.Commit) bool { return c.RepoID == parentID && c.SHA == sha }) {
-		t.Fatalf("parent scan missed worktree commit: %+v", cs)
-	}
-	discover(t, d, parent.root, email, false)
-	if err := s.ScanAll(ctx); err != nil {
-		t.Fatal(err)
-	}
-	var seen int
-	if err := d.ReadDB().QueryRow("SELECT count(*) FROM events WHERE type = 'git.commit_seen'").Scan(&seen); err != nil || seen != 2 || len(s.Report().Repos) != 1 {
-		t.Fatalf("after discovering parent: %d observations, %+v, err %v", seen, s.Report(), err)
-	}
-	draft := mustDraft(t, events.RepoStream(parentID), events.RepoUpdatedV1{Ignored: true}, events.Meta{Source: events.SourceUser})
-	if _, err := d.Append(ctx, []events.Draft{draft}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := d.Rebuild(ctx); err != nil {
-		t.Fatal(err)
-	}
-	checkList(true)
-}
-
-func TestWorktreeStopWakesParentScan(t *testing.T) {
-	scanOnTurnEnd(t, func(root, _ string) []events.Draft {
-		wt := filepath.Join(root, ".claude", "worktrees", "agent-x")
-		h := events.ClaudeHookV1{HookEvent: "Stop", SessionID: "s", PromptID: "p", RepoRoot: wt, RepoID: model.RepoIDForRoot(wt), Cwd: wt}
-		return []events.Draft{mustDraft(t, events.SessionStream("s"), h, events.Meta{Source: events.SourceHook, OccurredAt: time.Now()})}
-	})
 }

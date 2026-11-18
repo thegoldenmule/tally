@@ -3,9 +3,7 @@ package model
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"path"
 	"path/filepath"
-	"strings"
 	"time"
 )
 
@@ -113,53 +111,8 @@ type Repo struct {
 // event stream is "repo:" + RepoIDForRoot(root). It is the single definition
 // used by ingest, projections and the engine.
 func RepoIDForRoot(root string) string {
-	return repoID(filepath.ToSlash(filepath.Clean(root)))
-}
-
-func repoID(cleanRoot string) string {
-	sum := sha256.Sum256([]byte(cleanRoot))
+	sum := sha256.Sum256([]byte(filepath.ToSlash(filepath.Clean(root))))
 	return hex.EncodeToString(sum[:])[:16]
-}
-
-// RecordedPath cleans a recorded path with either separator, independent of
-// the replay host. Preserve Windows drive roots and the UNC share prefix.
-func RecordedPath(p string) string {
-	if p == "" {
-		return ""
-	}
-	p = strings.ReplaceAll(p, `\`, "/")
-	if len(p) >= 3 && p[1:3] == ":/" {
-		return p[:2] + path.Clean(p[2:])
-	}
-	if strings.HasPrefix(p, "//") {
-		return "/" + path.Clean(p)
-	}
-	return path.Clean(p)
-}
-
-// OwningRepo returns the attribution id and root for recorded activity.
-// Only a named checkout inside .claude/worktrees implies an owner. Consult
-// the cwd too: a transcript can lack git enrichment. Keep the recorded id
-// for every other checkout, including ordinary linked worktrees.
-func OwningRepo(id, root, cwd string) (string, string) {
-	const marker = "/.claude/worktrees/"
-	for _, recorded := range []string{root, cwd} {
-		p := strings.ReplaceAll(recorded, `\`, "/")
-		for start := 0; start < len(p); {
-			i := strings.Index(p[start:], marker)
-			if i < 0 {
-				break
-			}
-			i += start
-			start = i + len(marker)
-			if start < len(p) && p[start] != '/' {
-				// Include the separator so / and C:/ stay absolute roots.
-				parent := RecordedPath(p[:i+1])
-				return repoID(parent), parent
-			}
-		}
-	}
-	return id, root
 }
 
 // DirKey is the attribution key for activity outside any git repo

@@ -166,7 +166,10 @@ func (r *run) buildItems() {
 			}
 			var c *overlapClaim
 			for _, x := range r.claims[mt.meet] {
-				if x.key == tt.key && x.m.ruleID == tt.m.ruleID && x.m.root == tt.m.root && x.m.branch == tt.m.branch {
+				// A folded checkout and its parent can record different spellings
+				// of the same Windows root. Their lane carries the catalog id.
+				sameRoot := x.m.root == tt.m.root || (x.m.lane == tt.m.lane && (x.m.checkout != "" || tt.m.checkout != ""))
+				if x.key == tt.key && x.m.ruleID == tt.m.ruleID && sameRoot && x.m.branch == tt.m.branch {
 					c = x
 					break
 				}

@@ -61,6 +61,7 @@ type run struct {
 
 	rules    []compiledRule
 	mapCache map[string]*mapping
+	parents  map[string]model.Repo // recorded checkout root → parent catalog row
 	repos    map[string]model.Repo
 	projects map[string]model.Project
 	tasks    map[string]model.Task
@@ -128,6 +129,7 @@ func Propose(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Se
 	if r.ticket, err = regexp.Compile(s.TicketRegex); err != nil || s.TicketRegex == "" {
 		r.ticket = regexp.MustCompile(defaultTicketRegex)
 	}
+	r.parents = worktreeParents(r.in)
 	for _, repo := range r.in.Repos {
 		r.repos[repo.ID] = repo
 	}
@@ -157,7 +159,7 @@ func Propose(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Se
 	r.buildCells()     // step 7
 	r.buildProposals() // step 8
 	r.buildConflicts() // step 10 (needs the surviving proposals)
-	return r.model(inputsHash(day, tz.String(), r.in, s))
+	return r.model(inputsHash(day, tz.String(), r.in, s, r.parents))
 }
 
 // model assembles the DayModel.
@@ -274,7 +276,7 @@ func (r *run) totals(dm model.DayModel) model.Totals {
 
 // lanes builds the evidence lanes (PLAN.md §8.2).
 func (r *run) lanes() model.Lanes {
-	l := model.Lanes{Calendar: []model.MeetingBlock{}, Agents: []model.ActivityLane{}, Commits: []model.CommitMarker{}}
+	l := model.Lanes{Calendar: []model.MeetingBlock{}, Agents: []model.ActivityLane{}}
 	for _, mi := range r.meetings {
 		o := mi.occ
 		if !intervals.Overlaps(intervals.New(o.Start, o.End), r.bounds) {
@@ -293,13 +295,17 @@ func (r *run) lanes() model.Lanes {
 		sizes[r.pieces[a.piece].lane]++
 	}
 	for i := range r.turns {
-		for j := range r.turns[i].segs {
-			sizes[laneOf(&r.turns[i].segs[j])]++
+		for _, m := range r.turns[i].maps {
+			sizes[m.lane]++
 		}
 	}
 	lane := func(p *piece) *model.ActivityLane {
 		if lanes[p.lane] == nil {
-			lanes[p.lane] = &model.ActivityLane{Key: p.lane, Label: r.laneLabel(p.lane, p.seg), RepoRoot: p.seg.RepoRoot,
+			seg := *p.seg
+			if parent, ok := r.parents[seg.RepoRoot]; ok {
+				seg.RepoID, seg.RepoRoot = parent.ID, parent.Root
+			}
+			lanes[p.lane] = &model.ActivityLane{Key: p.lane, Label: r.laneLabel(p.lane, &seg), RepoRoot: seg.RepoRoot,
 				Blocks: make([]model.ActivityBlock, 0, sizes[p.lane])}
 		}
 		return lanes[p.lane]
@@ -310,7 +316,8 @@ func (r *run) lanes() model.Lanes {
 		segs := ti.segs
 		for j := range segs {
 			seg := &segs[j]
-			if seg.RepoID != "" && r.repos[seg.RepoID].Ignored {
+			m := ti.maps[j]
+			if r.repos[seg.RepoID].Ignored || r.repos[m.lane].Ignored {
 				continue
 			}
 			s, e := ti.own.Start, ti.own.End
@@ -324,28 +331,27 @@ func (r *run) lanes() model.Lanes {
 			if intervals.Empty(iv) {
 				continue
 			}
-			m := ti.maps[j]
-			ln := lane(&piece{lane: laneOf(seg), seg: seg})
+			ln := lane(&piece{lane: m.lane, seg: seg})
 			if n := len(ln.Blocks); n > 0 {
 				b := &ln.Blocks[n-1]
 				if b.Kind == model.ActivityTurn && b.PromptID == ti.t.PromptID && b.SessionID == ti.t.SessionID &&
-					b.End.Equal(iv.Start) && b.Branch == seg.Branch && b.Key == m.key && b.RuleID == m.ruleID {
+					b.End.Equal(iv.Start) && b.CheckoutRoot == m.checkout && b.Branch == seg.Branch && b.Key == m.key && b.RuleID == m.ruleID {
 					b.End = iv.End
 					continue
 				}
 			}
 			ln.Blocks = append(ln.Blocks, model.ActivityBlock{
 				Kind: model.ActivityTurn, SessionID: ti.t.SessionID, Agent: ti.t.Agent.OrClaude(), PromptID: ti.t.PromptID,
-				Start: iv.Start, End: iv.End, Branch: seg.Branch, Capped: ti.capped, Weight: 1, Key: m.key, RuleID: m.ruleID,
+				Start: iv.Start, End: iv.End, Branch: seg.Branch, CheckoutRoot: m.checkout, Capped: ti.capped, Weight: 1, Key: m.key, RuleID: m.ruleID,
 			})
 		}
 	}
 	// Attention blocks: the post-sweep, post-suspend attention per key.
 	type attKey struct {
-		lane, session, branch, ruleID string
-		agent                         model.Agent
-		key                           model.ProjectKey
-		w                             int64
+		lane, session, branch, ruleID, checkout string
+		agent                                   model.Agent
+		key                                     model.ProjectKey
+		w                                       int64
 	}
 	last := map[attKey]int{}
 	for _, a := range r.att {
@@ -356,14 +362,14 @@ func (r *run) lanes() model.Lanes {
 		p := &r.pieces[a.piece]
 		ln := lane(p)
 		agent := r.turns[p.turn].t.Agent.OrClaude()
-		k := attKey{p.lane, p.session, p.seg.Branch, p.m.ruleID, agent, p.m.key, a.w}
+		k := attKey{p.lane, p.session, p.seg.Branch, p.m.ruleID, p.m.checkout, agent, p.m.key, a.w}
 		if j, ok := last[k]; ok && ln.Blocks[j].End.Equal(iv.Start) {
 			ln.Blocks[j].End = iv.End
 			continue
 		}
 		last[k] = len(ln.Blocks)
 		ln.Blocks = append(ln.Blocks, model.ActivityBlock{
-			Kind: model.ActivityAttention, SessionID: p.session, Agent: agent, Start: iv.Start, End: iv.End, Branch: p.seg.Branch,
+			Kind: model.ActivityAttention, SessionID: p.session, Agent: agent, Start: iv.Start, End: iv.End, Branch: p.seg.Branch, CheckoutRoot: p.m.checkout,
 			Capped: r.turns[p.turn].capped, Weight: float64(a.w) / float64(fullWeight), Key: p.m.key, RuleID: p.m.ruleID,
 		})
 	}
@@ -380,13 +386,33 @@ func (r *run) lanes() model.Lanes {
 		})
 		l.Agents = append(l.Agents, *ln)
 	}
+	l.Commits = r.commitMarkers(lanes)
+	return l
+}
+
+// commitMarkers groups copies of a SHA only for display in an active parent
+// lane. The original commits still supply the evidence for their own checkout.
+func (r *run) commitMarkers(lanes map[string]*model.ActivityLane) []model.CommitMarker {
+	type markerKey struct{ lane, sha string }
+	key := func(m model.CommitMarker) markerKey {
+		parent, ok := r.parents[r.repos[m.RepoID].Root]
+		if ok && lanes[parent.ID] != nil {
+			return markerKey{parent.ID, m.SHA}
+		}
+		return markerKey{m.RepoID, m.SHA}
+	}
+	preferred := map[markerKey]string{}
+	markers := []model.CommitMarker{}
 	for _, c := range r.in.Commits {
-		if c.RepoID != "" && r.repos[c.RepoID].Ignored {
+		if r.repos[c.RepoID].Ignored || c.AuthorTime.Before(r.bounds.Start) || !c.AuthorTime.Before(r.bounds.End) {
 			continue
 		}
-		if !c.AuthorTime.Before(r.bounds.Start) && c.AuthorTime.Before(r.bounds.End) {
-			l.Commits = append(l.Commits, model.CommitMarker{RepoID: c.RepoID, SHA: c.SHA, At: c.AuthorTime, Subject: c.Subject})
+		m := model.CommitMarker{RepoID: c.RepoID, SHA: c.SHA, At: c.AuthorTime, Subject: c.Subject}
+		markers = append(markers, m)
+		k := key(m)
+		if _, seen := preferred[k]; !seen || m.RepoID == k.lane {
+			preferred[k] = m.RepoID
 		}
 	}
-	return l
+	return slices.DeleteFunc(markers, func(m model.CommitMarker) bool { return preferred[key(m)] != m.RepoID })
 }

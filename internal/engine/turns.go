@@ -212,10 +212,7 @@ func (r *run) buildTurns() {
 		ti.segs = segmentsOf(t)
 		ti.maps = make([]*mapping, len(ti.segs))
 		for j := range ti.segs {
-			seg := &ti.segs[j]
-			checkout := seg.RepoRoot
-			seg.RepoID, seg.RepoRoot = model.OwningRepo(seg.RepoID, checkout, seg.Cwd)
-			ti.maps[j] = r.mapActivity(t, seg, checkout)
+			ti.maps[j] = r.mapActivity(t, &ti.segs[j])
 		}
 		bySession[t.SessionID] = append(bySession[t.SessionID], i)
 	}
@@ -251,10 +248,10 @@ type piece struct {
 	m       *mapping
 }
 
-// segmentsOf copies the recorded segments for attribution (a synthetic one when it has none).
+// segmentRuns returns the turn's segments (a synthetic one when it has none).
 func segmentsOf(t *model.Turn) []model.TurnSegment {
 	if len(t.Segments) > 0 {
-		return slices.Clone(t.Segments)
+		return t.Segments
 	}
 	return []model.TurnSegment{{At: t.PromptAt}}
 }
@@ -284,10 +281,11 @@ func (r *run) cutPieces(i int) {
 		if !s.Before(e) {
 			continue
 		}
-		if seg.RepoID != "" && r.repos[seg.RepoID].Ignored {
+		m := ti.maps[j]
+		if r.repos[seg.RepoID].Ignored || r.repos[m.lane].Ignored {
 			continue
 		}
-		p := piece{iv: intervals.New(s, e), turn: i, session: ti.t.SessionID, lane: laneOf(seg), seg: seg, m: ti.maps[j]}
+		p := piece{iv: intervals.New(s, e), turn: i, session: ti.t.SessionID, lane: m.lane, seg: seg, m: m}
 		if n := len(r.pieces); n > 0 {
 			last := &r.pieces[n-1]
 			if last.turn == i && last.lane == p.lane && last.m == p.m && last.seg.Branch == seg.Branch && last.iv.End.Equal(s) {

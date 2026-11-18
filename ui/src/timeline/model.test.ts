@@ -247,6 +247,17 @@ describe('spans in a project lane', () => {
     expect(span.joined).toEqual({ before: false, after: false })
   })
 
+  it('keeps both recorded checkout paths when folded turns share a branch', () => {
+    const roots = [WT4, TREX + '/.claude/worktrees/second']
+    const blocks = roots.map((checkout_root, i) => ({ ...turn(at('15:00'), at('15:30'), 's' + i, P1, 'main'), checkout_root }))
+    const [span] = laneOf(blocks).blocks
+    expect(span.checkoutRoots).toEqual(roots)
+    for (const root of roots) {
+      expect(span.hover).toContain(root)
+      expect(span.turns!.some((t) => t.label.includes(root))).toBe(true)
+    }
+  })
+
   it('merges touching turns and keeps a long pause between runs', () => {
     const lane = laneOf([turn(at('15:00'), at('15:30'), 's1'), turn(at('15:30'), at('15:45'), 's2'), turn(at('16:01'), at('16:10'), 's3')])
     expect(lane.blocks.map((b) => [b.id, b.turns!.length])).toEqual([
