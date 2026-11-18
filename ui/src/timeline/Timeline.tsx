@@ -1,7 +1,7 @@
 // The custom day timeline (PLAN.md §8.2, Appendix A.3): lanes of evidence above the editable
 // timesheet lane, one pointer state machine with setPointerCapture, and a full keyboard model.
 import { announce } from '@react-aria/live-announcer'
-import { CheckCheckIcon, CircleHelpIcon, SquareCodeIcon, SquareTerminalIcon, TimerOffIcon, TriangleAlertIcon } from 'lucide-react'
+import { CheckCheckIcon, ChevronRightIcon, CircleHelpIcon, SquareCodeIcon, SquareTerminalIcon, TimerOffIcon, TriangleAlertIcon } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useKeyboard } from 'react-aria'
 import { Dialog as AriaDialog, Header, Menu, MenuSection, Popover } from 'react-aria-components'
@@ -9,15 +9,16 @@ import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu'
 import type { DayModel, Entry, Gap, GapMark, GridMinutes, Proposal } from '@/api/types'
-import { overlaps, parseInstant, type Instant, type Interval } from '@/lib/intervals'
+import { intersect, overlaps, parseInstant, type Instant, type Interval } from '@/lib/intervals'
 import { formatClock, formatDuration, formatRange } from '@/lib/time'
 import { agentName, type Agent } from '@/lib/agents'
 import { BlockPopover, type ClientBox } from './BlockPopover'
 import { canAcceptAll, type BaseVersions, type DayCommands } from './commands'
+import { disclosureFocusTarget } from './disclosureFocus'
 import { GAP_MARK_ICONS } from './gapMarkIcons'
 import { entryInterval, snapRange, splitPoint, stepMove, stepResize, nextEntry, type SnapContext } from './entryOps'
 import { axisLines, openingScroll, packRows, pct, scrollFor, timeAt, trackWidth, viewWindow, workdayWindow, type Zoom } from './geometry'
-import { buildLanes, entryIdOf, findBlock, proposalIdOf, type BlockFilter, type Catalog, type TLBlock, type TLLane } from './model'
+import { buildLanes, entryIdOf, findBlock, proposalIdOf, type AgentRow, type BlockFilter, type Catalog, type TLBlock, type TLLane } from './model'
 import { beginPress, endPress, updatePress, type Outcome, type Press, type Preview } from './pointer'
 import { resolveId } from './overlay'
 import { selectedOf, type SelectionAction, type SelectionState } from './selection'
@@ -105,8 +106,10 @@ function count(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
 }
 
-// A project lane holds full-height spans of Claude activity (its commits are their evidence, not drawn).
+// A project lane holds spans of agent activity (its commits are their evidence, not drawn).
 const LANE_HEIGHT: Record<TLLane['kind'], number> = { calendar: 44, project: 38, suggested: 44, timesheet: 60 }
+const AGENT_ROW_STYLE = { height: '0.75rem' }
+const AGENT_ROW_CLASS = 'border-b border-gridline/50'
 
 type Rows = Map<string, { row: number; rows: number }>
 
@@ -215,10 +218,18 @@ export function Timeline(props: TimelineProps) {
   )
 
   const allLanes = useMemo(() => buildLanes(day, entries, catalog, hiddenProposals), [day, entries, catalog, hiddenProposals])
-  const lanes = useMemo(
-    () => (filter ? allLanes.map((l) => ({ ...l, blocks: l.blocks.filter((b) => filter(b, day)) })) : allLanes),
-    [allLanes, filter, day],
-  )
+  const lanes = useMemo(() => {
+    if (!filter) return allLanes
+    return allLanes.map((lane) => {
+      const blocks = lane.blocks.filter((b) => filter(b, day))
+      const agentRows = blocks.length
+        ? lane.agentRows?.map(({ agent, intervals }) => ({ agent, intervals: intersect(intervals, blocks) }))
+        : undefined
+      return { ...lane, blocks, agentRows }
+    })
+  }, [allLanes, filter, day])
+  const [expandedLanes, setExpandedLanes] = useState<ReadonlySet<string>>(() => new Set())
+  const agentRowsId = useId()
   // The track always covers the whole day; zoom only sets its scale (geometry.ts). Both are
   // memoised by value, so a refetch of the same day keeps them (and the scroll) as they are.
   const { start: dayStart, end: dayEnd, date: dayDate } = day
@@ -373,7 +384,7 @@ export function Timeline(props: TimelineProps) {
     const col = headerColRef.current
     if (!sc || !col) return undefined
     const r = sc.getBoundingClientRect()
-    let left = col.getBoundingClientRect().right
+    let left = Math.max(0, col.getBoundingClientRect().right, r.left + sc.clientLeft)
     let right = r.left + sc.clientLeft + sc.clientWidth
     for (let el = sc.parentElement; el && el !== document.body; el = el.parentElement) {
       if (getComputedStyle(el).overflowX === 'visible') continue
@@ -407,18 +418,25 @@ export function Timeline(props: TimelineProps) {
     [visibleX],
   )
 
-  /** A keyboard move of the focused block is under way: reveal it when its range next changes. */
-  const followFocus = useRef(false)
+  /** The focused block and its expected range after a keyboard move. */
+  const followFocus = useRef<(Interval & { id: string }) | null>(null)
   /** Whether the last input was the pointer (focus then only scrolls a block that is out of sight). */
   const pointerInput = useRef(false)
   useEffect(() => {
+    const cancelFollow = () => {
+      followFocus.current = null
+    }
     // Runs before the timeline's own key handling, which sets followFocus again for a move.
     const onKey = () => {
       pointerInput.current = false
-      followFocus.current = false
+      cancelFollow()
     }
     window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
+    window.addEventListener('blur', cancelFollow, true)
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('blur', cancelFollow, true)
+    }
   }, [])
 
   const [rawFocusId, setFocusId] = useState<string | null>(null)
@@ -463,6 +481,8 @@ export function Timeline(props: TimelineProps) {
   const noReveal = useRef(false)
   /** The block last focused, with its lane and start, to focus its nearest neighbour if it vanishes. */
   const lastFocus = useRef<{ id: string; laneId: string; start: Instant } | null>(null)
+  /** The disclosure that had focus when its ref detached, before the DOM node was removed. */
+  const detachedDisclosure = useRef<{ button: HTMLButtonElement; laneId: string; laneIds: string[] } | null>(null)
   const pressRef = useRef<Press | null>(null)
   /** Entry versions when the current press started (sent as expected_version). */
   const pressVersions = useRef<BaseVersions>({})
@@ -587,6 +607,43 @@ export function Timeline(props: TimelineProps) {
     if (quiet) focusWithoutReveal(el)
     else el?.focus({ preventScroll })
   }, [focusWithoutReveal])
+
+  useLayoutEffect(() => {
+    const detached = detachedDisclosure.current
+    detachedDisclosure.current = null
+    // A ref can also detach during a re-render while its button stays in the DOM.
+    if (!detached || detached.button.isConnected || document.activeElement !== document.body) return
+    followFocus.current = null
+
+    const visible = visibleX()
+    const sc = scrollerRef.current
+    let top = 0
+    let bottom = 0
+    if (sc) {
+      const scTop = sc.getBoundingClientRect().top + sc.clientTop
+      top = Math.max(0, scTop)
+      bottom = Math.min(scTop + sc.clientHeight, document.documentElement.clientHeight)
+      for (let el = sc.parentElement; el && el !== document.body; el = el.parentElement) {
+        if (getComputedStyle(el).overflowY === 'visible') continue
+        const edge = el.getBoundingClientRect().top + el.clientTop
+        top = Math.max(top, edge)
+        bottom = Math.min(bottom, edge + el.clientHeight)
+      }
+    }
+    const target = disclosureFocusTarget(detached.laneId, detached.laneIds, lanes, (block) => {
+      if (!visible || visible.left >= visible.right) return
+      const rect = blockRefs.current.get(block.id)?.getBoundingClientRect()
+      if (!rect || rect.right <= visible.left || rect.left >= visible.right) return
+      return top < bottom && rect.bottom > top && rect.top < bottom ? 'both' : 'horizontal'
+    })
+    if (target.kind === 'block') {
+      focusBlock(target.block.id, target.block.laneId, { quiet: true })
+    } else {
+      pendingFocus.current = null
+      const fallback = target.kind === 'lane' ? laneRefs.current.get(target.laneId) : rootRef.current
+      focusWithoutReveal(fallback ?? undefined)
+    }
+  })
 
   /** Opens block `b`'s popover (`multi`: the popover of the selection it is part of). */
   const openPopover = useCallback(
@@ -802,7 +859,7 @@ export function Timeline(props: TimelineProps) {
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     pointerInput.current = true
-    followFocus.current = false
+    followFocus.current = null
     const target = e.target as HTMLElement
     // A press anywhere on the tracks closes the block popover and goes on to do what it does (a
     // drag starts, a click selects and opens what it hits); on the open block's own block it
@@ -1071,6 +1128,14 @@ export function Timeline(props: TimelineProps) {
     if (!selected.has(b.id)) onSelection({ type: 'set', ids: [b.id] })
   }
 
+  const followKeyboardCommand = (block: TLBlock, range: Interval, run: () => Promise<void>) => {
+    const move = range.start === block.start && range.end === block.end ? null : { id: block.id, ...range }
+    followFocus.current = move
+    void run().finally(() => {
+      if (followFocus.current === move) followFocus.current = null
+    })
+  }
+
   const onBlockKey = (e: KeyboardEvent, b: TLBlock | undefined, laneId: string) => {
     const lane = lanes.find((l) => l.id === laneId)
     if (!lane) return false
@@ -1079,8 +1144,10 @@ export function Timeline(props: TimelineProps) {
     if (grab) {
       const step = (dir: 1 | -1) => {
         const r = e.shiftKey ? stepResize(grab.range, 'end', dir, ctx) : e.altKey ? stepResize(grab.range, 'start', dir, ctx) : stepMove(grab.range, dir, ctx)
-        followFocus.current = true
-        setGrab({ ...grab, range: r })
+        if (r.start !== grab.range.start || r.end !== grab.range.end) {
+          followFocus.current = { id: grab.blockId, ...r }
+          setGrab({ ...grab, range: r })
+        }
         announceGrabRange(r)
       }
       switch (e.key) {
@@ -1139,8 +1206,10 @@ export function Timeline(props: TimelineProps) {
       case 'ArrowRight': {
         const dir = e.key === 'ArrowLeft' ? -1 : 1
         if (multi && !mod && !readOnly) {
-          followFocus.current = true
-          void commands.move(selectedEntryIds, dir * gridMinutes * 60_000, `Moved ${selectedEntryIds.length} entries ${dir < 0 ? 'earlier' : 'later'} by ${gridMinutes} minutes.`)
+          const delta = dir * gridMinutes * 60_000
+          followKeyboardCommand(b, { start: b.start + delta, end: b.end + delta }, () =>
+            commands.move(selectedEntryIds, delta, `Moved ${selectedEntryIds.length} entries ${dir < 0 ? 'earlier' : 'later'} by ${gridMinutes} minutes.`),
+          )
           return true
         }
         const nb = lane.blocks[idx + dir]
@@ -1220,8 +1289,9 @@ export function Timeline(props: TimelineProps) {
       case 'g': {
         const ids = selectedEntryIds.length ? selectedEntryIds : b.kind === 'entry' ? [entryIdOf(b.id)!] : []
         if (ids.length && !readOnly) {
-          followFocus.current = true
-          void commands.snap(ids, gridMinutes, ctx)
+          const id = entryIdOf(b.id)
+          const range = id && ids.some((selectedId) => resolveId(selectedId) === resolveId(id)) ? snapRange(b, ctx) : b
+          followKeyboardCommand(b, range, () => commands.snap(ids, gridMinutes, ctx))
         }
         return true
       }
@@ -1337,17 +1407,20 @@ export function Timeline(props: TimelineProps) {
         ? { blockId: preview.id, range: preview.range, count: 1 }
         : undefined
 
-  // A keyboard move (grab and arrows, arrows on several selected entries, G) can carry the focused
-  // block out of sight: follow it, once, when its range changes. Only those keys set `followFocus`,
-  // so a range changed by anything else (a live span growing, an edit from the CLI) never pulls the
-  // track back from where the user scrolled it. Pointer drags auto-scroll instead.
+  // Follow a keyboard move once the focused block takes on the range requested by the key.
+  // Pointer drags auto-scroll separately.
   const focusBlockNow = focusId ? findBlock(lanes, focusId) : undefined
   const focusRange = focusBlockNow ? rangeOf(focusBlockNow) : undefined
   useLayoutEffect(() => {
-    if (!focusId || !followFocus.current) return
-    followFocus.current = false
-    const el = blockRefs.current.get(focusId)
-    if (el && el === document.activeElement) reveal(el, false)
+    const move = followFocus.current
+    if (!move) return
+    const el = blockRefs.current.get(move.id)
+    if (focusId !== move.id || !el || el !== document.activeElement) {
+      followFocus.current = null
+    } else if (focusRange?.start === move.start && focusRange.end === move.end) {
+      followFocus.current = null
+      reveal(el, false)
+    }
   }, [focusId, focusRange?.start, focusRange?.end, reveal])
 
   /** Scrolls to the nearest block out of sight on one side (an off-screen cue's press). */
@@ -1379,7 +1452,7 @@ export function Timeline(props: TimelineProps) {
 
   return (
     // Fits any width: the timeline's own scroller is its only horizontal scroller, at either zoom.
-    <div ref={rootRef} className="flex min-w-0 flex-col select-none" data-testid="timeline">
+    <div ref={rootRef} tabIndex={-1} className="flex min-w-0 flex-col select-none" data-testid="timeline">
       <span id="tl-selected" className="hidden">Selected.</span>
       <p id="tl-instructions" className="sr-only">
         Arrow keys move between blocks and lanes. Enter or Space opens a block's details; Escape closes them. Shift+Enter
@@ -1418,6 +1491,8 @@ export function Timeline(props: TimelineProps) {
           <div ref={headerColRef} className="sticky left-0 z-30 flex flex-col bg-background" data-testid="lane-headers">
             {lanes.map((lane) => {
               const output = isOutputLane(lane)
+              const expanded = expandedLanes.has(lane.id)
+              const rowsId = `${agentRowsId}-${encodeURIComponent(lane.id)}`
               return (
                 <Fragment key={lane.id}>
                   {/* The output section starts at Suggested: this label is as tall as its track's top margin (--tl-section-gap). */}
@@ -1429,27 +1504,62 @@ export function Timeline(props: TimelineProps) {
                       <span data-header-content={SECTION_LABEL}>Your day</span>
                     </div>
                   )}
-                  <div
-                    className={cn(
-                      'flex flex-col justify-center border-b pr-2 text-xs',
-                      output
-                        ? cn('border-l-2 border-l-entry/70 bg-lane pl-2 font-semibold text-foreground', lane.kind === 'suggested' && 'border-t')
-                        : 'truncate font-medium text-muted-foreground',
-                      lane.colour !== undefined && `tl-repo-${lane.colour}`,
-                    )}
-                    style={{ height: laneHeightOf(lane) }}
-                    title={lane.detail}
-                    data-testid={`lane-header-${lane.id}`}
-                    data-section={output ? 'output' : 'evidence'}
-                  >
-                    <div className="flex min-w-0 flex-col gap-0.5" data-header-content={lane.id}>
-                      <span id={laneLabelId(lane)} className="flex min-w-0 items-center gap-1">
-                        {lane.agents?.map((a) => <LaneBadge key={a} agent={a} />)}
-                        <span className="truncate">{lane.label}</span>
-                      </span>
-                      {lane.chips.length > 0 && <span className="truncate font-normal">All day: {lane.chips.join(', ')}</span>}
-                      {lane.kind === 'suggested' && <AcceptShown day={day} lane={lane} hidden={hiddenProposals} filtered={!!filter} commands={commands} />}
+                  <div title={lane.detail} data-testid={`lane-header-${lane.id}`} data-section={output ? 'output' : 'evidence'}>
+                    <div
+                      className={cn(
+                        'relative flex flex-col justify-center border-b pr-2 text-xs',
+                        output
+                          ? cn('border-l-2 border-l-entry/70 bg-lane pl-2 font-semibold text-foreground', lane.kind === 'suggested' && 'border-t')
+                          : 'truncate font-medium text-muted-foreground',
+                        lane.colour !== undefined && `tl-repo-${lane.colour}`,
+                      )}
+                      style={{ height: laneHeightOf(lane) }}
+                    >
+                      <div className="flex min-w-0 flex-col gap-0.5" data-header-content={lane.id}>
+                        <span id={laneLabelId(lane)} className={cn('flex min-w-0 items-center gap-1', lane.agentRows && 'pr-7')}>
+                          {lane.agents?.map((a) => <LaneBadge key={a} agent={a} />)}
+                          <span className="truncate">{lane.label}</span>
+                        </span>
+                        {lane.chips.length > 0 && <span className="truncate font-normal">All day: {lane.chips.join(', ')}</span>}
+                        {lane.kind === 'suggested' && <AcceptShown day={day} lane={lane} hidden={hiddenProposals} filtered={!!filter} commands={commands} />}
+                      </div>
+                      {lane.agentRows && (
+                        <Button
+                          ref={(button) => {
+                            if (!button) return
+                            return () => {
+                              if (button === document.activeElement) {
+                                detachedDisclosure.current = { button, laneId: lane.id, laneIds: lanes.map((l) => l.id) }
+                              }
+                            }
+                          }}
+                          variant="ghost"
+                          size="icon-xs"
+                          className="group/disclosure absolute inset-y-0 right-2 my-auto max-h-[calc(100%_-_4px)]"
+                          aria-label={`${expanded ? 'Hide' : 'Show'} Claude and Codex rows for ${lane.label}`}
+                          aria-expanded={expanded}
+                          aria-controls={rowsId}
+                          onPress={() => {
+                            setExpandedLanes((current) => {
+                              const next = new Set(current)
+                              if (!next.delete(lane.id)) next.add(lane.id)
+                              return next
+                            })
+                          }}
+                        >
+                          <ChevronRightIcon aria-hidden className="size-3.5 group-aria-expanded/disclosure:rotate-90" />
+                        </Button>
+                      )}
                     </div>
+                    {lane.agentRows && (
+                      <div id={rowsId} hidden={!expanded}>
+                        {lane.agentRows.map(({ agent }) => (
+                          <div key={agent} className={cn(AGENT_ROW_CLASS, 'flex items-center pl-5 text-[0.625rem] leading-none text-muted-foreground')} style={AGENT_ROW_STYLE}>
+                            {agentName(agent)}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </Fragment>
               )
@@ -1503,6 +1613,7 @@ export function Timeline(props: TimelineProps) {
                 view={view}
                 height={laneHeightOf(lane)}
                 rows={layout.get(lane.id)!.rows}
+                agentRows={expandedLanes.has(lane.id) ? lane.agentRows : undefined}
                 tabStop={tabStop(lane)}
                 selected={selected}
                 grabbedId={grab?.blockId}
@@ -1710,6 +1821,7 @@ interface LaneTrackProps {
   view: Interval
   height: number
   rows: Rows
+  agentRows?: AgentRow[]
   tabStop?: string
   selected: ReadonlySet<string>
   grabbedId?: string
@@ -1733,6 +1845,7 @@ interface LaneTrackProps {
 function LaneTrack(p: LaneTrackProps) {
   const { lane, view, height, rows } = p
   const empty = lane.blocks.length === 0
+  const expanded = p.agentRows !== undefined
   return (
     <div
       ref={p.setLaneEl}
@@ -1742,46 +1855,64 @@ function LaneTrack(p: LaneTrackProps) {
       aria-describedby="tl-instructions"
       aria-roledescription="lane"
       data-lane-id={lane.id}
-      tabIndex={empty ? 0 : undefined}
+      tabIndex={empty ? 0 : -1}
       className={cn(
-        'relative border-b outline-none focus-visible:ring-2 focus-visible:ring-ring',
-        isOutputLane(lane) ? cn('bg-lane', lane.kind === 'suggested' && 'mt-(--tl-section-gap) border-t') : '',
+        'relative outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        !expanded && 'border-b',
+        isOutputLane(lane) && 'bg-lane',
+        lane.kind === 'suggested' && 'mt-(--tl-section-gap) border-t',
         lane.colour !== undefined ? `tl-repo-${lane.colour}` : '',
       )}
-      style={{ height }}
+      style={expanded ? undefined : { height }}
     >
-      {/* Attention outside the spans (they take in the pauses it bridged): a lighter full-height
-          band in the lane colour where the time still counted. */}
-      {lane.underlays.map((u, i) => (
-        <div
-          key={`u${i}`}
-          aria-hidden
-          data-testid="attention"
-          className="pointer-events-none absolute top-[3px] bottom-[3px] rounded-md bg-[color-mix(in_oklch,var(--repo)_20%,transparent)]"
-          style={{ left: `${pct(u.start, view)}%`, width: `${pct(u.end, view) - pct(u.start, view)}%` }}
-        />
+      {/* The main row fills the collapsed track's content box. When expanded, its border separates it from the agent rows. */}
+      <div className={cn('relative', expanded && 'border-b')} style={{ height: expanded ? height : '100%' }}>
+        {/* Attention outside the spans (they take in the pauses it bridged): a lighter full-height
+            band in the lane colour where the time still counted. */}
+        {lane.underlays.map((u, i) => (
+          <div
+            key={`u${i}`}
+            aria-hidden
+            data-testid="attention"
+            className="pointer-events-none absolute top-[3px] bottom-[3px] rounded-md bg-[color-mix(in_oklch,var(--repo)_20%,transparent)]"
+            style={{ left: `${pct(u.start, view)}%`, width: `${pct(u.end, view) - pct(u.start, view)}%` }}
+          />
+        ))}
+        {lane.blocks.map((b) => (
+          <BlockView
+            key={b.id}
+            block={b}
+            range={p.rangeOf(b)}
+            view={view}
+            row={rows.get(b.id)}
+            tabbable={p.tabStop === b.id}
+            selected={p.selected.has(b.id)}
+            grabbed={p.grabbedId === b.id}
+            setEl={(el) => p.setBlockEl(b.id, el)}
+            onFocus={() => p.onFocusBlock(b)}
+            onBlur={() => p.onBlurBlock(b)}
+            readOnly={p.readOnly}
+            popup={b.kind === 'gap' ? p.popup.gap : p.popup.block}
+            expanded={p.expandedId === b.id}
+          />
+        ))}
+        {p.readout && <TimeReadout range={p.readout.range} count={p.readout.count} view={view} tz={p.tz} />}
+        {p.createPreview && <Ghost range={p.createPreview} view={view} testId="create-preview" tz={p.tz} />}
+        {p.dropPreview && <Ghost range={p.dropPreview} view={view} testId="drop-preview" tz={p.tz} />}
+      </div>
+      {p.agentRows?.map(({ agent, intervals }) => (
+        <div key={agent} data-no-drag className={cn(AGENT_ROW_CLASS, 'relative')} style={AGENT_ROW_STYLE}>
+          {intervals.map(({ start, end }) => (
+            <div
+              key={start}
+              aria-hidden
+              data-testid="agent-bar"
+              className="pointer-events-none absolute inset-y-0.5 rounded-sm border border-[var(--repo)] bg-[color-mix(in_oklch,var(--repo)_45%,transparent)]"
+              style={{ left: `${pct(start, view)}%`, width: `${pct(end, view) - pct(start, view)}%` }}
+            />
+          ))}
+        </div>
       ))}
-      {lane.blocks.map((b) => (
-        <BlockView
-          key={b.id}
-          block={b}
-          range={p.rangeOf(b)}
-          view={view}
-          row={rows.get(b.id)}
-          tabbable={p.tabStop === b.id}
-          selected={p.selected.has(b.id)}
-          grabbed={p.grabbedId === b.id}
-          setEl={(el) => p.setBlockEl(b.id, el)}
-          onFocus={() => p.onFocusBlock(b)}
-          onBlur={() => p.onBlurBlock(b)}
-          readOnly={p.readOnly}
-          popup={b.kind === 'gap' ? p.popup.gap : p.popup.block}
-          expanded={p.expandedId === b.id}
-        />
-      ))}
-      {p.readout && <TimeReadout range={p.readout.range} count={p.readout.count} view={view} tz={p.tz} />}
-      {p.createPreview && <Ghost range={p.createPreview} view={view} testId="create-preview" tz={p.tz} />}
-      {p.dropPreview && <Ghost range={p.dropPreview} view={view} testId="drop-preview" tz={p.tz} />}
     </div>
   )
 }

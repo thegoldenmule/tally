@@ -281,6 +281,26 @@ describe('activity', () => {
     expect(host.querySelector('ul[aria-label="Evidence"]')).toBeNull()
   })
 
+  it('shows recorded time and overlap under the active total for a mixed span', async () => {
+    const d = scenarios['sample:claude-codex-mixed-lane'].day
+    const span = lanesOf(d).find((lane) => lane.label === 'acme-web')!.blocks[0]
+    show(span, { d })
+    await expect.element(page.getByRole('heading', { name: /49 min active/ })).toBeVisible()
+    await expect.element(page.getByText('Claude 0:14 · Codex 0:48 · 0:14 overlap', { exact: true })).toBeVisible()
+    expect(host.textContent).not.toMatch(/\bturns?\b/i)
+
+    show(firstSpan())
+    await expect.element(page.getByText(/^Claude \d+:/)).not.toBeInTheDocument()
+  })
+
+  it('clips agent time and overlap to the active intervals inside the span', async () => {
+    const d = scenarios['sample:claude-codex-mixed-lane'].day
+    const span = lanesOf(d).find((lane) => lane.label === 'acme-web')!.blocks[0]
+    const [first, second] = span.activeIntervals!
+    show({ ...span, active: 37 * 60_000, activeIntervals: [{ ...first, start: parseInstant('2026-11-03T15:25:00Z') }, second] }, { d })
+    await expect.element(page.getByText('Claude 0:09 · Codex 0:36 · 0:09 overlap', { exact: true })).toBeVisible()
+  })
+
   it('lists the three most recent commits in time order, then how many more', async () => {
     const span = firstSpan()
     const c = span.commits?.[0] ?? { id: 'c', laneId: span.laneId, kind: 'commit' as const, start: span.start, end: span.start, title: '', label: '', hover: '', roleDescription: 'commit', conflictIds: [], ref: day.lanes.commits[0] }

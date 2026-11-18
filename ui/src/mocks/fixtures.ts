@@ -1,12 +1,13 @@
 // The C5 day fixtures (testdata/fixtures/days), imported directly so the mocks never drift from them.
 // Every scenario serves WP C's golden expected.json (the engine's real output for inputs.json),
-// selected with `?scenario=<name>`. The three Phase 1 scenarios also keep their illustrative
-// daymodel.sample.json as `sample:<name>`: the timeline tests were written against its readable
-// ids (p-1, c-1, …) and shapes, so they pin it explicitly.
+// selected with `?scenario=<name>`. Sample variants cover illustrative ids and shapes used by
+// the timeline tests, including a repo lane shared by Claude and Codex.
 import type { Client, DayModel, Project, Rule, Task } from '@/api/types'
+import codexOverlap from '../../../testdata/fixtures/days/claude-codex-overlap/expected.json'
 import meetingOverlapSample from '../../../testdata/fixtures/days/meeting-overlap/daymodel.sample.json'
 import singleRepoSample from '../../../testdata/fixtures/days/single-repo/daymodel.sample.json'
 import twoReposSample from '../../../testdata/fixtures/days/two-parallel-repos/daymodel.sample.json'
+import { withMixedAgentLane } from './codex'
 
 /** One scenario: its day model plus the catalog and rules from extra.json. */
 export interface Scenario {
@@ -40,7 +41,7 @@ function extraOf(name: string): unknown {
   return e[1]
 }
 
-/** All scenarios by name: the goldens, plus `sample:<name>` for the three illustrative samples. */
+/** All scenarios by name: the goldens, plus `sample:<name>` for illustrative variants. */
 export const scenarios: Record<string, Scenario> = {
   ...Object.fromEntries(
     Object.entries(goldens).map(([p, day]) => {
@@ -51,6 +52,7 @@ export const scenarios: Record<string, Scenario> = {
   'sample:meeting-overlap': scenario('sample:meeting-overlap', meetingOverlapSample, extraOf('meeting-overlap')),
   'sample:single-repo': scenario('sample:single-repo', singleRepoSample, extraOf('single-repo')),
   'sample:two-parallel-repos': scenario('sample:two-parallel-repos', twoReposSample, extraOf('two-parallel-repos')),
+  'sample:claude-codex-mixed-lane': scenario('sample:claude-codex-mixed-lane', withMixedAgentLane(codexOverlap as DayModel), extraOf('claude-codex-overlap')),
 }
 
 /** The scenario used when none is chosen: the richest golden (calendar, entry, gap mark, conflicts). */

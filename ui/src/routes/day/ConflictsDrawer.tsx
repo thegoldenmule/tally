@@ -54,7 +54,7 @@ export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, bus
     <section aria-labelledby={headingId} className="flex flex-col gap-2" data-testid="conflicts-drawer">
       <div className="flex items-center gap-2">
         <h3 id={headingId} ref={headingRef} tabIndex={-1} className="flex items-center gap-1 text-xs font-semibold outline-none">
-          <TriangleAlertIcon aria-hidden className="size-4 text-conflict" />
+          {n > 0 && <TriangleAlertIcon aria-hidden className="size-4 text-conflict" />}
           {n === 0 ? 'No conflicts' : n === 1 ? '1 conflict' : `${n} conflicts`}
         </h3>
         <span className="text-xs text-muted-foreground" aria-hidden>

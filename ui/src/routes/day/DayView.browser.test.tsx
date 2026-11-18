@@ -145,6 +145,22 @@ describe('gap quick-fill popover', () => {
 describe('conflicts drawer', () => {
   const standupProposal = () => day().proposals.some((p) => p.id === 'p-2')
 
+  it('shows a warning in the drawer heading only when there are conflicts', async () => {
+    const heading = drawer().getByRole('heading')
+    await expect.element(heading).toHaveTextContent('2 conflicts')
+    expect(heading.element().querySelector('svg.text-conflict')).not.toBeNull()
+
+    await userEvent.click(page.getByRole('button', { name: 'Ignore the conflict at 9:30–10:00 am' }))
+    await expect.element(heading).toHaveTextContent('1 conflict')
+    expect(heading.element().querySelector('svg.text-conflict')).not.toBeNull()
+
+    const ignoreRemaining = page.getByRole('button', { name: 'Ignore the conflict at 3:00–3:30 pm' })
+    await expect.element(ignoreRemaining).toBeEnabled()
+    await userEvent.click(ignoreRemaining)
+    await expect.element(heading).toHaveTextContent('No conflicts')
+    expect(heading.element().querySelector('svg.text-conflict')).toBeNull()
+  })
+
   it('lists each conflict with a red outline, hatch, icon and a text label', async () => {
     await expect.element(drawer()).toBeVisible()
     const item = conflictItem('c-1')!

@@ -15,6 +15,7 @@ import type { DayCommands } from './commands'
 import { emptySelection, selectionReducer, type SelectionState } from './selection'
 import type { Zoom } from './geometry'
 import type { BlockFilter } from './model'
+import { reviewFilter } from './review'
 import { Timeline, type TimelineProps } from './Timeline'
 
 const day: DayModel = scenarios['sample:meeting-overlap'].day
@@ -399,8 +400,15 @@ describe('project lanes', () => {
 describe('agent glyphs (Claude and Codex)', () => {
   // The golden day with a Claude session in acme-api and a Codex session in acme-web at once.
   const overlap: DayModel = scenarios['claude-codex-overlap'].day
+  const mixed: DayModel = scenarios['sample:claude-codex-mixed-lane'].day
   const laneOf = (name: string) => host.querySelector<HTMLElement>(`[role=group][aria-label$=" activity in ${name}"]`)!
   const headerOf = (lane: HTMLElement) => host.querySelector<HTMLElement>(`[data-testid="lane-header-${lane.dataset.laneId}"]`)!
+  const webDisclosure = () => page.getByRole('button', { name: 'Show Claude and Codex rows for acme-web' })
+  const reviewConflicts: DayModel['conflicts'] = mixed.lanes.agents.map((lane) => ({
+    id: `${lane.label}-conflict`, kind: 'multitasking', start: '2026-11-03T15:23:00Z', end: '2026-11-03T15:31:00Z',
+    session_ids: [lane.blocks.find((b) => b.kind === 'turn')!.session_id], entry_ids: [], proposal_ids: [], occurrence_keys: [], candidates: [],
+  }))
+  const apiConflicts = reviewConflicts.filter((conflict) => conflict.id !== 'acme-web-conflict')
 
   it('names each lane after its agent with a header glyph; its spans carry no badge and name no agent', () => {
     now = parseInstant('2026-11-03T18:00:00Z')
@@ -424,13 +432,249 @@ describe('agent glyphs (Claude and Codex)', () => {
 
   it('gives a lane holding both agents both glyphs and a name with both', () => {
     now = parseInstant('2026-11-03T18:00:00Z')
-    const agents = overlap.lanes.agents.map((l) =>
-      l.label === 'acme-web' ? { ...l, blocks: l.blocks.map((b, i) => (b.kind === 'turn' && i === l.blocks.length - 1 ? { ...b, agent: 'claude' as const } : b)) } : l,
-    )
-    render({ ...overlap, lanes: { ...overlap.lanes, agents } })
+    render(mixed)
     const web = laneOf('acme-web')
     expect(web.getAttribute('aria-label')).toBe('Claude and Codex activity in acme-web')
     expect(Array.from(headerOf(web).querySelectorAll('[data-badge]')).map((b) => b.getAttribute('data-badge'))).toEqual(['claude', 'codex'])
+  })
+
+  it('discloses two aligned rows only on a mixed lane and adds height only while expanded', async () => {
+    // Measure the timeline's full footprint, including any margins outside its root.
+    host.style.display = 'flow-root'
+    const timelineHeight = () => host.getBoundingClientRect().height
+    render(overlap)
+    expect(host.querySelectorAll('button[aria-controls]')).toHaveLength(0)
+    const collapsedHeight = timelineHeight()
+
+    render(mixed)
+    const web = laneOf('acme-web')
+    const header = headerOf(web)
+    const show = page.getByRole('button', { name: 'Show Claude and Codex rows for acme-web' })
+    await expect.element(show).toHaveAttribute('aria-expanded', 'false')
+    expect(host.querySelectorAll('button[aria-controls]')).toHaveLength(1)
+    const labels = document.getElementById(show.element().getAttribute('aria-controls')!)!
+    expect(header.contains(labels)).toBe(true)
+    expect(labels.hidden).toBe(true)
+    expect(timelineHeight()).toBe(collapsedHeight)
+    const span = web.querySelector('[data-kind="span"]')!
+    const spanHeight = span.getBoundingClientRect().height
+
+    await userEvent.click(show)
+    const hide = page.getByRole('button', { name: 'Hide Claude and Codex rows for acme-web' })
+    await expect.element(hide).toHaveAttribute('aria-expanded', 'true')
+    expect(hide.element().getAttribute('aria-controls')).toBe(labels.id)
+    expect(labels.hidden).toBe(false)
+    expect(Array.from(labels.children, (el) => el.textContent)).toEqual(['Claude', 'Codex'])
+    const extraHeight = labels.getBoundingClientRect().height
+    expect(extraHeight).toBeGreaterThan(0)
+    expect(timelineHeight()).toBe(collapsedHeight + extraHeight)
+    expect(web.getBoundingClientRect().bottom).toBe(header.getBoundingClientRect().bottom)
+    expect(span.getBoundingClientRect().height).toBe(spanHeight)
+
+    render({ ...mixed })
+    expect(timelineHeight()).toBe(collapsedHeight + extraHeight)
+    await userEvent.click(hide)
+    await expect.element(show).toHaveAttribute('aria-expanded', 'false')
+    expect(labels.hidden).toBe(true)
+    expect(timelineHeight()).toBe(collapsedHeight)
+  })
+
+  it('keeps the collapsed lane at the original height with a 32px root font', () => {
+    const html = document.documentElement
+    const fontSize = html.style.fontSize
+    try {
+      html.style.fontSize = '32px'
+      render(overlap)
+      const originalHeight = laneOf('acme-web').getBoundingClientRect().height
+
+      render(mixed)
+      const web = laneOf('acme-web')
+      expect(web.getBoundingClientRect().height).toBe(originalHeight)
+      expect(headerOf(web).getBoundingClientRect().height).toBe(originalHeight)
+    } finally {
+      html.style.fontSize = fontSize
+    }
+  })
+
+  it('shows agent bars only in visible spans in review mode', async () => {
+    render(mixed)
+    const show = page.getByRole('button', { name: 'Show Claude and Codex rows for acme-web' })
+    const hide = page.getByRole('button', { name: 'Hide Claude and Codex rows for acme-web' })
+    await userEvent.click(show)
+    const web = laneOf('acme-web')
+    const spans = () => web.querySelectorAll('[data-kind="span"]')
+    const bars = () => Array.from(web.querySelectorAll('[data-testid="agent-bar"]'))
+    expect(spans()).toHaveLength(1)
+    expect(bars()).toHaveLength(3)
+
+    filter = reviewFilter
+    render(mixed)
+    expect(spans()).toHaveLength(0)
+    expect(bars()).toHaveLength(0)
+    await expect.element(hide).not.toBeInTheDocument()
+    await expect.element(show).not.toBeInTheDocument()
+
+    // Shared attribution splits the span inside both turns, so each agent's bar must be clipped.
+    const webSource = mixed.lanes.agents.find((lane) => lane.label === 'acme-web')!
+    const claude = webSource.blocks.find((b) => b.agent === 'claude')!
+    const start = '2026-11-03T15:23:00Z'
+    const end = '2026-11-03T15:31:00Z'
+    const shared = { ...claude, kind: 'attention' as const, start, end, key: { ...claude.key, project_id: 'prj-acme-api' } }
+    render({
+      ...mixed,
+      lanes: { ...mixed.lanes, agents: mixed.lanes.agents.map((lane) => lane === webSource ? { ...lane, blocks: [...lane.blocks, shared] } : lane) },
+      conflicts: [{
+        id: 'web-conflict', kind: 'multitasking', start, end,
+        session_ids: [claude.session_id], entry_ids: [], proposal_ids: [], occurrence_keys: [], candidates: [],
+      }],
+    })
+    expect(spans()).toHaveLength(1)
+    expect(bars()).toHaveLength(2)
+    for (const bar of bars()) {
+      const rect = bar.getBoundingClientRect()
+      expect(rect.left).toBeCloseTo(xOf(start), 0)
+      expect(rect.right).toBeCloseTo(xOf(end), 0)
+    }
+    await expect.element(hide).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('moves focus without scrolling when a refresh removes the focused agent disclosure in review mode', async () => {
+    await page.viewport(1400, 900)
+    host.style.paddingBlock = '100vh'
+    filter = reviewFilter
+    render({ ...mixed, conflicts: reviewConflicts })
+    const disclosure = webDisclosure().element() as HTMLButtonElement
+    const next = laneOf('acme-api').querySelector('[data-kind="span"]')!
+    const scroller = host.querySelector<HTMLElement>('[data-testid="timeline-scroller"]')!
+    const headers = host.querySelector('[data-testid="lane-headers"]')!
+    act(() => {
+      disclosure.focus({ preventScroll: true })
+      window.scrollTo(0, window.scrollY + disclosure.getBoundingClientRect().top - 80)
+      // Leave the next span partly behind the sticky headers.
+      scroller.scrollLeft += next.getBoundingClientRect().left - headers.getBoundingClientRect().right + 5
+    })
+    expect(document.activeElement).toBe(disclosure)
+    const scrollBefore = [window.scrollY, scroller.scrollLeft]
+
+    render({ ...mixed, conflicts: apiConflicts })
+
+    expect(disclosure.isConnected).toBe(false)
+    expect(laneOf('acme-web').querySelector('[data-kind="span"]')).toBeNull()
+    expect(document.activeElement).toBe(next)
+    expect([window.scrollY, scroller.scrollLeft]).toEqual(scrollBefore)
+  })
+
+  it('leaves the track in place when a no-op keyboard snap precedes disclosure recovery', async () => {
+    await page.viewport(1400, 900)
+    const entry = {
+      ...day.entries[0], date: mixed.date, start: '2026-11-03T15:15:00Z', end: '2026-11-03T15:45:00Z', project_id: undefined, task_id: undefined,
+    }
+    const reviewing = { ...mixed, conflicts: reviewConflicts, entries: [entry] }
+    filter = reviewFilter
+    render(reviewing)
+    act(() => host.querySelector<HTMLElement>(`[data-block-id="${ENTRY}"]`)!.focus())
+    await userEvent.keyboard('g')
+    expect(commands.snap).toHaveBeenCalledWith([entry.id], 15, expect.anything())
+
+    const disclosure = webDisclosure().element()
+    await userEvent.click(webDisclosure())
+    expect(document.activeElement).toBe(disclosure)
+    const next = laneOf('acme-api').querySelector('[data-kind="span"]')!
+    const scroller = host.querySelector<HTMLElement>('[data-testid="timeline-scroller"]')!
+    const headers = host.querySelector('[data-testid="lane-headers"]')!
+    const edge = headers.getBoundingClientRect().right
+    act(() => {
+      scroller.scrollLeft += next.getBoundingClientRect().left - edge + 5
+    })
+    expect(next.getBoundingClientRect().left).toBeLessThan(edge)
+    expect(next.getBoundingClientRect().right).toBeGreaterThan(edge)
+    const scrollBefore = [window.scrollY, scroller.scrollLeft]
+
+    render({ ...reviewing, conflicts: apiConflicts })
+
+    expect(disclosure.isConnected).toBe(false)
+    expect(document.activeElement).toBe(next)
+    expect([window.scrollY, scroller.scrollLeft]).toEqual(scrollBefore)
+  })
+
+  it('focuses the next surviving lane when a refresh removes the disclosure’s entire lane', async () => {
+    await page.viewport(1400, 900)
+    zoom = 'day'
+    render(mixed)
+    const web = laneOf('acme-web')
+    const disclosure = webDisclosure().element() as HTMLButtonElement
+    const next = laneOf('acme-api').querySelector('[data-kind="span"]')!
+    act(() => disclosure.focus())
+    expect(document.activeElement).toBe(disclosure)
+
+    render({ ...mixed, lanes: { ...mixed.lanes, agents: mixed.lanes.agents.filter((lane) => lane.label !== 'acme-web') } })
+
+    expect(web.isConnected).toBe(false)
+    expect(document.activeElement).toBe(next)
+  })
+
+  it('prefers a visible block to an earlier candidate below the viewport', async () => {
+    await page.viewport(1400, 900)
+    host.style.paddingBlock = '100vh'
+    host.style.overflowAnchor = 'none'
+    zoom = 'day'
+    const base = { ...mixed.proposals[0], confidence: 'low' as const }
+    // Same start: the shorter proposal sorts first, but is packed into the lower row.
+    const short = { ...base, id: 'short' }
+    const long = { ...base, id: 'long', end: '2026-11-03T15:45:00Z' }
+    const reviewing = {
+      ...mixed,
+      lanes: { ...mixed.lanes, agents: mixed.lanes.agents.filter((lane) => lane.label === 'acme-web') },
+      proposals: [short, long],
+      conflicts: reviewConflicts,
+    }
+    filter = reviewFilter
+    render(reviewing)
+    const disclosure = webDisclosure().element() as HTMLButtonElement
+    const below = host.querySelector('[data-block-id="proposal:short"]')!
+    const visible = host.querySelector('[data-block-id="proposal:long"]')!
+    const viewportBottom = document.documentElement.clientHeight
+    act(() => {
+      disclosure.focus({ preventScroll: true })
+      const fold = (visible.getBoundingClientRect().top + below.getBoundingClientRect().top) / 2
+      window.scrollTo(0, window.scrollY + fold - viewportBottom)
+    })
+    expect(below.getBoundingClientRect().top).toBeGreaterThan(viewportBottom)
+    expect(visible.getBoundingClientRect().top).toBeLessThan(viewportBottom)
+    expect(document.activeElement).toBe(disclosure)
+    const scrollBefore = window.scrollY
+
+    render({ ...reviewing, conflicts: [] })
+
+    expect(disclosure.isConnected).toBe(false)
+    expect(document.activeElement).toBe(visible)
+    expect(window.scrollY).toBe(scrollBefore)
+  })
+
+  it('keeps expanded bars hidden from assistive technology and out of focus and pointer navigation', async () => {
+    render(mixed)
+    await userEvent.click(page.getByRole('button', { name: 'Show Claude and Codex rows for acme-web' }))
+    const web = laneOf('acme-web')
+    const bars = Array.from(web.querySelectorAll<HTMLElement>('[data-testid="agent-bar"]'))
+    expect(bars).toHaveLength(3)
+    for (const bar of bars) {
+      expect(bar.getAttribute('aria-hidden')).toBe('true')
+      expect(bar.tabIndex).toBe(-1)
+      expect(bar.innerText).toBe('')
+      expect(getComputedStyle(bar).pointerEvents).toBe('none')
+    }
+    const span = web.querySelector<HTMLElement>('[data-kind="span"]')!
+    act(() => span.focus())
+    await userEvent.keyboard('{ArrowDown}')
+    expect(laneOf('acme-api').contains(document.activeElement)).toBe(true)
+    await userEvent.keyboard('{ArrowUp}')
+    expect(document.activeElement).toBe(span)
+
+    const r = bars[0].getBoundingClientRect()
+    pointer('pointerdown', bars[0].parentElement!, r.x, r.y)
+    pointer('pointermove', tracks(), r.x + 30, r.y + 40)
+    expect(host.querySelector('[data-testid="marquee"]')).toBeNull()
+    pointer('pointerup', tracks(), r.x + 30, r.y + 40)
   })
 })
 

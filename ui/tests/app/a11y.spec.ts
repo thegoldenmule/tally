@@ -40,6 +40,49 @@ test('lanes are labelled groups', async ({ page }) => {
   }
 })
 
+test('a mixed lane’s agent rows can be disclosed with the keyboard', async ({ page }) => {
+  await openDay(page, '2026-11-03', 'sample:claude-codex-mixed-lane')
+  const show = page.getByRole('button', { name: 'Show Claude and Codex rows for acme-web' })
+  await expect(show).toHaveAttribute('aria-expanded', 'false')
+  const labels = page.locator(`[id="${await show.getAttribute('aria-controls')}"]`)
+  await expect(labels).toHaveCount(1)
+  await expect(labels).toBeHidden()
+  await page.evaluate(() => document.fonts.ready.then(() => undefined))
+  const topOf = (testId: string) => page.getByTestId(testId).evaluate((el) => el.getBoundingClientRect().top + window.scrollY)
+  const timelineHeight = () => page.getByTestId('timeline-area').evaluate((el) => el.getBoundingClientRect().height)
+  const headerTop = await topOf('day-title')
+  const summaryTop = await topOf('day-summary-panel')
+  const collapsedHeight = await timelineHeight()
+  await show.focus()
+  await page.keyboard.press('Enter')
+
+  const hide = page.getByRole('button', { name: 'Hide Claude and Codex rows for acme-web' })
+  await expect(hide).toBeFocused()
+  await expect(hide).toHaveAttribute('aria-expanded', 'true')
+  await expect(labels.getByText('Claude', { exact: true })).toBeVisible()
+  await expect(labels.getByText('Codex', { exact: true })).toBeVisible()
+  const web = page.getByRole('group', { name: 'Claude and Codex activity in acme-web' })
+  await expect(web.getByTestId('agent-bar')).toHaveCount(3)
+  await expect(web.locator('[data-testid="agent-bar"][aria-hidden="true"]')).toHaveCount(3)
+  const extraHeight = (await labels.boundingBox())!.height
+  expect(await timelineHeight()).toBe(collapsedHeight + extraHeight)
+  expect(await topOf('day-title')).toBe(headerTop)
+  expect(await topOf('day-summary-panel')).toBe(summaryTop + extraHeight)
+
+  await page.keyboard.press('Space')
+  await expect(show).toHaveAttribute('aria-expanded', 'false')
+  expect(await timelineHeight()).toBe(collapsedHeight)
+  expect(await topOf('day-title')).toBe(headerTop)
+  expect(await topOf('day-summary-panel')).toBe(summaryTop)
+
+  await show.press('Enter')
+  await expect(hide).toHaveAttribute('aria-expanded', 'true')
+  await openDay(page, '2026-11-04', 'sample:claude-codex-mixed-lane')
+  await expect(page.getByRole('region', { name: 'Timeline for 2026-11-04' })).toBeVisible()
+  await openDay(page, '2026-11-03', 'sample:claude-codex-mixed-lane')
+  await expect(show).toHaveAttribute('aria-expanded', 'false')
+})
+
 test('Suggested and Timesheet are set apart from the evidence lanes, and Suggested offers Accept all', async ({ page }) => {
   await expect(page.getByTestId('output-section-label')).toHaveText('Your day')
   for (const id of ['calendar', 'project:/Users/me/src/acme-api']) await expect(page.getByTestId(`lane-header-${id}`)).toHaveAttribute('data-section', 'evidence')
