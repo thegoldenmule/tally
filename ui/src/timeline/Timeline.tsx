@@ -473,6 +473,8 @@ export function Timeline(props: TimelineProps) {
   const noReveal = useRef(false)
   /** The block last focused, with its lane and start, to focus its nearest neighbour if it vanishes. */
   const lastFocus = useRef<{ id: string; laneId: string; start: Instant } | null>(null)
+  /** The disclosure that had focus when its ref detached, before the DOM node was removed. */
+  const detachedDisclosure = useRef<{ button: HTMLButtonElement; laneId: string } | null>(null)
   const pressRef = useRef<Press | null>(null)
   /** Entry versions when the current press started (sent as expected_version). */
   const pressVersions = useRef<BaseVersions>({})
@@ -597,6 +599,26 @@ export function Timeline(props: TimelineProps) {
     if (quiet) focusWithoutReveal(el)
     else el?.focus({ preventScroll })
   }, [focusWithoutReveal])
+
+  useLayoutEffect(() => {
+    const detached = detachedDisclosure.current
+    detachedDisclosure.current = null
+    // A ref can also detach during a re-render while its button stays in the DOM.
+    if (!detached || detached.button.isConnected || document.activeElement !== document.body) return
+    const index = lanes.findIndex((lane) => lane.id === detached.laneId)
+    const lane = lanes[index]
+    const visible = visibleX()
+    const next = lane && visible && lanes.slice(index, index + 2).flatMap((candidate) => candidate.blocks).find((block) => {
+      const rect = blockRefs.current.get(block.id)?.getBoundingClientRect()
+      return rect && rect.right > visible.left && rect.left < visible.right
+    })
+    if (next) {
+      focusBlock(next.id, next.laneId, { quiet: true })
+    } else {
+      const fallback = lane?.blocks.length === 0 ? laneRefs.current.get(lane.id) : rootRef.current
+      fallback?.focus({ preventScroll: true })
+    }
+  })
 
   /** Opens block `b`'s popover (`multi`: the popover of the selection it is part of). */
   const openPopover = useCallback(
@@ -1389,7 +1411,7 @@ export function Timeline(props: TimelineProps) {
 
   return (
     // Fits any width: the timeline's own scroller is its only horizontal scroller, at either zoom.
-    <div ref={rootRef} className="flex min-w-0 flex-col select-none" data-testid="timeline">
+    <div ref={rootRef} tabIndex={-1} className="flex min-w-0 flex-col select-none" data-testid="timeline">
       <span id="tl-selected" className="hidden">Selected.</span>
       <p id="tl-instructions" className="sr-only">
         Arrow keys move between blocks and lanes. Enter or Space opens a block's details; Escape closes them. Shift+Enter
@@ -1462,6 +1484,12 @@ export function Timeline(props: TimelineProps) {
                       </div>
                       {lane.agentRows && (
                         <Button
+                          ref={(button) => {
+                            if (!button) return
+                            return () => {
+                              if (button === document.activeElement) detachedDisclosure.current = { button, laneId: lane.id }
+                            }
+                          }}
                           variant="ghost"
                           size="icon-xs"
                           className="group/disclosure absolute inset-y-0 right-2 my-auto max-h-[calc(100%_-_4px)]"
