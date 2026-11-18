@@ -40,6 +40,8 @@ export const FIELDS: readonly FieldDef[] = [
   { key: 'idle_threshold', label: 'Idle threshold', group: 'Grid and inference', kind: 'duration', min: 2 * D, max: 60 * D, help: 'Gaps shorter than this between turns are bridged.', range: '2m to 60m' },
   { key: 'max_unattended_turn', label: 'Longest unattended turn', group: 'Grid and inference', kind: 'duration', min: 5 * D, max: 4 * H, help: "Cap on a single turn's length.", range: '5m to 4h' },
   { key: 'parallel_attribution', label: 'Parallel sessions', group: 'Grid and inference', kind: 'enum', options: ['last_prompt', 'split_even', 'longest'], help: 'Who gets overlapping coding-agent time (Claude, Codex).', range: 'last_prompt, split_even or longest' },
+  { key: 'conflicts.prefer_client', label: 'Client work takes precedence over internal work', group: 'Grid and inference', kind: 'bool',
+    help: 'During a meeting, billable client work wins just the time it overlaps non-billable work or a project without a client. Other overlaps use meeting precedence.', range: 'on or off' },
   // The stored values keep their Claude names (docs/CODEX-PLAN.md §3.5); they apply to every agent.
   { key: 'meeting_precedence', label: 'Meeting precedence', group: 'Grid and inference', kind: 'enum', options: ['meeting_over_claude', 'claude_over_meeting', 'conflict'],
     optionLabels: { meeting_over_claude: 'Meeting over agent', claude_over_meeting: 'Agent over meeting' }, help: 'What wins when a meeting overlaps coding-agent time (Claude, Codex).', range: 'meeting over agent, agent over meeting or conflict' },
@@ -343,6 +345,7 @@ export const DEFAULT_TEXT: Readonly<Record<string, string>> = {
   max_unattended_turn: '30m',
   parallel_attribution: 'last_prompt',
   meeting_precedence: 'meeting_over_claude',
+  'conflicts.prefer_client': 'true',
   count_tentative: 'true',
   timezone: 'system',
   review_time: '5:30 pm',

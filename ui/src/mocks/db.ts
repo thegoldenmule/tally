@@ -165,7 +165,7 @@ export class MockDb {
       timezone: this.tz,
       start: formatInstant(b.start),
       end: formatInstant(b.end),
-      engine_version: 1,
+      engine_version: 2,
       inputs_hash: `mock-${date}`,
       status: 'open',
       ready_for_review: false,

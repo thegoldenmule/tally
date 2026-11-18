@@ -1,0 +1,332 @@
+{
+  "turns": [
+    {
+      "session_id": "e8a0f79a-6b0c-4693-a264-e45763d0bd4e",
+      "prompt_id": "c44c102b-f5a2-4839-a149-375576c9c84a",
+      "prompt_at": "2026-11-03T15:02:00Z",
+      "ended_at": "2026-11-03T15:14:00Z",
+      "end_kind": "stop",
+      "last_heartbeat_at": "2026-11-03T15:02:00Z",
+      "attended": true,
+      "segments": [
+        {
+          "at": "2026-11-03T15:02:00Z",
+          "cwd": "/Users/me/src/acme-api",
+          "repo_id": "d3bcb7a418f29e5d",
+          "repo_root": "/Users/me/src/acme-api",
+          "branch": "feature/ABC-123"
+        }
+      ],
+      "file_paths": [],
+      "tool_count": 0,
+      "subagent_count": 0,
+      "source": "hook"
+    },
+    {
+      "session_id": "019addad-77c3-7e6c-890f-09ba282fdf87",
+      "prompt_id": "019a161d-4b74-752d-8ef4-c0f5216c81df",
+      "prompt_at": "2026-11-03T15:07:00Z",
+      "ended_at": "2026-11-03T15:09:00Z",
+      "end_kind": "stop",
+      "last_heartbeat_at": "2026-11-03T15:07:00Z",
+      "attended": true,
+      "segments": [
+        {
+          "at": "2026-11-03T15:07:00Z",
+          "cwd": "/Users/me/src/tern-pilot",
+          "repo_id": "58eabe78a00ce179",
+          "repo_root": "/Users/me/src/tern-pilot",
+          "branch": "main"
+        }
+      ],
+      "file_paths": [],
+      "tool_count": 0,
+      "subagent_count": 0,
+      "source": "rollout",
+      "agent": "codex"
+    },
+    {
+      "session_id": "e8a0f79a-6b0c-4693-a264-e45763d0bd4e",
+      "prompt_id": "ac62c532-4dec-4bf5-a3b3-434305fdb527",
+      "prompt_at": "2026-11-03T16:32:00Z",
+      "ended_at": "2026-11-03T16:45:00Z",
+      "end_kind": "stop",
+      "last_heartbeat_at": "2026-11-03T16:32:00Z",
+      "attended": true,
+      "segments": [
+        {
+          "at": "2026-11-03T16:32:00Z",
+          "cwd": "/Users/me/src/acme-api",
+          "repo_id": "d3bcb7a418f29e5d",
+          "repo_root": "/Users/me/src/acme-api",
+          "branch": "feature/ABC-123"
+        }
+      ],
+      "file_paths": [],
+      "tool_count": 0,
+      "subagent_count": 0,
+      "source": "hook"
+    },
+    {
+      "session_id": "019aae85-8767-7ad6-82b2-e00cb3800523",
+      "prompt_id": "019a64ac-f193-740b-8f8e-5355646965a4",
+      "prompt_at": "2026-11-03T16:38:00Z",
+      "ended_at": "2026-11-03T16:40:00Z",
+      "end_kind": "stop",
+      "last_heartbeat_at": "2026-11-03T16:38:00Z",
+      "attended": true,
+      "segments": [
+        {
+          "at": "2026-11-03T16:38:00Z",
+          "cwd": "/Users/me/src/acme-web",
+          "repo_id": "8bdd20c5d03f682d",
+          "repo_root": "/Users/me/src/acme-web",
+          "branch": "main"
+        }
+      ],
+      "file_paths": [],
+      "tool_count": 0,
+      "subagent_count": 0,
+      "source": "rollout",
+      "agent": "codex"
+    }
+  ],
+  "interactions": [
+    {
+      "session_id": "e8a0f79a-6b0c-4693-a264-e45763d0bd4e",
+      "at": "2026-11-03T15:00:00Z",
+      "kind": "session_start",
+      "detail": "startup",
+      "cwd": "/Users/me/src/acme-api",
+      "repo_id": "d3bcb7a418f29e5d"
+    },
+    {
+      "session_id": "e8a0f79a-6b0c-4693-a264-e45763d0bd4e",
+      "at": "2026-11-03T15:02:00Z",
+      "kind": "prompt",
+      "prompt_id": "c44c102b-f5a2-4839-a149-375576c9c84a",
+      "cwd": "/Users/me/src/acme-api",
+      "repo_id": "d3bcb7a418f29e5d"
+    },
+    {
+      "session_id": "019addad-77c3-7e6c-890f-09ba282fdf87",
+      "at": "2026-11-03T15:06:00Z",
+      "kind": "session_start",
+      "detail": "startup",
+      "cwd": "/Users/me/src/tern-pilot",
+      "repo_id": "58eabe78a00ce179",
+      "agent": "codex"
+    },
+    {
+      "session_id": "019addad-77c3-7e6c-890f-09ba282fdf87",
+      "at": "2026-11-03T15:07:00Z",
+      "kind": "prompt",
+      "prompt_id": "019a161d-4b74-752d-8ef4-c0f5216c81df",
+      "cwd": "/Users/me/src/tern-pilot",
+      "repo_id": "58eabe78a00ce179",
+      "agent": "codex"
+    },
+    {
+      "session_id": "e8a0f79a-6b0c-4693-a264-e45763d0bd4e",
+      "at": "2026-11-03T16:32:00Z",
+      "kind": "prompt",
+      "prompt_id": "ac62c532-4dec-4bf5-a3b3-434305fdb527",
+      "cwd": "/Users/me/src/acme-api",
+      "repo_id": "d3bcb7a418f29e5d"
+    },
+    {
+      "session_id": "019aae85-8767-7ad6-82b2-e00cb3800523",
+      "at": "2026-11-03T16:37:00Z",
+      "kind": "session_start",
+      "detail": "startup",
+      "cwd": "/Users/me/src/acme-web",
+      "repo_id": "8bdd20c5d03f682d",
+      "agent": "codex"
+    },
+    {
+      "session_id": "019aae85-8767-7ad6-82b2-e00cb3800523",
+      "at": "2026-11-03T16:38:00Z",
+      "kind": "prompt",
+      "prompt_id": "019a64ac-f193-740b-8f8e-5355646965a4",
+      "cwd": "/Users/me/src/acme-web",
+      "repo_id": "8bdd20c5d03f682d",
+      "agent": "codex"
+    },
+    {
+      "session_id": "e8a0f79a-6b0c-4693-a264-e45763d0bd4e",
+      "at": "2026-11-03T16:46:00Z",
+      "kind": "session_end",
+      "detail": "prompt_input_exit",
+      "prompt_id": "ac62c532-4dec-4bf5-a3b3-434305fdb527",
+      "cwd": "/Users/me/src/acme-api",
+      "repo_id": "d3bcb7a418f29e5d"
+    }
+  ],
+  "meetings": [
+    {
+      "occurrence_key": "lunch@example.com/2026-11-03T15:00:00Z",
+      "source_id": "01KAZ7M3R5QW8V2N4T6Y9B1C3D",
+      "start": "2026-11-03T15:00:00Z",
+      "end": "2026-11-03T15:30:00Z",
+      "all_day": false,
+      "title": "Team lunch",
+      "status": "confirmed",
+      "my_rsvp": "accepted",
+      "transparency": "opaque",
+      "organizer_is_me": false,
+      "organizer": "lead@example.com",
+      "attendee_count": 4,
+      "meeting_url": "https://meet.example.com/lunch",
+      "hash": "a406c48359241abe8f030c2ce955f354"
+    },
+    {
+      "occurrence_key": "dsu@example.com/2026-11-03T16:30:00Z",
+      "source_id": "01KAZ7M3R5QW8V2N4T6Y9B1C3D",
+      "start": "2026-11-03T16:30:00Z",
+      "end": "2026-11-03T17:00:00Z",
+      "all_day": false,
+      "title": "Initech DSU",
+      "status": "confirmed",
+      "my_rsvp": "accepted",
+      "transparency": "opaque",
+      "organizer_is_me": false,
+      "organizer": "lead@example.com",
+      "attendee_count": 4,
+      "meeting_url": "https://meet.example.com/dsu",
+      "hash": "8ee17b941ab87321d880488c31fd0a1c"
+    }
+  ],
+  "commits": [],
+  "suspended": [],
+  "entries": [],
+  "gap_marks": [],
+  "rules": [
+    {
+      "id": "01M3VNBWG0EW34F37978Y3G9FD",
+      "priority": 100,
+      "enabled": true,
+      "match": {
+        "kind": "repo",
+        "value": "58eabe78a00ce179"
+      },
+      "then": {
+        "project_id": "prj-ini"
+      }
+    },
+    {
+      "id": "01M3VNBWG03660TPDSM8W5VZQT",
+      "priority": 100,
+      "enabled": true,
+      "match": {
+        "kind": "repo",
+        "value": "d3bcb7a418f29e5d"
+      },
+      "then": {
+        "project_id": "prj-nw"
+      }
+    },
+    {
+      "id": "01M3VNBWG00ABY70YW9JAD0DEZ",
+      "priority": 100,
+      "enabled": true,
+      "match": {
+        "kind": "repo",
+        "value": "8bdd20c5d03f682d"
+      },
+      "then": {
+        "project_id": "prj-nw"
+      }
+    },
+    {
+      "id": "01M3VNBWG047MQ6H925STHT21H",
+      "priority": 100,
+      "enabled": true,
+      "match": {
+        "kind": "calendar_title_regex",
+        "value": "Team lunch"
+      },
+      "then": {
+        "project_id": "prj-nw"
+      }
+    },
+    {
+      "id": "01M3VNBWG03D640WBD47DHN94P",
+      "priority": 100,
+      "enabled": true,
+      "match": {
+        "kind": "calendar_title_regex",
+        "value": "Initech DSU"
+      },
+      "then": {
+        "project_id": "prj-ini"
+      }
+    }
+  ],
+  "catalog": {
+    "clients": [
+      {
+        "id": "cli-ini",
+        "code": "INI",
+        "name": "Initech",
+        "billable_default": false,
+        "external_refs": null,
+        "archived": false
+      }
+    ],
+    "projects": [
+      {
+        "id": "prj-ini",
+        "client_id": "cli-ini",
+        "code": "INI",
+        "name": "Initech",
+        "billable_default": true,
+        "external_refs": null,
+        "archived": false
+      },
+      {
+        "id": "prj-nw",
+        "code": "NW",
+        "name": "Northwind Internal",
+        "billable_default": false,
+        "external_refs": null,
+        "archived": false
+      }
+    ],
+    "tasks": []
+  },
+  "repos": [
+    {
+      "id": "d3bcb7a418f29e5d",
+      "root": "/Users/me/src/acme-api",
+      "remote_url": "https://example.com/acme/acme-api.git",
+      "name": "acme-api",
+      "user_email": "me@example.com",
+      "first_seen": "2026-11-03T15:00:00Z",
+      "last_seen": "2026-11-03T16:46:00Z",
+      "ignored": false
+    },
+    {
+      "id": "58eabe78a00ce179",
+      "root": "/Users/me/src/tern-pilot",
+      "remote_url": "https://example.com/acme/tern-pilot.git",
+      "name": "tern-pilot",
+      "user_email": "me@example.com",
+      "first_seen": "2026-11-03T15:06:00Z",
+      "last_seen": "2026-11-03T15:09:00Z",
+      "ignored": false
+    },
+    {
+      "id": "8bdd20c5d03f682d",
+      "root": "/Users/me/src/acme-web",
+      "remote_url": "https://example.com/acme/acme-web.git",
+      "name": "acme-web",
+      "user_email": "me@example.com",
+      "first_seen": "2026-11-03T16:37:00Z",
+      "last_seen": "2026-11-03T16:40:00Z",
+      "ignored": false
+    }
+  ],
+  "dismissed_proposal_ids": [],
+  "ignored_conflict_ids": [],
+  "status": "open"
+}
