@@ -13,6 +13,7 @@ import (
 	"github.com/thegoldenmule/tally/internal/app/projectors"
 	"github.com/thegoldenmule/tally/internal/events"
 	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/projections/repos"
 	"github.com/thegoldenmule/tally/internal/sources/git"
 	"github.com/thegoldenmule/tally/internal/sources/git/projector"
 	"github.com/thegoldenmule/tally/internal/store"
@@ -433,4 +434,60 @@ func TestScannerRescansWhenEmailsGrow(t *testing.T) {
 	if got := subjects(commits(t, d)); !slices.Equal(got, []string{"mine", "older work commit"}) {
 		t.Fatalf("after adding an email %v", got)
 	}
+}
+
+func TestAgentWorktreeScannedThroughParent(t *testing.T) {
+	isolateGit(t)
+	d := openStore(t)
+	now := time.Now().Add(-time.Minute)
+	const email = "me@example.com"
+	parent := newRepo(t, email)
+	parent.commit(email, "a.go", "main commit", now)
+	wt := &repo{t: t, root: filepath.Join(parent.root, ".claude", "worktrees", "agent-x")}
+	parent.git(nil, "worktree", "add", "-b", "agent-branch", wt.root)
+	sha := wt.commit(email, "b.go", "only on agent-branch", now)
+	parentID := model.RepoIDForRoot(parent.root)
+	// The only discovery (and an old ignore toggle) can both belong to the checkout.
+	discover(t, d, wt.root, email, true)
+	checkList := func(ignored bool) {
+		t.Helper()
+		listed, err := repos.List(ctx, d.ReadDB()) // GET /api/repos and the scanner
+		if err != nil || len(listed) != 1 || listed[0].ID != parentID || listed[0].Ignored != ignored ||
+			filepath.Clean(listed[0].Root) != parent.root || listed[0].Name != filepath.Base(parent.root) {
+			t.Fatalf("repos: %+v, err %v", listed, err)
+		}
+	}
+	checkList(false)
+	s := git.New(git.Options{Appender: d, Read: d.ReadDB()})
+	if err := s.ScanAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cs := commits(t, d)
+	if len(cs) != 2 || !slices.ContainsFunc(cs, func(c model.Commit) bool { return c.RepoID == parentID && c.SHA == sha }) {
+		t.Fatalf("parent scan missed worktree commit: %+v", cs)
+	}
+	discover(t, d, parent.root, email, false)
+	if err := s.ScanAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var seen int
+	if err := d.ReadDB().QueryRow("SELECT count(*) FROM events WHERE type = 'git.commit_seen'").Scan(&seen); err != nil || seen != 2 || len(s.Report().Repos) != 1 {
+		t.Fatalf("after discovering parent: %d observations, %+v, err %v", seen, s.Report(), err)
+	}
+	draft := mustDraft(t, events.RepoStream(parentID), events.RepoUpdatedV1{Ignored: true}, events.Meta{Source: events.SourceUser})
+	if _, err := d.Append(ctx, []events.Draft{draft}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Rebuild(ctx); err != nil {
+		t.Fatal(err)
+	}
+	checkList(true)
+}
+
+func TestWorktreeStopWakesParentScan(t *testing.T) {
+	scanOnTurnEnd(t, func(root, _ string) []events.Draft {
+		wt := filepath.Join(root, ".claude", "worktrees", "agent-x")
+		h := events.ClaudeHookV1{HookEvent: "Stop", SessionID: "s", PromptID: "p", RepoRoot: wt, RepoID: model.RepoIDForRoot(wt), Cwd: wt}
+		return []events.Draft{mustDraft(t, events.SessionStream("s"), h, events.Meta{Source: events.SourceHook, OccurredAt: time.Now()})}
+	})
 }

@@ -65,6 +65,9 @@ func inputsHash(day model.LocalDate, tz string, in model.Inputs, s model.Setting
 		for _, sg := range t.Segments {
 			w.time(sg.At)
 			w.str(sg.Cwd, sg.RepoID, sg.RepoRoot, sg.Branch)
+			if id, root := model.OwningRepo(sg.RepoID, sg.RepoRoot, sg.Cwd); id != sg.RepoID || root != sg.RepoRoot {
+				w.str("worktree-owner", id, root)
+			}
 		}
 		w.strs(t.FilePaths)
 		w.int(t.ToolCount)

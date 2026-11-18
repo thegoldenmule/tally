@@ -73,6 +73,23 @@ func fixtureSpecs() []genSpec {
 	ct := "America/Chicago"
 	return []genSpec{
 		{
+			name: "agent-worktree", date: "2026-11-03", tz: ct,
+			desc: "A Claude turn in acme-api and a Codex turn in its agent worktree share the parent lane and repo rule. Each keeps its branch, and the parent scan supplies the commit during the Codex turn.",
+			events: func(b *builder) {
+				a := b.session("main", apiRoot, false)
+				b.at("15:00:00").start(a, "startup")
+				b.at("15:02:00").prompt(a)
+				b.at("15:15:00").stop(a)
+				x := b.codexSession("worktree", worktreeRoot+"/ui", "codex-tui")
+				b.at("15:30:00").codexStart(x)
+				b.at("15:31:00").codexTurn(x)
+				b.at("15:31:01").codexPrompt(x)
+				b.at("15:48:00").codexDone(x)
+			},
+			extra: extraFile{Rules: []model.Rule{apiRule("worktree")},
+				Commits: []model.Commit{commit(apiRoot, "2026-11-03T15:42:00Z", "Show the branch in popovers", "ui/popover.tsx")}},
+		},
+		{
 			name: "dst-spring-forward", date: "2026-03-08", tz: ct,
 			desc:     "Sunday 2026-03-08 in America/Chicago, a 23-hour day: 02:00 CST jumps to 03:00 CDT. A night session works across the jump with 30-minute cells; the cell from 01:30 CST to 03:00 CDT is 30 real minutes because 02:00 and 02:30 do not exist. Sunday work hours 00:00–04:00.",
 			settings: map[string]any{"grid_minutes": 30, "work_hours": map[string]any{"sun": []any{map[string]any{"start": "00:00", "end": "04:00"}}}},

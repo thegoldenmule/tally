@@ -210,3 +210,31 @@ func TestRepoIDForRoot(t *testing.T) {
 		t.Fatal(DirKey("/tmp/x/"))
 	}
 }
+
+func TestOwningRepoUsesExactRecordedSegments(t *testing.T) {
+	for _, tc := range []struct{ checkout, parent string }{
+		{"/repo/.claude/worktrees/x", "/repo"},
+		{"/repo/.claude/worktrees/x/sub/.claude/worktrees/y", "/repo"},
+		{`C:\src\repo\.claude/worktrees\agent-x\src`, "C:/src/repo"},
+		{`C:\.claude\worktrees\x`, "C:/"},
+		{`\\server\share\repo\.claude\worktrees\x`, "//server/share/repo"},
+		{"/.claude/worktrees/agent", "/"},
+		{"/repo/.claude/worktrees", ""},
+		{"/repo/.claude/worktrees/", ""},
+		{"/repo/.claude/worktrees//src", ""},
+		{"/repo/.claude/other/worktrees/x", ""},
+		{"/repo/pre.claude/worktrees/x", ""},
+		{"/repo/.claude/worktrees-old/x", ""},
+		{"/repo/.codex/worktrees/x", ""},
+		{"/worktrees/x", ""},
+	} {
+		id, root := OwningRepo("recorded", tc.checkout, "")
+		if tc.parent == "" {
+			if id != "recorded" || root != tc.checkout {
+				t.Errorf("unrelated path %q folded to %q", tc.checkout, root)
+			}
+		} else if root != tc.parent || id != repoID(tc.parent) {
+			t.Errorf("%q: got %q (%s), want %q", tc.checkout, root, id, tc.parent)
+		}
+	}
+}

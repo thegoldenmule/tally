@@ -266,7 +266,7 @@ func (s *Scanner) Observe(envs []events.Envelope) {
 			if err != nil || (h.HookEvent != "Stop" && h.HookEvent != "StopFailure") {
 				continue
 			}
-			repoID = h.RepoID
+			repoID, _ = model.OwningRepo(h.RepoID, h.RepoRoot, h.Cwd)
 		case events.TypeCodexRolloutSeen:
 			if e.Source == events.SourceBackfill {
 				continue // history: the periodic scan covers it
@@ -275,7 +275,7 @@ func (s *Scanner) Observe(envs []events.Envelope) {
 			if err != nil || (c.Kind != events.CodexKindTurnCompleted && c.Kind != events.CodexKindTurnAborted) {
 				continue
 			}
-			repoID = c.RepoID
+			repoID, _ = model.OwningRepo(c.RepoID, c.RepoRoot, c.Cwd)
 			if repoID == "" && c.RepoRoot != "" {
 				repoID = model.RepoIDForRoot(c.RepoRoot)
 			}

@@ -2,7 +2,6 @@ package engine
 
 import (
 	"path"
-	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -104,10 +103,7 @@ func globRegexp(g string) string {
 }
 
 func cleanSlash(p string) string {
-	if p == "" {
-		return ""
-	}
-	return filepath.ToSlash(filepath.Clean(p))
+	return model.RecordedPath(p)
 }
 
 // atOrBelow reports whether p is dir or inside it (both cleaned, slash-separated).
@@ -208,12 +204,12 @@ func (r *run) ruleKey(rule *model.Rule) model.ProjectKey {
 func (r *run) hasTask(id string) bool { _, ok := r.tasks[id]; return ok }
 
 // mapActivity returns the (cached) mapping of an activity piece.
-func (r *run) mapActivity(t *model.Turn, seg *model.TurnSegment) *mapping {
-	ck := strings.Join(append([]string{seg.RepoID, seg.RepoRoot, seg.Cwd, seg.Branch}, t.FilePaths...), "\x00")
+func (r *run) mapActivity(t *model.Turn, seg *model.TurnSegment, checkout string) *mapping {
+	ck := strings.Join(append([]string{seg.RepoID, seg.RepoRoot, checkout, seg.Cwd, seg.Branch}, t.FilePaths...), "\x00")
 	if m, ok := r.mapCache[ck]; ok {
 		return m
 	}
-	m := r.evaluate(&subject{repoID: seg.RepoID, repoRoot: seg.RepoRoot, cwd: seg.Cwd, branch: seg.Branch, paths: t.FilePaths})
+	m := r.evaluate(&subject{repoID: seg.RepoID, repoRoot: checkout, cwd: seg.Cwd, branch: seg.Branch, paths: t.FilePaths})
 	m.root = cleanSlash(seg.RepoRoot)
 	if m.root == "" {
 		m.root = laneOf(seg)
