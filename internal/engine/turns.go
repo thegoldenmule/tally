@@ -189,9 +189,8 @@ func (r *run) closeTurn(t *model.Turn) (time.Time, string) {
 	return end, by
 }
 
-// buildTurns runs PLAN.md §6.1 step 1 for every turn and cuts the engaged
-// intervals into per-directory pieces.
-func (r *run) buildTurns() {
+// timeTurns closes and bridges turns before mapping activity to lanes.
+func (r *run) timeTurns() {
 	lead, tail := r.s.LeadIn.Std(), r.s.TailAfterStop.Std()
 	maxTurn, idle := r.s.MaxUnattendedTurn.Std(), r.s.IdleThreshold.Std()
 	r.turns = make([]turnInfo, len(r.in.Turns))
@@ -210,10 +209,6 @@ func (r *run) buildTurns() {
 		ti.own = intervals.New(t.PromptAt.Add(-lead), eff.Add(tail))
 		ti.engaged = ti.own
 		ti.segs = segmentsOf(t)
-		ti.maps = make([]*mapping, len(ti.segs))
-		for j := range ti.segs {
-			ti.maps[j] = r.mapActivity(t, &ti.segs[j])
-		}
 		bySession[t.SessionID] = append(bySession[t.SessionID], i)
 	}
 	for _, idx := range bySession { // turns are already sorted by prompt
@@ -229,9 +224,19 @@ func (r *run) buildTurns() {
 			}
 		}
 	}
+}
+
+// buildTurns maps each segment and cuts the engaged intervals into pieces.
+func (r *run) buildTurns() {
+	r.timeTurns()
 	r.pieces = r.pieces[:0]
 	r.hasPieces = make([]bool, len(r.turns))
 	for i := range r.turns {
+		ti := &r.turns[i]
+		ti.maps = make([]*mapping, len(ti.segs))
+		for j := range ti.segs {
+			ti.maps[j] = r.mapActivity(ti.t, &ti.segs[j])
+		}
 		n := len(r.pieces)
 		r.cutPieces(i)
 		r.hasPieces[i] = len(r.pieces) > n
@@ -264,6 +269,17 @@ func laneOf(seg *model.TurnSegment) string {
 	return model.DirKey(seg.Cwd)
 }
 
+// segmentInterval cuts a turn interval at its recorded directory changes.
+func (ti *turnInfo) segmentInterval(j int, iv intervals.Interval) intervals.Interval {
+	if j > 0 && ti.segs[j].At.After(iv.Start) {
+		iv.Start = ti.segs[j].At
+	}
+	if j+1 < len(ti.segs) && ti.segs[j+1].At.Before(iv.End) {
+		iv.End = ti.segs[j+1].At
+	}
+	return iv
+}
+
 // cutPieces splits turn i's engaged interval at its cwd changes. Pieces in
 // ignored repos are dropped.
 func (r *run) cutPieces(i int) {
@@ -271,25 +287,16 @@ func (r *run) cutPieces(i int) {
 	segs := ti.segs
 	for j := range segs {
 		seg := &segs[j]
-		s, e := ti.engaged.Start, ti.engaged.End
-		if j > 0 && seg.At.After(s) {
-			s = seg.At
-		}
-		if j+1 < len(segs) && segs[j+1].At.Before(e) {
-			e = segs[j+1].At
-		}
-		if !s.Before(e) {
+		iv := ti.segmentInterval(j, ti.engaged)
+		if intervals.Empty(iv) || r.repos[seg.RepoID].Ignored {
 			continue
 		}
 		m := ti.maps[j]
-		if r.repos[seg.RepoID].Ignored || r.repos[m.lane].Ignored {
-			continue
-		}
-		p := piece{iv: intervals.New(s, e), turn: i, session: ti.t.SessionID, lane: m.lane, seg: seg, m: m}
+		p := piece{iv: iv, turn: i, session: ti.t.SessionID, lane: m.lane, seg: seg, m: m}
 		if n := len(r.pieces); n > 0 {
 			last := &r.pieces[n-1]
-			if last.turn == i && last.lane == p.lane && last.m == p.m && last.seg.Branch == seg.Branch && last.iv.End.Equal(s) {
-				last.iv.End = e
+			if last.turn == i && last.lane == p.lane && last.m == p.m && last.seg.Branch == seg.Branch && last.iv.End.Equal(iv.Start) {
+				last.iv.End = iv.End
 				continue
 			}
 		}

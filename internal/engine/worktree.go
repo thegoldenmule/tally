@@ -15,12 +15,12 @@ func windowsRoot(p string) bool {
 
 // rootKey compares recorded absolute checkout roots independently of the replay
 // host. Validate components before normalization so traversal cannot invent a
-// relationship. Windows drive and UNC paths are case-insensitive.
+// relationship. Preserve the spelling of every component and drive letter.
 func rootKey(root string) string {
 	p := root
 	var components string
 	if windowsRoot(p) {
-		p = strings.ToLower(strings.ReplaceAll(p, `\`, "/"))
+		p = strings.ReplaceAll(p, `\`, "/")
 		if tail, unc := strings.CutPrefix(p, "//"); unc {
 			if !strings.Contains(tail, "/") { // a UNC volume requires server and share
 				return ""
@@ -60,7 +60,7 @@ func worktreeParents(in model.Inputs) map[string]model.Repo {
 		p := rootKey(root)
 		i := strings.LastIndexByte(p, '/')
 		const marker = "/.claude/worktrees"
-		if i < 0 || i+1 == len(p) || !strings.HasSuffix(p[:i], marker) {
+		if i < 0 || i+1 == len(p) || strings.HasPrefix(p[i+1:], "~") || !strings.HasSuffix(p[:i], marker) {
 			return
 		}
 		base := strings.TrimSuffix(p[:i], marker)
@@ -70,9 +70,6 @@ func worktreeParents(in model.Inputs) map[string]model.Repo {
 		if parent, ok := rows[base]; ok {
 			parents[root] = parent
 		}
-	}
-	for _, repo := range in.Repos {
-		add(repo.Root)
 	}
 	for _, turn := range in.Turns {
 		for _, seg := range turn.Segments {

@@ -92,6 +92,23 @@ type run struct {
 	dayGapMarks []model.GapMark
 }
 
+// newRun prepares canonical inputs shared by Propose and its cache hash.
+func newRun(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Settings) *run {
+	if tz == nil {
+		tz = time.UTC
+	}
+	in = canonical(in)
+	r := &run{
+		day: day, loc: tz, bounds: intervals.DayBounds(day, tz), s: s, in: in,
+		parents: worktreeParents(in),
+		repos:   make(map[string]model.Repo, len(in.Repos)),
+	}
+	for _, repo := range in.Repos {
+		r.repos[repo.ID] = repo
+	}
+	return r
+}
+
 // Propose computes the DayModel of local day `day` in time zone tz
 // (PLAN.md §6). tz nil means UTC. It is pure: no I/O, no clock reads, and
 // the inputs are not modified. ReadyForReview is left false; the API
@@ -106,32 +123,18 @@ type run struct {
 // idle_threshold on either side (see [model.Inputs]); items outside the
 // day only influence it through turn closing and bridging.
 func Propose(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Settings) model.DayModel {
-	if tz == nil {
-		tz = time.UTC
-	}
-	r := &run{
-		day:      day,
-		loc:      tz,
-		bounds:   intervals.DayBounds(day, tz),
-		s:        s,
-		in:       canonical(in),
-		grid:     s.GridMinutes,
-		mapCache: map[string]*mapping{},
-		repos:    map[string]model.Repo{},
-		projects: map[string]model.Project{},
-		tasks:    map[string]model.Task{},
-		keyIdx:   map[model.ProjectKey]int{},
-	}
+	r := newRun(day, tz, in, s)
+	r.grid = s.GridMinutes
+	r.mapCache = map[string]*mapping{}
+	r.projects = map[string]model.Project{}
+	r.tasks = map[string]model.Task{}
+	r.keyIdx = map[model.ProjectKey]int{}
 	if r.grid <= 0 || r.grid > 24*60 {
 		r.grid = 15
 	}
 	var err error
 	if r.ticket, err = regexp.Compile(s.TicketRegex); err != nil || s.TicketRegex == "" {
 		r.ticket = regexp.MustCompile(defaultTicketRegex)
-	}
-	r.parents = worktreeParents(r.in)
-	for _, repo := range r.in.Repos {
-		r.repos[repo.ID] = repo
 	}
 	for _, p := range r.in.Catalog.Projects {
 		r.projects[p.ID] = p
@@ -159,7 +162,7 @@ func Propose(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Se
 	r.buildCells()     // step 7
 	r.buildProposals() // step 8
 	r.buildConflicts() // step 10 (needs the surviving proposals)
-	return r.model(inputsHash(day, tz.String(), r.in, s, r.parents))
+	return r.model(r.inputsHash())
 }
 
 // model assembles the DayModel.
@@ -299,12 +302,14 @@ func (r *run) lanes() model.Lanes {
 			sizes[m.lane]++
 		}
 	}
+	foldedRepos := map[string]string{} // recorded checkout id → parent with activity today
 	lane := func(p *piece) *model.ActivityLane {
+		seg := *p.seg
+		if parent, ok := r.parents[seg.RepoRoot]; ok {
+			foldedRepos[seg.RepoID] = parent.ID
+			seg.RepoID, seg.RepoRoot = parent.ID, parent.Root
+		}
 		if lanes[p.lane] == nil {
-			seg := *p.seg
-			if parent, ok := r.parents[seg.RepoRoot]; ok {
-				seg.RepoID, seg.RepoRoot = parent.ID, parent.Root
-			}
 			lanes[p.lane] = &model.ActivityLane{Key: p.lane, Label: r.laneLabel(p.lane, &seg), RepoRoot: seg.RepoRoot,
 				Blocks: make([]model.ActivityBlock, 0, sizes[p.lane])}
 		}
@@ -317,17 +322,10 @@ func (r *run) lanes() model.Lanes {
 		for j := range segs {
 			seg := &segs[j]
 			m := ti.maps[j]
-			if r.repos[seg.RepoID].Ignored || r.repos[m.lane].Ignored {
+			if r.repos[seg.RepoID].Ignored {
 				continue
 			}
-			s, e := ti.own.Start, ti.own.End
-			if j > 0 && seg.At.After(s) {
-				s = seg.At
-			}
-			if j+1 < len(segs) && segs[j+1].At.Before(e) {
-				e = segs[j+1].At
-			}
-			iv := intervals.Clip(intervals.New(s, e), r.bounds)
+			iv := intervals.Clip(ti.segmentInterval(j, ti.own), r.bounds)
 			if intervals.Empty(iv) {
 				continue
 			}
@@ -386,18 +384,17 @@ func (r *run) lanes() model.Lanes {
 		})
 		l.Agents = append(l.Agents, *ln)
 	}
-	l.Commits = r.commitMarkers(lanes)
+	l.Commits = r.commitMarkers(foldedRepos)
 	return l
 }
 
-// commitMarkers groups copies of a SHA only for display in an active parent
-// lane. The original commits still supply the evidence for their own checkout.
-func (r *run) commitMarkers(lanes map[string]*model.ActivityLane) []model.CommitMarker {
+// commitMarkers groups copies of a SHA from checkouts folded into a parent
+// today. The original commits still supply the evidence for their own checkout.
+func (r *run) commitMarkers(foldedRepos map[string]string) []model.CommitMarker {
 	type markerKey struct{ lane, sha string }
 	key := func(m model.CommitMarker) markerKey {
-		parent, ok := r.parents[r.repos[m.RepoID].Root]
-		if ok && lanes[parent.ID] != nil {
-			return markerKey{parent.ID, m.SHA}
+		if parent, ok := foldedRepos[m.RepoID]; ok {
+			return markerKey{parent, m.SHA}
 		}
 		return markerKey{m.RepoID, m.SHA}
 	}

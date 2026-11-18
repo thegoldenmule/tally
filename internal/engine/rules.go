@@ -2,7 +2,6 @@ package engine
 
 import (
 	"path"
-	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -29,7 +28,6 @@ type mapping struct {
 // subject is what rules match against.
 type subject struct {
 	meeting bool
-	windows bool // normalize recorded separators for folded Windows checkouts
 	// activity
 	repoID, repoRoot, cwd, branch string
 	paths                         []string
@@ -110,7 +108,15 @@ func cleanSlash(p string) string {
 	if p == "" {
 		return ""
 	}
-	return filepath.ToSlash(filepath.Clean(p))
+	if windowsRoot(p) {
+		// Keep the recorded UNC prefix, drive letter and component spelling.
+		p = strings.ReplaceAll(p, `\`, "/")
+		if len(p) > 3 {
+			return strings.TrimRight(p, "/")
+		}
+		return p
+	}
+	return path.Clean(p)
 }
 
 // atOrBelow reports whether p is dir or inside it (both cleaned, slash-separated).
@@ -127,13 +133,6 @@ func atOrBelow(p, dir string) bool {
 	return strings.HasPrefix(p, dir+"/")
 }
 
-func (s *subject) cleanPath(p string) string {
-	if s.windows {
-		p = strings.ReplaceAll(p, `\`, "/")
-	}
-	return cleanSlash(p)
-}
-
 func (c *compiledRule) matches(s *subject) bool {
 	if c.bad {
 		return false
@@ -148,9 +147,12 @@ func (c *compiledRule) matches(s *subject) bool {
 		if s.meeting || (m.RepoID != "" && m.RepoID != s.repoID) {
 			return false
 		}
-		root := s.cleanPath(s.repoRoot)
+		root := cleanSlash(s.repoRoot)
 		for _, p := range s.paths {
-			p = s.cleanPath(p)
+			if windowsRoot(root) {
+				p = strings.ReplaceAll(p, `\`, "/") // file paths may be repo-relative
+			}
+			p = cleanSlash(p)
 			if c.globBase {
 				if c.re.MatchString(path.Base(p)) {
 					return true
@@ -166,11 +168,7 @@ func (c *compiledRule) matches(s *subject) bool {
 		}
 		return false
 	case model.MatchDir:
-		dir := c.dir
-		if s.windows {
-			dir = s.cleanPath(m.Value)
-		}
-		return !s.meeting && atOrBelow(s.cleanPath(s.cwd), dir)
+		return !s.meeting && atOrBelow(cleanSlash(s.cwd), c.dir)
 	case model.MatchCalendarTitleRegex:
 		return s.meeting && c.re.MatchString(s.title)
 	case model.MatchCalendarOrganizer:
@@ -229,7 +227,6 @@ func (r *run) mapActivity(t *model.Turn, seg *model.TurnSegment) *mapping {
 	}
 	sub := subject{repoID: seg.RepoID, repoRoot: seg.RepoRoot, cwd: seg.Cwd, branch: seg.Branch, paths: t.FilePaths}
 	parent, folded := r.parents[seg.RepoRoot]
-	sub.windows = folded && windowsRoot(seg.RepoRoot)
 	m := r.evaluate(&sub)
 	if folded && m.ruleID == "" && len(m.tie) == 0 {
 		sub.repoID = parent.ID

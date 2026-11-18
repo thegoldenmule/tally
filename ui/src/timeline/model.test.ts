@@ -154,7 +154,7 @@ describe('folders that share a name', () => {
     expect(projectLanes(day).map((l) => l.label)).toEqual(['tally (src)', 'tally (Downloads)'])
   })
 
-  it('treat Windows drive letters case-insensitively', () => {
+  it('keep different recorded drive letters in separate lanes', () => {
     const day = withLanes(
       [
         dirLane('C:\\Users\\me\\proj', [turn('2026-11-02T15:00:00Z', '2026-11-02T15:30:00Z', 's1')]),
@@ -162,7 +162,7 @@ describe('folders that share a name', () => {
       ],
       [],
     )
-    expect(projectLanes(day).map((l) => [l.id, l.label, l.blocks.length])).toEqual([['project:c:/Users/me/proj', 'proj', 2]])
+    expect(projectLanes(day).map((l) => l.id).sort()).toEqual(['project:C:/Users/me/proj', 'project:c:/Users/me/proj'])
   })
 })
 
