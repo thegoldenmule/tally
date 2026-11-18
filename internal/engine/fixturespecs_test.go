@@ -71,6 +71,9 @@ func plus(hms string, minutes int) string {
 // fixtureSpecs are the WP C day scenarios (see fixturegen_test.go).
 func fixtureSpecs() []genSpec {
 	ct := "America/Chicago"
+	// Both fixture checkouts were removed after the last turn. Recording the
+	// unlink keeps a daemon scanning their missing paths from closing them again.
+	unlinkedAt := ts3("2026-11-18T16:00:00Z")
 	return []genSpec{
 		{
 			name: "linked-worktrees", date: "2026-11-18", tz: ct,
@@ -88,8 +91,8 @@ func fixtureSpecs() []genSpec {
 			},
 			extra: extraFile{
 				WorktreeLinks: []model.WorktreeLink{
-					{WorktreeRepoID: model.RepoIDForRoot(apiNested), MainRepoID: model.RepoIDForRoot(apiRoot), CheckoutRoot: apiNested, From: ts3("2026-11-18T14:00:00Z")},
-					{WorktreeRepoID: model.RepoIDForRoot(apiExternal), MainRepoID: model.RepoIDForRoot(apiRoot), CheckoutRoot: apiExternal, From: ts3("2026-11-18T14:00:00Z")},
+					{WorktreeRepoID: model.RepoIDForRoot(apiNested), MainRepoID: model.RepoIDForRoot(apiRoot), CheckoutRoot: apiNested, From: ts3("2026-11-18T14:00:00Z"), Until: &unlinkedAt},
+					{WorktreeRepoID: model.RepoIDForRoot(apiExternal), MainRepoID: model.RepoIDForRoot(apiRoot), CheckoutRoot: apiExternal, From: ts3("2026-11-18T14:00:00Z"), Until: &unlinkedAt},
 				},
 				Rules: []model.Rule{
 					apiRule("linked-worktrees"),
