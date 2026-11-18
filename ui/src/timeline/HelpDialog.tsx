@@ -14,14 +14,16 @@ export const SHORTCUTS: { group: string; items: [string[], string][] }[] = [
       [['←', '→'], 'Previous / next block in the lane'],
       [['↑', '↓'], 'Lane above / below'],
       [['Home', 'End'], 'First / last block'],
-      [['Space'], 'Add to or remove from the selection'],
-      [['Esc'], 'Clear the selection'],
+      [['Enter'], "Open the block's details (Space too)"],
+      [['Esc'], 'Close the details; again: clear the selection'],
+      [['Shift', 'Space'], 'Add to or remove from the selection'],
+      [['Enter'], 'With several selected: their counts and actions'],
     ],
   },
   {
     group: 'Edit an entry',
     items: [
-      [['Enter'], 'Grab the entry; Enter again saves'],
+      [['Shift', 'Enter'], 'Grab the entry; Enter saves'],
       [['←', '→'], 'While grabbed: move one grid step'],
       [['Shift', '←/→'], 'While grabbed: resize the end'],
       [['Alt', '←/→'], 'While grabbed: resize the start'],
@@ -39,7 +41,7 @@ export const SHORTCUTS: { group: string; items: [string[], string][] }[] = [
     group: 'Suggestions and evidence',
     items: [
       [['A'], 'Accept the suggestion'],
-      [['Enter'], 'Create an entry from a meeting, turn or suggestion'],
+      [['Enter'], 'Details: accept, dismiss, create an entry, remember'],
       [['Shift', 'F10'], 'Context menu'],
     ],
   },
@@ -54,12 +56,13 @@ export const SHORTCUTS: { group: string; items: [string[], string][] }[] = [
   {
     group: 'Pointer',
     items: [
+      [['Click'], "Open the block's details"],
       [['Drag'], 'Move; drag an edge to resize'],
       [['Alt', 'Drag'], '1-minute precision'],
       [['Drag'], 'On empty timesheet space: create an entry'],
       [['Drag'], 'A meeting, turn or suggestion onto the timesheet: create an entry'],
       [['Shift', 'Click'], 'Multi-select; Shift-drag on empty space draws a marquee'],
-      [['Right-click'], 'Split at cursor, merge, duplicate, delete'],
+      [['Right-click'], 'Split at cursor, merge, duplicate, delete; with several selected, act on all'],
     ],
   },
 ]
@@ -76,7 +79,7 @@ export function HelpDialog({ isOpen, onOpenChange }: HelpDialogProps) {
     <Dialog isOpen={isOpen} onOpenChange={onOpenChange} className="sm:max-w-2xl">
       <DialogHeader>
         <DialogTitle>Keyboard shortcuts</DialogTitle>
-        <DialogDescription>Every timeline action works from the keyboard. The start and end fields in the panel below the timeline edit times without dragging.</DialogDescription>
+        <DialogDescription>Every timeline action works from the keyboard. The start and end fields in a time entry's details edit times without dragging.</DialogDescription>
       </DialogHeader>
       <div className="grid max-h-[70vh] gap-4 overflow-y-auto sm:grid-cols-2">
         {SHORTCUTS.map((g) => (

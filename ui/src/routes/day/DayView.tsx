@@ -1,13 +1,15 @@
-// The day view: header, timeline and selection panel over one DayModel (PLAN.md §8.2). WP H owns
-// it from Phase 4; WP L fills the slots below (gap popover, conflicts drawer, review filter) with
-// its defaults, which a caller may still override. The timeline takes the page's full width and
-// the selection panel sits under it (see panelReveal.ts for how the two stay usable together).
+// The day view: header, timeline and the day summary under it, over one DayModel (PLAN.md §8.2).
+// WP H owns it from Phase 4; WP L fills the slots below (gap popover, conflicts drawer, review
+// filter) with its defaults, which a caller may still override. The timeline takes the page's full
+// width; a block's details open in a popover on it (BlockDetails), so the panel under it is always
+// the day's summary.
 import { announce } from '@react-aria/live-announcer'
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
 import { $api } from '@/api/client'
-import type { Gap, GridMinutes } from '@/api/types'
+import type { Gap, GridMinutes, RuleBody } from '@/api/types'
+import { BlockDetails, SelectionDetails } from '@/timeline/BlockDetails'
 import { HelpDialog } from '@/timeline/HelpDialog'
-import { SelectionPanel } from '@/timeline/SelectionPanel'
+import { RememberThisDialog } from '@/timeline/RememberThisDialog'
 import { Timeline } from '@/timeline/Timeline'
 import { forgetRefused, useDayCommands } from '@/timeline/commands'
 import type { Zoom } from '@/timeline/geometry'
@@ -17,17 +19,16 @@ import { reviewFilter, unresolvedItems, useReviewBadge } from '@/timeline/review
 import { emptySelection, selectionReducer } from '@/timeline/selection'
 import { ConflictsDrawer } from './ConflictsDrawer'
 import { DayHeader } from './DayHeader'
+import { DaySummaryPanel } from './DaySummaryPanel'
 import { useDayActions } from './dayActions'
-import { DetailsCue } from './DetailsCue'
 import { GapPopover } from './GapPopover'
-import { usePanelHold, usePanelReveal } from './panelReveal'
 import { problemOf } from './problem'
 
 /** Extension points for WP L (gaps, conflicts, review). */
 export interface DayViewSlots {
   /** Quick-fill popover for a clicked gap. */
   renderGapPopover?: (gap: Gap, close: () => void) => ReactNode
-  /** The conflicts drawer, shown in the panel under the timeline when nothing is selected. */
+  /** The conflicts drawer, shown in the day summary under the timeline. */
   conflictsDrawer?: ReactNode
   /** Review mode's filter; defaults to {@link reviewFilter} when `review` is on. */
   reviewFilter?: BlockFilter
@@ -75,10 +76,10 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
   const [gridOverride, setGrid] = useState<GridMinutes | null>(null)
   const [zoom, setZoom] = useState<Zoom>('work')
   const [helpOpen, setHelpOpen] = useState(false)
-  const pickerRef = useRef<HTMLButtonElement>(null)
-  const [panel, setPanel] = useState<HTMLElement | null>(null)
-  const reveal = usePanelReveal(panel)
-  const panelHold = usePanelHold(panel, selection.selected.join('\n'))
+  // "Remember this" lives here, with a snapshot of the rule, not in the block's popover: a live
+  // refetch that replaces the block (or closes its popover) must not close it mid-edit. `from` is
+  // the block it was opened from, for focus when it closes.
+  const [remembering, setRemembering] = useState<{ rule: RuleBody; from: string } | null>(null)
   const now = useNow(30_000)
   const actions = useDayActions(date, dayQ.data?.entries_hash, commands)
 
@@ -195,7 +196,7 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
         onReview={setReview}
         unresolved={unresolved!}
       />
-      <div className="flex min-h-0 flex-1 flex-col" data-panel-below={reveal.below}>
+      <div className="flex min-h-0 flex-1 flex-col">
         {/* The full width of the page. Not a scroller: the timeline scrolls itself sideways (its
             lane names sticky), at any width and either zoom. */}
         <section
@@ -219,27 +220,64 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
             renderGapPopover={
               slots?.renderGapPopover ?? ((gap, close) => <GapPopover gap={gap} day={day} catalog={catalog} commands={commands} close={close} />)
             }
-            onEntryCreated={() => {
-              announce('Entry created. Choose a project in the panel below the timeline.', 'polite')
-              setTimeout(() => reveal.focusInPanel(pickerRef.current), 0)
-            }}
+            renderBlockPopover={({ block, selected }, api) =>
+              selected ? (
+                <SelectionDetails
+                  selected={selected}
+                  day={day}
+                  entries={entries}
+                  commands={commands}
+                  readOnly={readOnly}
+                  close={api.close}
+                  gridMinutes={grid}
+                  headingId={api.headingId}
+                />
+              ) : (
+                <BlockDetails
+                  block={block}
+                  day={day}
+                  entries={entries}
+                  // Unfiltered: review mode hides blocks, not the evidence behind the one shown.
+                  lanes={lanes}
+                  catalog={catalog}
+                  commands={commands}
+                  readOnly={readOnly}
+                  close={api.close}
+                  onRemember={(rule) => setRemembering({ rule, from: block.id })}
+                  gridMinutes={grid}
+                  headingId={api.headingId}
+                  pickerRef={api.pickerRef}
+                  onCreated={api.onCreated}
+                />
+              )
+            }
           />
         </section>
-        <DetailsCue show={reveal.below && selection.selected.length > 0} onPress={reveal.showPanel} />
-        <SelectionPanel
-          onPanel={setPanel}
-          minHeight={panelHold}
+        <DaySummaryPanel
           day={day}
-          entries={entries}
-          lanes={lanes}
           catalog={catalog}
-          selection={selection}
-          commands={commands}
-          readOnly={readOnly}
-          pickerRef={pickerRef}
-          emptySlot={slots?.conflictsDrawer ?? <ConflictsDrawer day={day} entries={entries} catalog={catalog} commands={commands} readOnly={readOnly} busy={settling} />}
+          conflicts={slots?.conflictsDrawer ?? <ConflictsDrawer day={day} entries={entries} catalog={catalog} commands={commands} readOnly={readOnly} busy={settling} />}
         />
       </div>
+      {remembering && (
+        <RememberThisDialog
+          rule={remembering.rule}
+          catalog={catalog}
+          onClose={() => {
+            const from = resolveBlockId(remembering.from)
+            setRemembering(null)
+            // The dialog gives focus back to the Remember this button; if that is gone with its
+            // popover, to the block (when it is still on the timeline).
+            // (Two frames: the dialog restores focus in the next one.)
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() => {
+                if (document.activeElement && document.activeElement !== document.body) return
+                document.querySelector<HTMLElement>(`[data-testid="timeline"] [data-block-id="${CSS.escape(from)}"]`)?.focus()
+              }),
+            )
+          }}
+        />
+      )}
       <HelpDialog isOpen={helpOpen} onOpenChange={setHelpOpen} />
     </div>
   )

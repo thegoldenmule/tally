@@ -7,13 +7,15 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 import '@/index.css'
-import type { DayModel, GridMinutes } from '@/api/types'
+import type { DayModel, Entry, GridMinutes } from '@/api/types'
 import { scenarios } from '@/mocks/fixtures'
 import { parseInstant } from '@/lib/intervals'
+import { toastQueue } from '@/lib/toast'
 import type { DayCommands } from './commands'
 import { emptySelection, selectionReducer, type SelectionState } from './selection'
 import type { Zoom } from './geometry'
-import { Timeline } from './Timeline'
+import type { BlockFilter } from './model'
+import { Timeline, type TimelineProps } from './Timeline'
 
 const day: DayModel = scenarios['sample:meeting-overlap'].day
 const catalog = { projects: scenarios['sample:meeting-overlap'].catalog.projects, tasks: scenarios['sample:meeting-overlap'].catalog.tasks }
@@ -50,12 +52,28 @@ let root: Root
 let host: HTMLDivElement
 let commands: ReturnType<typeof fakeCommands>
 let selection: SelectionState
-let onEntryCreated: ReturnType<typeof vi.fn<(id: string) => void>>
+/** The block popover's body: a stand-in that names the block and has a picker (BlockDetails has its own tests). */
+let popoverSlot: TimelineProps['renderBlockPopover']
+const standIn: NonNullable<TimelineProps['renderBlockPopover']> = (t, api) => (
+  <div data-testid="stand-in">
+    <h2 id={api.headingId} tabIndex={-1} data-block-heading>
+      {t.selected ? `${t.selected.length} selected` : t.block.label}
+    </h2>
+    <button type="button" ref={api.pickerRef}>
+      Project
+    </button>
+    <button type="button" onClick={api.close}>
+      Done
+    </button>
+  </div>
+)
 
 let shown: DayModel = day
 let grid: GridMinutes = 15
 let zoom: Zoom = 'work'
 let now = parseInstant('2026-11-02T16:30:00Z')
+let readOnly = false
+let filter: BlockFilter | undefined
 
 function render(d: DayModel = shown, g: GridMinutes = grid) {
   shown = d
@@ -76,7 +94,9 @@ function render(d: DayModel = shown, g: GridMinutes = grid) {
           selection = selectionReducer(selection, a)
           render()
         }}
-        onEntryCreated={onEntryCreated}
+        renderBlockPopover={popoverSlot}
+        readOnly={readOnly}
+        filter={filter}
       />,
     ),
   )
@@ -92,7 +112,9 @@ beforeEach(() => {
   now = parseInstant('2026-11-02T16:30:00Z')
   commands = fakeCommands()
   selection = emptySelection
-  onEntryCreated = vi.fn<(id: string) => void>()
+  popoverSlot = undefined
+  readOnly = false
+  filter = undefined
   render(day)
 })
 
@@ -173,10 +195,10 @@ describe('Timeline pointer machine in a real browser', () => {
     await vi.waitFor(() => expect(commands.accept).toHaveBeenCalledWith(['p-1']))
   })
 
-  it('keyboard: Enter grabs, arrows move, Enter commits', async () => {
+  it('keyboard: Shift+Enter grabs, arrows move, Enter commits', async () => {
     const el = host.querySelector<HTMLElement>(`[data-block-id="${ENTRY}"]`)!
     act(() => el.focus())
-    await userEvent.keyboard('{Enter}{ArrowRight}{Enter}')
+    await userEvent.keyboard('{Shift>}{Enter}{/Shift}{ArrowRight}{Enter}')
     await vi.waitFor(() => expect(commands.setRange).toHaveBeenCalled())
     const [, range] = commands.setRange.mock.calls[0] as unknown as [string, { start: number; end: number }]
     expect(new Date(range.start).toISOString()).toBe('2026-11-02T19:15:00.000Z')
@@ -250,9 +272,10 @@ describe('project lanes', () => {
     expect(getComputedStyle(bar).borderLeftWidth).toBe('4px')
     expect(host.querySelectorAll('[data-kind="commit"]')).toHaveLength(0)
     expect(bar.title.split('\n')[2]).toBe('3:00–4:00 pm · 6 turns · 29 min active · 6 commits')
-    // Enter creates an entry over the whole block with its mapping.
+    // "Create entry from this" (the context menu) makes an entry over the whole block with its mapping.
     act(() => bar.focus())
-    await userEvent.keyboard('{Enter}')
+    await userEvent.keyboard('{Shift>}{F10}{/Shift}')
+    await userEvent.click(page.getByRole('menuitem', { name: 'Create entry from this' }))
     await vi.waitFor(() => expect(commands.create).toHaveBeenCalled())
     const [range, fields] = commands.create.mock.calls[0] as unknown as [{ start: number; end: number }, { project_id?: string }]
     expect([range.start, range.end].map((t) => new Date(t).toISOString())).toEqual(['2026-11-02T21:00:00.000Z', '2026-11-02T22:00:00.000Z'])
@@ -297,13 +320,14 @@ describe('project lanes', () => {
       expect.stringMatching(/–.* · 8 turns · .* active · 1 commit$/),
       expect.stringMatching(/^Maps to /),
     ])
-    // It is one keyboard stop, selected as a whole (the panel then lists its turns: DayView test).
+    // It is one keyboard stop, selected as a whole.
     act(() => bars[0].focus())
-    await userEvent.keyboard(' ')
+    await userEvent.keyboard('{Shift>} {/Shift}')
     expect(selection.selected).toEqual([bars[0].dataset.blockId])
   })
 
-  it('Enter on time two projects shared (split_even) creates an entry with no project', async () => {
+  it('an entry made from time two projects shared (split_even) has no project, and opens to choose one', async () => {
+    popoverSlot = standIn
     const lane = day.lanes.agents[0]
     const base = lane.blocks.find((b) => b.kind === 'turn')!
     const other = { project_id: 'prj-other', billable: false }
@@ -317,14 +341,23 @@ describe('project lanes', () => {
     const shared = Array.from(host.querySelectorAll<HTMLElement>(`[role=group][data-lane-id="${LANE}"] [data-kind="span"]`)).find((el) =>
       /split between/.test(el.getAttribute('aria-label') ?? ''),
     )!
+    // The new entry reaches the timeline after the create resolves.
+    commands.create.mockImplementation(async () => {
+      queueMicrotask(() => render({ ...shown, entries: [...shown.entries, { ...shown.entries[0], id: 'new-id', ...at, project_id: undefined, task_id: undefined } as Entry] }))
+      return 'new-id'
+    })
     act(() => shared.focus())
-    await userEvent.keyboard('{Enter}')
+    await userEvent.keyboard('{Shift>}{F10}{/Shift}')
+    await userEvent.click(page.getByRole('menuitem', { name: 'Create entry from this' }))
     await vi.waitFor(() => expect(commands.create).toHaveBeenCalled())
     const [range, fields] = commands.create.mock.calls[0] as unknown as [{ start: number; end: number }, { project_id?: string }]
     expect([range.start, range.end].map((t) => new Date(t).toISOString())).toEqual(['2026-11-02T22:00:00.000Z', '2026-11-02T23:00:00.000Z'])
     expect(fields.project_id).toBeUndefined()
-    // No default project: the picker opens for the new entry.
-    await vi.waitFor(() => expect(onEntryCreated).toHaveBeenCalledWith('new-id'))
+    // No default project: the new entry's popover opens with its picker focused.
+    await expect.element(page.getByRole('dialog')).toBeVisible()
+    expect(selection.selected).toEqual(['entry:new-id'])
+    await vi.waitFor(() => expect(document.activeElement).toBe(page.getByRole('button', { name: 'Project' }).element()))
+    expect(host.querySelector('[data-block-id="entry:new-id"]')!.getAttribute('aria-expanded')).toBe('true')
   })
 
   it('arrow keys move between spans in time order, with no stops for commits', async () => {
@@ -512,7 +545,7 @@ describe('textless blocks', () => {
     expect(readout()).toBeNull()
     // A keyboard grab and an arrow.
     act(() => el.focus())
-    await userEvent.keyboard('{Enter}')
+    await userEvent.keyboard('{Shift>}{Enter}{/Shift}')
     await userEvent.keyboard('{ArrowRight}')
     expect(readout()!.textContent).toBe('1:15–2:15 pm')
     await userEvent.keyboard('{Escape}')
@@ -655,7 +688,7 @@ describe('horizontal scroll', () => {
     render({ ...day, entries: [...day.entries, late] })
     const entry = host.querySelector<HTMLElement>(`[data-block-id="${ENTRY}"]`)!
     act(() => entry.focus())
-    await userEvent.keyboard('{Enter}')
+    await userEvent.keyboard('{Shift>}{Enter}{/Shift}')
     expect(entry.getAttribute('aria-label')).toMatch(/grabbed/)
     await userEvent.click(after()!)
     expect(document.activeElement).toBe(entry)
@@ -836,7 +869,7 @@ describe('horizontal scroll', () => {
     // growing, an edit from the CLI): the track stays where the user put it.
     const entry = host.querySelector<HTMLElement>(`[data-block-id="${ENTRY}"]`)!
     act(() => entry.focus())
-    await userEvent.keyboard(' ') // keyboard input: selects it
+    await userEvent.keyboard('{Shift>} {/Shift}') // keyboard input: selects it
     expect(document.activeElement).toBe(entry)
     scrollTo('2026-11-03T01:00:00Z') // 7 pm
     const at = scroller().scrollLeft
@@ -852,7 +885,7 @@ describe('horizontal scroll', () => {
     render({ ...day, entries: [...day.entries, half] })
     const el = host.querySelector<HTMLElement>('[data-block-id="entry:half"]')!
     act(() => el.focus())
-    await userEvent.keyboard('{Enter}')
+    await userEvent.keyboard('{Shift>}{Enter}{/Shift}')
     for (let i = 0; i < 8; i++) await userEvent.keyboard('{ArrowRight}') // to 6:30–7 pm
     expect(el.getAttribute('aria-label')).toMatch(/grabbed/)
     const r = el.getBoundingClientRect()
@@ -910,5 +943,203 @@ describe('horizontal scroll', () => {
     expect(host.querySelector<HTMLElement>('[data-testid="timeline"]')!.getBoundingClientRect().width).toBeLessThanOrEqual(600)
     // 5 pm is just inside the visible right edge, so the right auto-scroll zone can be reached.
     expect(Math.abs(xOf('2026-11-02T23:00:00Z') - (visible().right - MARGIN))).toBeLessThan(1)
+  })
+})
+
+describe('block popover', () => {
+  const entryEl = () => host.querySelector<HTMLElement>(`[data-block-id="${ENTRY}"]`)!
+  const dialog = () => document.querySelector<HTMLElement>('[data-testid="block-popover"]')
+  const midY = (el: Element) => {
+    const r = el.getBoundingClientRect()
+    return r.top + r.height / 2
+  }
+  /** A press without movement on a block. */
+  const press = (el: Element, init: PointerEventInit = {}) => {
+    const r = el.getBoundingClientRect()
+    drag(el, [r.left + 10, midY(el)], [r.left + 10, midY(el)], init)
+  }
+  const live = () => Array.from(document.querySelectorAll('[aria-live]'), (n) => n.textContent ?? '').join(' | ')
+  const later = { ...day.entries[0], id: 'later', start: '2026-11-02T21:00:00Z', end: '2026-11-02T22:00:00Z' } // 3–4 pm
+
+  beforeEach(async () => {
+    popoverSlot = standIn
+    await page.viewport(1400, 900)
+    window.scrollTo(0, 0)
+    render(day)
+  })
+
+  it('a click opens the block’s popover, named by its heading, which takes focus', async () => {
+    expect(entryEl().getAttribute('aria-haspopup')).toBe('dialog')
+    expect(entryEl().getAttribute('aria-expanded')).toBe('false')
+    press(entryEl())
+    await expect.element(page.getByRole('dialog')).toBeVisible()
+    expect(selection.selected).toEqual([ENTRY])
+    expect(entryEl().getAttribute('aria-expanded')).toBe('true')
+    await expect.element(page.getByRole('dialog')).toHaveAccessibleName(entryEl().getAttribute('aria-label')!)
+    await vi.waitFor(() => expect(document.activeElement).toBe(dialog()!.querySelector('h2')))
+    // Below the block, not over it.
+    expect(dialog()!.closest('[data-block-popover]')!.getBoundingClientRect().top).toBeGreaterThanOrEqual(entryEl().getBoundingClientRect().bottom)
+  })
+
+  it('a drag, a resize, a marquee or a Shift-click never opens it', async () => {
+    const r = entryEl().getBoundingClientRect()
+    drag(entryEl(), [r.left + r.width / 2, midY(entryEl())], [xOf('2026-11-02T20:33:00Z'), midY(entryEl())])
+    await vi.waitFor(() => expect(commands.move).toHaveBeenCalled())
+    const edge = entryEl().querySelector('[data-edge="end"]')!
+    drag(edge, [r.right - 2, midY(entryEl())], [xOf('2026-11-02T20:30:00Z'), midY(entryEl())])
+    await vi.waitFor(() => expect(commands.setRange).toHaveBeenCalled())
+    const lane = host.querySelector('[role=group][data-lane-id="timesheet"]')!
+    drag(lane, [xOf('2026-11-02T17:00:00Z'), midY(lane)], [xOf('2026-11-02T20:30:00Z'), midY(lane)], { shiftKey: true })
+    press(host.querySelector('[data-block-id="proposal:p-1"]')!, { shiftKey: true })
+    expect(selection.selected).toContain('proposal:p-1')
+    await new Promise((r) => setTimeout(r, 50))
+    expect(dialog()).toBeNull()
+  })
+
+  it('a press on the open block closes it rather than opening it again, and focus stays on the block', async () => {
+    press(entryEl())
+    await expect.element(page.getByRole('dialog')).toBeVisible()
+    press(entryEl())
+    await expect.element(page.getByRole('dialog')).not.toBeInTheDocument()
+    expect(entryEl().getAttribute('aria-expanded')).toBe('false')
+    await vi.waitFor(() => expect(document.activeElement).toBe(entryEl()))
+    // The next press opens it again.
+    press(entryEl())
+    await expect.element(page.getByRole('dialog')).toBeVisible()
+  })
+
+  it('a press elsewhere on the tracks closes it and still starts a drag there', async () => {
+    render({ ...day, entries: [...day.entries, later] })
+    press(entryEl())
+    await expect.element(page.getByRole('dialog')).toBeVisible()
+    const other = host.querySelector<HTMLElement>('[data-block-id="entry:later"]')!
+    const r = other.getBoundingClientRect()
+    drag(other, [r.left + r.width / 2, midY(other)], [xOf('2026-11-02T22:03:00Z'), midY(other)])
+    await vi.waitFor(() => expect(commands.move).toHaveBeenCalledWith(['later'], 30 * 60_000, 'Moved to 3:30–4:30 pm.', { later: 1 }))
+    expect(dialog()).toBeNull()
+    // And a click on another block opens that one's.
+    press(other)
+    await expect.element(page.getByRole('dialog')).toHaveAccessibleName(other.getAttribute('aria-label')!)
+  })
+
+  it('Enter and Space open it; Escape closes it and focuses the block; a second Escape clears the selection', async () => {
+    act(() => entryEl().focus())
+    await userEvent.keyboard('{Enter}')
+    await expect.element(page.getByRole('dialog')).toBeVisible()
+    expect(selection.selected).toEqual([ENTRY])
+    await userEvent.keyboard('{Escape}')
+    await expect.element(page.getByRole('dialog')).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(entryEl())
+    expect(commands.setRange).not.toHaveBeenCalled() // Enter no longer grabs
+    await userEvent.keyboard(' ')
+    await expect.element(page.getByRole('dialog')).toBeVisible()
+    await userEvent.click(page.getByRole('button', { name: 'Done' }))
+    await expect.element(page.getByRole('dialog')).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(entryEl())
+    await userEvent.keyboard('{Escape}')
+    expect(selection.selected).toEqual([])
+  })
+
+  it('Shift+Space adds to the selection; Enter on one of several selected opens the selection’s popover', async () => {
+    act(() => entryEl().focus())
+    await userEvent.keyboard('{Shift>} {/Shift}')
+    expect(selection.selected).toEqual([ENTRY])
+    act(() => host.querySelector<HTMLElement>('[data-block-id="proposal:p-1"]')!.focus())
+    await userEvent.keyboard('{Shift>} {/Shift}')
+    expect(selection.selected).toEqual([ENTRY, 'proposal:p-1'])
+    expect(dialog()).toBeNull()
+    await userEvent.keyboard('{Enter}')
+    await expect.element(page.getByRole('dialog')).toHaveAccessibleName('2 selected')
+    // Fewer than two left selected: it closes.
+    act(() => {
+      selection = { selected: [ENTRY] }
+      render()
+    })
+    await expect.element(page.getByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('a click without a pointer (a screen reader’s browse mode) opens it', async () => {
+    act(() => entryEl().click())
+    await expect.element(page.getByRole('dialog')).toBeVisible()
+    await vi.waitFor(() => expect(document.activeElement?.closest('[role=dialog]')).not.toBeNull())
+  })
+
+  it('anchors to the part of the block in sight at the edge of the scrolled track', async () => {
+    const scroller = host.querySelector<HTMLElement>('[data-testid="timeline-scroller"]')!
+    const visibleRight = scroller.getBoundingClientRect().left + scroller.clientWidth
+    // Only the entry's first 40 px show, at the right edge.
+    act(() => void (scroller.scrollLeft += entryEl().getBoundingClientRect().left - (visibleRight - 40)))
+    act(() => void scroller.dispatchEvent(new Event('scroll')))
+    const r = entryEl().getBoundingClientRect()
+    expect(r.right).toBeGreaterThan(visibleRight)
+    drag(entryEl(), [visibleRight - 20, midY(entryEl())], [visibleRight - 20, midY(entryEl())])
+    await expect.element(page.getByRole('dialog')).toBeVisible()
+    const anchor = host.querySelector<HTMLElement>('[data-testid="block-popover-anchor"]')!.getBoundingClientRect()
+    expect(anchor.left).toBeCloseTo(r.left, 0)
+    expect(anchor.right).toBeCloseTo(visibleRight, 0)
+    expect(anchor.top).toBeCloseTo(r.top, 0)
+  })
+
+  it('closes when the timeline scrolls, leaving the track where it was scrolled and focus on the block', async () => {
+    act(() => entryEl().focus())
+    await userEvent.keyboard('{Enter}')
+    await expect.element(page.getByRole('dialog')).toBeVisible()
+    const scroller = host.querySelector<HTMLElement>('[data-testid="timeline-scroller"]')!
+    // Far enough that the entry is out of sight: focus must not pull the track back to it.
+    act(() => void (scroller.scrollLeft += 2000))
+    const at = scroller.scrollLeft
+    await expect.element(page.getByRole('dialog')).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(entryEl())
+    expect(scroller.scrollLeft).toBe(at)
+  })
+
+  it('a block resolved and hidden by review mode closes its popover and moves focus to its nearest neighbour', async () => {
+    const needs = { ...day.entries[0], project_id: undefined, task_id: undefined }
+    const unresolved: BlockFilter = (b) => b.kind !== 'entry' || b.variant === 'needs-project'
+    filter = unresolved
+    const other = { ...later, project_id: undefined, task_id: undefined }
+    render({ ...day, entries: [needs, other] })
+    press(entryEl())
+    await expect.element(page.getByRole('dialog')).toBeVisible()
+    await vi.waitFor(() => expect(document.activeElement?.closest('[role=dialog]')).not.toBeNull())
+    // The entry gets its project (from the popover's picker, say): review mode now hides it.
+    render({ ...day, entries: [{ ...needs, project_id: 'prj-acme-api' }, other] })
+    await expect.element(page.getByRole('dialog')).not.toBeInTheDocument()
+    expect(host.querySelector(`[data-block-id="${ENTRY}"]`)).toBeNull()
+    await vi.waitFor(() => expect(live()).toContain('Resolved; hidden in review mode.'))
+    // Not <body>: the nearest block still shown in the Timesheet lane.
+    await vi.waitFor(() => expect((document.activeElement as HTMLElement).dataset.laneId).toBe('timesheet'))
+    expect((document.activeElement as HTMLElement).dataset.blockId).toBeDefined()
+  })
+
+  it('opens read-only on an approved day: Enter says nothing, Shift+Enter still says why not', async () => {
+    readOnly = true
+    render()
+    toastQueue.clear()
+    act(() => entryEl().focus())
+    await userEvent.keyboard('{Enter}')
+    await expect.element(page.getByRole('dialog')).toBeVisible()
+    expect(toastQueue.visibleToasts).toHaveLength(0)
+    await userEvent.keyboard('{Escape}')
+    await userEvent.keyboard('{Shift>}{Enter}{/Shift}')
+    expect(toastQueue.visibleToasts.map((t) => t.content.message)).toEqual(['Not changed: this day is approved. Choose “Reopen day” to edit it.'])
+    expect(dialog()).toBeNull()
+    toastQueue.clear()
+  })
+
+  it('the context menu on one of several selected blocks acts on all of them, by count', async () => {
+    render({ ...day, entries: [...day.entries, later] })
+    act(() => {
+      selection = { selected: [ENTRY, 'entry:later', 'proposal:p-1'] }
+      render()
+    })
+    const r = entryEl().getBoundingClientRect()
+    act(() => void entryEl().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 10, clientY: midY(entryEl()) })))
+    const menu = page.getByRole('menu')
+    await expect.element(menu).toHaveAccessibleName('Actions for 3 selected')
+    expect(page.getByTestId('menu-selection-header').element().textContent).toBe('3 selected')
+    expect(page.getByRole('menuitem').elements().map((e) => e.textContent)).toEqual(['Snap 2 entries to grid', 'Delete 2 entries', 'Accept 1 suggestion', 'Dismiss 1 suggestion'])
+    await userEvent.click(page.getByRole('menuitem', { name: 'Accept 1 suggestion' }))
+    expect(commands.accept).toHaveBeenCalledWith(['p-1'])
   })
 })
