@@ -497,10 +497,9 @@ describe('agent glyphs (Claude and Codex)', () => {
     await userEvent.click(show)
     const web = laneOf('acme-web')
     const spans = () => web.querySelectorAll('[data-kind="span"]')
-    const bars = () => Array.from(web.querySelectorAll<HTMLElement>('[data-testid="agent-bar"]'), (bar) => bar.style.left)
+    const bars = () => Array.from(web.querySelectorAll('[data-testid="agent-bar"]'))
     expect(spans()).toHaveLength(1)
-    const allBars = bars()
-    expect(allBars).toHaveLength(3)
+    expect(bars()).toHaveLength(3)
 
     filter = reviewFilter
     render(mixed)
@@ -509,19 +508,58 @@ describe('agent glyphs (Claude and Codex)', () => {
     await expect.element(hide).not.toBeInTheDocument()
     await expect.element(show).not.toBeInTheDocument()
 
-    // Split the lane at the four-minute pause and flag only the first span.
-    const claude = mixed.lanes.agents.find((lane) => lane.label === 'acme-web')!.blocks.find((b) => b.agent === 'claude')!
+    // Shared attribution splits the span inside both turns, so each agent's bar must be clipped.
+    const webSource = mixed.lanes.agents.find((lane) => lane.label === 'acme-web')!
+    const claude = webSource.blocks.find((b) => b.agent === 'claude')!
+    const start = '2026-11-03T15:23:00Z'
+    const end = '2026-11-03T15:31:00Z'
+    const shared = { ...claude, kind: 'attention' as const, start, end, key: { ...claude.key, project_id: 'prj-acme-api' } }
     render({
       ...mixed,
-      settings: { ...mixed.settings, idle_threshold: '1m' },
+      lanes: { ...mixed.lanes, agents: mixed.lanes.agents.map((lane) => lane === webSource ? { ...lane, blocks: [...lane.blocks, shared] } : lane) },
       conflicts: [{
-        id: 'web-conflict', kind: 'multitasking', start: claude.start, end: claude.end,
+        id: 'web-conflict', kind: 'multitasking', start, end,
         session_ids: [claude.session_id], entry_ids: [], proposal_ids: [], occurrence_keys: [], candidates: [],
       }],
     })
     expect(spans()).toHaveLength(1)
-    expect(bars()).toEqual(allBars.slice(0, 2))
+    expect(bars()).toHaveLength(2)
+    for (const bar of bars()) {
+      const rect = bar.getBoundingClientRect()
+      expect(rect.left).toBeCloseTo(xOf(start), 0)
+      expect(rect.right).toBeCloseTo(xOf(end), 0)
+    }
     await expect.element(hide).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('moves focus without scrolling when a refresh removes the focused agent disclosure in review mode', async () => {
+    await page.viewport(1400, 900)
+    host.style.paddingBlock = '100vh'
+    const conflicts: DayModel['conflicts'] = mixed.lanes.agents.map((lane) => ({
+      id: `${lane.label}-conflict`, kind: 'multitasking', start: '2026-11-03T15:23:00Z', end: '2026-11-03T15:31:00Z',
+      session_ids: [lane.blocks.find((b) => b.kind === 'turn')!.session_id], entry_ids: [], proposal_ids: [], occurrence_keys: [], candidates: [],
+    }))
+    filter = reviewFilter
+    render({ ...mixed, conflicts })
+    const disclosure = page.getByRole('button', { name: 'Show Claude and Codex rows for acme-web' }).element() as HTMLButtonElement
+    const next = laneOf('acme-api').querySelector('[data-kind="span"]')!
+    const scroller = host.querySelector<HTMLElement>('[data-testid="timeline-scroller"]')!
+    const headers = host.querySelector('[data-testid="lane-headers"]')!
+    act(() => {
+      disclosure.focus({ preventScroll: true })
+      window.scrollTo(0, window.scrollY + disclosure.getBoundingClientRect().top - 80)
+      // Leave the next span partly behind the sticky headers.
+      scroller.scrollLeft += next.getBoundingClientRect().left - headers.getBoundingClientRect().right + 5
+    })
+    expect(document.activeElement).toBe(disclosure)
+    const scrollBefore = [window.scrollY, scroller.scrollLeft]
+
+    render({ ...mixed, conflicts: conflicts.filter((conflict) => conflict.id !== 'acme-web-conflict') })
+
+    expect(disclosure.isConnected).toBe(false)
+    expect(laneOf('acme-web').querySelector('[data-kind="span"]')).toBeNull()
+    expect(document.activeElement).toBe(next)
+    expect([window.scrollY, scroller.scrollLeft]).toEqual(scrollBefore)
   })
 
   it('keeps expanded bars hidden from assistive technology and out of focus and pointer navigation', async () => {
