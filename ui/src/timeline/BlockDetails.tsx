@@ -9,13 +9,14 @@ import { useId, useState, type ReactNode, type RefObject } from 'react'
 import type { ActivityBlock, CommitMarker, DayModel, Entry, GapMark, GridMinutes, Proposal } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
-import { parseInstant, type Instant } from '@/lib/intervals'
-import { formatClockAt, formatDuration, formatRange } from '@/lib/time'
+import { agentName } from '@/lib/agents'
+import { duration, intersect, parseInstant, SECOND, type Instant } from '@/lib/intervals'
+import { formatClockAt, formatDuration, formatHours, formatRange } from '@/lib/time'
 import type { DayCommands } from './commands'
 import { entryFromBlock, entryInterval, nextEntry, splitPoint, type SnapContext } from './entryOps'
 import { evidenceFor, evidenceItems, proposalEvidence, type EvidenceItem } from './evidence'
 import { DescriptionField, EvidenceList, ProjectPicker, RememberThis, TimeField, type OnRemember } from './fields'
-import { entryIdOf, entryProjectLabel, gapMarkText, keyLabel, listText, proposalIdOf, type Catalog, type TLBlock, type TLLane } from './model'
+import { agentRowsFor, entryIdOf, entryProjectLabel, gapMarkText, keyLabel, listText, proposalIdOf, type Catalog, type TLBlock, type TLLane } from './model'
 
 /** How many evidence rows an entry's popover lists before "and N more". */
 export const EVIDENCE_CAP = 5
@@ -423,9 +424,14 @@ export function ActivityDetails(p: BlockDetailsProps) {
   const project = p.lanes.find((l) => l.id === b.laneId)?.label
   const branches = [...new Set((b.turns ?? []).map((t) => (t.ref as ActivityBlock).branch).filter((x): x is string => !!x))]
   const commits = b.commits ?? []
+  const agentTime = agentRowsFor(b.turns ?? [])?.map(({ agent, intervals }) => {
+    const ms = intersect(intervals, [b]).reduce((total, interval) => total + duration(interval), 0)
+    return `${agentName(agent)} ${formatHours(ms / SECOND)}`
+  })
   return (
     <Body readOnly={p.readOnly} testId="activity-details">
       <Header id={headingId} kind="Activity" title={project} range={formatRange(b.start, b.end, tz)} extra={b.active !== undefined ? `${formatDuration(b.active)} active` : undefined} />
+      {agentTime && <p className="text-xs text-muted-foreground tabular-nums">{agentTime.join(' · ')}</p>}
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
         {branches.length > 0 && (
           <>

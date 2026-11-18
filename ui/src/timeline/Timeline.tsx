@@ -1,7 +1,7 @@
 // The custom day timeline (PLAN.md §8.2, Appendix A.3): lanes of evidence above the editable
 // timesheet lane, one pointer state machine with setPointerCapture, and a full keyboard model.
 import { announce } from '@react-aria/live-announcer'
-import { CheckCheckIcon, CircleHelpIcon, SquareCodeIcon, SquareTerminalIcon, TimerOffIcon, TriangleAlertIcon } from 'lucide-react'
+import { CheckCheckIcon, ChevronRightIcon, CircleHelpIcon, SquareCodeIcon, SquareTerminalIcon, TimerOffIcon, TriangleAlertIcon } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useKeyboard } from 'react-aria'
 import { Dialog as AriaDialog, Header, Menu, MenuSection, Popover } from 'react-aria-components'
@@ -17,7 +17,7 @@ import { canAcceptAll, type BaseVersions, type DayCommands } from './commands'
 import { GAP_MARK_ICONS } from './gapMarkIcons'
 import { entryInterval, snapRange, splitPoint, stepMove, stepResize, nextEntry, type SnapContext } from './entryOps'
 import { axisLines, openingScroll, packRows, pct, scrollFor, timeAt, trackWidth, viewWindow, workdayWindow, type Zoom } from './geometry'
-import { buildLanes, entryIdOf, findBlock, proposalIdOf, type BlockFilter, type Catalog, type TLBlock, type TLLane } from './model'
+import { buildLanes, entryIdOf, findBlock, proposalIdOf, type AgentRow, type BlockFilter, type Catalog, type TLBlock, type TLLane } from './model'
 import { beginPress, endPress, updatePress, type Outcome, type Press, type Preview } from './pointer'
 import { resolveId } from './overlay'
 import { selectedOf, type SelectionAction, type SelectionState } from './selection'
@@ -105,8 +105,11 @@ function count(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
 }
 
-// A project lane holds full-height spans of Claude activity (its commits are their evidence, not drawn).
+// A project lane holds spans of agent activity (its commits are their evidence, not drawn).
 const LANE_HEIGHT: Record<TLLane['kind'], number> = { calendar: 44, project: 38, suggested: 44, timesheet: 60 }
+const AGENT_ROW_HEIGHT_REM = 0.75
+const AGENT_ROW_STYLE = { height: `${AGENT_ROW_HEIGHT_REM}rem` }
+const AGENT_ROW_CLASS = 'border-b border-gridline/50'
 
 type Rows = Map<string, { row: number; rows: number }>
 
@@ -219,6 +222,8 @@ export function Timeline(props: TimelineProps) {
     () => (filter ? allLanes.map((l) => ({ ...l, blocks: l.blocks.filter((b) => filter(b, day)) })) : allLanes),
     [allLanes, filter, day],
   )
+  const [expandedLanes, setExpandedLanes] = useState<ReadonlySet<string>>(() => new Set())
+  const agentRowsId = useId()
   // The track always covers the whole day; zoom only sets its scale (geometry.ts). Both are
   // memoised by value, so a refetch of the same day keeps them (and the scroll) as they are.
   const { start: dayStart, end: dayEnd, date: dayDate } = day
@@ -1372,6 +1377,8 @@ export function Timeline(props: TimelineProps) {
   /** A lane is as tall as its layout needs, or as its header's content if that is taller (text zoom, text spacing). */
   const laneHeightOf = (lane: TLLane) => Math.max(layout.get(lane.id)!.height, headerMin[lane.id] ?? 0)
   const sectionGap = Math.max(SECTION_GAP_PX, headerMin[SECTION_LABEL] ?? 0)
+  // Leave room for collapsed rows below the scroller so the day summary keeps its position.
+  const collapsedRows = lanes.reduce((n, lane) => n + (expandedLanes.has(lane.id) ? 0 : lane.agentRows?.length ?? 0), 0)
 
   const nowPct = pct(now, view)
   const menuBlock = menu ? findBlock(lanes, menu.blockId) : undefined
@@ -1379,7 +1386,7 @@ export function Timeline(props: TimelineProps) {
 
   return (
     // Fits any width: the timeline's own scroller is its only horizontal scroller, at either zoom.
-    <div ref={rootRef} className="flex min-w-0 flex-col select-none" data-testid="timeline">
+    <div ref={rootRef} className="flex min-w-0 flex-col select-none" style={{ marginBottom: `${collapsedRows * AGENT_ROW_HEIGHT_REM}rem` }} data-testid="timeline">
       <span id="tl-selected" className="hidden">Selected.</span>
       <p id="tl-instructions" className="sr-only">
         Arrow keys move between blocks and lanes. Enter or Space opens a block's details; Escape closes them. Shift+Enter
@@ -1418,6 +1425,8 @@ export function Timeline(props: TimelineProps) {
           <div ref={headerColRef} className="sticky left-0 z-30 flex flex-col bg-background" data-testid="lane-headers">
             {lanes.map((lane) => {
               const output = isOutputLane(lane)
+              const expanded = expandedLanes.has(lane.id)
+              const rowsId = `${agentRowsId}-${encodeURIComponent(lane.id)}`
               return (
                 <Fragment key={lane.id}>
                   {/* The output section starts at Suggested: this label is as tall as its track's top margin (--tl-section-gap). */}
@@ -1429,27 +1438,56 @@ export function Timeline(props: TimelineProps) {
                       <span data-header-content={SECTION_LABEL}>Your day</span>
                     </div>
                   )}
-                  <div
-                    className={cn(
-                      'flex flex-col justify-center border-b pr-2 text-xs',
-                      output
-                        ? cn('border-l-2 border-l-entry/70 bg-lane pl-2 font-semibold text-foreground', lane.kind === 'suggested' && 'border-t')
-                        : 'truncate font-medium text-muted-foreground',
-                      lane.colour !== undefined && `tl-repo-${lane.colour}`,
-                    )}
-                    style={{ height: laneHeightOf(lane) }}
-                    title={lane.detail}
-                    data-testid={`lane-header-${lane.id}`}
-                    data-section={output ? 'output' : 'evidence'}
-                  >
-                    <div className="flex min-w-0 flex-col gap-0.5" data-header-content={lane.id}>
-                      <span id={laneLabelId(lane)} className="flex min-w-0 items-center gap-1">
-                        {lane.agents?.map((a) => <LaneBadge key={a} agent={a} />)}
-                        <span className="truncate">{lane.label}</span>
-                      </span>
-                      {lane.chips.length > 0 && <span className="truncate font-normal">All day: {lane.chips.join(', ')}</span>}
-                      {lane.kind === 'suggested' && <AcceptShown day={day} lane={lane} hidden={hiddenProposals} filtered={!!filter} commands={commands} />}
+                  <div title={lane.detail} data-testid={`lane-header-${lane.id}`} data-section={output ? 'output' : 'evidence'}>
+                    <div
+                      className={cn(
+                        'flex flex-col justify-center border-b pr-2 text-xs',
+                        output
+                          ? cn('border-l-2 border-l-entry/70 bg-lane pl-2 font-semibold text-foreground', lane.kind === 'suggested' && 'border-t')
+                          : 'truncate font-medium text-muted-foreground',
+                        lane.colour !== undefined && `tl-repo-${lane.colour}`,
+                      )}
+                      style={{ height: laneHeightOf(lane) }}
+                    >
+                      <div className="flex min-w-0 flex-col gap-0.5" data-header-content={lane.id}>
+                        <div className="flex items-center justify-between gap-1">
+                          <span id={laneLabelId(lane)} className="flex min-w-0 items-center gap-1">
+                            {lane.agents?.map((a) => <LaneBadge key={a} agent={a} />)}
+                            <span className="truncate">{lane.label}</span>
+                          </span>
+                          {lane.agentRows && (
+                            <Button
+                              variant="ghost"
+                              size="icon-xs"
+                              className="group/disclosure"
+                              aria-label={`${expanded ? 'Hide' : 'Show'} Claude and Codex rows for ${lane.label}`}
+                              aria-expanded={expanded}
+                              aria-controls={rowsId}
+                              onPress={() => {
+                                setExpandedLanes((current) => {
+                                  const next = new Set(current)
+                                  if (!next.delete(lane.id)) next.add(lane.id)
+                                  return next
+                                })
+                              }}
+                            >
+                              <ChevronRightIcon aria-hidden className="size-3.5 group-aria-expanded/disclosure:rotate-90" />
+                            </Button>
+                          )}
+                        </div>
+                        {lane.chips.length > 0 && <span className="truncate font-normal">All day: {lane.chips.join(', ')}</span>}
+                        {lane.kind === 'suggested' && <AcceptShown day={day} lane={lane} hidden={hiddenProposals} filtered={!!filter} commands={commands} />}
+                      </div>
                     </div>
+                    {lane.agentRows && (
+                      <div id={rowsId} hidden={!expanded}>
+                        {lane.agentRows.map(({ agent }) => (
+                          <div key={agent} className={cn(AGENT_ROW_CLASS, 'flex items-center pl-5 text-[0.625rem] leading-none text-muted-foreground')} style={AGENT_ROW_STYLE}>
+                            {agentName(agent)}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </Fragment>
               )
@@ -1503,6 +1541,7 @@ export function Timeline(props: TimelineProps) {
                 view={view}
                 height={laneHeightOf(lane)}
                 rows={layout.get(lane.id)!.rows}
+                agentRows={expandedLanes.has(lane.id) ? lane.agentRows : undefined}
                 tabStop={tabStop(lane)}
                 selected={selected}
                 grabbedId={grab?.blockId}
@@ -1710,6 +1749,7 @@ interface LaneTrackProps {
   view: Interval
   height: number
   rows: Rows
+  agentRows?: AgentRow[]
   tabStop?: string
   selected: ReadonlySet<string>
   grabbedId?: string
@@ -1744,44 +1784,59 @@ function LaneTrack(p: LaneTrackProps) {
       data-lane-id={lane.id}
       tabIndex={empty ? 0 : undefined}
       className={cn(
-        'relative border-b outline-none focus-visible:ring-2 focus-visible:ring-ring',
-        isOutputLane(lane) ? cn('bg-lane', lane.kind === 'suggested' && 'mt-(--tl-section-gap) border-t') : '',
+        'relative outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        isOutputLane(lane) && 'bg-lane',
+        lane.kind === 'suggested' && 'mt-(--tl-section-gap)',
         lane.colour !== undefined ? `tl-repo-${lane.colour}` : '',
       )}
-      style={{ height }}
     >
-      {/* Attention outside the spans (they take in the pauses it bridged): a lighter full-height
-          band in the lane colour where the time still counted. */}
-      {lane.underlays.map((u, i) => (
-        <div
-          key={`u${i}`}
-          aria-hidden
-          data-testid="attention"
-          className="pointer-events-none absolute top-[3px] bottom-[3px] rounded-md bg-[color-mix(in_oklch,var(--repo)_20%,transparent)]"
-          style={{ left: `${pct(u.start, view)}%`, width: `${pct(u.end, view) - pct(u.start, view)}%` }}
-        />
+      <div className={cn('relative border-b', lane.kind === 'suggested' && 'border-t')} style={{ height }}>
+        {/* Attention outside the spans (they take in the pauses it bridged): a lighter full-height
+            band in the lane colour where the time still counted. */}
+        {lane.underlays.map((u, i) => (
+          <div
+            key={`u${i}`}
+            aria-hidden
+            data-testid="attention"
+            className="pointer-events-none absolute top-[3px] bottom-[3px] rounded-md bg-[color-mix(in_oklch,var(--repo)_20%,transparent)]"
+            style={{ left: `${pct(u.start, view)}%`, width: `${pct(u.end, view) - pct(u.start, view)}%` }}
+          />
+        ))}
+        {lane.blocks.map((b) => (
+          <BlockView
+            key={b.id}
+            block={b}
+            range={p.rangeOf(b)}
+            view={view}
+            row={rows.get(b.id)}
+            tabbable={p.tabStop === b.id}
+            selected={p.selected.has(b.id)}
+            grabbed={p.grabbedId === b.id}
+            setEl={(el) => p.setBlockEl(b.id, el)}
+            onFocus={() => p.onFocusBlock(b)}
+            onBlur={() => p.onBlurBlock(b)}
+            readOnly={p.readOnly}
+            popup={b.kind === 'gap' ? p.popup.gap : p.popup.block}
+            expanded={p.expandedId === b.id}
+          />
+        ))}
+        {p.readout && <TimeReadout range={p.readout.range} count={p.readout.count} view={view} tz={p.tz} />}
+        {p.createPreview && <Ghost range={p.createPreview} view={view} testId="create-preview" tz={p.tz} />}
+        {p.dropPreview && <Ghost range={p.dropPreview} view={view} testId="drop-preview" tz={p.tz} />}
+      </div>
+      {p.agentRows?.map(({ agent, intervals }) => (
+        <div key={agent} data-no-drag className={cn(AGENT_ROW_CLASS, 'relative')} style={AGENT_ROW_STYLE}>
+          {intervals.map(({ start, end }) => (
+            <div
+              key={start}
+              aria-hidden
+              data-testid="agent-bar"
+              className="pointer-events-none absolute inset-y-0.5 rounded-sm border border-[var(--repo)] bg-[color-mix(in_oklch,var(--repo)_45%,transparent)]"
+              style={{ left: `${pct(start, view)}%`, width: `${pct(end, view) - pct(start, view)}%` }}
+            />
+          ))}
+        </div>
       ))}
-      {lane.blocks.map((b) => (
-        <BlockView
-          key={b.id}
-          block={b}
-          range={p.rangeOf(b)}
-          view={view}
-          row={rows.get(b.id)}
-          tabbable={p.tabStop === b.id}
-          selected={p.selected.has(b.id)}
-          grabbed={p.grabbedId === b.id}
-          setEl={(el) => p.setBlockEl(b.id, el)}
-          onFocus={() => p.onFocusBlock(b)}
-          onBlur={() => p.onBlurBlock(b)}
-          readOnly={p.readOnly}
-          popup={b.kind === 'gap' ? p.popup.gap : p.popup.block}
-          expanded={p.expandedId === b.id}
-        />
-      ))}
-      {p.readout && <TimeReadout range={p.readout.range} count={p.readout.count} view={view} tz={p.tz} />}
-      {p.createPreview && <Ghost range={p.createPreview} view={view} testId="create-preview" tz={p.tz} />}
-      {p.dropPreview && <Ghost range={p.dropPreview} view={view} testId="drop-preview" tz={p.tz} />}
     </div>
   )
 }
