@@ -11,3 +11,4 @@ CREATE UNIQUE INDEX worktree_current ON worktree_links(worktree_repo_id) WHERE v
 
 -- +goose Down
 DROP TABLE worktree_links;
+DELETE FROM projection_checkpoints WHERE name = 'repos';

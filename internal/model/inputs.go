@@ -211,6 +211,7 @@ type Commit struct {
 type WorktreeLink struct {
 	WorktreeRepoID string     `json:"worktree_repo_id"`
 	MainRepoID     string     `json:"main_repo_id"`
+	MainRoot       string     `json:"main_root,omitempty"`
 	CheckoutRoot   string     `json:"checkout_root"`
 	From           time.Time  `json:"from"`
 	Until          *time.Time `json:"until,omitempty"`

@@ -110,9 +110,10 @@ type Conflict struct {
 	Detail     string              `json:"detail,omitempty"`
 }
 
-// ConflictCandidate is one key competing in a conflict.
+// ConflictCandidate is one claim competing in a conflict.
 type ConflictCandidate struct {
-	Key ProjectKey `json:"key"`
+	CandidateID string     `json:"candidate_id" doc:"Stable identity of this claim within the conflict, independent of candidate order or coverage"`
+	Key         ProjectKey `json:"key"`
 	// RuleID is the rule that mapped Key, if any.
 	RuleID string `json:"rule_id,omitempty"`
 	// Source says where the claim comes from.
@@ -167,7 +168,8 @@ type ActivityBlock struct {
 	End      time.Time `json:"end"`
 	Branch   string    `json:"branch,omitempty"`
 	// CheckoutRoot is the linked checkout where this work happened.
-	CheckoutRoot string `json:"checkout_root,omitempty"`
+	CheckoutRoot   string `json:"checkout_root,omitempty"`
+	CheckoutRepoID string `json:"checkout_repo_id,omitempty"`
 	// Capped is true when max_unattended_turn cut the turn short.
 	Capped bool `json:"capped"`
 	// Weight is the split_even coverage share (1 otherwise).

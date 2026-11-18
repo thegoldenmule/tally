@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/thegoldenmule/tally/internal/store/db"
 	"slices"
 	"strings"
 	"time"
@@ -15,6 +14,7 @@ import (
 	"github.com/thegoldenmule/tally/internal/events"
 	"github.com/thegoldenmule/tally/internal/model"
 	"github.com/thegoldenmule/tally/internal/projections/repos"
+	"github.com/thegoldenmule/tally/internal/store/db"
 )
 
 func (h *handlers) now() time.Time {
@@ -223,13 +223,13 @@ func (h *handlers) listRepos(ctx context.Context, _ *struct{}) (*ReposOutput, er
 	if err != nil {
 		return nil, err
 	}
-	parents := make(map[string]string, len(links))
+	parents := make(map[string]db.CurrentWorktreeLinksRow, len(links))
 	for _, l := range links {
-		parents[l.WorktreeRepoID] = l.MainRepoID
+		parents[l.WorktreeRepoID] = l
 	}
 	list := make([]ListedRepo, 0, len(rs))
 	for _, r := range rs {
-		list = append(list, ListedRepo{Repo: r, MainRepoID: parents[r.ID]})
+		list = append(list, ListedRepo{Repo: r, MainRepoID: parents[r.ID].MainRepoID, MainRoot: parents[r.ID].MainRoot})
 	}
 	return &ReposOutput{Body: list}, nil
 }

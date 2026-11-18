@@ -210,12 +210,13 @@ A git repository seen for the first time in a hook event.
 
 Stream `repo:<worktree_repo_id>` · Go `events.RepoWorktreeLinkedV1`
 
-The git scanner verified a linked checkout. Its activity belongs to the main repository from at until the link ends.
+The git scanner verified a linked checkout. Lane and conflict displays group its activity under the main repository for this interval.
 
 | Field | Type | Notes |
 |---|---|---|
 | `worktree_repo_id` | string |  |
 | `main_repo_id` | string |  |
+| `main_root?` | string |  |
 | `checkout_root` | string |  |
 | `at` | time |  |
 

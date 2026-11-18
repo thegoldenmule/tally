@@ -2,7 +2,9 @@ package engine
 
 import (
 	"cmp"
+	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/thegoldenmule/tally/internal/intervals"
@@ -50,16 +52,13 @@ func (r *run) buildMeetings() {
 		if mi.counted {
 			seen := map[string]bool{}
 			for _, x := range r.in.Interactions {
-				if x.Kind == model.InteractionPrompt && !x.At.Before(occ.Start) && x.At.Before(occ.End) && !seen[x.SessionID] && !r.ignoredAt(x.RepoID, x.At) {
+				if x.Kind == model.InteractionPrompt && !x.At.Before(occ.Start) && x.At.Before(occ.End) && !seen[x.SessionID] {
 					seen[x.SessionID] = true
 					mi.prompts = append(mi.prompts, x.SessionID)
 				}
 			}
 			for _, t := range r.in.Turns {
 				if !t.PromptAt.Before(occ.Start) && t.PromptAt.Before(occ.End) && !seen[t.SessionID] {
-					if len(t.Segments) > 0 && r.ignoredAt(t.Segments[0].RepoID, t.PromptAt) {
-						continue
-					}
 					seen[t.SessionID] = true
 					mi.prompts = append(mi.prompts, t.SessionID)
 				}
@@ -97,11 +96,16 @@ func (r *run) keyIndex(k model.ProjectKey) int {
 	return len(r.keys) - 1
 }
 
-// overlapClaim is Claude attention that overlapped a counted meeting,
-// before precedence, per key: the material of multitasking conflicts.
+type claimGroup struct {
+	key          int
+	ruleID, root string
+}
+
+// overlapClaim is coding attention that overlapped a counted meeting before precedence.
 type overlapClaim struct {
-	key      int
-	m        *mapping
+	claimGroup
+	branch   string
+	linked   bool
 	refs     map[string]bool
 	sessions map[string]bool
 	label    string
@@ -167,20 +171,36 @@ func (r *run) buildItems() {
 			if intervals.Empty(ov) {
 				continue
 			}
-			var c *overlapClaim
-			for _, x := range r.claims[mt.meet] {
-				if x.key == tt.key && x.m == tt.m {
-					c = x
+			p := &r.pieces[r.att[tt.att].piece]
+			for span, link := range r.displaySpans(p.seg.RepoID, ov) {
+				group := claimGroup{key: tt.key, ruleID: tt.m.ruleID, root: tt.m.root}
+				if link != nil {
+					group.root = cleanSlash(r.parentLane(link).RepoRoot)
+					if group.root == "" {
+						group.root = link.MainRepoID
+					}
 				}
+				var c *overlapClaim
+				for _, x := range r.claims[mt.meet] {
+					if x.claimGroup == group && x.branch == tt.m.branch {
+						c = x
+						break
+					}
+				}
+				if c == nil {
+					c = &overlapClaim{claimGroup: group, branch: tt.m.branch, refs: map[string]bool{}, sessions: map[string]bool{}, label: r.itemLabel(tt, link)}
+					r.claims[mt.meet] = append(r.claims[mt.meet], c)
+				}
+				c.linked = c.linked || link != nil
+				c.refs[tt.ref] = true
+				c.sessions[p.session] = true
+				c.units += int64(intervals.Len(span)) * tt.w
 			}
-			if c == nil {
-				c = &overlapClaim{key: tt.key, m: tt.m, refs: map[string]bool{}, sessions: map[string]bool{}, label: r.itemLabel(tt)}
-				r.claims[mt.meet] = append(r.claims[mt.meet], c)
-			}
-			c.refs[tt.ref] = true
-			c.sessions[r.pieces[r.att[tt.att].piece].session] = true
-			c.units += int64(intervals.Len(ov)) * tt.w
 		}
+	}
+
+	for i, claims := range r.claims {
+		r.claims[i] = foldClaims(claims)
 	}
 
 	ivsOf := func(items []item) []intervals.Interval {
@@ -221,4 +241,41 @@ func (r *run) buildItems() {
 func secondsOf(units int64) int64 {
 	den := fullWeight * int64(time.Second)
 	return (units + den/2) / den
+}
+
+// Branches distinguish ordinary checkout claims. When a linked checkout
+// contributes, combine that repository's claims for the same mapping.
+func foldClaims(claims []*overlapClaim) []*overlapClaim {
+	groups := map[claimGroup]*overlapClaim{}
+	for _, c := range claims {
+		if c.linked {
+			groups[c.claimGroup] = nil
+		}
+	}
+	if len(groups) == 0 {
+		return claims
+	}
+	out := claims[:0]
+	for _, c := range claims {
+		dest, folded := groups[c.claimGroup]
+		if !folded {
+			out = append(out, c)
+			continue
+		}
+		if dest == nil {
+			groups[c.claimGroup] = c
+			out = append(out, c)
+			continue
+		}
+		// Keep the ordinary candidate ID when all checkouts share a branch.
+		// A claim spanning branches identifies the repo and mapping alone.
+		if dest.branch != c.branch {
+			dest.label = strings.TrimSuffix(dest.label, " · "+dest.branch)
+			dest.branch = ""
+		}
+		dest.units += c.units
+		maps.Copy(dest.refs, c.refs)
+		maps.Copy(dest.sessions, c.sessions)
+	}
+	return out
 }

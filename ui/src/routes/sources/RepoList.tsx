@@ -49,7 +49,7 @@ export function RepoList() {
   if (q.isError) return <p className="text-sm text-destructive">Repositories are unavailable: {problemMessage(q.error, 'request failed')}</p>
   if (q.data.length === 0)
     return <p className="text-sm text-muted-foreground">No repositories yet. They appear when Claude Code works in one.</p>
-  const children = new Map<string, Repo[]>()
+  const children = new Map<string, typeof q.data>()
   for (const repo of q.data) {
     if (!repo.main_repo_id) continue
     const group = children.get(repo.main_repo_id) ?? []
@@ -60,6 +60,14 @@ export function RepoList() {
     <ul aria-label="Repositories" className="flex flex-col">
       {q.data.filter((r) => !r.main_repo_id).map((r) => (
         <RepoRow key={r.id} repo={r} worktrees={children.get(r.id)} />
+      ))}
+      {[...children].filter(([id]) => !q.data.some((r) => r.id === id)).map(([id, worktrees]) => (
+        <li key={id} className="border-b py-2">
+          <span className="font-medium">{worktrees[0].main_root || id}</span>
+          <ul aria-label={`Worktrees of ${worktrees[0].main_root || id}`} className="ml-4 border-l pl-3">
+            {worktrees.map((worktree) => <RepoRow key={worktree.id} repo={worktree} />)}
+          </ul>
+        </li>
       ))}
     </ul>
   )

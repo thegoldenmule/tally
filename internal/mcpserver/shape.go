@@ -154,16 +154,16 @@ func (sh shaper) suggestion(p model.Proposal, full bool) suggestionOut {
 		Evidence: evidence(p.Evidence, full), ConflictIDs: nonNil(p.ConflictIDs)}
 }
 
-// candidateOut is one key competing in a conflict. resolve_conflict's
-// "give" takes {project_id, task_id, billable, rule_id} copied from it.
+// candidateOut is one claim competing in a conflict.
 type candidateOut struct {
-	Project  *ref   `json:"project"`
-	Task     *ref   `json:"task,omitempty"`
-	Billable bool   `json:"billable"`
-	RuleID   string `json:"rule_id,omitempty"`
-	Label    string `json:"label,omitempty"`
-	Minutes  int64  `json:"minutes"`
-	Source   string `json:"source"`
+	CandidateID string `json:"candidate_id"`
+	Project     *ref   `json:"project"`
+	Task        *ref   `json:"task,omitempty"`
+	Billable    bool   `json:"billable"`
+	RuleID      string `json:"rule_id,omitempty"`
+	Label       string `json:"label,omitempty"`
+	Minutes     int64  `json:"minutes"`
+	Source      string `json:"source"`
 }
 
 // conflictOut is something to resolve before approving.
@@ -184,7 +184,7 @@ func (sh shaper) conflict(c model.Conflict) conflictOut {
 	out := conflictOut{ID: c.ID, Kind: string(c.Kind), Start: sh.t(c.Start), End: sh.t(c.End), Detail: conflictDetail(c),
 		EntryIDs: nonNil(c.EntryIDs), SuggestionIDs: nonNil(c.ProposalIDs), Candidates: []candidateOut{}}
 	for _, k := range c.Candidates {
-		out.Candidates = append(out.Candidates, candidateOut{Project: sh.cat.projectRef(k.Key.ProjectID), Task: sh.cat.taskRef(k.Key.TaskID),
+		out.Candidates = append(out.Candidates, candidateOut{CandidateID: k.CandidateID, Project: sh.cat.projectRef(k.Key.ProjectID), Task: sh.cat.taskRef(k.Key.TaskID),
 			Billable: k.Key.Billable, RuleID: k.RuleID, Label: k.Label, Minutes: minutesOf(k.Seconds), Source: string(k.Source)})
 	}
 	return out

@@ -6,7 +6,7 @@ import { agentName } from '@/lib/agents'
 import { formatDuration } from '@/lib/time'
 import { dayCommits, type Catalog, type TLBlock, type TLLane } from './model'
 import { dirReach, isBroad } from './dirReach'
-import { projectFolder, type RepoRef } from './projectLanes'
+import { isWorktree, normPath, projectFolder, projectRoot, type RepoRef } from './projectLanes'
 
 /** One row of an evidence list (see `EvidenceList` in fields.tsx). */
 export interface EvidenceItem {
@@ -69,8 +69,8 @@ export function evidenceKind(e: Evidence, agentOf: ReadonlyMap<string, string>) 
  * longest agent turn (spans count as their turns) wins, by its own attribution key (a project
  * lane can merge several keys):
  * `dir:<path>` gives a `dir` rule and anything else a `repo` rule. A worktree's key would go dead
- * with the worktree: the daemon supplies the main repo ID, and directory rules use the folder
- * without the Claude Code worktree suffix. A broad `dir` rule (see dirReach) is made
+ * with the worktree, so the rule targets the project it belongs to: the folder without the
+ * worktree suffix, or the known repo at that folder. A broad `dir` rule (see dirReach) is made
  * disabled, to be tested first.
  */
 export function ruleFrom(evidence: TLBlock[], projectId: string, taskId?: string, repos: readonly RepoRef[] = []): RuleBody | undefined {
@@ -83,7 +83,9 @@ export function ruleFrom(evidence: TLBlock[], projectId: string, taskId?: string
       const dir = projectFolder(key.slice(4))
       return { enabled: !isBroad(dirReach(dir, repos)), priority: 100, match: { kind: 'dir', value: dir }, then }
     }
-    return { enabled: true, priority: 100, match: { kind: 'repo', value: key }, then }
+    const root = repos.find((r) => r.id === key)?.root
+    const main = root && isWorktree(root) ? repos.find((r) => r.root && normPath(r.root) === projectRoot(root)) : undefined
+    return { enabled: true, priority: 100, match: { kind: 'repo', value: main?.id ?? key }, then }
   }
   const meetings = evidence.filter((b) => b.kind === 'meeting')
   if (meetings.length) {

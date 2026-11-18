@@ -29,8 +29,7 @@ const (
 	// ConflictGone: the conflict is no longer one of the day's conflicts
 	// (the day changed, it was resolved, or it was ignored).
 	ConflictGone ConflictReason = "conflict_gone"
-	// ConflictPartyGone: the party the time was given to is no longer one of
-	// the conflict's parties.
+	// ConflictPartyGone: the selected party is gone or the parties to split changed.
 	ConflictPartyGone ConflictReason = "party_gone"
 )
 
@@ -41,10 +40,13 @@ type Resolution struct {
 	Kind ResolutionKind
 	// EntryID is the entry that gets the time of an overlap conflict (give).
 	EntryID string
-	// Key is the candidate that gets the time of any other conflict (give).
-	Key *model.ProjectKey
-	// RuleID tells apart candidates with the same key (a rule tie); empty
-	// matches any rule.
+	// CandidateID names the candidate that gets the time (give).
+	CandidateID string
+	// CandidateIDs optionally guards split_even with the set shown to the user.
+	CandidateIDs []string
+	// Key and RuleID are the legacy selector when CandidateID is omitted.
+	// An empty RuleID matches any rule. Exactly one candidate must match.
+	Key    *model.ProjectKey
 	RuleID string
 }
 
@@ -63,11 +65,11 @@ type Resolution struct {
 //     overlap and the other entry the second half.
 //
 // The parties of every other conflict with candidates (multitasking,
-// fragmented, a rule tie) are its candidates (Resolution.Key and RuleID).
+// fragmented, a rule tie) are its candidates (Resolution.CandidateID).
 // The conflict's time that no entry or gap mark covers yet becomes entries:
 //   - give to A: entries with A's key over all of it;
 //   - split evenly: consecutive equal shares, one per candidate in the
-//     order listed.
+//     order listed. If supplied, the candidate ID set must still match.
 //
 // Cuts fall on the nearest whole minute unless that would leave a share
 // empty, which only happens for shares under about a minute; then the cut is
@@ -94,14 +96,18 @@ func (s *Service) ResolveConflict(ctx context.Context, date model.LocalDate, id 
 		if err != nil {
 			return err
 		}
-		dm := engine.Propose(date, snap.Zone, snap.Inputs, snap.Settings)
-		i := slices.IndexFunc(dm.Conflicts, func(x model.Conflict) bool { return x.ID == id })
-		if i < 0 {
-			return &ConflictError{Reason: ConflictGone,
-				Message: "conflict " + id + " is no longer a conflict of " + date.String() + "; refetch the day"}
+		cf, err := currentConflict(snap, id)
+		if err != nil {
+			return err
 		}
-		cf := dm.Conflicts[i]
+		if r.Kind == ResolveSplitEven && r.CandidateIDs != nil {
+			if err := validateSplitCandidates(cf.Candidates, r.CandidateIDs); err != nil {
+				return err
+			}
+		}
 		switch {
+		case r.Kind == ResolveGive && r.CandidateID != "":
+			return c.resolveCandidates(date, cf, snap, r)
 		case cf.Kind == model.ConflictOverlap && len(cf.EntryIDs) == 2:
 			return c.resolveOverlap(cf, r)
 		case len(cf.Candidates) > 0:
@@ -111,9 +117,34 @@ func (s *Service) ResolveConflict(ctx context.Context, date model.LocalDate, id 
 	})
 }
 
+// currentConflict finds the conflict in the day as recomputed inside the write transaction.
+func currentConflict(snap daymodel.Snapshot, id string) (model.Conflict, error) {
+	dm := engine.Propose(snap.Date, snap.Zone, snap.Inputs, snap.Settings)
+	for _, cf := range dm.Conflicts {
+		if cf.ID == id {
+			return cf, nil
+		}
+	}
+	return model.Conflict{}, &ConflictError{Reason: ConflictGone,
+		Message: "conflict " + id + " is no longer a conflict of " + snap.Date.String() + "; refetch the day"}
+}
+
 func partyGone(what string) error {
 	return &ConflictError{Reason: ConflictPartyGone,
 		Message: what + " is no longer a party of the conflict; refetch the day"}
+}
+
+// validateSplitCandidates compares the seen and current candidate IDs regardless of order.
+func validateSplitCandidates(candidates []model.ConflictCandidate, seen []string) error {
+	current := make([]string, 0, len(candidates))
+	for _, candidate := range candidates {
+		current = append(current, candidate.CandidateID)
+	}
+	slices.Sort(current)
+	if !slices.Equal(current, slices.Sorted(slices.Values(seen))) {
+		return &ConflictError{Reason: ConflictPartyGone, Message: "the conflict's candidates changed; refetch the day"}
+	}
+	return nil
 }
 
 // resolveOverlap trims the two overlapping entries of cf.
@@ -213,14 +244,10 @@ func (c *tx) resolveCandidates(date model.LocalDate, cf model.Conflict, snap day
 	n := len(cf.Candidates)
 	to := -1
 	if r.Kind == ResolveGive {
-		if r.Key == nil {
-			return invalid("key", "give needs the key of the candidate that gets the time")
-		}
-		switch to = findCandidate(cf.Candidates, *r.Key, r.RuleID); to {
-		case -1:
-			return partyGone("candidate " + keyText(*r.Key))
-		case -2:
-			return invalid("rule_id", "several candidates have that key; name the rule_id")
+		var err error
+		to, err = giveCandidate(cf.Candidates, r)
+		if err != nil {
+			return err
 		}
 	} else if n < 2 {
 		return invalid("resolution", "splitting needs at least two candidates")
@@ -268,6 +295,28 @@ func (c *tx) resolveCandidates(date model.LocalDate, cf model.Conflict, snap day
 		}
 	}
 	return nil
+}
+
+// giveCandidate selects against the current candidates in the resolve transaction.
+func giveCandidate(cands []model.ConflictCandidate, r Resolution) (int, error) {
+	if r.CandidateID != "" {
+		i := slices.IndexFunc(cands, func(c model.ConflictCandidate) bool { return c.CandidateID == r.CandidateID })
+		if i < 0 {
+			return -1, partyGone("candidate " + r.CandidateID)
+		}
+		return i, nil
+	}
+	if r.Key == nil {
+		return -1, invalid("candidate_id", "give needs the candidate_id or key of the candidate that gets the time")
+	}
+	i := findCandidate(cands, *r.Key, r.RuleID)
+	switch i {
+	case -1:
+		return -1, partyGone("candidate " + keyText(*r.Key))
+	case -2:
+		return -1, invalid("candidate_id", "several candidates match the legacy selector. Use candidate_id")
+	}
+	return i, nil
 }
 
 func keyText(k model.ProjectKey) string {

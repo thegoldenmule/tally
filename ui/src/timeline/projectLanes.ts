@@ -91,7 +91,7 @@ export function laneProjectName(lane: Pick<ActivityLane, 'key' | 'label' | 'repo
 
 /** The display name of a repo, like {@link laneProjectName}. */
 export function repoProjectName(repo: RepoRef): string {
-  if (repo.root && !repo.name) return baseName(repo.root)
+  if (repo.root && (isWorktree(repo.root) || !repo.name)) return projectNameOfPath(repo.root)
   return repo.name || repo.id
 }
 
@@ -100,7 +100,8 @@ export type CommitPlace = { group: string; name: string; root?: string }
 
 /**
  * The group a commit belongs to: the group of the Claude lane keyed by its repo id; else its
- * repo's main checkout folder. Undefined when the repo list does not have the
+ * repo's project folder (the root with any worktree suffix removed), which is the group of every
+ * Claude lane in that folder or its worktrees. Undefined when the repo list does not have the
  * repo (or cannot be read, or is still loading).
  */
 export function commitPlace(
@@ -111,7 +112,7 @@ export function commitPlace(
   const byKey = lanes.find((l) => l.key === c.repo_id)
   if (byKey) return { group: laneGroupKey(byKey), name: laneProjectName(byKey), root: laneRoot(byKey) && laneGroupKey(byKey) }
   const repo = repos?.find((r) => r.id === c.repo_id)
-  if (repo?.root) return { group: normPath(repo.root), name: repoProjectName(repo), root: normPath(repo.root) }
+  if (repo?.root) return { group: projectRoot(repo.root), name: repoProjectName(repo), root: projectRoot(repo.root) }
   if (repo) return { group: repo.id, name: repoProjectName(repo) }
   return undefined
 }

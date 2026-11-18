@@ -15,8 +15,11 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/pressly/goose/v3"
+
 	"github.com/thegoldenmule/tally/internal/events"
 	"github.com/thegoldenmule/tally/internal/projections"
+	"github.com/thegoldenmule/tally/internal/projections/repos"
 	"github.com/thegoldenmule/tally/internal/store"
 	"github.com/thegoldenmule/tally/internal/store/db"
 	"github.com/thegoldenmule/tally/internal/store/migrations"
@@ -731,5 +734,53 @@ func TestEnvelopeMapping(t *testing.T) {
 	}
 	if _, err := store.EnvelopeFromDB(db.Event{OccurredAt: "yesterday"}); err == nil {
 		t.Fatal("bad time accepted")
+	}
+}
+
+func TestWorktreeMigrationReplaysLinkHistory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tally.db")
+	opts := store.Options{Projections: registry(t, repos.New())}
+	d := openAt(t, path, opts)
+	from := time.Date(2026, 11, 18, 9, 0, 0, 0, time.UTC)
+	until := from.Add(time.Hour)
+	for _, payload := range []any{
+		events.RepoWorktreeLinkedV1{WorktreeRepoID: "wt", MainRepoID: "repo", CheckoutRoot: "/wt", MainRoot: "/repo", At: from},
+		events.RepoWorktreeUnlinkedV1{WorktreeRepoID: "wt", At: until},
+	} {
+		draft, err := events.NewDraft(events.RepoStream("wt"), payload, events.Meta{OccurredAt: from, Source: events.SourceGit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = d.Append(ctx, []events.Draft{draft}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := sql.Open("sqlite", store.DSN(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	p, err := goose.NewProvider(goose.DialectSQLite3, raw, migrations.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = p.DownTo(ctx, 11); err != nil {
+		t.Fatal(err)
+	}
+	var checkpoints int
+	if err := raw.QueryRow("SELECT count(*) FROM projection_checkpoints WHERE name='repos'").Scan(&checkpoints); err != nil || checkpoints != 0 {
+		t.Fatalf("repos checkpoint after downgrade: %d, %v", checkpoints, err)
+	}
+	d = openAt(t, path, store.Options{Projections: registry(t, repos.New())})
+	links, err := repos.LinksBetween(ctx, d.ReadDB(), from, until)
+	if err != nil || len(links) != 1 {
+		t.Fatalf("replayed links: %+v, %v", links, err)
+	}
+	link := links[0]
+	if link.MainRepoID != "repo" || link.MainRoot != "/repo" || link.CheckoutRoot != "/wt" || !link.From.Equal(from) || link.Until == nil || !link.Until.Equal(until) {
+		t.Fatalf("replayed link: %+v", link)
 	}
 }

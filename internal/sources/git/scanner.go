@@ -337,13 +337,9 @@ func (s *Scanner) scan(ctx context.Context, only []string) error {
 	if err != nil {
 		return err
 	}
-	current := make(map[string]db.WorktreeLink, len(links))
+	current := make(map[string]db.CurrentWorktreeLinksRow, len(links))
 	for _, l := range links {
 		current[l.WorktreeRepoID] = l
-	}
-	known := make(map[string]model.Repo, len(all))
-	for _, r := range all {
-		known[r.ID] = r
 	}
 	var errs []error
 	for _, r := range all {
@@ -356,11 +352,8 @@ func (s *Scanner) scan(ctx context.Context, only []string) error {
 		// A panic in one repo's scan (output that trips a parser bug) is
 		// recovered and recorded as that repo's error; the others go on.
 		err := safego.DoErr(s.opts.Logger, ServiceName, func() error {
-			target, changed, err := s.reconcileWorktree(ctx, r, current[r.ID], known)
-			if err != nil {
-				return err
-			}
-			return s.scanRepo(ctx, target, r, changed)
+			linkErr := s.reconcileWorktree(ctx, r, current[r.ID])
+			return errors.Join(linkErr, s.scanRepo(ctx, r))
 		})
 		if safego.IsPanic(err) {
 			s.setStatus(r, func(st *RepoStatus) { st.Skipped, st.Error = "", err.Error() })
@@ -401,16 +394,9 @@ func (s *Scanner) setStatus(r model.Repo, f func(*RepoStatus)) {
 	f(st)
 }
 
-func (s *Scanner) scanRepo(ctx context.Context, r, checkout model.Repo, changed bool) error {
-	if changed {
-		// Remember the full-lookback requirement through skipped and failed scans.
-		// A path can lose its link one scan before a replacement clone appears.
-		s.mu.Lock()
-		s.last[checkout.ID] = time.Time{}
-		s.mu.Unlock()
-	}
+func (s *Scanner) scanRepo(ctx context.Context, r model.Repo) error {
 	skip := func(reason string) error {
-		s.setStatus(checkout, func(st *RepoStatus) { st.Skipped, st.Error, st.Emails = reason, "", []string{} })
+		s.setStatus(r, func(st *RepoStatus) { st.Skipped, st.Error, st.Emails = reason, "", []string{} })
 		return nil
 	}
 	if r.Ignored {
@@ -419,13 +405,10 @@ func (s *Scanner) scanRepo(ctx context.Context, r, checkout model.Repo, changed 
 	if !safefile.LocalAbs(r.Root) {
 		return skip(SkipNotLocal)
 	}
-	if !scanRootExists(r.Root) {
+	if fi, err := os.Stat(r.Root); err != nil || !fi.IsDir() {
 		return skip(SkipMissing)
 	}
-	repoEmail := s.opts.RepoEmail(ctx, checkout.Root)
-	if repoEmail == "" {
-		repoEmail = checkout.UserEmail
-	}
+	repoEmail := s.opts.RepoEmail(ctx, r.Root)
 	if repoEmail == "" {
 		repoEmail = r.UserEmail
 	}
@@ -435,17 +418,16 @@ func (s *Scanner) scanRepo(ctx context.Context, r, checkout model.Repo, changed 
 	}
 	git, err := s.gitBinary()
 	if err != nil {
-		s.setStatus(checkout, func(st *RepoStatus) { st.Skipped, st.Error, st.Emails = "", err.Error(), emails })
+		s.setStatus(r, func(st *RepoStatus) { st.Skipped, st.Error, st.Emails = "", err.Error(), emails })
 		return err
 	}
 	start := s.opts.Now()
 	s.mu.Lock()
-	last, scanned := s.last[checkout.ID]
-	prev := s.emails[checkout.ID]
+	last, scanned := s.last[r.ID]
+	prev := s.emails[r.ID]
 	s.mu.Unlock()
 	since := start.Add(-s.opts.Lookback)
 	switch {
-	case scanned && last.IsZero(): // First successful scan after a link transition.
 	case scanned && grew(prev, emails):
 		// A new address may have authored commits before the last scan:
 		// look back the full window again.
@@ -461,15 +443,15 @@ func (s *Scanner) scanRepo(ctx context.Context, r, checkout model.Repo, changed 
 		err = s.append(ctx, r.ID, commits)
 	}
 	if err != nil {
-		s.setStatus(checkout, func(st *RepoStatus) { st.Skipped, st.Error, st.Emails = "", err.Error(), emails })
+		s.setStatus(r, func(st *RepoStatus) { st.Skipped, st.Error, st.Emails = "", err.Error(), emails })
 		return err
 	}
 	s.mu.Lock()
-	s.last[checkout.ID] = start
-	s.emails[checkout.ID] = emails
+	s.last[r.ID] = start
+	s.emails[r.ID] = emails
 	s.mu.Unlock()
 	at := start.UTC()
-	s.setStatus(checkout, func(st *RepoStatus) {
+	s.setStatus(r, func(st *RepoStatus) {
 		st.Skipped, st.Error, st.Emails, st.LastScan = "", "", emails, &at
 		st.Commits += len(commits)
 		st.Malformed += malformed

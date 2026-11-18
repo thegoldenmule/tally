@@ -151,10 +151,6 @@ func TreesMayBeMissing(cfg []byte) bool {
 // ([TreesMayBeMissing]). An unreadable config does not count.
 func NoFileNames(root string) bool {
 	cfg, err := ReadConfig(root)
-	if os.IsNotExist(err) && bareLayout(root) {
-		// A verified worktree can introduce a bare common to the scanner.
-		cfg, _, err = safefile.ReadHead(filepath.Join(root, "config"), ConfigLimit)
-	}
 	return err == nil && TreesMayBeMissing(cfg)
 }
 

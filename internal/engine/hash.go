@@ -21,7 +21,14 @@ func InputsHash(day model.LocalDate, tz *time.Location, in model.Inputs, s model
 	if tz == nil {
 		tz = time.UTC
 	}
-	return inputsHash(day, tz.String(), canonical(in), s)
+	in = canonical(in)
+	if len(in.WorktreeLinks) > 0 {
+		r := newRun(day, tz, in, s)
+		r.buildActivity()
+		r.selectWorktreeLinks(r.activityLanes())
+		in = r.in
+	}
+	return inputsHash(day, tz.String(), in, s)
 }
 
 // hashedSettings is model.Settings as the inputs hash sees it: without
@@ -165,7 +172,7 @@ func inputsHash(day model.LocalDate, tz string, in model.Inputs, s model.Setting
 	w.timep(in.ApprovedAt)
 	w.str(in.EntriesHash)
 	for _, l := range in.WorktreeLinks {
-		w.str(l.WorktreeRepoID, l.MainRepoID, l.CheckoutRoot)
+		w.str(l.WorktreeRepoID, l.MainRepoID, l.CheckoutRoot, l.MainRoot)
 		w.time(l.From)
 		w.timep(l.Until)
 	}

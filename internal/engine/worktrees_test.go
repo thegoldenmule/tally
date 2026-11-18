@@ -1,92 +1,146 @@
 package engine
 
 import (
-	"strings"
+	"reflect"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/thegoldenmule/tally/internal/model"
 )
 
-func TestWorktreeRulesAndConflictCandidates(t *testing.T) {
-	for _, root := range []string{apiNested, apiExternal, `C:\work\external`} {
-		t.Run(root, func(t *testing.T) {
-			const branch = "ui/wp3d-block-popovers"
-			day := model.MustParseLocalDate("2026-11-18")
-			at := ts3("2026-11-18T15:00:00Z")
-			end := at.Add(30 * time.Minute)
-			workID := model.RepoIDForRoot(root)
-			mainID := model.RepoIDForRoot(apiRoot)
-			turn := model.Turn{SessionID: "s", PromptID: "p", PromptAt: at, EndedAt: &end, Attended: true, Segments: []model.TurnSegment{{At: at, Cwd: root, RepoID: workID, RepoRoot: root, Branch: branch}}}
-			in := model.Inputs{Turns: []model.Turn{turn}, Repos: []model.Repo{{ID: mainID, Name: "tally", Root: apiRoot}, {ID: workID, Name: "feature", Root: root}},
-				WorktreeLinks: []model.WorktreeLink{{WorktreeRepoID: workID, MainRepoID: mainID, CheckoutRoot: root, From: at.Add(-time.Hour)}},
-				Rules:         []model.Rule{apiRule("a"), apiRule("b")}}
-			propose := func() model.DayModel { return Propose(day, time.UTC, in, model.DefaultSettings(model.UpdateSourceOff)) }
-			dm := propose()
-			if len(dm.Lanes.Agents) != 1 || dm.Lanes.Agents[0].Key != mainID {
-				t.Fatalf("lanes: %+v", dm.Lanes.Agents)
+func TestWorktreeFoldPreservesGoldenDays(t *testing.T) {
+	for _, day := range loadScenarios(t) {
+		t.Run(day.sc.Name, func(t *testing.T) {
+			in := day.in
+			in.WorktreeLinks = nil
+			propose := func() model.DayModel { return Propose(day.sc.Date, day.loc, in, day.settings) }
+			baseline := propose()
+			in.WorktreeLinks = []model.WorktreeLink{{WorktreeRepoID: "unused", MainRepoID: "parent", From: baseline.Start}}
+			if got := propose(); !reflect.DeepEqual(got, baseline) || InputsHash(day.sc.Date, day.loc, in, day.settings) != baseline.InputsHash {
+				t.Fatal("unrelated checkout invalidated day")
 			}
-			found := false
-			for _, c := range dm.Conflicts {
-				for _, cand := range c.Candidates {
-					found = true
-					if cand.Label != "tally · "+branch {
-						t.Fatalf("candidate %+v", cand)
-					}
-				}
+			if len(day.in.WorktreeLinks) == 0 {
+				return
 			}
-			if !found {
-				t.Fatal("missing main-repo rule tie")
-			}
-			for _, local := range []model.Rule{rule("checkout", 1, model.MatchRepo, workID, "local", ""), rule("path", 1, model.MatchDir, strings.ReplaceAll(root, `\`, "/"), "local", "")} {
-				in.Rules = append(in.Rules[:2], local)
-				got := propose()
-				for _, b := range got.Lanes.Agents[0].Blocks {
-					if b.RuleID != local.ID || b.CheckoutRoot != root {
-						t.Fatalf("checkout precedence/evidence: %+v", b)
-					}
-				}
-			}
-			for i := range in.Repos {
-				in.Repos[i].Ignored = true
-				if got := propose(); len(got.Lanes.Agents) != 0 || len(got.Proposals) != 0 || len(got.Conflicts) != 0 {
-					t.Fatalf("ignored %s: %+v", in.Repos[i].ID, got)
-				}
-				in.Repos[i].Ignored = false
-			}
-			in.Repos[0].Ignored = true
-			in.Interactions = []model.Interaction{{Kind: model.InteractionPrompt, At: at, SessionID: "s", RepoID: workID}}
-			in.Meetings = []model.CalendarOccurrence{{OccurrenceKey: "meeting", Title: "Design", Start: at, End: end}}
-			for _, c := range propose().Conflicts {
-				if c.Kind == model.ConflictMultitasking {
-					t.Fatal("ignored checkout prompt generated a meeting conflict")
-				}
-			}
-			in.Meetings = nil
-			in.Repos[0].Ignored = false
-			// A single turn crossing both boundaries belongs to three successive intervals.
-			from, until := at.Add(5*time.Minute), at.Add(20*time.Minute)
-			in.WorktreeLinks[0].From, in.WorktreeLinks[0].Until = from, &until
+			in.WorktreeLinks = day.in.WorktreeLinks
 			got := propose()
-			spans := 0
-			for _, l := range got.Lanes.Agents {
-				for _, b := range l.Blocks {
-					if b.Kind != model.ActivityTurn {
-						continue
-					}
-					spans++
-					if l.Key == mainID {
-						if !b.Start.Equal(from) || !b.End.Equal(until) {
-							t.Fatalf("main span: %+v", b)
-						}
-					} else if l.Key != workID || (b.End.After(from) && b.Start.Before(until)) {
-						t.Fatalf("checkout span: %+v", b)
-					}
-				}
+			if got.InputsHash == baseline.InputsHash || len(got.Lanes.Agents) != 1 || len(baseline.Lanes.Agents) != 3 {
+				t.Fatal("expected two linked checkouts to fold")
 			}
-			if spans != 3 {
-				t.Fatalf("got %d turn intervals", spans)
+			got.InputsHash = baseline.InputsHash
+			got.Lanes.Agents = baseline.Lanes.Agents
+			if !reflect.DeepEqual(got, baseline) {
+				t.Fatal("fold changed allocation, project mapping or supporting evidence")
 			}
 		})
+	}
+}
+
+func TestWorktreeFoldAcrossCapAndLinks(t *testing.T) {
+	s := reviewSettings()
+	s.MaxUnattendedTurn = model.Duration(30 * time.Minute)
+	turn := stopTurn("s", "p", apiExternal, "09:00:00", "09:50:00")
+	child := turn.Segments[0].RepoID
+	parent := model.RepoIDForRoot(apiRoot)
+	from, end := at("09:05:00"), at("09:20:00")
+	link := model.WorktreeLink{WorktreeRepoID: child, CheckoutRoot: apiExternal, MainRepoID: parent, MainRoot: apiRoot, From: from, Until: &end}
+	in := model.Inputs{Turns: []model.Turn{turn}, Rules: []model.Rule{apiRule("parent")}, Repos: []model.Repo{{ID: parent, Root: apiRoot, Ignored: true}}}
+	// The same SHA can be observed in both repositories. Its author time lies
+	// inside the link and must not redirect either observation.
+	for _, id := range []string{parent, child} {
+		in.Commits = append(in.Commits, model.Commit{RepoID: id, SHA: "abc", AuthorTime: from, Subject: "shared history"})
+	}
+	for _, rules := range [][]model.Rule{in.Rules, append(slices.Clone(in.Rules), rule("checkout", 1, model.MatchRepo, child, "project", ""))} {
+		in.Rules = rules
+		in.WorktreeLinks = nil
+		baseline := Propose(reviewDay, time.UTC, in, s)
+		in.WorktreeLinks = []model.WorktreeLink{link}
+		got := Propose(reviewDay, time.UTC, in, s)
+		if !reflect.DeepEqual(baseline.Proposals, got.Proposals) || !reflect.DeepEqual(baseline.Conflicts, got.Conflicts) || !slices.ContainsFunc(got.Conflicts, func(c model.Conflict) bool { return c.Kind == model.ConflictUnattendedCap }) {
+			t.Fatal("link changed proposals or unattended-cap conflict")
+		}
+		if !reflect.DeepEqual(got.Lanes.Commits, baseline.Lanes.Commits) {
+			t.Fatalf("commit ownership changed: %+v", got.Lanes.Commits)
+		}
+		if len(got.Lanes.Agents) != 2 {
+			t.Fatalf("expected checkout and parent lanes: %+v", got.Lanes.Agents)
+		}
+		for _, lane := range got.Lanes.Agents {
+			for _, block := range lane.Blocks {
+				if lane.Key == parent {
+					if !block.Start.Equal(from) || !block.End.Equal(end) || block.CheckoutRepoID != child || block.CheckoutRoot != apiExternal || block.Branch != turn.Segments[0].Branch {
+						t.Fatalf("linked block %+v", block)
+					}
+				} else if block.End.After(from) && block.Start.Before(end) {
+					t.Fatalf("checkout includes linked time: %+v", block)
+				}
+			}
+		}
+		zone := time.FixedZone("recorded", -6*60*60)
+		localEnd := end.In(zone)
+		in.WorktreeLinks[0].From = from.In(zone)
+		in.WorktreeLinks[0].Until = &localEnd
+		if other := Propose(reviewDay, time.UTC, in, s); !reflect.DeepEqual(got, other) {
+			t.Fatal("link timestamp location changed replay")
+		}
+		in.WorktreeLinks[0].From = at("10:00:00")
+		in.WorktreeLinks[0].Until = nil
+		if InputsHash(reviewDay, time.UTC, in, s) != baseline.InputsHash {
+			t.Fatal("non-overlapping link on active checkout changed hash")
+		}
+	}
+}
+
+func TestWorktreeMultitaskingCandidateIdentity(t *testing.T) {
+	s := reviewSettings()
+	s.LeadIn, s.TailAfterStop = 0, 0
+	var turns []model.Turn
+	for i, root := range []string{apiRoot, apiNested, apiExternal} {
+		t := stopTurn(root, "p", root, []string{"09:00:00", "09:05:00", "09:10:00"}[i], []string{"09:05:00", "09:10:00", "09:15:00"}[i])
+		t.Segments[0].Branch = []string{"main", "nested", "external"}[i]
+		turns = append(turns, t)
+	}
+	in := model.Inputs{Turns: turns, Meetings: []model.CalendarOccurrence{{OccurrenceKey: "sync", Start: at("09:00:00"), End: at("09:15:00")}}}
+	parent := turns[0].Segments[0].RepoID
+	for _, turn := range turns[1:] {
+		seg := turn.Segments[0]
+		in.WorktreeLinks = append(in.WorktreeLinks, model.WorktreeLink{MainRepoID: parent, MainRoot: apiRoot, WorktreeRepoID: seg.RepoID, CheckoutRoot: seg.RepoRoot, From: at("08:00:00")})
+	}
+	check := func(branch string) {
+		t.Helper()
+		for _, c := range Propose(reviewDay, time.UTC, in, s).Conflicts {
+			if c.Kind != model.ConflictMultitasking {
+				continue
+			}
+			if len(c.Candidates) != 2 {
+				t.Fatalf("expected one coding candidate: %+v", c.Candidates)
+			}
+			coding := c.Candidates[1]
+			want := candidateID(c.Kind, coding.Key, string(model.EvidenceTurn), "", cleanSlash(apiRoot), branch)
+			if coding.Seconds != 900 || len(coding.Refs) != 3 || coding.CandidateID != want {
+				t.Fatalf("merged candidate %+v", coding)
+			}
+			return
+		}
+		t.Fatal("no multitasking conflict")
+	}
+	check("")
+	for i := range in.Turns {
+		in.Turns[i].Segments[0].Branch = "main"
+	}
+	check("main")
+}
+
+func TestDayHashIgnoresPaddingAndCommitOnlyWorktrees(t *testing.T) {
+	s := reviewSettings()
+	turn := stopTurn("s", "p", apiExternal, "23:50:00", "23:55:00")
+	id := turn.Segments[0].RepoID
+	day := reviewDay.AddDays(1)
+	in := model.Inputs{Turns: []model.Turn{turn}, Commits: []model.Commit{{RepoID: id, SHA: "sha", AuthorTime: at("00:05:00").AddDate(0, 0, 1)}}}
+	baseline := InputsHash(day, time.UTC, in, s)
+	in.WorktreeLinks = []model.WorktreeLink{{WorktreeRepoID: id, MainRepoID: "parent", From: at("23:30:00")}}
+	if got := Propose(day, time.UTC, in, s); len(got.Lanes.Agents) != 0 || len(got.Lanes.Commits) != 1 || got.InputsHash != baseline || InputsHash(day, time.UTC, in, s) != baseline {
+		t.Fatalf("link affected a day with only commit evidence: %+v", got.Lanes)
 	}
 }

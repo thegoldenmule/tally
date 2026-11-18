@@ -19,12 +19,15 @@ const meetingTemplate = "{title}"
 
 // itemLabel is the evidence caption of an item: "repo · branch" for a turn,
 // the title for a meeting.
-func (r *run) itemLabel(it *item) string {
+func (r *run) itemLabel(it *item, link *model.WorktreeLink) string {
 	if it.kind == model.EvidenceMeeting {
 		return r.meetings[it.meet].occ.Title
 	}
 	seg := r.pieces[r.att[it.att].piece].seg
 	name := r.repoName(seg)
+	if link != nil {
+		name = r.parentLane(link).Label
+	}
 	if seg.Branch != "" {
 		return name + " · " + seg.Branch
 	}
@@ -109,7 +112,7 @@ func (r *run) proposal(p *prop) model.Proposal {
 		return cmp.Or(cmp.Compare(b.Seconds, a.Seconds), cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Ref, b.Ref))
 	})
 	var commits []model.Commit
-	for _, c := range r.commits {
+	for _, c := range r.in.Commits {
 		if repoIDs[c.RepoID] && !c.AuthorTime.Before(p.iv.Start) && c.AuthorTime.Before(p.iv.End) {
 			commits = append(commits, c)
 			out.Evidence = append(out.Evidence, model.Evidence{Kind: model.EvidenceCommit, Ref: c.SHA, Seconds: 0, Label: c.Subject})

@@ -10,18 +10,29 @@ import (
 )
 
 const currentWorktreeLinks = `-- name: CurrentWorktreeLinks :many
-SELECT seq, worktree_repo_id, main_repo_id, checkout_root, valid_from, valid_until FROM worktree_links WHERE valid_until = '' ORDER BY worktree_repo_id
+SELECT worktree_links.seq, worktree_links.worktree_repo_id, worktree_links.main_repo_id, worktree_links.checkout_root, worktree_links.valid_from, worktree_links.valid_until, CAST(coalesce(json_extract(events.data, '$.main_root'), '') AS TEXT) AS main_root
+FROM worktree_links JOIN events USING (seq) WHERE valid_until = '' ORDER BY worktree_repo_id
 `
 
-func (q *Queries) CurrentWorktreeLinks(ctx context.Context) ([]WorktreeLink, error) {
+type CurrentWorktreeLinksRow struct {
+	Seq            int64
+	WorktreeRepoID string
+	MainRepoID     string
+	CheckoutRoot   string
+	ValidFrom      string
+	ValidUntil     string
+	MainRoot       string
+}
+
+func (q *Queries) CurrentWorktreeLinks(ctx context.Context) ([]CurrentWorktreeLinksRow, error) {
 	rows, err := q.db.QueryContext(ctx, currentWorktreeLinks)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []WorktreeLink
+	var items []CurrentWorktreeLinksRow
 	for rows.Next() {
-		var i WorktreeLink
+		var i CurrentWorktreeLinksRow
 		if err := rows.Scan(
 			&i.Seq,
 			&i.WorktreeRepoID,
@@ -29,6 +40,7 @@ func (q *Queries) CurrentWorktreeLinks(ctx context.Context) ([]WorktreeLink, err
 			&i.CheckoutRoot,
 			&i.ValidFrom,
 			&i.ValidUntil,
+			&i.MainRoot,
 		); err != nil {
 			return nil, err
 		}
@@ -83,7 +95,8 @@ func (q *Queries) StartWorktreeLink(ctx context.Context, arg StartWorktreeLinkPa
 }
 
 const worktreeLinksBetween = `-- name: WorktreeLinksBetween :many
-SELECT seq, worktree_repo_id, main_repo_id, checkout_root, valid_from, valid_until FROM worktree_links
+SELECT worktree_links.seq, worktree_links.worktree_repo_id, worktree_links.main_repo_id, worktree_links.checkout_root, worktree_links.valid_from, worktree_links.valid_until, CAST(coalesce(json_extract(events.data, '$.main_root'), '') AS TEXT) AS main_root
+FROM worktree_links JOIN events USING (seq)
 WHERE valid_from < ?1 AND (valid_until = '' OR valid_until > ?2)
 ORDER BY worktree_repo_id, valid_from, seq
 `
@@ -93,15 +106,25 @@ type WorktreeLinksBetweenParams struct {
 	FromAt string
 }
 
-func (q *Queries) WorktreeLinksBetween(ctx context.Context, arg WorktreeLinksBetweenParams) ([]WorktreeLink, error) {
+type WorktreeLinksBetweenRow struct {
+	Seq            int64
+	WorktreeRepoID string
+	MainRepoID     string
+	CheckoutRoot   string
+	ValidFrom      string
+	ValidUntil     string
+	MainRoot       string
+}
+
+func (q *Queries) WorktreeLinksBetween(ctx context.Context, arg WorktreeLinksBetweenParams) ([]WorktreeLinksBetweenRow, error) {
 	rows, err := q.db.QueryContext(ctx, worktreeLinksBetween, arg.ToAt, arg.FromAt)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []WorktreeLink
+	var items []WorktreeLinksBetweenRow
 	for rows.Next() {
-		var i WorktreeLink
+		var i WorktreeLinksBetweenRow
 		if err := rows.Scan(
 			&i.Seq,
 			&i.WorktreeRepoID,
@@ -109,6 +132,7 @@ func (q *Queries) WorktreeLinksBetween(ctx context.Context, arg WorktreeLinksBet
 			&i.CheckoutRoot,
 			&i.ValidFrom,
 			&i.ValidUntil,
+			&i.MainRoot,
 		); err != nil {
 			return nil, err
 		}

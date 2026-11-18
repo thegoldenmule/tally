@@ -27,15 +27,25 @@ func (r *run) addConflict(d conflictDraft) {
 	c.EntryIDs = sortedSet(c.EntryIDs)
 	c.SessionIDs = sortedSet(c.SessionIDs)
 	c.OccurrenceKeys = sortedSet(c.OccurrenceKeys)
-	if c.Candidates == nil {
-		c.Candidates = []model.ConflictCandidate{}
-	}
 	refs := slices.Concat(d.refs, c.EntryIDs, c.SessionIDs, c.OccurrenceKeys)
 	for _, cand := range c.Candidates {
 		refs = append(refs, "key:"+keyString(cand.Key))
 	}
 	c.ID = ConflictID(c.Kind, c.Start, c.End, refs)
+	// Persisted ignores include every distinct project key, even when its
+	// coverage rounds to zero. Only positive-weight candidates are actionable.
+	c.Candidates = slices.DeleteFunc(c.Candidates, func(p model.ConflictCandidate) bool { return p.Seconds == 0 })
+	if c.Candidates == nil {
+		c.Candidates = []model.ConflictCandidate{}
+	}
 	r.drafts = append(r.drafts, d)
+}
+
+// candidateID identifies a claim by its provenance. Coverage and display
+// labels can change without changing which party the user is choosing.
+func candidateID(kind model.ConflictKind, key model.ProjectKey, provenance ...string) string {
+	parts := []string{"tally/conflict-candidate/v1", string(kind), key.ProjectID, key.TaskID, boolStr(key.Billable)}
+	return "cc-" + hashParts(append(parts, provenance...)...)
 }
 
 // candidateAcc accumulates one key's claim inside a conflict range.
@@ -55,7 +65,7 @@ func newAcc(key int) *candidateAcc {
 		sessions: map[string]bool{}, occs: map[string]bool{}}
 }
 
-func (a *candidateAcc) add(r *run, it *item, units int64) {
+func (a *candidateAcc) add(r *run, it *item, iv intervals.Interval, units int64) {
 	if it.kind == model.EvidenceMeeting {
 		a.meet += units
 		a.occs[it.ref] = true
@@ -65,7 +75,14 @@ func (a *candidateAcc) add(r *run, it *item, units int64) {
 	}
 	a.refs[it.ref] = true
 	a.ruleUnit[it.m.ruleID] += units
-	a.labels[r.itemLabel(it)] += units
+	if it.kind == model.EvidenceMeeting {
+		a.labels[r.itemLabel(it, nil)] += units
+	} else {
+		repo := r.pieces[r.att[it.att].piece].seg.RepoID
+		for span, link := range r.displaySpans(repo, iv) {
+			a.labels[r.itemLabel(it, link)] += int64(intervals.Len(span)) * it.w
+		}
+	}
 }
 
 func (a *candidateAcc) candidate(r *run) model.ConflictCandidate {
@@ -73,13 +90,25 @@ func (a *candidateAcc) candidate(r *run) model.ConflictCandidate {
 	if a.meet > a.turn {
 		src = model.EvidenceMeeting
 	}
+	// A fragmented candidate is a whole key. Its dominant rule and source
+	// can change as the same evidence gets different weights.
+	key := r.keys[a.key]
+	provenance := make([]string, 0, len(a.ruleUnit)+len(a.occs))
+	for rule := range a.ruleUnit {
+		provenance = append(provenance, "rule:"+rule)
+	}
+	slices.Sort(provenance)
+	for _, ref := range sortedKeys(a.occs) {
+		provenance = append(provenance, "meeting:"+ref)
+	}
 	return model.ConflictCandidate{
-		Key:     r.keys[a.key],
-		RuleID:  topString(a.ruleUnit),
-		Source:  src,
-		Refs:    sortedKeys(a.refs),
-		Seconds: secondsOf(a.turn + a.meet),
-		Label:   topString(a.labels),
+		CandidateID: candidateID(model.ConflictFragmented, key, provenance...),
+		Key:         key,
+		RuleID:      topString(a.ruleUnit),
+		Source:      src,
+		Refs:        sortedKeys(a.refs),
+		Seconds:     secondsOf(a.turn + a.meet),
+		Label:       topString(a.labels),
 	}
 }
 
@@ -110,10 +139,22 @@ func sortCandidates(cs []model.ConflictCandidate) {
 }
 
 // tieCandidates turns a rule tie into candidates, one per tied rule.
-func (r *run) tieCandidates(tie []*model.Rule, refs []string, seconds int64, src model.EvidenceKind, label string) []model.ConflictCandidate {
+func (r *run) tieCandidates(kind model.ConflictKind, tie []*model.Rule, refs []string, seconds int64, src model.EvidenceKind, label string) []model.ConflictCandidate {
+	// One rule can appear in multiple tie groups within a proposal.
+	group := make([]string, 0, len(tie)+1)
+	for _, rule := range tie {
+		group = append(group, rule.ID)
+	}
+	slices.Sort(group)
+	if src == model.EvidenceMeeting {
+		group = append(group, refs...)
+	}
+	refs = sortedSet(refs)
 	out := make([]model.ConflictCandidate, 0, len(tie))
 	for _, rule := range tie {
-		out = append(out, model.ConflictCandidate{Key: r.ruleKey(rule), RuleID: rule.ID, Source: src, Refs: sortedSet(refs), Seconds: seconds, Label: label})
+		key := r.ruleKey(rule)
+		id := candidateID(kind, key, append([]string{string(src), rule.ID}, group...)...)
+		out = append(out, model.ConflictCandidate{CandidateID: id, Key: key, RuleID: rule.ID, Source: src, Refs: refs, Seconds: seconds, Label: label})
 	}
 	slices.SortFunc(out, func(a, b model.ConflictCandidate) int { return cmp.Compare(a.RuleID, b.RuleID) })
 	return out
@@ -204,14 +245,17 @@ func (r *run) multitasking() {
 			continue
 		}
 		cands := []model.ConflictCandidate{{
-			Key: mi.m.key, RuleID: mi.m.ruleID, Source: model.EvidenceMeeting, Refs: []string{mi.occ.OccurrenceKey},
+			CandidateID: candidateID(model.ConflictMultitasking, mi.m.key, string(model.EvidenceMeeting), mi.m.ruleID, mi.occ.OccurrenceKey),
+			Key:         mi.m.key, RuleID: mi.m.ruleID, Source: model.EvidenceMeeting, Refs: []string{mi.occ.OccurrenceKey},
 			Seconds: int64(intervals.Total(free) / time.Second), Label: mi.occ.Title,
 		}}
 		sessions := slices.Clone(mi.prompts)
 		for _, cl := range r.claims[j] {
 			refs := sortedKeys(cl.refs)
 			sessions = append(sessions, sortedKeys(cl.sessions)...)
-			cands = append(cands, model.ConflictCandidate{Key: r.keys[cl.key], RuleID: cl.m.ruleID, Source: model.EvidenceTurn,
+			key := r.keys[cl.key]
+			id := candidateID(model.ConflictMultitasking, key, string(model.EvidenceTurn), cl.ruleID, cl.root, cl.branch)
+			cands = append(cands, model.ConflictCandidate{CandidateID: id, Key: key, RuleID: cl.ruleID, Source: model.EvidenceTurn,
 				Refs: refs, Seconds: secondsOf(cl.units), Label: cl.label})
 		}
 		sortCandidates(cands[1:])
@@ -317,7 +361,7 @@ func (r *run) fragmented() {
 					if accs[it.key] == nil {
 						accs[it.key] = newAcc(it.key)
 					}
-					accs[it.key].add(r, it, ct.units)
+					accs[it.key].add(r, it, intervals.Clip(it.iv, s.iv), ct.units)
 				}
 			}
 		}
@@ -461,7 +505,11 @@ func (r *run) needsProject() {
 				tieRefs[k] = append(tieRefs[k], it.ref)
 				tieUnits[k] += u
 				if tieLabel[k] == "" {
-					tieLabel[k] = r.itemLabel(it)
+					repo := r.pieces[r.att[it.att].piece].seg.RepoID
+					for _, link := range r.displaySpans(repo, intervals.Clip(it.iv, p.iv)) {
+						tieLabel[k] = r.itemLabel(it, link)
+						break
+					}
 				}
 			}
 		}
@@ -479,7 +527,7 @@ func (r *run) needsProject() {
 			}
 			slices.Sort(details)
 			for _, k := range details {
-				d.c.Candidates = append(d.c.Candidates, r.tieCandidates(ties[k], tieRefs[k], secondsOf(tieUnits[k]), model.EvidenceTurn, tieLabel[k])...)
+				d.c.Candidates = append(d.c.Candidates, r.tieCandidates(d.c.Kind, ties[k], tieRefs[k], secondsOf(tieUnits[k]), model.EvidenceTurn, tieLabel[k])...)
 			}
 			d.c.Detail = strings.Join(details, "; ")
 		}
@@ -499,7 +547,7 @@ func (r *run) meetingUnmapped() {
 			OccurrenceKeys: []string{mi.occ.OccurrenceKey}, Detail: "No rule maps this meeting to a project",
 		}}
 		if len(mi.m.tie) > 0 {
-			d.c.Candidates = r.tieCandidates(mi.m.tie, []string{mi.occ.OccurrenceKey},
+			d.c.Candidates = r.tieCandidates(d.c.Kind, mi.m.tie, []string{mi.occ.OccurrenceKey},
 				int64(intervals.Len(mi.inDay)/time.Second), model.EvidenceMeeting, mi.occ.Title)
 			d.c.Detail = tieDetail(mi.m.tie)
 		}

@@ -234,6 +234,7 @@
       "occurrence_keys": [],
       "candidates": [
         {
+          "candidate_id": "cc-c7417061f443818167f235c8b45de0de",
           "key": {
             "project_id": "prj-acme-api",
             "billable": true
@@ -247,6 +248,7 @@
           "label": "acme-api · feature/ABC-123"
         },
         {
+          "candidate_id": "cc-30b786c6cc5cc17ea475045cdacf4190",
           "key": {
             "project_id": "prj-acme-api",
             "task_id": "tsk-acme-api-dev",

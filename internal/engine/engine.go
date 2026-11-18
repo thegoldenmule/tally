@@ -59,10 +59,9 @@ type run struct {
 	in     model.Inputs
 	grid   int
 
+	links    map[string][]model.WorktreeLink
 	rules    []compiledRule
 	mapCache map[string]*mapping
-	links    map[string][]model.WorktreeLink
-	commits  []model.Commit
 	repos    map[string]model.Repo
 	projects map[string]model.Project
 	tasks    map[string]model.Task
@@ -107,6 +106,31 @@ type run struct {
 // idle_threshold on either side (see [model.Inputs]); items outside the
 // day only influence it through turn closing and bridging.
 func Propose(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Settings) model.DayModel {
+	r := newRun(day, tz, canonical(in), s)
+	r.buildActivity()
+	lanes := r.activityLanes()
+	r.selectWorktreeLinks(lanes)
+	for _, e := range r.in.Entries {
+		if intervals.Overlaps(intervals.New(e.Start, e.End), r.bounds) {
+			r.dayEntries = append(r.dayEntries, e)
+		}
+	}
+	for _, g := range r.in.GapMarks {
+		if intervals.Overlaps(intervals.New(g.Start, g.End), r.bounds) {
+			r.dayGapMarks = append(r.dayGapMarks, g)
+		}
+	}
+
+	r.buildMeetings()  // step 4 qualification (and step 5 for meetings)
+	r.buildItems()     // steps 4 and 6
+	r.buildCells()     // step 7
+	r.buildProposals() // step 8
+	r.buildConflicts() // step 10 (needs the surviving proposals)
+	return r.model(lanes)
+}
+
+// newRun takes canonical inputs.
+func newRun(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Settings) *run {
 	if tz == nil {
 		tz = time.UTC
 	}
@@ -115,7 +139,7 @@ func Propose(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Se
 		loc:      tz,
 		bounds:   intervals.DayBounds(day, tz),
 		s:        s,
-		in:       canonical(in),
+		in:       in,
 		grid:     s.GridMinutes,
 		mapCache: map[string]*mapping{},
 		repos:    map[string]model.Repo{},
@@ -133,24 +157,6 @@ func Propose(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Se
 	for _, repo := range r.in.Repos {
 		r.repos[repo.ID] = repo
 	}
-	r.links = make(map[string][]model.WorktreeLink)
-	for _, l := range r.in.WorktreeLinks {
-		r.links[l.WorktreeRepoID] = append(r.links[l.WorktreeRepoID], l)
-	}
-	seenCommits := map[[2]string]bool{}
-	for _, c := range r.in.Commits {
-		if r.repos[c.RepoID].Ignored {
-			continue
-		}
-		if l := r.linkAt(c.RepoID, c.AuthorTime); l != nil {
-			c.RepoID = l.MainRepoID
-		}
-		key := [2]string{c.RepoID, c.SHA}
-		if !r.repos[c.RepoID].Ignored && !seenCommits[key] {
-			r.commits = append(r.commits, c)
-			seenCommits[key] = true
-		}
-	}
 	for _, p := range r.in.Catalog.Projects {
 		r.projects[p.ID] = p
 	}
@@ -158,42 +164,29 @@ func Propose(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Se
 		r.tasks[t.ID] = t
 	}
 	r.rules = compileRules(r.in.Rules)
-	for _, e := range r.in.Entries {
-		if intervals.Overlaps(intervals.New(e.Start, e.End), r.bounds) {
-			r.dayEntries = append(r.dayEntries, e)
-		}
-	}
-	for _, g := range r.in.GapMarks {
-		if intervals.Overlaps(intervals.New(g.Start, g.End), r.bounds) {
-			r.dayGapMarks = append(r.dayGapMarks, g)
-		}
-	}
+	return r
+}
 
+func (r *run) buildActivity() {
 	r.indexSessions()
-	r.buildTurns()     // step 1 (and step 5 for activity)
-	r.buildAttention() // steps 2–3
-	r.buildMeetings()  // step 4 qualification (and step 5 for meetings)
-	r.buildItems()     // steps 4 and 6
-	r.buildCells()     // step 7
-	r.buildProposals() // step 8
-	r.buildConflicts() // step 10 (needs the surviving proposals)
-	return r.model(inputsHash(day, tz.String(), r.in, s))
+	r.buildTurns()
+	r.buildAttention()
 }
 
 // model assembles the DayModel.
-func (r *run) model(hash string) model.DayModel {
+func (r *run) model(lanes map[string]*model.ActivityLane) model.DayModel {
 	dm := model.DayModel{
 		Date:                 r.day,
 		Timezone:             r.loc.String(),
 		Start:                r.bounds.Start,
 		End:                  r.bounds.End,
 		EngineVersion:        Version,
-		InputsHash:           hash,
+		InputsHash:           inputsHash(r.day, r.loc.String(), r.in, r.s),
 		Status:               r.in.Status,
 		ApprovedAt:           r.in.ApprovedAt,
 		EntriesHash:          r.in.EntriesHash,
 		WorkHours:            r.workHours(),
-		Lanes:                r.lanes(),
+		Lanes:                r.lanes(lanes),
 		Proposals:            make([]model.Proposal, 0, len(r.props)),
 		Entries:              nonNil(r.dayEntries),
 		GapMarks:             nonNil(r.dayGapMarks),
@@ -293,7 +286,7 @@ func (r *run) totals(dm model.DayModel) model.Totals {
 }
 
 // lanes builds the evidence lanes (PLAN.md §8.2).
-func (r *run) lanes() model.Lanes {
+func (r *run) lanes(lanes map[string]*model.ActivityLane) model.Lanes {
 	l := model.Lanes{Calendar: []model.MeetingBlock{}, Agents: []model.ActivityLane{}, Commits: []model.CommitMarker{}}
 	for _, mi := range r.meetings {
 		o := mi.occ
@@ -307,6 +300,32 @@ func (r *run) lanes() model.Lanes {
 		})
 	}
 
+	lanes = r.foldLanes(lanes)
+	keys := make([]string, 0, len(lanes))
+	for k := range lanes {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		ln := lanes[k]
+		slices.SortStableFunc(ln.Blocks, func(a, b model.ActivityBlock) int {
+			return cmp.Or(cmp.Compare(a.Kind, b.Kind), a.Start.Compare(b.Start), a.End.Compare(b.End),
+				cmp.Compare(a.SessionID, b.SessionID), cmp.Compare(a.PromptID, b.PromptID))
+		})
+		l.Agents = append(l.Agents, *ln)
+	}
+	for _, c := range r.in.Commits {
+		if c.RepoID != "" && r.repos[c.RepoID].Ignored {
+			continue
+		}
+		if !c.AuthorTime.Before(r.bounds.Start) && c.AuthorTime.Before(r.bounds.End) {
+			l.Commits = append(l.Commits, model.CommitMarker{RepoID: c.RepoID, SHA: c.SHA, At: c.AuthorTime, Subject: c.Subject})
+		}
+	}
+	return l
+}
+
+func (r *run) activityLanes() map[string]*model.ActivityLane {
 	lanes := map[string]*model.ActivityLane{}
 	sizes := map[string]int{} // block capacity per lane: attention segments + turn segments
 	for _, a := range r.att {
@@ -319,11 +338,7 @@ func (r *run) lanes() model.Lanes {
 	}
 	lane := func(p *piece) *model.ActivityLane {
 		if lanes[p.lane] == nil {
-			root := p.seg.RepoRoot
-			if p.seg.checkoutID != "" {
-				root = r.repos[p.seg.RepoID].Root
-			}
-			lanes[p.lane] = &model.ActivityLane{Key: p.lane, Label: r.laneLabel(p.lane, p.seg), RepoRoot: root,
+			lanes[p.lane] = &model.ActivityLane{Key: p.lane, Label: r.laneLabel(p.lane, p.seg), RepoRoot: p.seg.RepoRoot,
 				Blocks: make([]model.ActivityBlock, 0, sizes[p.lane])}
 		}
 		return lanes[p.lane]
@@ -334,7 +349,7 @@ func (r *run) lanes() model.Lanes {
 		segs := ti.segs
 		for j := range segs {
 			seg := &segs[j]
-			if r.ignored(seg) {
+			if seg.RepoID != "" && r.repos[seg.RepoID].Ignored {
 				continue
 			}
 			s, e := ti.own.Start, ti.own.End
@@ -349,28 +364,27 @@ func (r *run) lanes() model.Lanes {
 				continue
 			}
 			m := ti.maps[j]
-			checkout := checkoutRoot(seg)
 			ln := lane(&piece{lane: laneOf(seg), seg: seg})
 			if n := len(ln.Blocks); n > 0 {
 				b := &ln.Blocks[n-1]
 				if b.Kind == model.ActivityTurn && b.PromptID == ti.t.PromptID && b.SessionID == ti.t.SessionID &&
-					b.End.Equal(iv.Start) && b.Branch == seg.Branch && b.CheckoutRoot == checkout && b.Key == m.key && b.RuleID == m.ruleID {
+					b.End.Equal(iv.Start) && b.Branch == seg.Branch && b.Key == m.key && b.RuleID == m.ruleID {
 					b.End = iv.End
 					continue
 				}
 			}
 			ln.Blocks = append(ln.Blocks, model.ActivityBlock{
 				Kind: model.ActivityTurn, SessionID: ti.t.SessionID, Agent: ti.t.Agent.OrClaude(), PromptID: ti.t.PromptID,
-				Start: iv.Start, End: iv.End, Branch: seg.Branch, CheckoutRoot: checkout, Capped: ti.capped, Weight: 1, Key: m.key, RuleID: m.ruleID,
+				Start: iv.Start, End: iv.End, Branch: seg.Branch, Capped: ti.capped, Weight: 1, Key: m.key, RuleID: m.ruleID,
 			})
 		}
 	}
 	// Attention blocks: the post-sweep, post-suspend attention per key.
 	type attKey struct {
-		lane, session, branch, ruleID, checkout string
-		agent                                   model.Agent
-		key                                     model.ProjectKey
-		w                                       int64
+		lane, session, branch, ruleID string
+		agent                         model.Agent
+		key                           model.ProjectKey
+		w                             int64
 	}
 	last := map[attKey]int{}
 	for _, a := range r.att {
@@ -381,35 +395,16 @@ func (r *run) lanes() model.Lanes {
 		p := &r.pieces[a.piece]
 		ln := lane(p)
 		agent := r.turns[p.turn].t.Agent.OrClaude()
-		checkout := checkoutRoot(p.seg)
-		k := attKey{p.lane, p.session, p.seg.Branch, p.m.ruleID, checkout, agent, p.m.key, a.w}
+		k := attKey{p.lane, p.session, p.seg.Branch, p.m.ruleID, agent, p.m.key, a.w}
 		if j, ok := last[k]; ok && ln.Blocks[j].End.Equal(iv.Start) {
 			ln.Blocks[j].End = iv.End
 			continue
 		}
 		last[k] = len(ln.Blocks)
 		ln.Blocks = append(ln.Blocks, model.ActivityBlock{
-			Kind: model.ActivityAttention, SessionID: p.session, Agent: agent, Start: iv.Start, End: iv.End, Branch: p.seg.Branch, CheckoutRoot: checkout,
+			Kind: model.ActivityAttention, SessionID: p.session, Agent: agent, Start: iv.Start, End: iv.End, Branch: p.seg.Branch,
 			Capped: r.turns[p.turn].capped, Weight: float64(a.w) / float64(fullWeight), Key: p.m.key, RuleID: p.m.ruleID,
 		})
 	}
-	keys := make([]string, 0, len(lanes))
-	for k := range lanes {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	for _, k := range keys {
-		ln := lanes[k]
-		slices.SortStableFunc(ln.Blocks, func(a, b model.ActivityBlock) int {
-			return cmp.Or(cmp.Compare(a.Kind, b.Kind), a.Start.Compare(b.Start), a.End.Compare(b.End),
-				cmp.Compare(a.SessionID, b.SessionID), cmp.Compare(a.PromptID, b.PromptID))
-		})
-		l.Agents = append(l.Agents, *ln)
-	}
-	for _, c := range r.commits {
-		if !c.AuthorTime.Before(r.bounds.Start) && c.AuthorTime.Before(r.bounds.End) {
-			l.Commits = append(l.Commits, model.CommitMarker{RepoID: c.RepoID, SHA: c.SHA, At: c.AuthorTime, Subject: c.Subject})
-		}
-	}
-	return l
+	return lanes
 }

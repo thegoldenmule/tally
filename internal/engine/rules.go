@@ -2,6 +2,7 @@ package engine
 
 import (
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -13,6 +14,8 @@ import (
 type mapping struct {
 	key    model.ProjectKey
 	ruleID string
+	// root and branch group coding claims after cwd and file rules have matched.
+	root, branch string
 	// tpl is the matching rule's description_template, if any.
 	tpl string
 	// tie lists the enabled rules that share the highest matching priority
@@ -104,15 +107,7 @@ func cleanSlash(p string) string {
 	if p == "" {
 		return ""
 	}
-	// Interpret recorded Windows paths consistently on replay hosts.
-	if windowsPath(p) {
-		p = strings.ReplaceAll(p, `\`, "/")
-	}
-	return path.Clean(p)
-}
-
-func windowsPath(p string) bool {
-	return (len(p) >= 3 && p[1] == ':' && (p[2] == '/' || p[2] == '\\')) || strings.HasPrefix(p, `\\`)
+	return filepath.ToSlash(filepath.Clean(p))
 }
 
 // atOrBelow reports whether p is dir or inside it (both cleaned, slash-separated).
@@ -145,10 +140,6 @@ func (c *compiledRule) matches(s *subject) bool {
 		}
 		root := cleanSlash(s.repoRoot)
 		for _, p := range s.paths {
-			// Relative tool paths inherit the checkout's path convention.
-			if windowsPath(s.repoRoot) || windowsPath(s.cwd) {
-				p = strings.ReplaceAll(p, `\`, "/")
-			}
 			p = cleanSlash(p)
 			if c.globBase {
 				if c.re.MatchString(path.Base(p)) {
@@ -217,20 +208,17 @@ func (r *run) ruleKey(rule *model.Rule) model.ProjectKey {
 func (r *run) hasTask(id string) bool { _, ok := r.tasks[id]; return ok }
 
 // mapActivity returns the (cached) mapping of an activity piece.
-func (r *run) mapActivity(t *model.Turn, seg *activitySegment) *mapping {
-	ck := "a\x00" + seg.RepoID + "\x00" + seg.RepoRoot + "\x00" + seg.checkoutID + "\x00" + seg.Cwd + "\x00" + seg.Branch + "\x00" + strings.Join(t.FilePaths, "\x00")
+func (r *run) mapActivity(t *model.Turn, seg *model.TurnSegment) *mapping {
+	ck := strings.Join(append([]string{seg.RepoID, seg.RepoRoot, seg.Cwd, seg.Branch}, t.FilePaths...), "\x00")
 	if m, ok := r.mapCache[ck]; ok {
 		return m
 	}
-	s := subject{repoID: seg.RepoID, repoRoot: seg.RepoRoot, cwd: seg.Cwd, branch: seg.Branch, paths: t.FilePaths}
-	if seg.checkoutID != "" {
-		s.repoID = seg.checkoutID
+	m := r.evaluate(&subject{repoID: seg.RepoID, repoRoot: seg.RepoRoot, cwd: seg.Cwd, branch: seg.Branch, paths: t.FilePaths})
+	m.root = cleanSlash(seg.RepoRoot)
+	if m.root == "" {
+		m.root = laneOf(seg)
 	}
-	m := r.evaluate(&s)
-	if seg.checkoutID != "" && m.ruleID == "" && len(m.tie) == 0 {
-		s.repoID = seg.RepoID
-		m = r.evaluate(&s)
-	}
+	m.branch = seg.Branch
 	r.mapCache[ck] = m
 	return m
 }

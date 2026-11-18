@@ -117,7 +117,7 @@ func TestWorktreeRequiresReciprocalPhysicalLayout(t *testing.T) {
 				forward += " "
 			}
 			put(t, dot, "gitdir: "+forward+"\n")
-			got, _ := WorktreeCommon(filepath.Dir(dot))
+			got := WorktreeCommon(filepath.Dir(dot))
 			want := ""
 			if mode == "valid" || mode == "relative" {
 				want = common
@@ -126,5 +126,16 @@ func TestWorktreeRequiresReciprocalPhysicalLayout(t *testing.T) {
 				t.Fatalf("common %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+func TestPlainGitDirectoryIsNotAWorktree(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(root, ".git", "HEAD"), "ref: refs/heads/main")
+	if common := WorktreeCommon(root); common != "" {
+		t.Fatalf("plain repository linked to %q", common)
 	}
 }

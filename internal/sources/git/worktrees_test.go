@@ -38,6 +38,11 @@ func TestScannerWorktreeLifecycle(t *testing.T) {
 	external := filepath.Join(physical(t, t.TempDir()), "external")
 	main.git(nil, "worktree", "add", "-q", "-b", "feature", checkout)
 	main.git(nil, "worktree", "add", "-q", "--detach", external)
+	identity := filepath.Join(t.TempDir(), "identity")
+	if err := os.WriteFile(identity, []byte("[user]\n email = me@example.com\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	main.git(nil, "config", "include.path", identity)
 	id := discover(t, d, checkout, "", false)
 	ext := discover(t, d, external, "", false)
 	parent := model.RepoIDForRoot(main.root)
@@ -51,11 +56,17 @@ func TestScannerWorktreeLifecycle(t *testing.T) {
 	}
 	scan()
 	scan()
-	if cs := commits(t, d); len(cs) != 1 || cs[0].SHA != sha || cs[0].RepoID != parent {
-		t.Fatalf("shared commits: %+v", cs)
+	cs := commits(t, d)
+	for _, want := range []string{id, ext} {
+		if !slices.ContainsFunc(cs, func(c model.Commit) bool { return c.SHA == sha && c.RepoID == want }) {
+			t.Fatalf("missing checkout commit %s: %+v", want, cs)
+		}
+	}
+	if rs, err := repos.List(ctx, d.ReadDB()); err != nil || len(rs) != 2 {
+		t.Fatalf("link discovery changed scan targets: %+v, %v", rs, err)
 	}
 	var observations int
-	if err := d.ReadDB().QueryRow("SELECT COUNT(*) FROM events WHERE type = ?", events.TypeGitCommitSeen).Scan(&observations); err != nil || observations != 1 {
+	if err := d.ReadDB().QueryRow("SELECT COUNT(*) FROM events WHERE type = ?", events.TypeGitCommitSeen).Scan(&observations); err != nil || observations != 2 {
 		t.Fatalf("shared commit observations: %d, %v", observations, err)
 	}
 	history := func() []model.WorktreeLink {
@@ -104,7 +115,7 @@ func TestScannerWorktreeLifecycle(t *testing.T) {
 		t.Fatalf("link history: %+v", before)
 	}
 	for _, l := range before {
-		if (l.WorktreeRepoID != id && l.WorktreeRepoID != ext) || l.MainRepoID != parent || !l.From.Equal(start) || l.Until == nil || !l.Until.Equal(at) {
+		if (l.WorktreeRepoID != id && l.WorktreeRepoID != ext) || l.MainRepoID != parent || l.MainRoot != main.root || !l.From.Equal(start) || l.Until == nil || !l.Until.Equal(at) {
 			t.Fatalf("interval: %+v", l)
 		}
 	}
@@ -161,74 +172,5 @@ func TestScannerWorktreeLifecycle(t *testing.T) {
 	}
 	if !reflect.DeepEqual(before, history()) || !reflect.DeepEqual(dm, day()) {
 		t.Fatal("replay changed intervals or day model")
-	}
-}
-
-func TestBareWorktreeCommonOwnsItsID(t *testing.T) {
-	isolateGit(t)
-	for _, name := range []string{"repo.git", ".git"} {
-		t.Run(name, func(t *testing.T) {
-			d := openStore(t)
-			seed := newRepo(t, "me@example.com")
-			seed.commit("me@example.com", "a", "bare commit", time.Now().Add(-time.Minute))
-			base := physical(t, t.TempDir())
-			common := filepath.Join(base, name)
-			seed.git(nil, "clone", "--bare", "-q", seed.root, common)
-			wt := filepath.Join(base, "checkout")
-			seed.git(nil, "--git-dir", common, "worktree", "add", "-q", "--detach", wt)
-			if name == ".git" {
-				// With worktreeConfig enabled Git permits core.bare to live
-				// exclusively in the main checkout's own config.
-				seed.git(nil, "--git-dir", common, "config", "extensions.worktreeConfig", "true")
-				seed.git(nil, "config", "--file", filepath.Join(common, "config.worktree"), "core.bare", "true")
-				seed.git(nil, "config", "--file", filepath.Join(common, "config"), "--unset", "core.bare")
-			}
-			discover(t, d, wt, "", false)
-			s := git.New(git.Options{Appender: d, Read: d.ReadDB(), Emails: func() []string { return []string{"me@example.com"} }})
-			if err := s.ScanAll(ctx); err != nil {
-				t.Fatal(err)
-			}
-			cs := commits(t, d)
-			if len(cs) != 1 || cs[0].RepoID != model.RepoIDForRoot(common) {
-				t.Fatalf("bare common %s: %+v", common, cs)
-			}
-		})
-	}
-}
-
-func TestRemovedCheckoutDoesNotScanEnclosingRepo(t *testing.T) {
-	isolateGit(t)
-	d := openStore(t)
-	main := newRepo(t, "me@example.com")
-	main.root = physical(t, main.root)
-	at := time.Now()
-	main.commit("me@example.com", "a", "one", at.Add(-time.Hour))
-	checkout := filepath.Join(main.root, ".claude", "worktrees", "wt")
-	main.git(nil, "worktree", "add", "--detach", checkout)
-	id := discover(t, d, checkout, "me@example.com", false)
-	scan := git.New(git.Options{Appender: d, Read: d.ReadDB(), Now: func() time.Time { return at }})
-	run := func() {
-		t.Helper()
-		if err := scan.ScanRepos(ctx, id); err != nil {
-			t.Fatal(err)
-		}
-	}
-	run()
-	main.git(nil, "worktree", "remove", checkout)
-	if err := os.MkdirAll(checkout, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	at = at.Add(time.Minute)
-	run()
-	if got := scan.Report().Repos[0].Skipped; got != git.SkipMissing {
-		t.Fatalf("removed checkout: %q", got)
-	}
-	// A later clone has an older commit outside the incremental scan overlap.
-	main.git(nil, "clone", "-q", main.root, checkout)
-	clone := repo{t: t, root: checkout}
-	older := clone.commit("me@example.com", "older", "independent history", at.Add(-48*time.Hour))
-	run()
-	if !slices.ContainsFunc(commits(t, d), func(c model.Commit) bool { return c.RepoID == id && c.SHA == older }) {
-		t.Fatal("reused checkout retained the linked scanner's watermark")
 	}
 }

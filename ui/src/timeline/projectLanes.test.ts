@@ -77,9 +77,9 @@ describe('commitPlace', () => {
   it('uses the lane keyed by the repo id', () => {
     expect(commitPlace({ repo_id: 'r-api' }, lanes, [])).toEqual({ group: '/src/acme-api', name: 'acme-api', root: '/src/acme-api' })
   })
-  it("uses the repo root reported by the daemon", () => {
+  it("uses the repo's project folder, which is the group of the lanes in it and its worktrees", () => {
     expect(commitPlace({ repo_id: 'r-trex' }, lanes, repos)).toMatchObject({ group: TREX, name: 'trex-pilot' })
-    expect(commitPlace({ repo_id: 'r-trex-wt' }, lanes, repos)).toMatchObject({ group: `${TREX}/.claude/worktrees/lmt-9`, name: 'lmt-9' })
+    expect(commitPlace({ repo_id: 'r-trex-wt' }, lanes, repos)).toMatchObject({ group: TREX, name: 'trex-pilot' })
   })
   it("does not put an outer repo's commits in a nested folder's lane", () => {
     expect(commitPlace({ repo_id: 'r-outer' }, lanes, repos)).toMatchObject({ group: '/src/outer', name: 'outer' })

@@ -142,7 +142,9 @@ The drawer shows **No conflicts** on a clean day and a warning icon beside the c
 | Needs a project | Activity that no rule maps to a project |
 | Meeting without a project | A meeting no rule maps to a project |
 
-Give and split work on overlaps and on conflicts with candidate projects; for the last three kinds there is nothing to choose between, so fix them by assigning a project or adding a rule. A resolution is one command and one undo step. Give and split are disabled on an approved day; Ignore is not. If the conflict was already resolved elsewhere, the day refreshes with a message.
+Use **Give to** on overlaps and conflicts that list candidates. **Split evenly** needs at least two parties. For conflicts with no parties, use **Ignore** or edit the affected blocks. A resolution takes one undo step. On an approved day, **Ignore** is available. Reopen the day to give or split time. Each **Give to** button selects its own candidate, even when several candidates map to the same project and rule. If the conflict, the selected candidate, or the set of candidates to split changed, you’ll see “This conflict changed; here is the latest” and the day refreshes.
+
+Live updates and window focus refresh the drawer in the background. Your own edits temporarily pause its actions while they save. If a refresh fails, the drawer keeps showing the last loaded day and displays a short status note.
 
 ### Review mode
 
@@ -156,7 +158,7 @@ The **Review** toggle (header) shows only unresolved blocks. "Unresolved" means 
 
 ### Remember this
 
-Open a block’s details and choose a project to use **Remember this**. The dialog shows the rule’s target and priority and lets you edit the match kind and value. Your draft stays open if new activity refreshes the timeline. If tally refuses the rule, for example because an identical rule exists, the dialog shows the reason. It uses the longest Claude or Codex turn under the block (in a bar of activity, the longest of its turns that count toward the project the bar shows): a turn in a repo gives a repo rule, a turn outside git gives a directory rule. A turn in a Claude Code worktree outside git gives a directory rule for the folder the worktree belongs to. For activity during a verified Git worktree link, the suggested repo rule targets the main repo. Existing rules on the checkout’s ID or path take precedence over inherited main-repo rules. A directory rule is **broad** when it is a file system root, your home directory or a folder above it, or a folder that holds a known repo; the dialog says what else it would match, and creates it **disabled** so you can test it on a day in Settings → Rules before you enable it (the same rule as [broad directory rules](#broad-directory-rules) in chat). Without Claude or Codex activity it uses the longest meeting's title. The default priority is 100 for activity and 110 for meetings.
+Open a block’s details and choose a project to use **Remember this**. The dialog shows the rule’s target and priority and lets you edit the match kind and value. Your draft stays open if new activity refreshes the timeline. If tally refuses the rule, for example because an identical rule exists, the dialog shows the reason. It uses the longest Claude or Codex turn under the block (in a bar of activity, the longest of its turns that count toward the project the bar shows): a turn in a repo gives a repo rule, a turn outside git gives a directory rule. A turn in a Claude Code worktree outside git gives a directory rule for the folder the worktree belongs to. For a Git checkout under `.claude/worktrees`, the dialog suggests the main repo if it is known. Other Git checkouts use their own repo ID. You can edit the target in the dialog. During inference, repo rules match the checkout’s own ID, including when its activity shares the main repo’s lane. A directory rule is **broad** when it is a file system root, your home directory or a folder above it, or a folder that holds a known repo; the dialog says what else it would match, and creates it **disabled** so you can test it on a day in Settings → Rules before you enable it (the same rule as [broad directory rules](#broad-directory-rules) in chat). Without Claude or Codex activity it uses the longest meeting's title. The default priority is 100 for activity and 110 for meetings.
 
 ## Week
 
@@ -213,9 +215,9 @@ Each calendar shows its sync status and has **Sync now**, **Rename** and **Remov
 
 ### Repositories
 
-Repos appear when Claude Code or Codex is used in them. Settings → Sources lists verified worktrees beneath their main repository. **Ignore** on a checkout hides its activity and skips its commit scans. **Ignore** on the main repo also covers its linked worktrees. Each checkout keeps its own switch.
+Repos appear when Claude Code or Codex is used in them. Settings → Sources lists verified worktrees beneath their main repository. **Ignore** on a checkout hides its activity and skips its commit scans. Each switch applies only to its own checkout.
 
-The Git scanner records when it first verifies a link and when it finds the link has ended. Activity before the first verification keeps the checkout’s own lane. Removing a worktree or replacing it with a clone ends the link at the next scan. Earlier activity keeps the lane it had at the time. Linked checkouts share one copy of each commit.
+The Git scanner records when it first verifies a link and when it finds the link has ended. Activity before the first verification keeps the checkout’s own lane. Removing a worktree or replacing it with a clone ends the link at the next scan. Earlier activity keeps the lane it had at the time. Each checkout keeps its own commit history. In a conflict, linked activity for the same mapping appears as one main-repo candidate.
 
 ### Identity emails
 
@@ -289,7 +291,7 @@ There are 25 tools in four tiers. As with any MCP tool, Claude Code asks for you
 | `delete_entries` | Delete entries |
 | `fill_gap` | Book part of a gap to a project, or mark it as break, personal, non-billable or unknown |
 | `unmark_gap` | Remove a gap mark |
-| `resolve_conflict` | Give a conflict's time to one party, split it evenly, ignore it or show it again, as the [conflicts drawer](#conflicts-drawer) does. Ignore and show again check the conflict id the same way dismiss does |
+| `resolve_conflict` | Give a conflict's time to one party, split it evenly, ignore it or show it again, as the [conflicts drawer](#conflicts-drawer) does. For Give, copy `candidate_id` from `get_day`, or use `entry_id` for an overlap. For a candidate split, pass the `candidate_ids` you reviewed in `get_day`. If the set changed, call `get_day` again and review the new set. Omitting the field splits among the current parties. Ignore and show again check the conflict id the same way dismiss does |
 | `undo` | Undo one write by its `correlation_id`, or redo it |
 | `export` | Export approved days to a CSV or JSON file in `<data>/exports/`. Claude gets the file's path and counts, not its content |
 
@@ -510,7 +512,7 @@ Points that differ from Claude:
 - **Turn ends are whole seconds.** Codex records turn ends in whole seconds, so a turn's end can be up to a second early.
 - **No file paths.** tally does not record which files Codex touched, so File path (`path_glob`) rules never match Codex time. Use repository, directory or branch rules.
 - **Automatic continuations.** A turn Codex starts by itself after your turn has ended is not counted.
-- **Codex worktrees** are not folded into their folder's lane the way Claude Code's `.claude/worktrees` are.
+- **Codex worktrees** share the main repository’s lane during a verified Git worktree link.
 - **Tested with Codex 0.169.0.** The session files are internal to Codex and have no published format. Newer versions are read best-effort: `tally doctor` warns, and the Codex card shows **Untested Codex version**, when tally sees one. If Codex time looks wrong or missing after a Codex update, update tally.
 
 ## Live

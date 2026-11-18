@@ -144,26 +144,26 @@ describe('pointer state machine', () => {
 
 describe('undo stack', () => {
   it('records steps and moves them between stacks when taken', () => {
-    let s = recordStep(recordStep(emptyUndo, ['c1']), ['c2a', 'c2b'])
-    expect(recordStep(s, [])).toBe(s)
+    let s = recordStep(recordStep(emptyUndo, { ids: ['c1'] }), { ids: ['c2a', 'c2b'] })
+    expect(recordStep(s, { ids: [] })).toBe(s)
     const u = takeUndo(s)
-    expect(u.step).toEqual(['c2a', 'c2b'])
-    expect(u.next).toEqual({ undo: [['c1']], redo: [['c2a', 'c2b']] })
+    expect(u.step).toEqual({ ids: ['c2a', 'c2b'] })
+    expect(u.next).toEqual({ undo: [{ ids: ['c1'] }], redo: [{ ids: ['c2a', 'c2b'] }] })
     s = u.next
     const r = takeRedo(s)
-    expect(r.next).toEqual({ undo: [['c1'], ['c2a', 'c2b']], redo: [] })
+    expect(r.next).toEqual({ undo: [{ ids: ['c1'] }, { ids: ['c2a', 'c2b'] }], redo: [] })
     expect(takeUndo(emptyUndo).step).toBeUndefined()
-    s = recordStep(s, ['c3'])
-    expect(s).toEqual({ undo: [['c1'], ['c3']], redo: [] })
+    s = recordStep(s, { ids: ['c3'] })
+    expect(s).toEqual({ undo: [{ ids: ['c1'] }, { ids: ['c3'] }], redo: [] })
   })
 
   it('settles a partly applied step: the rest goes back unless the server forgot it', () => {
-    const start = recordStep(emptyUndo, ['a', 'b', 'c'])
+    const start = recordStep(emptyUndo, { ids: ['a', 'b', 'c'] })
     const { step, next } = takeUndo(start)
     // Undo runs c, b, a; c was undone, b failed.
-    expect(settleStep(next, 'undo', step!, ['c'], false)).toEqual({ undo: [['a', 'b']], redo: [['c']] })
-    expect(settleStep(next, 'undo', step!, ['c'], true)).toEqual({ undo: [], redo: [['c']] })
-    expect(settleStep(next, 'undo', step!, [], false)).toEqual({ undo: [['a', 'b', 'c']], redo: [] })
+    expect(settleStep(next, 'undo', step!, ['c'], false)).toEqual({ undo: [{ ids: ['a', 'b'] }], redo: [{ ids: ['c'] }] })
+    expect(settleStep(next, 'undo', step!, ['c'], true)).toEqual({ undo: [], redo: [{ ids: ['c'] }] })
+    expect(settleStep(next, 'undo', step!, [], false)).toEqual({ undo: [{ ids: ['a', 'b', 'c'] }], redo: [] })
     expect(settleStep(next, 'undo', step!, ['a', 'b', 'c'], false)).toBe(next)
   })
 })

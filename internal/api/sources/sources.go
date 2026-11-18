@@ -177,6 +177,7 @@ type CalendarTestOutput struct {
 type ListedRepo struct {
 	model.Repo
 	MainRepoID string `json:"main_repo_id,omitempty"`
+	MainRoot   string `json:"main_root,omitempty"`
 }
 
 // ReposOutput lists repos.

@@ -4,7 +4,7 @@
   "start": "2026-11-18T06:00:00Z",
   "end": "2026-11-19T06:00:00Z",
   "engine_version": 1,
-  "inputs_hash": "fe3de2b53474a5adea64a86cb60fd380",
+  "inputs_hash": "d390211c4d03458b32f88081a85cac7b",
   "status": "open",
   "ready_for_review": false,
   "work_hours": [
@@ -45,6 +45,7 @@
             "end": "2026-11-18T15:30:00Z",
             "branch": "ui/block-popovers",
             "checkout_root": "/Users/me/src/acme-api/.claude/worktrees/agent-a",
+            "checkout_repo_id": "e06c74d988cd610f",
             "capped": false,
             "weight": 1,
             "key": {
@@ -62,6 +63,7 @@
             "end": "2026-11-18T15:46:00Z",
             "branch": "release/1",
             "checkout_root": "/Users/me/worktrees/api-release",
+            "checkout_repo_id": "97b73e87f5095fa4",
             "capped": false,
             "weight": 1,
             "key": {
@@ -96,6 +98,7 @@
             "end": "2026-11-18T15:31:00Z",
             "branch": "ui/block-popovers",
             "checkout_root": "/Users/me/src/acme-api/.claude/worktrees/agent-a",
+            "checkout_repo_id": "e06c74d988cd610f",
             "capped": false,
             "weight": 1,
             "key": {
@@ -114,6 +117,7 @@
             "end": "2026-11-18T15:46:00Z",
             "branch": "release/1",
             "checkout_root": "/Users/me/worktrees/api-release",
+            "checkout_repo_id": "97b73e87f5095fa4",
             "capped": false,
             "weight": 1,
             "key": {
@@ -166,20 +170,14 @@
         "task_id": "tsk-internal-notes",
         "billable": false
       },
-      "description": "acme-api · ui/block-popovers — Popovers on the linked checkout",
+      "description": "agent-a · ui/block-popovers",
       "confidence": "high",
       "evidence": [
         {
           "kind": "turn",
           "ref": "0726566b-b21c-4ffd-ad6d-c567845dfa37/f9f23b74-e157-42de-a440-0e8436b153f3",
           "seconds": 900,
-          "label": "acme-api · ui/block-popovers"
-        },
-        {
-          "kind": "commit",
-          "ref": "59c54fd32e49181400144691f8e0530700000000",
-          "seconds": 0,
-          "label": "Popovers on the linked checkout"
+          "label": "agent-a · ui/block-popovers"
         }
       ],
       "rule_id": "01M3VNBWG0SRJKVNXA556MSZSB",
@@ -193,14 +191,14 @@
         "project_id": "prj-acme-docs",
         "billable": true
       },
-      "description": "acme-api · release/1",
+      "description": "api-release · release/1",
       "confidence": "high",
       "evidence": [
         {
           "kind": "turn",
           "ref": "1381adab-152f-4143-a8c2-00103ea15a15/219eb63c-35c5-4789-ac0e-18751b81c0cd",
           "seconds": 900,
-          "label": "acme-api · release/1"
+          "label": "api-release · release/1"
         }
       ],
       "rule_id": "01M3VNBWG09EAHX9PSJ61EV2F2",

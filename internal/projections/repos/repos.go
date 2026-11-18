@@ -30,9 +30,8 @@ func New() Projector { return Projector{} }
 // Name implements projections.Projector.
 func (Projector) Name() string { return Name }
 
-// SchemaVersion implements projections.Projector. Version 2
-// (wp/codex-projections) adds codex.rollout_seen.
-func (Projector) SchemaVersion() int { return 2 }
+// SchemaVersion implements projections.Projector. Version 3 replays recorded worktree links.
+func (Projector) SchemaVersion() int { return 3 }
 
 // Handles implements projections.Projector.
 func (Projector) Handles() []string {
@@ -172,7 +171,7 @@ func LinksBetween(ctx context.Context, read db.DBTX, from, to time.Time) ([]mode
 		if err != nil {
 			return nil, err
 		}
-		links = append(links, model.WorktreeLink{WorktreeRepoID: row.WorktreeRepoID, MainRepoID: row.MainRepoID, CheckoutRoot: row.CheckoutRoot, From: start, Until: end})
+		links = append(links, model.WorktreeLink{WorktreeRepoID: row.WorktreeRepoID, MainRepoID: row.MainRepoID, MainRoot: row.MainRoot, CheckoutRoot: row.CheckoutRoot, From: start, Until: end})
 	}
 	return links, nil
 }

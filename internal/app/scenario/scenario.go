@@ -327,7 +327,7 @@ func (sc Scenario) Drafts() ([]events.Draft, error) {
 	}
 	for _, l := range sc.Inputs.WorktreeLinks {
 		stream := events.RepoStream(l.WorktreeRepoID)
-		if err := add(stream, events.RepoWorktreeLinkedV1{WorktreeRepoID: l.WorktreeRepoID, MainRepoID: l.MainRepoID, CheckoutRoot: l.CheckoutRoot, At: l.From}, l.From, events.SourceGit); err != nil {
+		if err := add(stream, events.RepoWorktreeLinkedV1{WorktreeRepoID: l.WorktreeRepoID, MainRepoID: l.MainRepoID, MainRoot: l.MainRoot, CheckoutRoot: l.CheckoutRoot, At: l.From}, l.From, events.SourceGit); err != nil {
 			return nil, err
 		}
 		if l.Until != nil {

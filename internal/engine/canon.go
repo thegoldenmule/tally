@@ -124,10 +124,24 @@ func canonical(in model.Inputs) model.Inputs {
 		out.Repos[i] = r
 	}
 	slices.SortFunc(out.Repos, func(a, b model.Repo) int { return cmp.Compare(a.ID, b.ID) })
-	out.WorktreeLinks = slices.Clone(in.WorktreeLinks)
-	slices.SortFunc(out.WorktreeLinks, func(a, b model.WorktreeLink) int {
-		return cmp.Or(cmp.Compare(a.WorktreeRepoID, b.WorktreeRepoID), a.From.Compare(b.From), cmp.Compare(a.MainRepoID, b.MainRepoID))
-	})
+	if len(in.WorktreeLinks) > 0 {
+		// Snapshots may contain links for many other checkouts. Only a checkout
+		// visited by a turn could contribute a lane or a conflict on this run.
+		visited := map[string]bool{}
+		for _, t := range out.Turns {
+			for _, seg := range t.Segments {
+				visited[seg.RepoID] = true
+			}
+		}
+		for _, link := range in.WorktreeLinks {
+			if visited[link.WorktreeRepoID] {
+				out.WorktreeLinks = append(out.WorktreeLinks, link)
+			}
+		}
+		slices.SortFunc(out.WorktreeLinks, func(a, b model.WorktreeLink) int {
+			return cmp.Or(cmp.Compare(a.WorktreeRepoID, b.WorktreeRepoID), a.From.Compare(b.From), cmp.Compare(a.MainRepoID, b.MainRepoID))
+		})
+	}
 	return out
 }
 

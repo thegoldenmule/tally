@@ -208,6 +208,7 @@ type RepoDiscoveredV1 struct {
 type RepoWorktreeLinkedV1 struct {
 	WorktreeRepoID string    `json:"worktree_repo_id"`
 	MainRepoID     string    `json:"main_repo_id"`
+	MainRoot       string    `json:"main_root,omitempty"`
 	CheckoutRoot   string    `json:"checkout_root"`
 	At             time.Time `json:"at"`
 }
@@ -282,7 +283,7 @@ func init() {
 	Register[RepoDiscoveredV1](TypeRepoDiscovered, 1, obs, WithStream("repo:<repo_id>"),
 		WithDoc("A git repository seen for the first time in a hook event."))
 	Register[RepoWorktreeLinkedV1](TypeRepoWorktreeLinked, 1, obs, WithStream("repo:<worktree_repo_id>"),
-		WithDoc("The git scanner verified a linked checkout. Its activity belongs to the main repository from at until the link ends."))
+		WithDoc("The git scanner verified a linked checkout. Lane and conflict displays group its activity under the main repository for this interval."))
 	Register[RepoWorktreeUnlinkedV1](TypeRepoWorktreeUnlinked, 1, obs, WithStream("repo:<worktree_repo_id>"),
 		WithDoc("The git scanner could no longer verify the checkout's previous link. Its validity ends at this instant."))
 	Register[GitCommitSeenV1](TypeGitCommitSeen, 1, obs, WithStream("repo:<repo_id>"),

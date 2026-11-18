@@ -168,7 +168,7 @@ func (b *Builder) Snapshot(ctx context.Context, date model.LocalDate) (Snapshot,
 	if in.Catalog, err = catalog.Load(ctx, b.DB); err != nil {
 		return Snapshot{}, fmt.Errorf("daymodel: catalog: %w", err)
 	}
-	if in.WorktreeLinks, err = repos.LinksBetween(ctx, b.DB, w.Start.Add(-reach), w.End); err != nil {
+	if in.WorktreeLinks, err = repos.LinksBetween(ctx, b.DB, snap.Bounds.Start, snap.Bounds.End); err != nil {
 		return Snapshot{}, fmt.Errorf("daymodel: worktree links: %w", err)
 	}
 	if in.Repos, err = repos.List(ctx, b.DB); err != nil {

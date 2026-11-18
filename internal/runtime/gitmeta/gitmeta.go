@@ -12,77 +12,65 @@ import (
 
 const pointerLimit = 4 << 10
 
-// WorktreeCommon returns the physical common Git directory and its local config.
+// WorktreeCommon returns the physical common Git directory.
 // A directory is opened component by component, including components before "..".
-func WorktreeCommon(checkout string) (string, [][]byte) {
+func WorktreeCommon(checkout string) string {
 	root, err := openDir("", checkout)
 	if err != nil {
-		return "", nil
+		return ""
 	}
 	defer root.Close()
 	forward := pointer(root, ".git", "gitdir: ")
 	entry, err := openDir(root.Name(), forward)
 	if err != nil {
-		return "", nil
+		return ""
 	}
 	defer entry.Close()
 	entryPath := filepath.Clean(entry.Name()) // all components have now been checked
 	worktrees := filepath.Dir(entryPath)
 	common := filepath.Dir(worktrees)
 	if filepath.Base(worktrees) != "worktrees" || inModules(entryPath) {
-		return "", nil
+		return ""
 	}
 
 	back := pointer(entry, "gitdir", "")
 	// Split preserves unverified components. Dir and Join would clean them.
 	parent, name := filepath.Split(back)
 	if name != ".git" {
-		return "", nil
+		return ""
 	}
 	if parent == "" {
 		parent = "."
 	}
 	backRoot, err := openDir(entry.Name(), parent)
 	if err != nil {
-		return "", nil
+		return ""
 	}
 	defer backRoot.Close()
 	a, err := root.Stat(".")
 	b, e := backRoot.Stat(".")
 	if err != nil || e != nil || !os.SameFile(a, b) {
-		return "", nil
+		return ""
 	}
 
 	shared, err := openDir(entry.Name(), pointer(entry, "commondir", ""))
 	if err != nil {
-		return "", nil
+		return ""
 	}
 	defer shared.Close()
 	if filepath.Clean(shared.Name()) != common {
-		return "", nil
+		return ""
 	}
 	for _, name := range []string{"objects", "refs"} {
 		fi, err := shared.Lstat(name)
 		if err != nil || !fi.IsDir() {
-			return "", nil
+			return ""
 		}
 	}
 	if !validHEAD(shared) || !validHEAD(entry) {
-		return "", nil
+		return ""
 	}
-	cfg, err := safefile.ReadRootFile(shared, "config", 64<<10)
-	if err != nil {
-		return "", nil
-	}
-	configs := [][]byte{cfg}
-	// Git may store the main checkout's core.bare in config.worktree.
-	local, err := safefile.ReadRootFile(shared, "config.worktree", 64<<10)
-	if err == nil {
-		configs = append(configs, local)
-	} else if !os.IsNotExist(err) {
-		return "", nil
-	}
-	return common, configs
+	return common
 }
 
 func validHEAD(dir *os.Root) bool {
@@ -169,25 +157,4 @@ func openDir(base, p string) (*os.Root, error) {
 	dir := stack[len(stack)-1]
 	stack = stack[:len(stack)-1]
 	return dir, nil
-}
-
-// StandaloneGitFile recognizes a separate gitdir (including a submodule).
-// It lets the scanner keep scanning those under their own IDs without handing
-// an unverified worktree pointer to Git.
-func StandaloneGitFile(checkout string) bool {
-	root, err := openDir("", checkout)
-	if err != nil {
-		return false
-	}
-	defer root.Close()
-	entry, err := openDir(root.Name(), pointer(root, ".git", "gitdir: "))
-	if err != nil {
-		return false
-	}
-	defer entry.Close()
-	if _, err := entry.Lstat("commondir"); !os.IsNotExist(err) {
-		return false
-	}
-	objects, err := entry.Lstat("objects")
-	return err == nil && objects.IsDir() && validHEAD(entry)
 }

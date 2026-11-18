@@ -43,7 +43,7 @@ type turnInfo struct {
 	engaged intervals.Interval
 	bridged bool
 	// segs are the turn's segments and maps their rule mappings.
-	segs []activitySegment
+	segs []model.TurnSegment
 	maps []*mapping
 }
 
@@ -209,6 +209,11 @@ func (r *run) buildTurns() {
 		}
 		ti.own = intervals.New(t.PromptAt.Add(-lead), eff.Add(tail))
 		ti.engaged = ti.own
+		ti.segs = segmentsOf(t)
+		ti.maps = make([]*mapping, len(ti.segs))
+		for j := range ti.segs {
+			ti.maps[j] = r.mapActivity(t, &ti.segs[j])
+		}
 		bySession[t.SessionID] = append(bySession[t.SessionID], i)
 	}
 	for _, idx := range bySession { // turns are already sorted by prompt
@@ -227,12 +232,6 @@ func (r *run) buildTurns() {
 	r.pieces = r.pieces[:0]
 	r.hasPieces = make([]bool, len(r.turns))
 	for i := range r.turns {
-		ti := &r.turns[i]
-		ti.segs = r.segments(ti)
-		ti.maps = make([]*mapping, len(ti.segs))
-		for j := range ti.segs {
-			ti.maps[j] = r.mapActivity(ti.t, &ti.segs[j])
-		}
 		n := len(r.pieces)
 		r.cutPieces(i)
 		r.hasPieces[i] = len(r.pieces) > n
@@ -245,91 +244,24 @@ type piece struct {
 	turn    int
 	session string
 	lane    string // repo id, or model.DirKey(cwd) outside git
-	seg     *activitySegment
+	seg     *model.TurnSegment
 	m       *mapping
 }
 
-// activitySegment carries the effective lane and keeps the observed checkout for rules.
-type activitySegment struct {
-	model.TurnSegment
-	checkoutID string
-}
-
-// segments splits the engaged time at directory changes and recorded link boundaries.
-// Include the lead-in, tail and any bridge even when a transition occurs mid-turn.
-func (r *run) segments(ti *turnInfo) []activitySegment {
-	original := ti.t.Segments
-	if len(original) == 0 {
-		original = []model.TurnSegment{{At: ti.t.PromptAt}}
+// segmentRuns returns the turn's segments (a synthetic one when it has none).
+func segmentsOf(t *model.Turn) []model.TurnSegment {
+	if len(t.Segments) > 0 {
+		return t.Segments
 	}
-	var out []activitySegment
-	for i, sg := range original {
-		start, end := sg.At, ti.engaged.End
-		if ti.own.End.After(end) {
-			end = ti.own.End
-		}
-		if i == 0 {
-			start = ti.own.Start
-		}
-		if i+1 < len(original) && original[i+1].At.Before(end) {
-			end = original[i+1].At
-		}
-		cuts := []time.Time{start}
-		for _, l := range r.links[sg.RepoID] {
-			if l.From.After(start) && l.From.Before(end) {
-				cuts = append(cuts, l.From)
-			}
-			if l.Until != nil && l.Until.After(start) && l.Until.Before(end) {
-				cuts = append(cuts, *l.Until)
-			}
-		}
-		slices.SortFunc(cuts, time.Time.Compare)
-		for _, at := range slices.CompactFunc(cuts, time.Time.Equal) {
-			seg := activitySegment{TurnSegment: sg}
-			seg.At = at
-			if l := r.linkAt(sg.RepoID, at); l != nil {
-				seg.checkoutID, seg.RepoID = sg.RepoID, l.MainRepoID
-				seg.RepoRoot = l.CheckoutRoot
-			}
-			out = append(out, seg)
-		}
-	}
-	return out
-}
-
-func (r *run) linkAt(id string, at time.Time) *model.WorktreeLink {
-	for i := range r.links[id] {
-		l := &r.links[id][i]
-		if !at.Before(l.From) && (l.Until == nil || at.Before(*l.Until)) {
-			return l
-		}
-	}
-	return nil
-}
-
-func (r *run) ignoredAt(id string, at time.Time) bool {
-	l := r.linkAt(id, at)
-	return r.repos[id].Ignored || (l != nil && r.repos[l.MainRepoID].Ignored)
-}
-
-func (r *run) ignored(seg *activitySegment) bool {
-	return r.repos[seg.RepoID].Ignored || r.repos[seg.checkoutID].Ignored
+	return []model.TurnSegment{{At: t.PromptAt}}
 }
 
 // laneOf is the attribution key of a segment (PLAN.md §6.1 step 1).
-func laneOf(seg *activitySegment) string {
+func laneOf(seg *model.TurnSegment) string {
 	if seg.RepoID != "" {
 		return seg.RepoID
 	}
 	return model.DirKey(seg.Cwd)
-}
-
-// checkoutRoot returns the distinct checkout path of linked activity.
-func checkoutRoot(seg *activitySegment) string {
-	if seg.checkoutID != "" {
-		return seg.RepoRoot
-	}
-	return ""
 }
 
 // cutPieces splits turn i's engaged interval at its cwd changes. Pieces in
@@ -349,13 +281,13 @@ func (r *run) cutPieces(i int) {
 		if !s.Before(e) {
 			continue
 		}
-		if r.ignored(seg) {
+		if seg.RepoID != "" && r.repos[seg.RepoID].Ignored {
 			continue
 		}
 		p := piece{iv: intervals.New(s, e), turn: i, session: ti.t.SessionID, lane: laneOf(seg), seg: seg, m: ti.maps[j]}
 		if n := len(r.pieces); n > 0 {
 			last := &r.pieces[n-1]
-			if last.turn == i && last.lane == p.lane && last.m == p.m && last.seg.Branch == seg.Branch && last.seg.checkoutID == seg.checkoutID && last.iv.End.Equal(s) {
+			if last.turn == i && last.lane == p.lane && last.m == p.m && last.seg.Branch == seg.Branch && last.iv.End.Equal(s) {
 				last.iv.End = e
 				continue
 			}
@@ -365,7 +297,7 @@ func (r *run) cutPieces(i int) {
 }
 
 // laneLabel is the human label of an attribution key.
-func (r *run) laneLabel(lane string, seg *activitySegment) string {
+func (r *run) laneLabel(lane string, seg *model.TurnSegment) string {
 	if seg != nil && seg.RepoID != "" {
 		if repo, ok := r.repos[seg.RepoID]; ok && repo.Name != "" {
 			return repo.Name
@@ -382,7 +314,7 @@ func (r *run) laneLabel(lane string, seg *activitySegment) string {
 }
 
 // repoName is the short name used in descriptions and evidence labels.
-func (r *run) repoName(seg *activitySegment) string {
+func (r *run) repoName(seg *model.TurnSegment) string {
 	if seg.RepoID != "" {
 		return r.laneLabel("", seg)
 	}

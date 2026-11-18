@@ -89,17 +89,26 @@ func leaves(v reflect.Value, path string, visit func(path string, mutate func())
 func TestHasherCoversInputs(t *testing.T) {
 	day := model.MustParseLocalDate("2026-11-03")
 	s := model.DefaultSettings(model.UpdateSourceOff)
-	var in model.Inputs
-	n := 0
-	fill(reflect.ValueOf(&in).Elem(), &n)
+	inputs := func() model.Inputs {
+		var in model.Inputs
+		fill(reflect.ValueOf(&in).Elem(), new(int))
+		// Keep the synthetic link inside a turn so its fields participate in the hash.
+		t := in.Turns[0]
+		link := &in.WorktreeLinks[0]
+		link.WorktreeRepoID = t.Segments[0].RepoID
+		link.From = t.PromptAt
+		end := t.PromptAt.Add(time.Minute)
+		link.Until = &end
+		return in
+	}
+	in := inputs()
 	base := InputsHash(day, time.UTC, in, s)
 	count := 0
 	var probe model.Inputs
 	fill(reflect.ValueOf(&probe).Elem(), new(int))
 	leaves(reflect.ValueOf(&probe).Elem(), "Inputs", func(path string, _ func()) {
 		count++
-		var cp model.Inputs
-		fill(reflect.ValueOf(&cp).Elem(), new(int))
+		cp := inputs()
 		var target func()
 		leaves(reflect.ValueOf(&cp).Elem(), "Inputs", func(p string, m func()) {
 			if p == path {

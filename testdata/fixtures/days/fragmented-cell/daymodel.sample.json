@@ -187,6 +187,7 @@
       "occurrence_keys": [],
       "candidates": [
         {
+          "candidate_id": "cc-64abe5d75dc73d4291ac24130444a0fa",
           "key": {
             "billable": false
           },
@@ -198,6 +199,7 @@
           "label": "acme-docs · docs/DOC-42"
         },
         {
+          "candidate_id": "cc-6dd59a218135ee158ebece643454f974",
           "key": {
             "project_id": "prj-acme-web",
             "billable": true
@@ -211,6 +213,7 @@
           "label": "acme-web · main"
         },
         {
+          "candidate_id": "cc-022506c5844d2e15e1ca37ac0af17106",
           "key": {
             "project_id": "prj-acme-api",
             "task_id": "tsk-acme-api-dev",

@@ -197,17 +197,34 @@ function idleThreshold(day: DayModel): number {
   }
 }
 
-/** The day's commits, including repositories with no activity lane. */
+/**
+ * One copy of each commit: the same commit reaches the day once per repo that has it (a worktree
+ * logs its main repo's history too), and a copy from outside a worktree wins.
+ */
+function onePerSha(cs: readonly CommitMarker[], day: DayModel, repos: readonly RepoRef[] | undefined): CommitMarker[] {
+  const inWorktree = (c: CommitMarker) => isWorktree(commitRepoRoot(c, day.lanes.agents, repos) ?? '')
+  const bySha = new Map<string, CommitMarker>()
+  for (const c of cs) {
+    const prev = bySha.get(c.sha)
+    if (!prev || (inWorktree(prev) && !inWorktree(c))) bySha.set(c.sha, c)
+  }
+  return [...bySha.values()]
+}
+
+/**
+ * The day's commits as evidence blocks, one per sha ({@link onePerSha}), in time order. Read from
+ * the day, not the lanes, so a commit in a repo with no Claude activity is evidence too.
+ */
 export function dayCommits(day: DayModel, cat: Catalog): TLBlock[] {
   const tz = day.timezone
-  return day.lanes.commits
+  return onePerSha(day.lanes.commits, day, cat.repos)
     .map((c) => {
       const at = t(c.at)
       const lane = day.lanes.agents.find((l) => l.key === c.repo_id)
       const repo = cat.repos?.find((r) => r.id === c.repo_id)
       const name = lane ? laneProjectName(lane) : repo ? repoProjectName(repo) : undefined
       return {
-        id: `commit:${c.repo_id}:${c.sha}`,
+        id: `commit:${c.sha}`,
         laneId: '',
         sourceKey: c.repo_id,
         kind: 'commit' as const,
@@ -275,8 +292,9 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
       .sort(byStart),
   })
 
-  // 2. One lane per repo or folder with agent activity, with the folder's
-  // commits as evidence for its spans.
+  // 2. One lane per repo or folder with Claude activity, Claude Code worktrees folded in: its
+  // activity (merged across the attribution keys in that folder) as spans, with the folder's
+  // commits as their evidence. Commits in a folder without Claude activity have no lane.
   type Group = { name: string; root?: string; agents: ActivityLane[]; commits: CommitMarker[]; repoRoots: string[] }
   const groups = new Map<string, Group>()
   for (const lane of day.lanes.agents) {
@@ -331,7 +349,7 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
           return {
             id: tid,
             laneId: id,
-            sourceKey: lane.key,
+            sourceKey: b.checkout_repo_id ?? lane.key,
             kind: 'turn' as const,
             start,
             end,
@@ -349,9 +367,11 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
         })
     })
     const attention = g.agents.flatMap((lane) => lane.blocks.filter((b) => b.kind === 'attention'))
-    const commits: TLBlock[] = g.commits.map((c) => {
+    const commits: TLBlock[] = onePerSha(g.commits, day, repos).map((c) => {
       const at = t(c.at)
       return {
+        // Lane and sha only: which repo's copy survives the dedupe can change when the repo
+        // list arrives, and the id must not.
         id: `commit:${id}:${c.sha}`,
         laneId: id,
         sourceKey: c.repo_id,
