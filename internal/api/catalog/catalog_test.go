@@ -345,6 +345,37 @@ func TestRuleTestShadowAndTies(t *testing.T) {
 	e.must(422, "POST", "/api/rules/"+other.ID+"/test", nil, nil) // date is required
 }
 
+func TestRuleTestSumsFractionalSegmentsPerPrompt(t *testing.T) {
+	e := newEnv(t)
+	for _, key := range []string{"lead_in", "tail_after_stop"} {
+		e.append(events.SettingsStream, events.TypeSettingsChanged, events.SettingsChangedV1{Key: key, Value: json.RawMessage(`"0s"`)})
+	}
+	const root = "/work/app"
+	p := e.project("APP")
+	var rule model.Rule
+	e.must(201, "POST", "/api/rules", catalog.RuleBody{Enabled: true, Priority: 100,
+		Match: model.RuleMatch{Kind: model.MatchDir, Value: root}, Then: model.RuleThen{ProjectID: p.ID}}, &rule)
+
+	clock := e.now
+	for i, prompt := range []string{"first", "second"} {
+		e.now = time.Date(2026, 11, 2, 9+i, 0, 0, 0, time.UTC)
+		for _, hook := range []struct{ kind, cwd string }{
+			{"UserPromptSubmit", root}, {"PostToolUse", root + "/src"}, {"PostToolUse", root}, {"Stop", root},
+		} {
+			e.append(events.SessionStream("session"), events.TypeClaudeHook, events.ClaudeHookV1{
+				HookEvent: hook.kind, SessionID: "session", PromptID: prompt, Cwd: hook.cwd, ReceivedAt: e.now})
+			e.now = e.now.Add(30500 * time.Millisecond)
+		}
+	}
+	e.now = clock
+	var res catalog.RuleTestResult
+	e.must(200, "POST", "/api/rules/"+rule.ID+"/test?date="+monday, nil, &res)
+	// Three 30.5-second segments contribute 91 whole seconds per prompt.
+	if len(res.Matches) != 6 || res.Seconds != 182 {
+		t.Fatalf("got %d matches totaling %d seconds, want 6 totaling 182", len(res.Matches), res.Seconds)
+	}
+}
+
 func TestRuleTestShowsWinnersAcrossCheckoutAndParent(t *testing.T) {
 	e := newEnv(t)
 	parent, checkout := "/work/app", "/work/app/.claude/worktrees/feature"

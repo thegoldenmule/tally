@@ -319,20 +319,25 @@ func (s *Service) TestRule(ctx context.Context, id string, date model.LocalDate)
 			shadow[w.rule] = true
 		}
 	}
+	type promptKey struct{ session, prompt string }
+	promptDurations := map[promptKey]time.Duration{}
 	for _, l := range only.Agents {
 		for _, b := range l.Blocks {
 			if b.Kind != model.ActivityTurn || b.RuleID != id {
 				continue
 			}
-			sec := int64(b.End.Sub(b.Start) / time.Second)
+			duration := b.End.Sub(b.Start)
+			promptDurations[promptKey{b.SessionID, b.PromptID}] += duration
 			label := l.Label
 			if b.Branch != "" {
 				label += " · " + b.Branch
 			}
 			addMatch(RuleMatch{Kind: model.EvidenceTurn, Ref: b.SessionID + "/" + b.PromptID,
-				Start: b.Start, End: b.End, Label: label, Seconds: sec}, segments[segmentKey{b.SessionID, b.PromptID, b.Start}])
-			out.Seconds += sec
+				Start: b.Start, End: b.End, Label: label, Seconds: int64(duration / time.Second)}, segments[segmentKey{b.SessionID, b.PromptID, b.Start}])
 		}
+	}
+	for _, duration := range promptDurations {
+		out.Seconds += int64(duration / time.Second)
 	}
 	for _, m := range only.Calendar {
 		if m.RuleID != id {
