@@ -388,7 +388,6 @@ func TestClientPrecedenceKeepsFragmentedCard(t *testing.T) {
 		t.Helper()
 		for _, c := range dm.Conflicts {
 			if c.Kind == model.ConflictFragmented {
-				c.ProposalIDs = nil // settlement changes the suggestions linked to this card
 				return c
 			}
 		}
@@ -396,14 +395,18 @@ func TestClientPrecedenceKeepsFragmentedCard(t *testing.T) {
 		return model.Conflict{}
 	}
 	s.Conflicts.PreferClient = false
-	base := card(Propose(day, time.UTC, in, s))
+	ordinary := Propose(day, time.UTC, in, s)
+	base := card(ordinary)
 	s.Conflicts.PreferClient = true
 	dm := Propose(day, time.UTC, in, s)
 	if !base.Start.Equal(at("15:00:00")) || !base.End.Equal(at("15:15:00")) || !reflect.DeepEqual(base, card(dm)) {
 		t.Fatalf("fragmented conflict changed: got %+v, want %+v", card(dm), base)
 	}
+	if !bytes.Equal(marshal(t, dm), marshal(t, ordinary)) {
+		t.Fatal("the fragmented card can still book the entire cell, so its contest must use ordinary precedence")
+	}
 	in.IgnoredConflictIDs = []string{base.ID}
-	if got := Propose(day, time.UTC, in, s); len(got.Conflicts) != 0 {
+	if got := Propose(day, time.UTC, in, s); slices.ContainsFunc(got.Conflicts, func(c model.Conflict) bool { return c.ID == base.ID }) {
 		t.Fatalf("ignored fragmented conflict resurfaced: %+v", got.Conflicts)
 	}
 }
@@ -440,5 +443,94 @@ func TestClientPrecedenceFractionalSplitTotals(t *testing.T) {
 	}
 	if dm.Totals.ProposedSeconds != 3598 || !reflect.DeepEqual(dm.Totals.ByProject, want) {
 		t.Fatalf("fractional split totals: %+v", dm.Totals)
+	}
+}
+
+func TestClientPrecedencePreservesOrdinaryCellWinner(t *testing.T) {
+	in, s := clientDay(t)
+	day := model.MustParseLocalDate("2026-11-03")
+	in.Meetings = in.Meetings[:1]
+	in.Meetings[0].End = at("15:08:00")
+	in.Interactions = nil
+	in.Turns = in.Turns[:2]
+	client, other := &in.Turns[1], &in.Turns[0]
+	clientEnd := at("15:04:00")
+	client.PromptAt, client.Segments[0].At, client.EndedAt = at("15:03:00"), at("15:03:00"), &clientEnd
+	otherEnd := at("15:12:00")
+	other.PromptAt, other.Segments[0].At, other.EndedAt = at("15:09:00"), at("15:09:00"), &otherEnd
+	for i, r := range in.Rules {
+		if r.Match.Value == other.Segments[0].RepoID {
+			in.Rules[i].Then.ProjectID = "other"
+		}
+	}
+	s.Conflicts.PreferClient = false
+	checkBlocks(t, Propose(day, time.UTC, in, s), wantBlock{"prj-nw", "15:00:00", "15:15:00"})
+	s.Conflicts.PreferClient = true
+	checkBlocks(t, Propose(day, time.UTC, in, s),
+		wantBlock{"prj-nw", "15:00:00", "15:03:00"},
+		wantBlock{"prj-ini", "15:03:00", "15:04:00"},
+		wantBlock{"prj-nw", "15:04:00", "15:15:00"})
+}
+
+func TestClientPrecedenceFractionalUnion(t *testing.T) {
+	in, s := clientDay(t)
+	in.Meetings = in.Meetings[:1]
+	in.Interactions = nil
+	template := in.Turns[1]
+	in.Turns = nil
+	for i, span := range [][2]string{{"15:01:00.750", "15:02:02.250"}, {"15:20:00.750", "15:21:02.250"}} {
+		turn := template
+		turn.Segments = slices.Clone(turn.Segments)
+		turn.SessionID = fmt.Sprintf("client-%d", i)
+		start, end := at(span[0]), at(span[1])
+		turn.PromptAt, turn.Segments[0].At, turn.EndedAt = start, start, &end
+		in.Turns = append(in.Turns, turn)
+	}
+	dm := Propose(model.MustParseLocalDate("2026-11-03"), time.UTC, in, s)
+	want := []model.ProjectTotal{{ProjectID: "prj-ini", ProposedSeconds: 123}, {ProjectID: "prj-nw", ProposedSeconds: 1677}}
+	var clientEvidence int64
+	for _, p := range dm.Proposals {
+		if p.Key.ProjectID == "prj-ini" {
+			for _, e := range p.Evidence {
+				clientEvidence += e.Seconds
+			}
+		}
+	}
+	if clientEvidence != 123 {
+		t.Errorf("client evidence = %d seconds, want 123", clientEvidence)
+	}
+	if dm.Totals.ProposedSeconds != 1800 || !reflect.DeepEqual(dm.Totals.ByProject, want) {
+		t.Fatalf("two 61.5-second intervals: got %+v, want %+v", dm.Totals, want)
+	}
+}
+
+func TestClientPrecedenceLeavesUnrelatedWinningTimeIntact(t *testing.T) {
+	in, s := clientDay(t)
+	day := model.MustParseLocalDate("2026-11-03")
+	in.Meetings[0].Start = at("15:12:00")
+	in.Meetings[1].Start, in.Meetings[1].End = at("15:33:00"), at("15:42:00")
+	in.Interactions = nil
+	in.Turns = in.Turns[:2]
+	other, client := &in.Turns[0], &in.Turns[1]
+	other.PromptAt, other.Segments[0].At, other.EndedAt = at("15:00:00"), at("15:00:00"), &in.Meetings[0].Start
+	clientEnd := at("15:17:00")
+	client.PromptAt, client.Segments[0].At, client.EndedAt = at("15:14:00"), at("15:14:00"), &clientEnd
+	for i, r := range in.Rules {
+		if r.Match.Value == other.Segments[0].RepoID {
+			in.Rules[i].Then.ProjectID = "other"
+		}
+	}
+
+	s.Conflicts.PreferClient = false
+	base := Propose(day, time.UTC, in, s)
+	checkBlocks(t, base, wantBlock{"other", "15:00:00", "15:15:00"},
+		wantBlock{"prj-nw", "15:15:00", "15:30:00"}, wantBlock{"prj-ini", "15:30:00", "15:45:00"})
+	s.Conflicts.PreferClient = true
+	dm := Propose(day, time.UTC, in, s)
+	checkBlocks(t, dm, wantBlock{"other", "15:00:00", "15:15:00"},
+		wantBlock{"prj-ini", "15:15:00", "15:17:00"}, wantBlock{"prj-nw", "15:17:00", "15:30:00"},
+		wantBlock{"prj-ini", "15:30:00", "15:45:00"})
+	if !reflect.DeepEqual(base.Proposals[2], dm.Proposals[3]) {
+		t.Fatalf("proposal outside the contest changed: %+v, want %+v", dm.Proposals[3], base.Proposals[2])
 	}
 }

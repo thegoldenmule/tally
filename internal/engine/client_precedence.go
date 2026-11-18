@@ -8,32 +8,53 @@ import (
 	"github.com/thegoldenmule/tally/internal/model"
 )
 
+type settlement struct {
+	meetings []int
+	pieces   []item // disjoint, in chronological order
+}
+
 // A contest includes overlapping counted occurrences: a Give action on any
 // of them can book their shared time. Settle the whole contest or leave all
 // its items and conflict cards to ordinary meeting precedence.
-func (r *run) applyClientPrecedence(turns, meetings []item) ([]item, []item, []item) {
+func (r *run) findSettlements(turns, meetings []item) {
 	if !r.s.Conflicts.PreferClient || len(turns) == 0 || len(meetings) == 0 || len(r.in.Catalog.Clients) == 0 {
-		return turns, meetings, nil
+		return
 	}
 	var group []int
 	var span intervals.Interval
-	var settled []intervals.Interval
-	var preferred []item
 	settle := func() {
 		if len(group) == 0 {
 			return
 		}
-		client, ok := r.contestClient(group, turns, span)
+		client, other, ok := r.contestClient(group, turns, span)
 		if !ok {
 			return
 		}
-		for _, j := range group {
-			r.meetings[j].settled = true
+		r.buildCells()
+		var reserved []intervals.Interval
+		for _, c := range r.cells {
+			if !intervals.Overlaps(c.iv, span) {
+				continue
+			}
+			// Give and Split on a fragmented card own the whole grid cell.
+			if c.frag {
+				return
+			}
+			if c.winner >= 0 && r.keys[c.winner] != client && r.keys[c.winner] != other {
+				for _, s := range c.subs {
+					if r.winnerTouches(c.winner, s) {
+						reserved = append(reserved, s.iv)
+					}
+				}
+			}
 		}
-		pieces := settleMeetingTime(client, span, turns, meetings)
-		r.indexSettlementEdges(pieces)
-		preferred = append(preferred, pieces...)
-		settled = append(settled, span)
+		pieces := subtractItems(settleMeetingTime(client, span, turns, meetings), intervals.Union(reserved))
+		if len(pieces) == 0 {
+			return
+		}
+		slices.SortFunc(pieces, func(a, b item) int { return a.iv.Start.Compare(b.iv.Start) })
+		accountSettlement(client, pieces)
+		r.settlements = append(r.settlements, settlement{meetings: slices.Clone(group), pieces: pieces})
 	}
 	// Canonical occurrences are sorted by start. An overlap covered entirely
 	// by entries or gap marks cannot connect two contests.
@@ -51,41 +72,44 @@ func (r *run) applyClientPrecedence(turns, meetings []item) ([]item, []item, []i
 		group = append(group, j)
 	}
 	settle()
-	cut := intervals.Union(settled)
-	return subtractItems(turns, cut), subtractItems(meetings, cut), preferred
 }
 
-// Score each piece on its exact edges. For totals, count whole seconds from
-// the start of each uninterrupted stretch of settled time. A shared edge
-// then has one accounting boundary on both sides. Keep the outer edges exact
-// so entries, gap marks and neighbouring proposals retain their durations.
-func (r *run) indexSettlementEdges(pieces []item) {
-	slices.SortFunc(pieces, func(a, b item) int { return a.iv.Start.Compare(b.iv.Start) })
-	if r.precedenceEdges == nil {
-		r.precedenceEdges = make(map[time.Time]time.Time)
-	}
-	var start, end time.Time
+// The client gets the whole seconds in its exact union. Carry the client's
+// remaining fraction into the meeting so both allocations sum to the whole
+// seconds of available meeting time, including across pinned breaks.
+func accountSettlement(client model.ProjectKey, pieces []item) {
+	var clientTime time.Duration
 	for _, p := range pieces {
-		if !end.Equal(p.iv.Start) {
-			start = p.iv.Start
+		if p.m.key == client {
+			clientTime += intervals.Len(p.iv)
 		}
-		end = p.iv.End
-		r.precedenceEdges[p.iv.Start] = start.Add(p.iv.Start.Sub(start).Truncate(time.Second))
-		r.precedenceEdges[end] = end
+	}
+	var clientCarry time.Duration
+	meetingCarry := clientTime % time.Second
+	for i := range pieces {
+		p := &pieces[i]
+		carry := &meetingCarry
+		if p.m.key == client {
+			carry = &clientCarry
+		}
+		duration := intervals.Len(p.iv)
+		total := *carry + duration
+		p.totalsAdjustment = total.Truncate(time.Second) - duration
+		*carry = total % time.Second
 	}
 }
 
 // All occurrences must agree on the meeting key. An internal meeting may
 // also have coding on its own key. A client meeting competes only with
 // coding on a single internal key. Turns already exclude pinned time.
-func (r *run) contestClient(group []int, turns []item, span intervals.Interval) (model.ProjectKey, bool) {
+func (r *run) contestClient(group []int, turns []item, span intervals.Interval) (clientKey, internalKey model.ProjectKey, ok bool) {
 	meeting := r.meetings[group[0]].m.key
 	if meeting.ProjectID == "" {
-		return model.ProjectKey{}, false
+		return model.ProjectKey{}, model.ProjectKey{}, false
 	}
 	for _, j := range group[1:] {
 		if r.meetings[j].m.key != meeting {
-			return model.ProjectKey{}, false
+			return model.ProjectKey{}, model.ProjectKey{}, false
 		}
 	}
 
@@ -100,17 +124,17 @@ func (r *run) contestClient(group []int, turns []item, span intervals.Interval) 
 			continue
 		}
 		if key.ProjectID == "" || (other.ProjectID != "" && key != other) {
-			return model.ProjectKey{}, false
+			return model.ProjectKey{}, model.ProjectKey{}, false
 		}
 		other = key
 	}
 	if other.ProjectID == "" || r.isClientKey(other) == clientMeeting {
-		return model.ProjectKey{}, false
+		return model.ProjectKey{}, model.ProjectKey{}, false
 	}
 	if clientMeeting {
-		return meeting, true
+		return meeting, other, true
 	}
-	return other, true
+	return other, meeting, true
 }
 
 func (r *run) isClientKey(k model.ProjectKey) bool {
@@ -155,4 +179,64 @@ func settleMeetingTime(client model.ProjectKey, span intervals.Interval, turns, 
 		}
 	}
 	return preferred
+}
+
+// Overlay disjoint settlement pieces on the scored grid. The rest of each
+// original free sub retains its ordinary winner and coverage for confidence.
+func (r *run) applySettlements() {
+	first := len(r.items)
+	for _, contest := range r.settlements {
+		for _, j := range contest.meetings {
+			r.meetings[j].settled = true
+		}
+		r.items = append(r.items, contest.pieces...)
+	}
+
+	cells := make([]cellInfo, 0, len(r.cells))
+	idx := first
+	for _, c := range r.cells {
+		if idx == len(r.items) || !r.items[idx].iv.Start.Before(c.iv.End) {
+			cells = append(cells, c)
+			continue
+		}
+		for _, s := range c.subs {
+			start := s.iv.Start
+			for idx < len(r.items) && r.items[idx].iv.Start.Before(s.iv.End) {
+				it := &r.items[idx]
+				iv := intervals.Clip(s.iv, it.iv)
+				if start.Before(iv.Start) {
+					cells = append(cells, r.ordinaryPart(c, s, intervals.New(start, iv.Start)))
+				}
+				d := intervals.Len(iv)
+				units := int64(d) * fullWeight
+				cells = append(cells, cellInfo{iv: iv, winner: it.key, freeLen: d, winUnits: units,
+					subs: []sub{{iv: iv, contrib: []contrib{{item: idx, units: units}}}}})
+				start = iv.End
+				if it.iv.End.After(s.iv.End) {
+					break // this item continues in the next grid cell
+				}
+				idx++
+			}
+			if start.Before(s.iv.End) {
+				cells = append(cells, r.ordinaryPart(c, s, intervals.New(start, s.iv.End)))
+			}
+		}
+	}
+	r.cells = cells
+}
+
+func (r *run) ordinaryPart(c cellInfo, s sub, iv intervals.Interval) cellInfo {
+	part := sub{iv: iv}
+	for _, ct := range s.contrib {
+		it := &r.items[ct.item]
+		if it.key == c.winner {
+			// A snapped winner can extend past its evidence. Preserve the
+			// source of that decision, counting only the actual overlap.
+			units := int64(intervals.Len(intervals.Clip(it.iv, iv))) * it.w
+			part.contrib = append(part.contrib, contrib{item: ct.item, units: units})
+		}
+	}
+	c.iv = iv
+	c.subs = []sub{part}
+	return c
 }

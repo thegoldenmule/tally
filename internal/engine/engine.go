@@ -85,7 +85,7 @@ type run struct {
 	contested []intervals.Interval // meeting_precedence = conflict overlap
 	cells     []cellInfo
 
-	precedenceEdges map[time.Time]time.Time // exact settlement edge → boundary for whole-second totals
+	settlements []settlement
 
 	props           []*prop
 	dismissedRanges []intervals.Interval
@@ -129,19 +129,18 @@ func Propose(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Se
 // Compare the visible review after dismissals and ignores. On ordinary days
 // there is only one scoring pass.
 func (r *run) review() ([]model.Proposal, bool) {
-	if len(r.precedenceEdges) == 0 {
+	r.buildCells()
+	if len(r.settlements) == 0 {
 		return r.score(r), false
 	}
-	s := r.s
-	s.Conflicts.PreferClient = false
-	ordinary := prepareItems(r.day, r.loc, r.in, s)
-	base := ordinary.score(ordinary)
-	proposals := r.score(ordinary)
+	ordinary := *r
+	base := ordinary.score(&ordinary)
+	r.applySettlements()
+	proposals := r.score(&ordinary)
 	return proposals, !reflect.DeepEqual(proposals, base) || !reflect.DeepEqual(r.conflicts, ordinary.conflicts)
 }
 
 func (r *run) score(ordinary *run) []model.Proposal {
-	r.buildCells()
 	r.buildProposals()
 	r.buildConflicts(ordinary)
 	proposals := make([]model.Proposal, 0, len(r.props))
@@ -286,16 +285,14 @@ func (r *run) totals(dm model.DayModel) model.Totals {
 			pt.BillableSeconds += sec
 		}
 	}
-	accountingEdge := func(t time.Time) time.Time {
-		if edge, ok := r.precedenceEdges[t]; ok {
-			return edge
+	for _, p := range r.props {
+		duration := intervals.Len(p.iv)
+		for idx := range p.units {
+			duration += r.items[idx].totalsAdjustment
 		}
-		return t
-	}
-	for _, p := range dm.Proposals {
-		sec := int64(accountingEdge(p.End).Sub(accountingEdge(p.Start)) / time.Second)
+		sec := int64(duration / time.Second)
 		t.ProposedSeconds += sec
-		get(p.Key.ProjectID).ProposedSeconds += sec
+		get(r.keys[p.key].ProjectID).ProposedSeconds += sec
 	}
 	for _, g := range dm.Gaps {
 		t.GapSeconds += g.Seconds
