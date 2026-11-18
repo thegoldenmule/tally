@@ -428,7 +428,7 @@ DayModel = evidence lanes, proposals, gaps, conflicts, totals, engine_version
 
 The engine depends on `internal/intervals`, an interval-algebra package: union, subtract, intersect, split, merge, snap, sweep. That package is mirrored in TypeScript and tested against **shared JSON vectors** (`testdata/vectors/intervals/*.json`).
 
-### 6.1 Algorithm (`engine_version` 1)
+### 6.1 Algorithm (`engine_version` 2)
 
 1. **Turns to engaged intervals, per session.** For turn *k*:
    - `start = prompt_k − lead_in`.
@@ -443,7 +443,11 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
    
    The result is a non-overlapping Claude attention timeline, or weighted coverage for `split_even`.
 3. **Subtract** `system.suspended` intervals.
-4. **Meetings.** Qualifying occurrences are busy and accepted (tentative only if `count_tentative`). Excluded: all-day, declined, transparent/free. `meeting_precedence` decides overlaps with Claude attention:
+4. **Meetings.** Qualifying occurrences are busy and accepted (tentative only if `count_tentative`). Excluded: all-day, declined, transparent/free. After mapping and subtracting entries and gap marks, apply `conflicts.prefer_client` (default on) to the meeting and its attributed coding attention. A client key is a billable (project, task, billable) key whose project belongs to a catalog client. A mapped key is internal if it is non-billable or has no catalog client.
+   - A contest includes counted occurrences that overlap in available time. All occurrences must share a meeting key. An internal meeting needs remaining coding attention on exactly one client key. Any internal coding must match the meeting key. For a client meeting, all remaining coding must map to one internal key. Every other contest follows ordinary meeting precedence, with its original conflict range, candidates and ID. Persisted Ignores still apply.
+   - With one client key and mapped internal work, a client meeting keeps its available time. An internal meeting yields the union of the client's attention intervals and keeps the rest. Concurrent client turns count each instant once, including under `split_even`. Where several internal meetings cover the same remaining instant, the first occurrence in canonical order supplies its evidence. Other keys keep the time they win on the ordinary grid. A contest touching a fragmented cell uses ordinary precedence throughout, since Give and Split can book the whole cell. A settled contest produces no multitasking card. Turning the preference off uses ordinary meeting precedence throughout.
+
+   For ordinary overlaps with coding attention, `meeting_precedence` applies:
    - `meeting_over_claude` (default): the meeting wins the overlap. If a `UserPromptSubmit` happened **during** the meeting, raise a `multitasking` conflict.
    - `claude_over_meeting`: Claude attention wins the overlap. The rest of the meeting is kept.
    - `conflict`: neither wins. Overlapping cells get no proposal and are flagged `multitasking` for the user to decide.
@@ -454,7 +458,7 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
    - The key with the most coverage wins if it covers at least `min_cell_fill × cell`.
    - Ties go to the meeting, then to the earliest-starting evidence.
    - **Cells partly covered by an entry or gap mark:** the free part of the cell is a "partial cell". It is eligible only if the free part is at least `min_cell_fill × cell` **and** the winner covers at least `min_cell_fill` of that free part. A winning partial cell's proposal edge sits on the entry or gap edge, not the grid line.
-   - So proposal boundaries are always either grid lines or entry/gap-mark edges. Off-grid entries come from Alt-drags or an earlier grid size.
+   - Proposal boundaries fall on grid lines, entry/gap-mark edges, or the exact boundaries of time settled by client precedence. Off-grid entries come from Alt-drags or an earlier grid size.
    - Changing `grid_minutes` never moves existing entries. The UI offers "Snap selected to grid" as an explicit action.
 8. **Merge** adjacent cells with the same key into **proposals**. Proposals whose id is in a `proposal.dismissed` (not undismissed) are left out, and their time is a gap; conflicts whose id is in a `conflict.ignored` are left out of step 10. Each proposal has a deterministic id `hash(date, start, end, key)` so UI selection is stable across regeneration, plus:
    - `evidence[]`: turn ids, meeting keys and commit shas, with the exact minutes each contributed.
@@ -464,7 +468,7 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
 10. **Conflicts:**
     - `multitasking`: prompting during a meeting.
     - `overlap`: user entries overlapping each other.
-    - `fragmented`: three or more keys competing inside one cell.
+    - `fragmented`: three or more keys competing inside one original grid cell, scored before client precedence splits proposal time.
     - `unattended_cap`: a turn was capped by `max_unattended_turn`.
     - `needs_project`.
     - `meeting_unmapped`.
@@ -478,7 +482,7 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
 
 ### 6.2 Settings and defaults (Appendix B lists all of them)
 
-`grid_minutes=15`, `min_cell_fill=0.34`, `lead_in=2m`, `tail_after_stop=3m`, `idle_threshold=10m`, `max_unattended_turn=30m`, `work_hours=Mon–Fri 08:00–18:00`, `parallel_attribution=last_prompt`, `meeting_precedence=meeting_over_claude`, `count_tentative=true` (low confidence), `timezone=system`.
+`grid_minutes=15`, `min_cell_fill=0.34`, `lead_in=2m`, `tail_after_stop=3m`, `idle_threshold=10m`, `max_unattended_turn=30m`, `work_hours=Mon–Fri 08:00–18:00`, `parallel_attribution=last_prompt`, `meeting_precedence=meeting_over_claude`, `conflicts.prefer_client=true`, `count_tentative=true` (low confidence), `timezone=system`.
 
 ### 6.3 Day boundaries and time zones
 - Store UTC instants. Compute days and cells in the configured IANA zone. DST days are 23 or 25 hours long, so cells follow wall-clock time.
@@ -1335,7 +1339,7 @@ After each phase, launch the verifier agent with: "Review main at <sha> against 
 | Hook | Unit (redaction, git HEAD parsing incl. worktree `.git` files, atomic write); "no stdout" test; cold-start benchmark gate |
 | Store | Append-only triggers; idempotency; WAL concurrency (reader during writer); migration up from every released schema (fixture DBs kept under `testdata/db/`) |
 | Projections | Replay equals incremental (property test over random event sequences); rebuild after schema bump |
-| Engine | Shared interval vectors; golden `DayModel` per scenario (`-update` regenerates); determinism; property tests (no proposal overlaps an entry or gap mark; every proposal boundary is a grid line or an entry/gap-mark edge; totals ≤ work-day span) |
+| Engine | Shared interval vectors; golden `DayModel` per scenario (`-update` regenerates); determinism; property tests (no proposal overlaps an entry or gap mark; proposal boundaries respect the grid, entry/gap-mark edges and resolved client overlaps; totals ≤ work-day span) |
 | Calendar | Recurrence suite (§15.3 F); provider fixtures; time zone mapping |
 | API | huma contract tests; 409 path; security middleware |
 | UI | Vitest for the interval mirror (same vectors) and reducers; Vitest browser mode for pointer logic; Playwright E2E for drag/resize/create/drop, keyboard editing, DST via `timezoneId` and `page.clock`; accessibility checks (labels, focus order) |
@@ -1475,6 +1479,7 @@ type Exporter interface {
 | `idle_threshold` | 10m | 2–60m |
 | `max_unattended_turn` | 30m | 5m–4h |
 | `parallel_attribution` | `last_prompt` | `last_prompt`, `split_even`, `longest` |
+| `conflicts.prefer_client` | true | Give a single billable client key its actual overlap with internal work before applying meeting precedence (§6.1). The day uses the version 2 settings snapshot and inputs hash only when enabling the preference changes its proposals or conflicts. Other days retain their version 1 snapshot and hash. |
 | `meeting_precedence` | `meeting_over_claude` | `meeting_over_claude`, `claude_over_meeting`, `conflict`. Applies to every coding agent; the UI labels them "Meeting over agent" and "Agent over meeting" (stored names unchanged, CODEX-PLAN.md §3.5) |
 | `count_tentative` | true | bool |
 | `work_hours` | Mon–Fri 08:00–18:00 | per weekday ranges |

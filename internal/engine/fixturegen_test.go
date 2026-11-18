@@ -38,12 +38,14 @@ const hooksSpoolDir = "../../testdata/fixtures/hooks/spool"
 
 // Known repositories of the generated scenarios: root → branch.
 var genRepos = map[string]string{
+	trexRoot:                  "main",
 	"/Users/me/src/acme-api":  "feature/ABC-123",
 	"/Users/me/src/acme-web":  "main",
 	"/Users/me/src/acme-docs": "docs/DOC-42",
 }
 
 const (
+	trexRoot = "/Users/me/src/trex-pilot"
 	apiRoot  = "/Users/me/src/acme-api"
 	webRoot  = "/Users/me/src/acme-web"
 	docsRoot = "/Users/me/src/acme-docs"

@@ -161,7 +161,11 @@ func TestDayFixtures(t *testing.T) {
 			if sample.Date != sc.Date {
 				t.Errorf("sample date %s, want %s", sample.Date, sc.Date)
 			}
-			want, _ := json.Marshal(settings)
+			snapshot := DaySettings{Settings: settings}
+			if sample.EngineVersion == 2 {
+				snapshot.Conflicts = settings.Conflicts
+			}
+			want, _ := json.Marshal(snapshot)
 			got, _ := json.Marshal(sample.Settings)
 			if !bytes.Equal(want, got) {
 				t.Errorf("sample settings differ from effective settings:\n got %s\nwant %s", got, want)

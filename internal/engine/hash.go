@@ -12,16 +12,20 @@ import (
 	"github.com/thegoldenmule/tally/internal/model"
 )
 
-// InputsHash returns DayModel.InputsHash for these arguments without
-// running the engine, so a caller can key its in-memory proposal cache
-// (PLAN.md §5.4) and check the accept command's inputs_hash before calling
-// [Propose]. It is order-independent like Propose: the inputs are put into
-// canonical order first.
+// InputsHash returns the same review and cache key as Propose.
 func InputsHash(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Settings) string {
 	if tz == nil {
 		tz = time.UTC
 	}
-	return inputsHash(day, tz.String(), canonical(in), s)
+	in = canonical(in)
+	var changed bool
+	if s.Conflicts.PreferClient && len(in.Turns) > 0 && len(in.Meetings) > 0 && len(in.Catalog.Clients) > 0 {
+		r := prepareItems(day, tz, in, s)
+		if len(r.settlements) > 0 {
+			_, changed = r.review()
+		}
+	}
+	return inputsHash(day, tz.String(), in, s, changed)
 }
 
 // hashedSettings is model.Settings as the inputs hash sees it: without
@@ -44,14 +48,23 @@ type hashedSettings struct {
 // version, day, zone, settings (as JSON) and every field of the canonical
 // inputs, as 32 lowercase hex characters. TestHasherCoversInputs fails when
 // a model type gains a field this encoder does not write.
-func inputsHash(day model.LocalDate, tz string, in model.Inputs, s model.Settings) string {
+func inputsHash(day model.LocalDate, tz string, in model.Inputs, s model.Settings, changed bool) string {
+	version := ordinaryVersion
+	var settings any = struct {
+		hashedSettings
+		Conflicts *model.ConflictSettings `json:"conflicts,omitempty"`
+	}{hashedSettings: hashedSettings{Settings: s}}
+	if changed {
+		version = Version
+		settings = hashedSettings{Settings: s}
+	}
 	w := &hasher{h: sha256.New(), buf: make([]byte, 0, 16<<10)}
 	w.str("tally/inputs/v1")
-	w.int(Version)
+	w.int(version)
 	w.str(day.String())
 	w.str(tz)
-	settings, _ := json.Marshal(hashedSettings{Settings: s}) // a few hundred bytes; cannot fail
-	w.str(string(settings))
+	encoded, _ := json.Marshal(settings) // a few hundred bytes; cannot fail
+	w.str(string(encoded))
 
 	w.int(len(in.Turns))
 	for _, t := range in.Turns {

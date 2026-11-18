@@ -21,8 +21,19 @@ import {
   type FieldDef,
 } from './settingsSchema'
 
-const base: Settings = scenarios['sample:meeting-overlap'].day.settings
+const base: Settings = scenarios['sample:meeting-overlap'].settings
 const field = (key: string): FieldDef => FIELDS.find((f) => f.key === key)!
+
+it('saves the client precedence toggle as a nested boolean and resets it to on', () => {
+  const settings = { ...base, conflicts: { prefer_client: true } }
+  const draft = toDraft(settings)
+  const key = 'conflicts.prefer_client'
+  expect(draft.fields[key]).toBe('true')
+  draft.fields[key] = 'false'
+  expect(draftPatch(settings, draft)).toEqual({ conflicts: { prefer_client: false } })
+  draft.fields[key] = DEFAULT_TEXT[key]
+  expect(isDirty(settings, draft)).toBe(false)
+})
 
 describe('durations', () => {
   it('parses what the server accepts', () => {
@@ -121,9 +132,9 @@ describe('every Appendix B range', () => {
   it('covers every key except work_hours', () => {
     const keys = new Set(cases.map((c) => c[0]))
     for (const f of FIELDS) if (f.kind !== 'bool') expect(keys.has(f.key), f.key).toBe(true)
-    // Appendix B has 26 keys: work_hours has its own editor, mcp.enabled is the Integrations page's switch (MCP-PLAN.md §3),
+    // Appendix B has 27 keys: work_hours has its own editor, mcp.enabled is the Integrations page's switch (MCP-PLAN.md §3),
     // and codex.enabled and codex.home belong to the Integrations page's Codex panel (CODEX-PLAN.md §3.7).
-    expect(FIELDS.length + 4).toBe(26)
+    expect(FIELDS.length + 4).toBe(27)
     expect(FIELDS.some((f) => f.key === 'mcp.enabled' || f.key.startsWith('codex.'))).toBe(false)
   })
 })

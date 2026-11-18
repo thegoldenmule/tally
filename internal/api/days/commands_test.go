@@ -10,6 +10,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/humatest"
 
 	"github.com/thegoldenmule/tally/internal/api/days"
+	"github.com/thegoldenmule/tally/internal/events"
 	"github.com/thegoldenmule/tally/internal/model"
 )
 
@@ -249,6 +250,26 @@ func TestShiftAndSnap(t *testing.T) {
 	h.undo(shiftCID)
 	if !h.entriesOf(tue)[a.ID].Start.Equal(at(tue, 9, 15)) {
 		t.Fatal("undo shift")
+	}
+}
+
+func TestAcceptCodingSuggestionAfterPreferClientToggle(t *testing.T) {
+	h := newScenarioHarness(t, "single-repo")
+	const date = "2026-11-02"
+	review := h.day(date)
+	if len(review.Proposals) == 0 {
+		t.Fatal("expected a coding suggestion")
+	}
+	proposal := review.Proposals[0]
+	h.append(events.SettingsStream, events.SettingsChangedV1{Key: "conflicts.prefer_client", Value: json.RawMessage("false")})
+	if h.day(date).Settings.Conflicts.PreferClient {
+		t.Error("cached day still shows the old preference")
+	}
+	result := h.cmd(http.MethodPost, "/api/days/"+date+"/accept", map[string]any{
+		"proposal_ids": []string{proposal.ID}, "inputs_hash": review.InputsHash,
+	})
+	if len(result.Entries) != 1 || !result.Entries[0].Start.Equal(proposal.Start) || !result.Entries[0].End.Equal(proposal.End) {
+		t.Fatalf("accepted entries: %+v", result.Entries)
 	}
 }
 

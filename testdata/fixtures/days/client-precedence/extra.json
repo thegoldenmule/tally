@@ -1,0 +1,134 @@
+{
+  "meetings": [
+    {
+      "occurrence_key": "school@example.com/2026-11-03T15:00:00Z",
+      "source_id": "01KAZ7M3R5QW8V2N4T6Y9B1C3D",
+      "start": "2026-11-03T15:00:00Z",
+      "end": "2026-11-03T15:30:00Z",
+      "all_day": false,
+      "title": "School drop-off",
+      "status": "confirmed",
+      "my_rsvp": "accepted",
+      "transparency": "opaque",
+      "organizer_is_me": false,
+      "organizer": "lead@example.com",
+      "attendee_count": 4,
+      "meeting_url": "https://meet.example.com/school",
+      "hash": "a406c48359241abe8f030c2ce955f354"
+    },
+    {
+      "occurrence_key": "dsu@example.com/2026-11-03T16:30:00Z",
+      "source_id": "01KAZ7M3R5QW8V2N4T6Y9B1C3D",
+      "start": "2026-11-03T16:30:00Z",
+      "end": "2026-11-03T17:00:00Z",
+      "all_day": false,
+      "title": "Mastercard DSU",
+      "status": "confirmed",
+      "my_rsvp": "accepted",
+      "transparency": "opaque",
+      "organizer_is_me": false,
+      "organizer": "lead@example.com",
+      "attendee_count": 4,
+      "meeting_url": "https://meet.example.com/dsu",
+      "hash": "8ee17b941ab87321d880488c31fd0a1c"
+    }
+  ],
+  "commits": [],
+  "entries": [],
+  "gap_marks": [],
+  "rules": [
+    {
+      "id": "01M3VNBWG0EW34F37978Y3G9FD",
+      "priority": 100,
+      "enabled": true,
+      "match": {
+        "kind": "repo",
+        "value": "58eabe78a00ce179"
+      },
+      "then": {
+        "project_id": "prj-mc"
+      }
+    },
+    {
+      "id": "01M3VNBWG03660TPDSM8W5VZQT",
+      "priority": 100,
+      "enabled": true,
+      "match": {
+        "kind": "repo",
+        "value": "d3bcb7a418f29e5d"
+      },
+      "then": {
+        "project_id": "prj-oci"
+      }
+    },
+    {
+      "id": "01M3VNBWG00ABY70YW9JAD0DEZ",
+      "priority": 100,
+      "enabled": true,
+      "match": {
+        "kind": "repo",
+        "value": "8bdd20c5d03f682d"
+      },
+      "then": {
+        "project_id": "prj-oci"
+      }
+    },
+    {
+      "id": "01M3VNBWG047MQ6H925STHT21H",
+      "priority": 100,
+      "enabled": true,
+      "match": {
+        "kind": "calendar_title_regex",
+        "value": "School drop-off"
+      },
+      "then": {
+        "project_id": "prj-oci"
+      }
+    },
+    {
+      "id": "01M3VNBWG03D640WBD47DHN94P",
+      "priority": 100,
+      "enabled": true,
+      "match": {
+        "kind": "calendar_title_regex",
+        "value": "Mastercard DSU"
+      },
+      "then": {
+        "project_id": "prj-mc"
+      }
+    }
+  ],
+  "catalog": {
+    "clients": [
+      {
+        "id": "cli-mc",
+        "code": "MC",
+        "name": "Mastercard",
+        "billable_default": false,
+        "external_refs": null,
+        "archived": false
+      }
+    ],
+    "projects": [
+      {
+        "id": "prj-mc",
+        "client_id": "cli-mc",
+        "code": "MC",
+        "name": "Mastercard",
+        "billable_default": true,
+        "external_refs": null,
+        "archived": false
+      },
+      {
+        "id": "prj-oci",
+        "code": "OCI",
+        "name": "OCI Internal",
+        "billable_default": false,
+        "external_refs": null,
+        "archived": false
+      }
+    ],
+    "tasks": []
+  },
+  "suspended": []
+}

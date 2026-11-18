@@ -79,6 +79,22 @@ func TestStubsWithoutDeps(t *testing.T) {
 	}
 }
 
+func TestPreferClientSetting(t *testing.T) {
+	e := newEnv(t)
+	get := func() bool {
+		return decode[model.Settings](t, e.api.Get("/api/settings").Body.Bytes()).Conflicts.PreferClient
+	}
+	if !get() {
+		t.Fatal("expected client precedence by default")
+	}
+	for _, value := range []any{false, nil} {
+		res := e.api.Put("/api/settings", map[string]any{"conflicts": map[string]any{"prefer_client": value}})
+		if res.Code != 200 || get() != (value == nil) {
+			t.Fatalf("patch %v: %d %s", value, res.Code, res.Body)
+		}
+	}
+}
+
 func TestSettingsGetPutValidation(t *testing.T) {
 	e := newEnv(t)
 	resp := e.api.Get("/api/settings")
