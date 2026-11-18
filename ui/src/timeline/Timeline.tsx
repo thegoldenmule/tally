@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu'
 import type { DayModel, Entry, Gap, GapMark, GridMinutes, Proposal } from '@/api/types'
-import { overlaps, parseInstant, type Instant, type Interval } from '@/lib/intervals'
+import { intersect, overlaps, parseInstant, type Instant, type Interval } from '@/lib/intervals'
 import { formatClock, formatDuration, formatRange } from '@/lib/time'
 import { agentName, type Agent } from '@/lib/agents'
 import { BlockPopover, type ClientBox } from './BlockPopover'
@@ -217,10 +217,16 @@ export function Timeline(props: TimelineProps) {
   )
 
   const allLanes = useMemo(() => buildLanes(day, entries, catalog, hiddenProposals), [day, entries, catalog, hiddenProposals])
-  const lanes = useMemo(
-    () => (filter ? allLanes.map((l) => ({ ...l, blocks: l.blocks.filter((b) => filter(b, day)) })) : allLanes),
-    [allLanes, filter, day],
-  )
+  const lanes = useMemo(() => {
+    if (!filter) return allLanes
+    return allLanes.map((lane) => {
+      const blocks = lane.blocks.filter((b) => filter(b, day))
+      const agentRows = blocks.length
+        ? lane.agentRows?.map(({ agent, intervals }) => ({ agent, intervals: intersect(intervals, blocks) }))
+        : undefined
+      return { ...lane, blocks, agentRows }
+    })
+  }, [allLanes, filter, day])
   const [expandedLanes, setExpandedLanes] = useState<ReadonlySet<string>>(() => new Set())
   const agentRowsId = useId()
   // The track always covers the whole day; zoom only sets its scale (geometry.ts). Both are
@@ -1438,7 +1444,7 @@ export function Timeline(props: TimelineProps) {
                   <div title={lane.detail} data-testid={`lane-header-${lane.id}`} data-section={output ? 'output' : 'evidence'}>
                     <div
                       className={cn(
-                        'flex flex-col justify-center border-b pr-2 text-xs',
+                        'relative flex flex-col justify-center border-b pr-2 text-xs',
                         output
                           ? cn('border-l-2 border-l-entry/70 bg-lane pl-2 font-semibold text-foreground', lane.kind === 'suggested' && 'border-t')
                           : 'truncate font-medium text-muted-foreground',
@@ -1447,34 +1453,32 @@ export function Timeline(props: TimelineProps) {
                       style={{ height: laneHeightOf(lane) }}
                     >
                       <div className="flex min-w-0 flex-col gap-0.5" data-header-content={lane.id}>
-                        <div className="flex items-center justify-between gap-1">
-                          <span id={laneLabelId(lane)} className="flex min-w-0 items-center gap-1">
-                            {lane.agents?.map((a) => <LaneBadge key={a} agent={a} />)}
-                            <span className="truncate">{lane.label}</span>
-                          </span>
-                          {lane.agentRows && (
-                            <Button
-                              variant="ghost"
-                              size="icon-xs"
-                              className="group/disclosure"
-                              aria-label={`${expanded ? 'Hide' : 'Show'} Claude and Codex rows for ${lane.label}`}
-                              aria-expanded={expanded}
-                              aria-controls={rowsId}
-                              onPress={() => {
-                                setExpandedLanes((current) => {
-                                  const next = new Set(current)
-                                  if (!next.delete(lane.id)) next.add(lane.id)
-                                  return next
-                                })
-                              }}
-                            >
-                              <ChevronRightIcon aria-hidden className="size-3.5 group-aria-expanded/disclosure:rotate-90" />
-                            </Button>
-                          )}
-                        </div>
+                        <span id={laneLabelId(lane)} className={cn('flex min-w-0 items-center gap-1', lane.agentRows && 'pr-7')}>
+                          {lane.agents?.map((a) => <LaneBadge key={a} agent={a} />)}
+                          <span className="truncate">{lane.label}</span>
+                        </span>
                         {lane.chips.length > 0 && <span className="truncate font-normal">All day: {lane.chips.join(', ')}</span>}
                         {lane.kind === 'suggested' && <AcceptShown day={day} lane={lane} hidden={hiddenProposals} filtered={!!filter} commands={commands} />}
                       </div>
+                      {lane.agentRows && (
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          className="group/disclosure absolute inset-y-0 right-2 my-auto max-h-[calc(100%_-_4px)]"
+                          aria-label={`${expanded ? 'Hide' : 'Show'} Claude and Codex rows for ${lane.label}`}
+                          aria-expanded={expanded}
+                          aria-controls={rowsId}
+                          onPress={() => {
+                            setExpandedLanes((current) => {
+                              const next = new Set(current)
+                              if (!next.delete(lane.id)) next.add(lane.id)
+                              return next
+                            })
+                          }}
+                        >
+                          <ChevronRightIcon aria-hidden className="size-3.5 group-aria-expanded/disclosure:rotate-90" />
+                        </Button>
+                      )}
                     </div>
                     {lane.agentRows && (
                       <div id={rowsId} hidden={!expanded}>

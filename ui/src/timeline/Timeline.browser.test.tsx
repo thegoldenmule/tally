@@ -15,6 +15,7 @@ import type { DayCommands } from './commands'
 import { emptySelection, selectionReducer, type SelectionState } from './selection'
 import type { Zoom } from './geometry'
 import type { BlockFilter } from './model'
+import { reviewFilter } from './review'
 import { Timeline, type TimelineProps } from './Timeline'
 
 const day: DayModel = scenarios['sample:meeting-overlap'].day
@@ -470,6 +471,57 @@ describe('agent glyphs (Claude and Codex)', () => {
     await expect.element(show).toHaveAttribute('aria-expanded', 'false')
     expect(labels.hidden).toBe(true)
     expect(timelineHeight()).toBe(collapsedHeight)
+  })
+
+  it('keeps the collapsed lane at the original height with a 32px root font', () => {
+    const html = document.documentElement
+    const fontSize = html.style.fontSize
+    try {
+      html.style.fontSize = '32px'
+      render(overlap)
+      const originalHeight = laneOf('acme-web').getBoundingClientRect().height
+
+      render(mixed)
+      const web = laneOf('acme-web')
+      expect(web.getBoundingClientRect().height).toBe(originalHeight)
+      expect(headerOf(web).getBoundingClientRect().height).toBe(originalHeight)
+    } finally {
+      html.style.fontSize = fontSize
+    }
+  })
+
+  it('shows agent bars only in visible spans in review mode', async () => {
+    render(mixed)
+    const show = page.getByRole('button', { name: 'Show Claude and Codex rows for acme-web' })
+    const hide = page.getByRole('button', { name: 'Hide Claude and Codex rows for acme-web' })
+    await userEvent.click(show)
+    const web = laneOf('acme-web')
+    const spans = () => web.querySelectorAll('[data-kind="span"]')
+    const bars = () => Array.from(web.querySelectorAll<HTMLElement>('[data-testid="agent-bar"]'), (bar) => bar.style.left)
+    expect(spans()).toHaveLength(1)
+    const allBars = bars()
+    expect(allBars).toHaveLength(3)
+
+    filter = reviewFilter
+    render(mixed)
+    expect(spans()).toHaveLength(0)
+    expect(bars()).toHaveLength(0)
+    await expect.element(hide).not.toBeInTheDocument()
+    await expect.element(show).not.toBeInTheDocument()
+
+    // Split the lane at the four-minute pause and flag only the first span.
+    const claude = mixed.lanes.agents.find((lane) => lane.label === 'acme-web')!.blocks.find((b) => b.agent === 'claude')!
+    render({
+      ...mixed,
+      settings: { ...mixed.settings, idle_threshold: '1m' },
+      conflicts: [{
+        id: 'web-conflict', kind: 'multitasking', start: claude.start, end: claude.end,
+        session_ids: [claude.session_id], entry_ids: [], proposal_ids: [], occurrence_keys: [], candidates: [],
+      }],
+    })
+    expect(spans()).toHaveLength(1)
+    expect(bars()).toEqual(allBars.slice(0, 2))
+    await expect.element(hide).toHaveAttribute('aria-expanded', 'true')
   })
 
   it('keeps expanded bars hidden from assistive technology and out of focus and pointer navigation', async () => {
