@@ -146,7 +146,8 @@ test('review mode shows what is left, then approves and exports the day', async 
   await page.locator(`[data-block-id="gap:${gap.start}"]`).click()
   await page.getByTestId('gap-popover').getByRole('button', { name: 'Leave unknown' }).click()
   await page.locator('[data-kind="entry"]').click()
-  await page.getByTestId('project-picker').click()
+  const details = page.getByTestId('block-popover')
+  await details.getByTestId('project-picker').click()
   await page.getByRole('option', { name: project.name }).first().click()
   await expect(page.getByTestId('review-summary')).toContainText('Nothing left to resolve')
 

@@ -29,7 +29,7 @@ export interface ConflictsDrawerProps {
 }
 
 /**
- * The drawer, shown in the panel under the timeline when nothing is selected. Its cards sit in a
+ * The drawer in the Day summary. Its cards sit in a
  * grid that fits as many 18rem columns as the panel has room for, so a long list stays short.
  */
 export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, busy = false }: ConflictsDrawerProps) {
@@ -43,24 +43,24 @@ export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, bus
   // instead of on <body>.
   const after = (p: Promise<boolean>) => {
     setPending(true)
-    headingRef.current?.focus()
+    headingRef.current?.focus({ preventScroll: true })
     void p.finally(() => {
       setPending(false)
-      headingRef.current?.focus()
+      headingRef.current?.focus({ preventScroll: true })
     })
   }
 
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-2" data-testid="conflicts-drawer">
-      <h3 id={headingId} ref={headingRef} tabIndex={-1} className="flex items-center gap-1 text-xs font-semibold outline-none">
-        <TriangleAlertIcon aria-hidden className="size-4 text-conflict" />
-        {n === 0 ? 'No conflicts' : n === 1 ? '1 conflict' : `${n} conflicts`}
-      </h3>
-      {waiting && n > 0 && (
-        <p className="text-xs text-muted-foreground" role="status">
-          Updating…
-        </p>
-      )}
+      <div className="flex items-center gap-2">
+        <h3 id={headingId} ref={headingRef} tabIndex={-1} className="flex items-center gap-1 text-xs font-semibold outline-none">
+          <TriangleAlertIcon aria-hidden className="size-4 text-conflict" />
+          {n === 0 ? 'No conflicts' : n === 1 ? '1 conflict' : `${n} conflicts`}
+        </h3>
+        <span className="text-xs text-muted-foreground" aria-hidden>
+          <span className={waiting && n > 0 ? undefined : 'invisible'}>Updating…</span>
+        </span>
+      </div>
       {readOnly && n > 0 && <p className="text-xs text-muted-foreground">The day is approved: reopen it to give time away. Ignoring still works.</p>}
       <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-2">
         {day.conflicts.map((c) => {
@@ -93,7 +93,7 @@ export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, bus
                   </ul>
                 )}
                 {parties.length === 0 && c.kind === 'needs_project' && (
-                  <p className="text-xs text-muted-foreground">Select the suggestion and choose a project, or add a rule with “Remember this”.</p>
+                  <p className="text-xs text-muted-foreground">Open the suggestion and choose a project, or add a rule with “Remember this”.</p>
                 )}
                 <div className="flex flex-wrap gap-1 pt-1">
                   {parties.map((p) => (

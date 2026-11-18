@@ -172,18 +172,18 @@ export function DayHeader(p: DayHeaderProps) {
         <Button size="sm" variant="outline" isDisabled={!canAcceptAll(day, p.hiddenProposals)} onPress={() => void p.commands.accept('all')}>
           Accept all suggestions
         </Button>
-        {approved ? (
-          <Button size="sm" variant="outline" className="w-32" isDisabled={actions.busy} onPress={() => void actions.reopen()}>
-            Reopen day
-          </Button>
-        ) : (
-          // Pending edits would change entries_hash: approve what the server has, once it has it.
-          <Button size="sm" className="w-32" isDisabled={actions.busy || p.settling} onPress={() => void actions.approve()}>
-            Approve day
-          </Button>
-        )}
+        {/* Keep the same focusable button while waiting for entries_hash or changing status. */}
+        <Button
+          size="sm"
+          variant={approved ? 'outline' : 'default'}
+          className="w-32 data-pending:opacity-50"
+          isPending={actions.busy || (!approved && p.settling)}
+          onPress={() => void (approved ? actions.reopen() : actions.approve())}
+        >
+          {approved ? 'Reopen day' : 'Approve day'}
+        </Button>
         {/* The file's path is in the export's toast. */}
-        <Button size="sm" variant="outline" isDisabled={actions.busy} onPress={() => void actions.exportDay()}>
+        <Button size="sm" variant="outline" className="data-pending:opacity-50" isPending={actions.busy} onPress={() => void actions.exportDay()}>
           <DownloadIcon aria-hidden />
           Export
         </Button>
