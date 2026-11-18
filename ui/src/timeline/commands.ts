@@ -35,12 +35,13 @@ import { replaceEqualDeep, useQueryClient, type QueryClient } from '@tanstack/re
 import { announce } from '@react-aria/live-announcer'
 import { api } from '@/api/client'
 import { dayQueryKey, isPathQuery } from '@/api/queryKeys'
-import type { CommandResult, Conflict, CreateEntryBody, DayModel, Entry, ErrorModel, GapMark, GridMinutes, PatchEntryBody } from '@/api/types'
+import type { CommandResult, CreateEntryBody, DayModel, Entry, ErrorModel, GapMark, GridMinutes, PatchEntryBody } from '@/api/types'
 import { formatInstant, parseInstant, type Instant, type Interval } from '@/lib/intervals'
 import { toast } from '@/lib/toast'
 import { duplicateRange, entryInterval, mergeEntries, shiftEntries, snapEntries, splitEntry, withRange, type SnapContext } from './entryOps'
+import { conflictPending, finishConflictRefresh, startConflictAction } from './conflictActions'
 import { applyOps, bindTempId, hiddenProposals, newTempId, overlayStore, resolveId, type PendingOp } from './overlay'
-import { recordStep, settleStep, takeRedo, takeUndo, undoStore, useUndoState, type UndoStep } from './undoStack'
+import { recordStep, settleStep, takeRedo, takeUndo, undoStore, useUndoState } from './undoStack'
 
 /** What an openapi-fetch call resolves to. */
 interface Reply {
@@ -87,12 +88,9 @@ interface Command {
   precondition?: (q: DayQueue) => string | undefined
   /** Temporary ids the command makes (create, split, accept): a failure is one of theirs too. */
   makes?: string[]
-  /** Conflict card to hide on success. Each conflict command has one correlation id. */
+  /** Conflict whose actions wait for the refreshed day. Each conflict command has one correlation id. */
   conflictId?: string
 }
-
-/** Keeps a removed card for as long as its undo/redo step is on the stack. */
-const hiddenConflicts = new WeakMap<UndoStep, { date: string; conflict: Conflict; index: number }>()
 
 // ---------------------------------------------------------------------------------------------
 // Per-tab queue state
@@ -241,6 +239,15 @@ function holdsBack(date: string): boolean {
 export function guardRefetches(qc: QueryClient): void {
   if (guarded.has(qc)) return
   guarded.add(qc)
+  qc.getQueryCache().subscribe((event) => {
+    if (event.type !== 'updated' || !isPathQuery('/api/days/{date}')(event.query)) return
+    const date = (event.query.state.data as DayModel | undefined)?.date
+    if (!date) return
+    const { action } = event
+    if (action.type === 'error' || (action.type === 'success' && !action.manual && !holdsBack(date))) {
+      finishConflictRefresh(qc, date)
+    }
+  })
   qc.setQueryDefaults(['get', '/api/days/{date}'], {
     structuralSharing: (old: unknown, next: unknown) => {
       const date = (next as DayModel | undefined)?.date
@@ -258,10 +265,6 @@ function writeDay(qc: QueryClient, date: string, fn: (x: DayModel | undefined) =
   } finally {
     ownWrite = false
   }
-}
-
-function hideConflict(qc: QueryClient, date: string, id: string) {
-  writeDay(qc, date, (day) => day && { ...day, conflicts: day.conflicts.filter((conflict) => conflict.id !== id) })
 }
 
 /** Rejects with 'timeout' (and aborts `ctrl`) when `p` takes longer than COMMAND_TIMEOUT_MS. */
@@ -484,6 +487,9 @@ function failedSince(q: DayQueue, since: number, id: string): boolean {
 function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<CommandResult[] | undefined> {
   const q = queueOf(date)
   const mySeq = ++seq
+  const conflict = cmd.conflictId ? { date, id: cmd.conflictId } : undefined
+  if (conflict && conflictPending(qc, conflict)) return Promise.resolve(undefined)
+  const finishConflict = conflict && startConflictAction(qc, conflict)
   const gen = q.generation
   // Capture versions now unless a queued predecessor touches the entry (then chain on it). An
   // unbound temporary id has no version yet: the command that makes it is still queued.
@@ -508,6 +514,8 @@ function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<Comman
     }
   }
   return schedule(qc, date, async () => {
+    let saved = false
+    let failure: Reply | 'network' | 'timeout' | undefined
     try {
       if (q.generation !== gen) {
         // An earlier command failed with 409/423 and reset the queue; its toast asked to redo
@@ -540,9 +548,7 @@ function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<Comman
           return Math.max(knownVersions.get(real) ?? 0, cacheVersion(qc, date, real) ?? 0)
         },
       }
-      const conflictsBefore = cmd.conflictId ? ctx.day()?.conflicts : undefined
       const results: CommandResult[] = []
-      let failure: Reply | 'network' | 'timeout' | undefined
       let skipped = false
       for (const req of cmd.requests) {
         let reply: Reply | undefined
@@ -568,19 +574,15 @@ function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<Comman
       const consumed = cmd.op.hideProposals
       if (results.length && !failure && consumed?.length) writeDay(qc, date, (x) => (x ? withoutProposals(x, consumed) : x))
       if (results.length) {
-        const step = results.map((r) => r.correlation_id).filter(Boolean)
-        if (cmd.conflictId) {
-          const index = conflictsBefore?.findIndex((conflict) => conflict.id === cmd.conflictId) ?? -1
-          const conflict = conflictsBefore?.[index]
-          if (conflict && step.length) hiddenConflicts.set(step, { date, conflict, index })
-          hideConflict(qc, date, cmd.conflictId)
-        }
-        undoStore.set(recordStep(undoStore.get(), step))
+        const ids = results.map((r) => r.correlation_id).filter(Boolean)
+        undoStore.set(recordStep(undoStore.get(), { ids, conflict }))
       }
       if (failure && typeof failure !== 'string' && failure.response.status === 423 && results.length === 0) {
         refused.set(lockedDate(failure.error, date), { queue: date, cmd })
       }
       if (failure) {
+        // A refused write can trigger a slow recovery refetch. Re-enable the card now.
+        finishConflict?.(false)
         if (!settled(failure)) logFailure(q, mySeq, [...cmd.touches, ...(cmd.makes ?? [])])
         await handleFailure(qc, date, q, failure)
         return undefined
@@ -600,8 +602,10 @@ function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<Comman
         )
       }
       if (results.length) announce(cmd.done, 'polite')
+      saved = true
       return results
     } finally {
+      if (!failure) finishConflict?.(saved)
       overlayStore.remove(date, mySeq)
       release()
     }
@@ -617,8 +621,9 @@ function runUndoRedo(qc: QueryClient, date: string, dir: 'undo' | 'redo'): Promi
       return false
     }
     undoStore.set(next) // moved optimistically; settled below if the server refuses
-    const order: UndoStep = dir === 'undo' ? [...step].reverse() : step
-    const hidden = hiddenConflicts.get(step)
+    const order = dir === 'undo' ? [...step.ids].reverse() : step.ids
+    const finishConflict = step.conflict && startConflictAction(qc, step.conflict)
+    if (step.conflict) q.dirty.add(step.conflict.date)
     const done: string[] = []
     let failure: Reply | 'network' | 'timeout' | undefined
     for (const cid of order) {
@@ -634,19 +639,12 @@ function runUndoRedo(qc: QueryClient, date: string, dir: 'undo' | 'redo'): Promi
       if (reply.response.ok && reply.data) {
         done.push(cid)
         await applyResults(qc, date, q, [reply.data])
-        if (hidden) {
-          const { date: affectedDate, conflict, index } = hidden
-          if (dir === 'redo') hideConflict(qc, affectedDate, conflict.id)
-          else writeDay(qc, affectedDate, (day) => {
-            if (!day || day.conflicts.some((current) => current.id === conflict.id)) return day
-            return { ...day, conflicts: day.conflicts.toSpliced(index, 0, conflict) }
-          })
-        }
       } else {
         failure = reply
         break
       }
     }
+    finishConflict?.(!failure)
     // A refusal is permanent (404 unknown, 409 already undone / not undone / superseded, 422), so
     // the rest of the step is dropped and the stack never jams. Only a locked day (423, which
     // reopening fixes) or a network error keeps it.

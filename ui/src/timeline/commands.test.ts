@@ -20,6 +20,7 @@ import {
   matchCreated,
   resetCommandState,
 } from './commands'
+import { conflictPending } from './conflictActions'
 import { applyOps, overlayStore, resolveId } from './overlay'
 import { emptyUndo, undoStore } from './undoStack'
 
@@ -159,11 +160,11 @@ describe('undo and redo', () => {
     await c.move([E], HOUR, 'moved')
     const [s1, s2] = undoStore.get().undo
     await Promise.all([c.undo(), c.undo()]) // the second is queued behind the first
-    expect(cidsSent('/api/undo')).toEqual([s2[0], s1[0]])
+    expect(cidsSent('/api/undo')).toEqual([s2.ids[0], s1.ids[0]])
     expect(server()).toMatchObject({ start: '2026-11-02T19:00:00Z', end: '2026-11-02T20:00:00Z' })
     expect(undoStore.get()).toEqual({ undo: [], redo: [s2, s1] })
     await c.redo()
-    expect(cidsSent('/api/redo')).toEqual([s1[0]])
+    expect(cidsSent('/api/redo')).toEqual([s1.ids[0]])
     expect(server()).toMatchObject({ start: '2026-11-02T20:00:00Z' })
   })
 
@@ -181,13 +182,13 @@ describe('undo and redo', () => {
 
   it('drops a step the server refuses for good (404, 409), with a toast, so the stack never jams', async () => {
     const c = createDayCommands(qc, D)
-    undoStore.set({ undo: [['unknown-cid']], redo: [] })
+    undoStore.set({ undo: [{ ids: ['unknown-cid'] }], redo: [] })
     await c.undo()
     expect(undoStore.get()).toEqual({ undo: [], redo: [] })
 
     await c.move([E], HOUR, 'moved')
     const step = undoStore.get().undo[0]
-    h.db.undo(step[0]) // undone elsewhere: the server now refuses it with 409 already_undone
+    h.db.undo(step.ids[0]) // undone elsewhere: the server now refuses it with 409 already_undone
     h.toasts = []
     await c.undo()
     expect(undoStore.get()).toEqual({ undo: [], redo: [] })
@@ -284,7 +285,7 @@ describe('multi-delete', () => {
     await c.remove(ids)
     expect(calls('/api/entries/delete')).toHaveLength(1)
     expect(h.db.getDay(D).entries).toHaveLength(0)
-    expect(undoStore.get().undo).toEqual([[expect.any(String)]])
+    expect(undoStore.get().undo).toEqual([{ ids: [expect.any(String)] }])
     await c.undo()
     expect(h.db.getDay(D).entries).toHaveLength(3)
     expect(cidsSent('/api/undo')).toHaveLength(1)
@@ -534,7 +535,7 @@ describe('gaps and conflicts (WP L)', () => {
     expect(undoStore.get().undo).toEqual([])
   })
 
-  it.each(['ignore', 'give', 'split_even'] as const)('hides a successful %s while its refetch is still pending', async (action) => {
+  it.each(['ignore', 'give', 'split_even'] as const)('keeps only the %s card pending until the refetch supplies the new conflicts', async (action) => {
     const c = createDayCommands(qc, D)
     const seen = multitasking()
     let release!: () => void
@@ -557,13 +558,68 @@ describe('gaps and conflicts (WP L)', () => {
       : await c.resolveConflict(seen.id, action, action === 'give'
         ? { candidate_id: seen.candidates[0].candidate_id }
         : { candidate_ids: seen.candidates.map((x) => x.candidate_id) })
+    const pending = (id: string) => conflictPending(qc, { date: D, id })
     expect(result).toBe(true)
     expect(observer.getCurrentResult().isFetching).toBe(true)
-    expect(observer.getCurrentResult().data?.conflicts.map((x) => x.id)).not.toContain(seen.id)
+    expect(observer.getCurrentResult().data?.conflicts.map((x) => x.id)).toContain(seen.id)
+    expect(pending(seen.id)).toBe(true)
+    expect(pending('c-2')).toBe(false)
+    expect(await c.ignoreConflict(seen.id)).toBe(false)
     expect(undoStore.get().undo).toHaveLength(1)
     release()
     await vi.waitFor(() => expect(observer.getCurrentResult().isFetching).toBe(false))
+    expect(pending(seen.id)).toBe(false)
     expect(observer.getCurrentResult().data?.conflicts.map((x) => x.id)).not.toContain(seen.id)
+  })
+
+  it('keeps the first card pending when acting on a second card cancels the first refresh', async () => {
+    const c = createDayCommands(qc, D)
+    const [first, second] = h.db.getDay(D).conflicts
+    const read = vi.fn(async () => h.db.getDay(D))
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    read.mockImplementationOnce(async () => {
+      await gate
+      return h.db.getDay(D)
+    })
+    const observer = new QueryObserver(qc, { queryKey: dayQueryKey(D), queryFn: read, refetchOnMount: false })
+    onTestFinished(observer.subscribe(() => {}))
+    const pending = (id: string) => conflictPending(qc, { date: D, id })
+    await c.ignoreConflict(first.id)
+    expect(read).toHaveBeenCalledOnce()
+    h.hold = true
+    const secondWrite = c.ignoreConflict(second.id)
+    release()
+    await vi.waitFor(() => expect(h.gates).toHaveLength(1))
+    expect(pending(first.id)).toBe(true)
+    expect(pending(second.id)).toBe(true)
+    expect(observer.getCurrentResult().data?.conflicts).toEqual([first, second])
+    await drain(secondWrite)
+    await vi.waitFor(() => expect(observer.getCurrentResult().data?.conflicts).toEqual([]))
+    expect(pending(first.id)).toBe(false)
+    expect(pending(second.id)).toBe(false)
+  })
+
+  it('releases a failed write immediately even while its day refresh is in flight', async () => {
+    const c = createDayCommands(qc, D)
+    const seen = multitasking()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const observer = new QueryObserver(qc, {
+      queryKey: dayQueryKey(D),
+      queryFn: () => gate.then(() => h.db.getDay(D)),
+      refetchOnMount: false,
+    })
+    onTestFinished(observer.subscribe(() => {}))
+    vi.spyOn(h.db, 'ignoreConflict').mockImplementationOnce(() => { throw new Error('offline') })
+    const write = c.ignoreConflict(seen.id)
+    expect(conflictPending(qc, { date: D, id: seen.id })).toBe(true)
+    expect(await write).toBe(false)
+    expect(observer.getCurrentResult().isFetching).toBe(true)
+    expect(conflictPending(qc, { date: D, id: seen.id })).toBe(false)
+    expect(observer.getCurrentResult().data?.conflicts).toContainEqual(seen)
+    expect(h.toasts.at(-1)?.level).toBe('error')
+    release()
   })
 
   it('ignoring a conflict and marking a gap are undoable steps', async () => {
@@ -581,37 +637,54 @@ describe('gaps and conflicts (WP L)', () => {
     expect(h.db.getDay(D).conflicts.map((x) => x.id)).toContain(conflict.id)
   })
 
-  it.each(['ignore', 'give', 'split_even'] as const)('restores the cached card when undoing %s even if refresh fails', async (action) => {
+  it('keeps the last loaded conflicts when undoing Ignore and the refresh fails', async () => {
     const c = createDayCommands(qc, D)
     const seen = multitasking()
-    let failRefresh = false
-    const observer = new QueryObserver(qc, {
-      queryKey: dayQueryKey(D),
-      queryFn: async () => {
-        if (failRefresh) throw new Error('Day refresh failed')
-        return h.db.getDay(D)
-      },
-      refetchOnMount: false,
-      retry: false,
-    })
+    const read = vi.fn(async () => h.db.getDay(D))
+    const observer = new QueryObserver(qc, { queryKey: dayQueryKey(D), queryFn: read, refetchOnMount: false, retry: false })
     onTestFinished(observer.subscribe(() => {}))
-    const cached = () => observer.getCurrentResult().data?.conflicts.filter((x) => x.id === seen.id)
-    const result = action === 'ignore'
-      ? await c.ignoreConflict(seen.id)
-      : await c.resolveConflict(seen.id, action, action === 'give'
-        ? { candidate_id: seen.candidates[0].candidate_id }
-        : { candidate_ids: seen.candidates.map((x) => x.candidate_id) })
-    expect(result).toBe(true)
-    await vi.waitFor(() => expect(observer.getCurrentResult().isFetching).toBe(false))
-    expect(cached()).toEqual([])
+    await c.ignoreConflict(seen.id)
+    await vi.waitFor(() => expect(observer.getCurrentResult().data?.conflicts).not.toContainEqual(seen))
 
-    failRefresh = true
+    // Another tab books this interval. Undoing Ignore can no longer bring the conflict back.
+    expect(h.db.createEntry({ start: seen.start, end: seen.end }).status).toBe(201)
+    read.mockRejectedValueOnce(new Error('Day refresh failed'))
     await c.undo()
     await vi.waitFor(() => expect(observer.getCurrentResult().isRefetchError).toBe(true))
-    expect(cached()).toEqual([seen])
+    expect(h.db.getDay(D).ignored_conflict_ids).not.toContain(seen.id)
+    expect(h.db.getDay(D).conflicts).not.toContainEqual(seen)
+    expect(observer.getCurrentResult().data?.conflicts).not.toContainEqual(seen)
+    expect(conflictPending(qc, { date: D, id: seen.id })).toBe(false)
+  })
 
-    await c.redo()
-    expect(cached()).toEqual([])
+  it('keeps tracking the same card when undo and redo are retried after network failures', async () => {
+    const c = createDayCommands(qc, D)
+    const seen = multitasking()
+    const read = vi.fn(async () => h.db.getDay(D))
+    const observer = new QueryObserver(qc, { queryKey: dayQueryKey(D), queryFn: read, refetchOnMount: false })
+    onTestFinished(observer.subscribe(() => {}))
+    const present = () => observer.getCurrentResult().data?.conflicts.some((card) => card.id === seen.id)
+    const pending = () => conflictPending(qc, { date: D, id: seen.id })
+    await c.ignoreConflict(seen.id)
+    await vi.waitFor(() => expect(present()).toBe(false))
+
+    // Undo history follows the user when they navigate to another day.
+    const history = createDayCommands(qc, '2026-11-03')
+    for (const dir of ['undo', 'redo'] as const) {
+      vi.spyOn(h.db, dir).mockImplementationOnce(() => { throw new Error('offline') })
+      await history[dir]()
+      expect(pending()).toBe(false)
+      expect(h.toasts.at(-1)?.message).toBe('Could not reach the tally daemon.')
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => { release = resolve })
+      read.mockImplementationOnce(() => gate.then(() => h.db.getDay(D)))
+      await history[dir]()
+      expect(pending()).toBe(true)
+      expect(present()).toBe(dir === 'redo')
+      release()
+      await vi.waitFor(() => expect(pending()).toBe(false))
+      expect(present()).toBe(dir === 'undo')
+    }
   })
 
   it('a resolution on an approved day is refused with 423 and records no step', async () => {
