@@ -344,13 +344,49 @@ describe('conflicts drawer', () => {
     await expect.element(give).toHaveFocus()
   })
 
-  it('waits while a resolve runs: every action is disabled until it settles', async () => {
-    await expect.element(drawer()).toBeVisible()
-    db.latencyMs = 400
-    await userEvent.click(page.getByRole('button', { name: 'Give 9:30–10:00 am to Team standup' }))
-    await expect.element(page.getByRole('button', { name: 'Ignore the conflict at 3:00–3:30 pm' })).toBeDisabled()
-    await vi.waitFor(() => expect(conflictItem('c-1')).toBeNull(), { timeout: 3000 })
-    await expect.element(page.getByRole('button', { name: 'Ignore the conflict at 3:00–3:30 pm' })).toBeEnabled()
+  it('keeps only the acted-on card busy until the refreshed day removes it', async () => {
+    await loaded()
+    const card = conflictItem('c-1')!
+    const height = drawer().element().getBoundingClientRect().height
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    worker.use(http.get('/api/days/:date', async () => {
+      await gate
+      return HttpResponse.json(day())
+    }, { once: true }))
+    try {
+      await userEvent.click(drawer().getByRole('button', { name: 'Give 9:30–10:00 am to Team standup' }))
+      await vi.waitFor(() => expect(qc.isFetching()).toBe(1))
+      expect(conflictItem('c-1')).toBe(card)
+      expect(card.getAttribute('aria-busy')).toBe('true')
+      expect(card.querySelector('button:enabled')).toBeNull()
+      await expect.element(drawer().getByRole('button', { name: 'Ignore the conflict at 3:00–3:30 pm' })).toBeEnabled()
+      await expect.element(drawer().getByText('Updating…')).toBeVisible()
+      expect(drawer().element().getBoundingClientRect().height).toBe(height)
+    } finally {
+      release()
+    }
+    await vi.waitFor(() => expect(conflictItem('c-1')).toBeNull())
+  })
+
+  it.each(['write', 'refetch'] as const)('re-enables the cached card with an inline note after a %s failure', async (failure) => {
+    host.style.width = '390px'
+    await loaded()
+    const card = conflictItem('c-1')
+    const panel = page.getByTestId('day-summary-panel').element()
+    const height = panel.getBoundingClientRect().height
+    const ignore = drawer().getByRole('button', { name: 'Ignore the conflict at 9:30–10:00 am' })
+    const error = () => HttpResponse.json({ title: 'Unavailable' }, { status: 503 })
+    worker.use(failure === 'write'
+      ? http.post('/api/days/:date/conflicts/:id/ignore', error, { once: true })
+      : http.get('/api/days/:date', error, { once: true }))
+    await userEvent.click(ignore)
+    await expect.element(drawer().getByRole('status')).toHaveTextContent(
+      failure === 'write' ? 'Could not confirm the conflict change.' : 'Refresh failed. Showing the last loaded day.',
+    )
+    await expect.element(ignore).toBeEnabled()
+    expect(conflictItem('c-1')).toBe(card)
+    expect(panel.getBoundingClientRect().height).toBe(height)
   })
 
   it('a conflict another window already resolved says so and shows the latest day', async () => {

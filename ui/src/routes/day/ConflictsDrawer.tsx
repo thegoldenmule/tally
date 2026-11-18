@@ -3,13 +3,14 @@
 // /api/days/{date}/conflicts/{id}/resolve) and "Ignore" is the existing ignore command, so every
 // resolution is one undo step. Conflicts are marked with a red outline, a hatch and an icon plus
 // a text label, never colour alone.
-import { TriangleAlertIcon } from 'lucide-react'
-import { useId, useRef, useState } from 'react'
+import { LoaderCircleIcon, TriangleAlertIcon } from 'lucide-react'
+import { useId, useRef } from 'react'
 import type { DayModel, Entry } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { parseInstant } from '@/lib/intervals'
 import { formatRange } from '@/lib/time'
 import type { DayCommands } from '@/timeline/commands'
+import { useConflictActions } from '@/timeline/conflictActions'
 import type { Catalog } from '@/timeline/model'
 import { conflictAgentsText, conflictKindText, conflictParties } from './dayItems'
 
@@ -21,7 +22,7 @@ export interface ConflictsDrawerProps {
   catalog: Catalog
   commands: DayCommands
   readOnly: boolean
-  /** This tab has day edits in flight. */
+  /** A day edit is in flight. Shown in the drawer heading. */
   busy?: boolean
   /** The latest background refresh failed and the cached day is still shown. */
   refreshFailed?: boolean
@@ -36,17 +37,13 @@ export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, bus
   const headingRef = useRef<HTMLHeadingElement>(null)
   const tz = day.timezone
   const n = day.conflicts.length
-  const [pending, setPending] = useState(false)
-  const waiting = busy || pending
-  // One action at a time. The resolved conflict leaves the list: keep focus in the drawer
-  // instead of on <body>.
-  const after = (p: Promise<boolean>) => {
-    setPending(true)
+  const actions = useConflictActions(day.date)
+  const pending = new Set(actions.filter((action) => action.status !== 'failed').map((action) => action.id))
+  const writeFailed = actions.some((action) => action.status === 'failed')
+  // Keep focus in the drawer when the acted-on card disappears.
+  const actOnCard = (command: () => Promise<boolean>) => () => {
     headingRef.current?.focus({ preventScroll: true })
-    void p.finally(() => {
-      setPending(false)
-      headingRef.current?.focus({ preventScroll: true })
-    })
+    void command()
   }
 
   return (
@@ -57,15 +54,17 @@ export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, bus
           {n === 0 ? 'No conflicts' : n === 1 ? '1 conflict' : `${n} conflicts`}
         </h3>
         <span className="shrink-0 text-xs text-muted-foreground" aria-hidden>
-          <span className={waiting && n > 0 ? undefined : 'invisible'}>Updating…</span>
+          <span className={(busy && n > 0) || day.conflicts.some((c) => pending.has(c.id)) ? undefined : 'invisible'}>Updating…</span>
         </span>
         <span role="status" className="min-w-0 truncate text-xs text-muted-foreground">
-          {refreshFailed && 'Refresh failed. Showing the last loaded day.'}
+          {refreshFailed ? 'Refresh failed. Showing the last loaded day.' : writeFailed && 'Could not confirm the conflict change.'}
         </span>
       </div>
       {readOnly && n > 0 && <p className="text-xs text-muted-foreground">The day is approved: reopen it to give time away. Ignoring still works.</p>}
       <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-2">
         {day.conflicts.map((c) => {
+          const waiting = pending.has(c.id)
+          const Icon = waiting ? LoaderCircleIcon : TriangleAlertIcon
           const when = formatRange(parseInstant(c.start), parseInstant(c.end), tz)
           const parties = conflictParties(c, entries, catalog, tz)
           const titleId = `${headingId}-${c.id}`
@@ -73,6 +72,7 @@ export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, bus
             <li
               key={c.id}
               aria-labelledby={titleId}
+              aria-busy={waiting}
               className="relative overflow-hidden rounded-md border-2 border-conflict p-2"
               data-testid="conflict-item"
               data-conflict-id={c.id}
@@ -80,7 +80,7 @@ export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, bus
               <span aria-hidden className="tl-conflict-hatch pointer-events-none absolute inset-y-0 left-0 w-1.5" />
               <div className="flex flex-col gap-1 pl-2">
                 <p id={titleId} className="flex items-center gap-1 font-medium">
-                  <TriangleAlertIcon aria-hidden className="size-4 shrink-0 text-conflict" />
+                  <Icon aria-hidden className={`size-4 shrink-0 text-conflict ${waiting ? 'motion-safe:animate-spin' : ''}`} />
                   <span>
                     Conflict: {conflictKindText(c.kind, conflictAgentsText(c, day))}, <span className="tabular-nums">{when}</span>
                   </span>
@@ -104,7 +104,7 @@ export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, bus
                       variant="outline"
                       isDisabled={readOnly || waiting}
                       aria-label={`Give ${when} to ${p.name}`}
-                      onPress={() => after(commands.resolveConflict(c.id, 'give', p.party, `${when} given to ${p.name}.`))}
+                      onPress={actOnCard(() => commands.resolveConflict(c.id, 'give', p.party, `${when} given to ${p.name}.`))}
                     >
                       Give to {p.name}
                     </Button>
@@ -115,14 +115,14 @@ export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, bus
                       variant="outline"
                       isDisabled={readOnly || waiting}
                       aria-label={`Split ${when} evenly`}
-                      onPress={() =>
-                        after(commands.resolveConflict(c.id, 'split_even', { candidate_ids: c.candidates.map((p) => p.candidate_id) }, `${when} split evenly.`))
-                      }
+                      onPress={actOnCard(() =>
+                        commands.resolveConflict(c.id, 'split_even', { candidate_ids: c.candidates.map((p) => p.candidate_id) }, `${when} split evenly.`)
+                      )}
                     >
                       Split evenly
                     </Button>
                   )}
-                  <Button size="sm" variant="ghost" isDisabled={waiting} aria-label={`Ignore the conflict at ${when}`} onPress={() => after(commands.ignoreConflict(c.id))}>
+                  <Button size="sm" variant="ghost" isDisabled={waiting} aria-label={`Ignore the conflict at ${when}`} onPress={actOnCard(() => commands.ignoreConflict(c.id))}>
                     Ignore
                   </Button>
                 </div>
