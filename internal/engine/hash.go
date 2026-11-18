@@ -21,7 +21,7 @@ func InputsHash(day model.LocalDate, tz *time.Location, in model.Inputs, s model
 	var changed bool
 	if s.Conflicts.PreferClient && len(in.Turns) > 0 && len(in.Meetings) > 0 && len(in.Catalog.Clients) > 0 {
 		r := prepareItems(day, tz, in, s)
-		if len(r.precedenceEdges) > 0 {
+		if len(r.settlements) > 0 {
 			_, changed = r.review()
 		}
 	}

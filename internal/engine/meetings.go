@@ -82,6 +82,9 @@ type item struct {
 	// start, the meeting's start), for the "earliest-starting evidence"
 	// tie-break of step 7.
 	start time.Time
+	// Applied once to the containing proposal. Settled items are disjoint
+	// and each belongs in full to one proposal.
+	totalsAdjustment time.Duration
 }
 
 // keyIndex interns a project key.
@@ -181,7 +184,11 @@ func (r *run) buildItems() {
 		}
 	}
 
-	turnItems, meetItems, preferred := r.applyClientPrecedence(turnItems, meetItems)
+	r.applyMeetingPolicy(turnItems, meetItems)
+	r.findSettlements(turnItems, meetItems)
+}
+
+func (r *run) applyMeetingPolicy(turnItems, meetItems []item) {
 	switch r.s.MeetingPrecedence {
 	case model.ClaudeOverMeeting:
 		meetItems = subtractItems(meetItems, itemIntervals(turnItems))
@@ -192,7 +199,7 @@ func (r *run) buildItems() {
 	default: // meeting_over_claude
 		turnItems = subtractItems(turnItems, itemIntervals(meetItems))
 	}
-	r.items = slices.Concat(turnItems, meetItems, preferred)
+	r.items = slices.Concat(turnItems, meetItems)
 	slices.SortFunc(r.items, func(a, b item) int {
 		return cmp.Or(a.iv.Start.Compare(b.iv.Start), a.iv.End.Compare(b.iv.End), cmp.Compare(a.kind, b.kind), cmp.Compare(a.ref, b.ref))
 	})
