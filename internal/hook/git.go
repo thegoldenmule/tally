@@ -1,12 +1,11 @@
 package hook
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
-	"sync"
-	"time"
+	"strings"
 
-	"github.com/thegoldenmule/tally/internal/runtime/gitmeta"
 	"github.com/thegoldenmule/tally/internal/runtime/safefile"
 	"github.com/thegoldenmule/tally/internal/spool"
 )
@@ -14,111 +13,103 @@ import (
 // MaxGitDepth is how many directories FindGit walks up from cwd.
 const MaxGitDepth = 64
 
-const (
-	worktreeTTL       = time.Second
-	worktreeCacheSize = 256
-)
+// headLimit bounds how much of a HEAD or gitdir file is read.
+const headLimit = 4096
 
-type cachedWorktree struct {
-	dotGit  os.FileInfo
-	expires time.Time
-	meta    gitmeta.Metadata
-}
-
-var worktreeCache = struct {
-	sync.Mutex
-	entries map[string]cachedWorktree
-}{entries: make(map[string]cachedWorktree)}
-
-// FindGit walks to the nearest .git entry and records the physical checkout
-// identity. It returns nil for non-local paths or unsupported .git file types.
+// FindGit is the hook's git enrichment (PLAN.md §4.3 step 4). It walks up
+// from cwd, at most [MaxGitDepth] levels, to the first directory containing
+// .git, which is either a directory or a file "gitdir: <path>" (worktrees
+// and submodules; a relative path is relative to that directory). It reads
+// HEAD from the git directory: "ref: refs/heads/<branch>" gives the branch,
+// anything else (a commit id, another ref) is detached. It never spawns git.
+//
+// It returns nil when cwd is not absolute, no .git is found, or the first
+// .git found is neither a directory nor a regular file (a FIFO, a device,
+// a symlink to one): such a directory is not a repository, and the daemon
+// must not go on to read its git files. When HEAD or a ".git" file cannot
+// be read (or is not a regular file), the repo root is still returned, with
+// no branch and detached false.
 func FindGit(cwd string) *spool.Git {
-	if !safefile.LocalAbs(cwd) {
+	if cwd == "" || !filepath.IsAbs(cwd) {
 		return nil
 	}
-	dir := gitmeta.CanonicalRoot(cwd)
-	physical := dir != ""
-	reported := filepath.Clean(cwd)
-	aliased := physical && reported != dir
-	if !physical {
-		dir = filepath.Clean(cwd)
-	}
+	dir := filepath.Clean(cwd)
 	for range MaxGitDepth {
-		if fi, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
-			root := dir
-			if !physical {
-				root = gitmeta.CanonicalRoot(dir)
-				if root == "" {
-					return nil
-				}
-			}
-			if root != dir {
-				fi, err = os.Lstat(filepath.Join(root, ".git"))
-				if err != nil {
-					return nil
-				}
-			}
-			if !fi.IsDir() && !fi.Mode().IsRegular() {
+		dotgit := filepath.Join(dir, ".git")
+		if fi, err := os.Stat(dotgit); err == nil {
+			gitDir := ""
+			switch {
+			case fi.IsDir():
+				gitDir = dotgit
+			case fi.Mode().IsRegular():
+				gitDir = readGitdirFile(dotgit, dir)
+			default:
 				return nil
 			}
-			meta := checkoutMetadata(root, fi, time.Now())
-			g := &spool.Git{RepoRoot: root, RepoID: gitmeta.RepoIDForRoot(root),
-				CommonRoot: meta.CommonRoot, Branch: meta.Branch, Detached: meta.Detached}
-			if meta.CommonRoot != "" {
-				g.CheckoutID, g.RepoID = g.RepoID, gitmeta.RepoIDForRoot(meta.CommonRoot)
-			}
-			if aliased || root != dir {
-				g.ReportedRoot = reportedRoot(reported, root)
+			g := &spool.Git{RepoRoot: dir}
+			if gitDir != "" {
+				g.Branch, g.Detached = readHead(filepath.Join(gitDir, "HEAD"))
 			}
 			return g
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			break
+			return nil
 		}
 		dir = parent
 	}
 	return nil
 }
 
-// Walk the spelling the old hook walked. A symlink into a subdirectory
-// can have an unrelated repository above it in the reported path.
-func reportedRoot(dir, physical string) string {
-	for range MaxGitDepth {
-		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
-			if dir != physical && gitmeta.CanonicalRoot(dir) == physical {
-				return dir
-			}
-			break
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
-		}
-		dir = parent
+// readGitdirFile parses a ".git" file ("gitdir: <path>") and returns the
+// absolute git directory, or "" when the file is malformed or points at a
+// UNC path.
+func readGitdirFile(path, base string) string {
+	b, err := readLimited(path)
+	if err != nil {
+		return ""
 	}
-	return ""
+	line, _, _ := bytes.Cut(b, []byte("\n"))
+	rest, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte("gitdir:"))
+	if !ok {
+		return ""
+	}
+	p := strings.TrimSpace(string(rest))
+	if p == "" || safefile.IsUNC(p) {
+		// A network gitdir is never followed: reading it can block on the
+		// network or send the user's credentials to the server.
+		return ""
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(base, p)
+	}
+	return filepath.Clean(p)
 }
 
-func checkoutMetadata(root string, fi os.FileInfo, now time.Time) gitmeta.Metadata {
-	if !fi.Mode().IsRegular() {
-		return gitmeta.ReadCheckout(root, fi)
+// readHead returns the branch named by a HEAD file, or detached=true when
+// HEAD is not a refs/heads/ symref. Unreadable HEAD yields ("", false).
+func readHead(path string) (branch string, detached bool) {
+	b, err := readLimited(path)
+	if err != nil {
+		return "", false
 	}
-	worktreeCache.Lock()
-	entry := worktreeCache.entries[root]
-	worktreeCache.Unlock()
-	if now.Before(entry.expires) && os.SameFile(fi, entry.dotGit) &&
-		fi.ModTime().Equal(entry.dotGit.ModTime()) && fi.Size() == entry.dotGit.Size() {
-		return entry.meta
+	line, _, _ := bytes.Cut(b, []byte("\n"))
+	s := strings.TrimSpace(string(line))
+	if s == "" {
+		return "", false
 	}
-	meta := gitmeta.ReadCheckout(root, fi)
-	if meta.CommonRoot != "" {
-		worktreeCache.Lock()
-		if len(worktreeCache.entries) >= worktreeCacheSize {
-			clear(worktreeCache.entries)
+	if ref, ok := strings.CutPrefix(s, "ref:"); ok {
+		if br, ok := strings.CutPrefix(strings.TrimSpace(ref), "refs/heads/"); ok && br != "" {
+			return br, false
 		}
-		worktreeCache.entries[root] = cachedWorktree{fi, now.Add(worktreeTTL), meta}
-		worktreeCache.Unlock()
 	}
-	return meta
+	return "", true
+}
+
+// readLimited reads the start of a regular file ([safefile.ReadHead]).
+// Anything else (a FIFO, a device, a symlink) is refused before it is
+// opened, because opening or reading it could block the hook forever.
+func readLimited(path string) ([]byte, error) {
+	b, _, err := safefile.ReadHead(path, headLimit)
+	return b, err
 }

@@ -109,7 +109,7 @@ func (r *run) proposal(p *prop) model.Proposal {
 		return cmp.Or(cmp.Compare(b.Seconds, a.Seconds), cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Ref, b.Ref))
 	})
 	var commits []model.Commit
-	for _, c := range r.in.Commits {
+	for _, c := range r.commits {
 		if repoIDs[c.RepoID] && !c.AuthorTime.Before(p.iv.Start) && c.AuthorTime.Before(p.iv.End) {
 			commits = append(commits, c)
 			out.Evidence = append(out.Evidence, model.Evidence{Kind: model.EvidenceCommit, Ref: c.SHA, Seconds: 0, Label: c.Subject})

@@ -173,9 +173,15 @@ type CalendarTestOutput struct {
 	Body CalendarTestResult
 }
 
+// ListedRepo adds the currently verified parent for the repository settings list.
+type ListedRepo struct {
+	model.Repo
+	MainRepoID string `json:"main_repo_id,omitempty"`
+}
+
 // ReposOutput lists repos.
 type ReposOutput struct {
-	Body []model.Repo
+	Body []ListedRepo
 }
 
 // RepoOutput is one repo.

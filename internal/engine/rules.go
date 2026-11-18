@@ -2,7 +2,6 @@ package engine
 
 import (
 	"path"
-	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -26,8 +25,8 @@ type mapping struct {
 type subject struct {
 	meeting bool
 	// activity
-	repoID, checkoutID, repoRoot, cwd, branch string
-	paths                                     []string
+	repoID, repoRoot, cwd, branch string
+	paths                         []string
 	// meetings
 	title, organizer string
 }
@@ -105,7 +104,15 @@ func cleanSlash(p string) string {
 	if p == "" {
 		return ""
 	}
-	return filepath.ToSlash(filepath.Clean(p))
+	// Interpret recorded Windows paths consistently on replay hosts.
+	if windowsPath(p) {
+		p = strings.ReplaceAll(p, `\`, "/")
+	}
+	return path.Clean(p)
+}
+
+func windowsPath(p string) bool {
+	return (len(p) >= 3 && p[1] == ':' && (p[2] == '/' || p[2] == '\\')) || strings.HasPrefix(p, `\\`)
 }
 
 // atOrBelow reports whether p is dir or inside it (both cleaned, slash-separated).
@@ -122,21 +129,6 @@ func atOrBelow(p, dir string) bool {
 	return strings.HasPrefix(p, dir+"/")
 }
 
-func (s *subject) matchesRepo(id string) bool {
-	return id != "" && (id == s.repoID || id == s.checkoutID)
-}
-
-// sharedMatch is a rule whose repo scope only became applicable when
-// this checkout joined the main repo. At equal priority a rule that
-// already applied to the checkout takes precedence.
-func (c *compiledRule) sharedMatch(s *subject) bool {
-	id := c.r.Match.RepoID
-	if c.r.Match.Kind == model.MatchRepo {
-		id = c.r.Match.Value
-	}
-	return s.checkoutID != "" && id == s.repoID
-}
-
 func (c *compiledRule) matches(s *subject) bool {
 	if c.bad {
 		return false
@@ -144,15 +136,19 @@ func (c *compiledRule) matches(s *subject) bool {
 	m := c.r.Match
 	switch m.Kind {
 	case model.MatchRepo:
-		return !s.meeting && s.matchesRepo(m.Value)
+		return !s.meeting && s.repoID != "" && s.repoID == m.Value
 	case model.MatchBranchRegex:
-		return !s.meeting && (m.RepoID == "" || s.matchesRepo(m.RepoID)) && s.branch != "" && c.re.MatchString(s.branch)
+		return !s.meeting && (m.RepoID == "" || m.RepoID == s.repoID) && s.branch != "" && c.re.MatchString(s.branch)
 	case model.MatchPathGlob:
-		if s.meeting || (m.RepoID != "" && !s.matchesRepo(m.RepoID)) {
+		if s.meeting || (m.RepoID != "" && m.RepoID != s.repoID) {
 			return false
 		}
 		root := cleanSlash(s.repoRoot)
 		for _, p := range s.paths {
+			// Relative tool paths inherit the checkout's path convention.
+			if windowsPath(s.repoRoot) || windowsPath(s.cwd) {
+				p = strings.ReplaceAll(p, `\`, "/")
+			}
 			p = cleanSlash(p)
 			if c.globBase {
 				if c.re.MatchString(path.Base(p)) {
@@ -188,18 +184,10 @@ func (r *run) evaluate(s *subject) *mapping {
 		if !c.matches(s) {
 			continue
 		}
-		shared := c.sharedMatch(s)
 		var tied []*model.Rule
 		for j := i + 1; j < len(r.rules) && r.rules[j].r.Priority == c.r.Priority; j++ {
-			next := &r.rules[j]
-			if !next.matches(s) {
-				continue
-			}
-			switch nextShared := next.sharedMatch(s); {
-			case shared && !nextShared:
-				c, shared, tied = next, false, nil
-			case shared == nextShared:
-				tied = append(tied, next.r)
+			if r.rules[j].matches(s) {
+				tied = append(tied, r.rules[j].r)
 			}
 		}
 		if len(tied) > 0 {
@@ -229,13 +217,20 @@ func (r *run) ruleKey(rule *model.Rule) model.ProjectKey {
 func (r *run) hasTask(id string) bool { _, ok := r.tasks[id]; return ok }
 
 // mapActivity returns the (cached) mapping of an activity piece.
-func (r *run) mapActivity(t *model.Turn, seg *model.TurnSegment) *mapping {
-	ck := "a\x00" + seg.RepoID + "\x00" + seg.RepoRoot + "\x00" + seg.CheckoutID + "\x00" + seg.Cwd + "\x00" + seg.Branch + "\x00" + strings.Join(t.FilePaths, "\x00")
+func (r *run) mapActivity(t *model.Turn, seg *activitySegment) *mapping {
+	ck := "a\x00" + seg.RepoID + "\x00" + seg.RepoRoot + "\x00" + seg.checkoutID + "\x00" + seg.Cwd + "\x00" + seg.Branch + "\x00" + strings.Join(t.FilePaths, "\x00")
 	if m, ok := r.mapCache[ck]; ok {
 		return m
 	}
-	s := subject{repoID: seg.RepoID, checkoutID: seg.CheckoutID, repoRoot: seg.RepoRoot, cwd: seg.Cwd, branch: seg.Branch, paths: t.FilePaths}
+	s := subject{repoID: seg.RepoID, repoRoot: seg.RepoRoot, cwd: seg.Cwd, branch: seg.Branch, paths: t.FilePaths}
+	if seg.checkoutID != "" {
+		s.repoID = seg.checkoutID
+	}
 	m := r.evaluate(&s)
+	if seg.checkoutID != "" && m.ruleID == "" && len(m.tie) == 0 {
+		s.repoID = seg.RepoID
+		m = r.evaluate(&s)
+	}
 	r.mapCache[ck] = m
 	return m
 }

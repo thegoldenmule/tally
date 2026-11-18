@@ -1,4 +1,18 @@
 {
+  "worktree_links": [
+    {
+      "worktree_repo_id": "e06c74d988cd610f",
+      "main_repo_id": "d3bcb7a418f29e5d",
+      "checkout_root": "/Users/me/src/acme-api/.claude/worktrees/agent-a",
+      "from": "2026-11-18T14:00:00Z"
+    },
+    {
+      "worktree_repo_id": "97b73e87f5095fa4",
+      "main_repo_id": "d3bcb7a418f29e5d",
+      "checkout_root": "/Users/me/worktrees/api-release",
+      "from": "2026-11-18T14:00:00Z"
+    }
+  ],
   "turns": [
     {
       "session_id": "c3506a23-02e0-4391-a7f2-f9cbc0148cce",
@@ -34,10 +48,8 @@
         {
           "at": "2026-11-18T15:15:00Z",
           "cwd": "/Users/me/src/acme-api/.claude/worktrees/agent-a",
-          "repo_id": "d3bcb7a418f29e5d",
+          "repo_id": "e06c74d988cd610f",
           "repo_root": "/Users/me/src/acme-api/.claude/worktrees/agent-a",
-          "common_root": "/Users/me/src/acme-api",
-          "checkout_id": "e06c74d988cd610f",
           "branch": "ui/block-popovers"
         }
       ],
@@ -58,10 +70,8 @@
         {
           "at": "2026-11-18T15:30:00Z",
           "cwd": "/Users/me/worktrees/api-release",
-          "repo_id": "d3bcb7a418f29e5d",
+          "repo_id": "97b73e87f5095fa4",
           "repo_root": "/Users/me/worktrees/api-release",
-          "common_root": "/Users/me/src/acme-api",
-          "checkout_id": "97b73e87f5095fa4",
           "branch": "release/1"
         }
       ],
@@ -86,7 +96,7 @@
       "kind": "prompt",
       "prompt_id": "f9f23b74-e157-42de-a440-0e8436b153f3",
       "cwd": "/Users/me/src/acme-api/.claude/worktrees/agent-a",
-      "repo_id": "d3bcb7a418f29e5d"
+      "repo_id": "e06c74d988cd610f"
     },
     {
       "session_id": "1381adab-152f-4143-a8c2-00103ea15a15",
@@ -94,7 +104,7 @@
       "kind": "prompt",
       "prompt_id": "219eb63c-35c5-4789-ac0e-18751b81c0cd",
       "cwd": "/Users/me/worktrees/api-release",
-      "repo_id": "d3bcb7a418f29e5d"
+      "repo_id": "97b73e87f5095fa4"
     }
   ],
   "meetings": [],
@@ -249,6 +259,26 @@
       "name": "acme-api",
       "user_email": "me@example.com",
       "first_seen": "2026-11-18T15:00:00Z",
+      "last_seen": "2026-11-18T15:12:00Z",
+      "ignored": false
+    },
+    {
+      "id": "e06c74d988cd610f",
+      "root": "/Users/me/src/acme-api/.claude/worktrees/agent-a",
+      "remote_url": "https://example.com/acme/agent-a.git",
+      "name": "agent-a",
+      "user_email": "me@example.com",
+      "first_seen": "2026-11-18T15:15:00Z",
+      "last_seen": "2026-11-18T15:28:00Z",
+      "ignored": false
+    },
+    {
+      "id": "97b73e87f5095fa4",
+      "root": "/Users/me/worktrees/api-release",
+      "remote_url": "https://example.com/acme/api-release.git",
+      "name": "api-release",
+      "user_email": "me@example.com",
+      "first_seen": "2026-11-18T15:30:00Z",
       "last_seen": "2026-11-18T15:43:00Z",
       "ignored": false
     }

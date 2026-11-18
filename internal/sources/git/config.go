@@ -7,30 +7,25 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/thegoldenmule/tally/internal/runtime/gitmeta"
 	"github.com/thegoldenmule/tally/internal/runtime/safefile"
 )
 
 // Size caps for the git files read without running git (all through
 // [safefile], which also refuses FIFOs, devices and symlinks, so a crafted
 // repository cannot block or exhaust the daemon).
-// ConfigLimit caps how much of a repository's config is read; a longer
-// config is read up to its last complete line within the limit.
-const ConfigLimit = 64 << 10
+const (
+	// ConfigLimit caps how much of a repository's config is read; a longer
+	// config is read up to its last complete line within the limit.
+	ConfigLimit  = 64 << 10
+	pointerLimit = 4 << 10 // a ".git" file or commondir: one path
+)
 
 // ReadConfig returns the shared config file of the repository at root
 // (following a ".git" file, "gitdir: <path>", and a worktree's commondir),
 // at most [ConfigLimit] bytes of it cut back to a whole line. Only regular
 // files are read.
 func ReadConfig(root string) ([]byte, error) {
-	dir := GitDir(root)
-	if !safefile.LocalAbs(dir) {
-		return nil, os.ErrNotExist
-	}
-	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
-		return nil, os.ErrNotExist
-	}
-	cfg, cut, err := safefile.ReadHead(filepath.Join(dir, "config"), ConfigLimit)
+	cfg, cut, err := safefile.ReadHead(filepath.Join(GitDir(root), "config"), ConfigLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -44,11 +39,43 @@ func ReadConfig(root string) ([]byte, error) {
 	return cfg, nil
 }
 
-// GitDir returns the shared config directory for a local checkout or bare
-// repository. An unsupported or missing Git directory yields an empty path.
+// GitDir resolves the directory holding the shared config of the
+// repository at root: <root>/.git, or what a ".git" file points at (then
+// that directory's commondir, for a linked worktree). It never runs git,
+// reads only small regular files and never follows a pointer to a UNC
+// path.
 func GitDir(root string) string {
-	_, meta := gitmeta.ReadRepository(root)
-	return meta.GitDir
+	dot := filepath.Join(root, ".git")
+	fi, err := os.Lstat(dot)
+	if err != nil || !fi.Mode().IsRegular() {
+		return dot
+	}
+	b, err := safefile.ReadFile(dot, pointerLimit)
+	if err != nil {
+		return dot
+	}
+	gd, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir:")
+	if !ok {
+		return dot
+	}
+	gd = filepath.FromSlash(strings.TrimSpace(gd))
+	if safefile.IsUNC(gd) {
+		return dot // a network gitdir is never followed
+	}
+	if !filepath.IsAbs(gd) {
+		gd = filepath.Join(root, gd)
+	}
+	if c, err := safefile.ReadFile(filepath.Join(gd, "commondir"), pointerLimit); err == nil {
+		cd := filepath.FromSlash(strings.TrimSpace(string(c)))
+		if safefile.IsUNC(cd) {
+			return gd
+		}
+		if !filepath.IsAbs(cd) {
+			cd = filepath.Join(gd, cd)
+		}
+		return filepath.Clean(cd)
+	}
+	return gd
 }
 
 // WalkConfig calls fn for every key = value line of git config text, with
@@ -124,6 +151,10 @@ func TreesMayBeMissing(cfg []byte) bool {
 // ([TreesMayBeMissing]). An unreadable config does not count.
 func NoFileNames(root string) bool {
 	cfg, err := ReadConfig(root)
+	if os.IsNotExist(err) && bareLayout(root) {
+		// A verified worktree can introduce a bare common to the scanner.
+		cfg, _, err = safefile.ReadHead(filepath.Join(root, "config"), ConfigLimit)
+	}
 	return err == nil && TreesMayBeMissing(cfg)
 }
 

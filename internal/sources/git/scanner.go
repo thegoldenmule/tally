@@ -41,10 +41,8 @@ import (
 	"github.com/thegoldenmule/tally/internal/events"
 	"github.com/thegoldenmule/tally/internal/model"
 	"github.com/thegoldenmule/tally/internal/projections/repos"
-	"github.com/thegoldenmule/tally/internal/runtime/gitmeta"
 	"github.com/thegoldenmule/tally/internal/runtime/safefile"
 	"github.com/thegoldenmule/tally/internal/sources/git/projector"
-	"github.com/thegoldenmule/tally/internal/sources/repoidentity"
 	"github.com/thegoldenmule/tally/internal/store"
 	"github.com/thegoldenmule/tally/internal/store/db"
 )
@@ -277,7 +275,10 @@ func (s *Scanner) Observe(envs []events.Envelope) {
 			if err != nil || (c.Kind != events.CodexKindTurnCompleted && c.Kind != events.CodexKindTurnAborted) {
 				continue
 			}
-			repoID = c.RecordedRepoID()
+			repoID = c.RepoID
+			if repoID == "" && c.RepoRoot != "" {
+				repoID = model.RepoIDForRoot(c.RepoRoot)
+			}
 		default:
 			continue
 		}
@@ -328,19 +329,39 @@ func (s *Scanner) ScanRepos(ctx context.Context, ids ...string) error {
 func (s *Scanner) scan(ctx context.Context, only []string) error {
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
-	targets, err := s.scanTargets(ctx, only)
+	all, err := repos.List(ctx, s.opts.Read)
 	if err != nil {
 		return err
 	}
+	links, err := db.New(s.opts.Read).CurrentWorktreeLinks(ctx)
+	if err != nil {
+		return err
+	}
+	current := make(map[string]db.WorktreeLink, len(links))
+	for _, l := range links {
+		current[l.WorktreeRepoID] = l
+	}
+	known := make(map[string]model.Repo, len(all))
+	for _, r := range all {
+		known[r.ID] = r
+	}
 	var errs []error
-	for _, target := range targets {
-		r := target.repo
+	for _, r := range all {
+		if only != nil && !slices.Contains(only, r.ID) {
+			continue
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		// A panic in one repo's scan (output that trips a parser bug) is
 		// recovered and recorded as that repo's error; the others go on.
-		err := safego.DoErr(s.opts.Logger, ServiceName, func() error { return s.scanRepo(ctx, target) })
+		err := safego.DoErr(s.opts.Logger, ServiceName, func() error {
+			target, changed, err := s.reconcileWorktree(ctx, r, current[r.ID], known)
+			if err != nil {
+				return err
+			}
+			return s.scanRepo(ctx, target, r, changed)
+		})
 		if safego.IsPanic(err) {
 			s.setStatus(r, func(st *RepoStatus) { st.Skipped, st.Error = "", err.Error() })
 		}
@@ -352,123 +373,6 @@ func (s *Scanner) scan(ctx context.Context, only []string) error {
 	s.scans++
 	s.mu.Unlock()
 	return errors.Join(errs...)
-}
-
-type scanTarget struct {
-	repo         model.Repo
-	checkoutRoot string
-	branch       string
-	skip         string
-}
-
-// Resolve each repository before running Git. Two live checkouts can resolve
-// to one scan target. The verified link is recorded as discovery evidence,
-// with the original catalog ID for any existing checkout ignore setting.
-func (s *Scanner) scanTargets(ctx context.Context, only []string) ([]scanTarget, error) {
-	known, err := repos.List(ctx, s.opts.Read)
-	if err != nil {
-		return nil, err
-	}
-	byID := make(map[string]model.Repo, len(known))
-	for _, r := range known {
-		byID[r.ID] = r
-	}
-	catalog := repoidentity.New(known)
-	targets := make([]scanTarget, 0, len(known))
-	positions := make(map[string]int, len(known))
-	var discoveries []events.Draft
-	for _, r := range known {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		requested := only == nil || slices.Contains(only, r.ID)
-		if !requested && !r.Ignored {
-			continue
-		}
-		target := currentTarget(r)
-		if target.skip == "" {
-			target.repo.ID = catalog.ID(target.repo.Root, "", target.repo.ID)
-		}
-		id := target.repo.ID
-		// Resolve ignored checkout rows even when scanning only their main
-		// repo so an older preference is carried before that scan starts.
-		if !requested && !slices.Contains(only, id) {
-			continue
-		}
-		if (id != r.ID && (byID[id].Root == "" || r.Ignored)) || (id == r.ID && target.repo.Root != r.Root) {
-			p := events.RepoDiscoveredV1{Root: target.repo.Root, Name: target.repo.Name,
-				RemoteURL: target.repo.RemoteURL, UserEmail: target.repo.UserEmail, CheckoutRoot: target.checkoutRoot, Branch: target.branch}
-			if existing := byID[id]; existing.Root != "" {
-				p.Name, p.RemoteURL, p.UserEmail = existing.Name, existing.RemoteURL, existing.UserEmail
-			}
-			if target.checkoutRoot != "" {
-				p.CheckoutID = r.ID
-			}
-			eventID := "git-repo:" + r.ID + ":" + id
-			if r.Ignored {
-				eventID += ":ignored"
-			}
-			d, err := events.NewDraft(events.RepoStream(id), p, events.Meta{
-				ID: eventID, OccurredAt: s.opts.Now(), Source: events.SourceGit,
-			})
-			if err != nil {
-				return nil, err
-			}
-			discoveries = append(discoveries, d)
-		}
-		if pos, ok := positions[id]; ok {
-			if targets[pos].checkoutRoot == "" && target.checkoutRoot != "" {
-				targets[pos] = target
-			}
-			continue
-		}
-		positions[id] = len(targets)
-		targets = append(targets, target)
-	}
-	if len(discoveries) > 0 {
-		if _, err := s.opts.Appender.Append(ctx, discoveries); err != nil {
-			return nil, err
-		}
-		known, err = repos.List(ctx, s.opts.Read)
-		if err != nil {
-			return nil, err
-		}
-		for _, r := range known {
-			byID[r.ID] = r
-		}
-	}
-	for i := range targets {
-		if byID[targets[i].repo.ID].Ignored {
-			targets[i].repo.Ignored = true
-		}
-	}
-	return targets, nil
-}
-
-func currentTarget(r model.Repo) scanTarget {
-	target := scanTarget{repo: r}
-	if !safefile.LocalAbs(r.Root) {
-		target.skip = SkipNotLocal
-		return target
-	}
-	root, meta := gitmeta.ReadRepository(r.Root)
-	if meta.GitDir == "" {
-		target.skip = SkipMissing
-		return target
-	}
-	if meta.CommonRoot != "" {
-		target.checkoutRoot, target.branch = root, meta.Branch
-		root = meta.CommonRoot
-	}
-	target.repo.ID, target.repo.Root = model.RepoIDForRoot(root), root
-	if root != r.Root {
-		target.repo.Name = filepath.Base(root)
-	}
-	// The shared identity gets its ignore preference from events.
-	if target.checkoutRoot != "" {
-		target.repo.Ignored = false
-	}
-	return target
 }
 
 // Emails returns the author emails for a repo: identity.emails plus the
@@ -497,19 +401,31 @@ func (s *Scanner) setStatus(r model.Repo, f func(*RepoStatus)) {
 	f(st)
 }
 
-func (s *Scanner) scanRepo(ctx context.Context, target scanTarget) error {
-	r := target.repo
+func (s *Scanner) scanRepo(ctx context.Context, r, checkout model.Repo, changed bool) error {
+	if changed {
+		// Remember the full-lookback requirement through skipped and failed scans.
+		// A path can lose its link one scan before a replacement clone appears.
+		s.mu.Lock()
+		s.last[checkout.ID] = time.Time{}
+		s.mu.Unlock()
+	}
 	skip := func(reason string) error {
-		s.setStatus(r, func(st *RepoStatus) { st.Skipped, st.Error, st.Emails = reason, "", []string{} })
+		s.setStatus(checkout, func(st *RepoStatus) { st.Skipped, st.Error, st.Emails = reason, "", []string{} })
 		return nil
 	}
 	if r.Ignored {
 		return skip(SkipIgnored)
 	}
-	if target.skip != "" {
-		return skip(target.skip)
+	if !safefile.LocalAbs(r.Root) {
+		return skip(SkipNotLocal)
 	}
-	repoEmail := s.opts.RepoEmail(ctx, r.Root)
+	if !scanRootExists(r.Root) {
+		return skip(SkipMissing)
+	}
+	repoEmail := s.opts.RepoEmail(ctx, checkout.Root)
+	if repoEmail == "" {
+		repoEmail = checkout.UserEmail
+	}
 	if repoEmail == "" {
 		repoEmail = r.UserEmail
 	}
@@ -519,16 +435,17 @@ func (s *Scanner) scanRepo(ctx context.Context, target scanTarget) error {
 	}
 	git, err := s.gitBinary()
 	if err != nil {
-		s.setStatus(r, func(st *RepoStatus) { st.Skipped, st.Error, st.Emails = "", err.Error(), emails })
+		s.setStatus(checkout, func(st *RepoStatus) { st.Skipped, st.Error, st.Emails = "", err.Error(), emails })
 		return err
 	}
 	start := s.opts.Now()
 	s.mu.Lock()
-	last, scanned := s.last[r.ID]
-	prev := s.emails[r.ID]
+	last, scanned := s.last[checkout.ID]
+	prev := s.emails[checkout.ID]
 	s.mu.Unlock()
 	since := start.Add(-s.opts.Lookback)
 	switch {
+	case scanned && last.IsZero(): // First successful scan after a link transition.
 	case scanned && grew(prev, emails):
 		// A new address may have authored commits before the last scan:
 		// look back the full window again.
@@ -541,18 +458,18 @@ func (s *Scanner) scanRepo(ctx context.Context, target scanTarget) error {
 	}
 	commits, malformed, err := s.Log(ctx, git, r, since, emails)
 	if err == nil {
-		err = s.append(ctx, target, commits)
+		err = s.append(ctx, r.ID, commits)
 	}
 	if err != nil {
-		s.setStatus(r, func(st *RepoStatus) { st.Skipped, st.Error, st.Emails = "", err.Error(), emails })
+		s.setStatus(checkout, func(st *RepoStatus) { st.Skipped, st.Error, st.Emails = "", err.Error(), emails })
 		return err
 	}
 	s.mu.Lock()
-	s.last[r.ID] = start
-	s.emails[r.ID] = emails
+	s.last[checkout.ID] = start
+	s.emails[checkout.ID] = emails
 	s.mu.Unlock()
 	at := start.UTC()
-	s.setStatus(r, func(st *RepoStatus) {
+	s.setStatus(checkout, func(st *RepoStatus) {
 		st.Skipped, st.Error, st.Emails, st.LastScan = "", "", emails, &at
 		st.Commits += len(commits)
 		st.Malformed += malformed
@@ -757,13 +674,12 @@ func ParseLog(repoID string, out []byte) (commits []model.Commit, malformed int)
 // several identities append nothing new.
 func CommitEventID(repoID, sha string) string { return "git:" + repoID + ":" + sha }
 
-func (s *Scanner) append(ctx context.Context, target scanTarget, commits []model.Commit) error {
-	repoID := target.repo.ID
+func (s *Scanner) append(ctx context.Context, repoID string, commits []model.Commit) error {
 	for len(commits) > 0 {
 		n := min(len(commits), batch)
 		drafts := make([]events.Draft, 0, n)
 		for _, c := range commits[:n] {
-			d, err := events.NewDraft(events.RepoStream(repoID), events.GitCommitSeenV1{Commit: c, CheckoutRoot: target.checkoutRoot, Branch: target.branch}, events.Meta{
+			d, err := events.NewDraft(events.RepoStream(repoID), events.GitCommitSeenV1{Commit: c}, events.Meta{
 				ID: CommitEventID(repoID, c.SHA), OccurredAt: c.AuthorTime, Source: events.SourceGit})
 			if err != nil {
 				return err

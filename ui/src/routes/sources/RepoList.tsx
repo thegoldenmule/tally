@@ -8,7 +8,7 @@ import { Switch } from '@/components/ui/switch'
 import { toast } from '@/lib/toast'
 import { problemMessage, type Repo } from './model'
 
-function RepoRow({ repo }: { repo: Repo }) {
+function RepoRow({ repo, worktrees = [] }: { repo: Repo; worktrees?: Repo[] }) {
   const qc = useQueryClient()
   const [busy, setBusy] = useState(false)
   const toggle = async (ignored: boolean) => {
@@ -33,6 +33,11 @@ function RepoRow({ repo }: { repo: Repo }) {
       <Switch isSelected={repo.ignored} isDisabled={busy} onChange={(on) => void toggle(on)} className="flex items-center gap-2 text-sm">
         Ignore {repo.name}
       </Switch>
+      {worktrees.length > 0 && (
+        <ul aria-label={`Worktrees of ${repo.name}`} className="ml-4 w-full border-l pl-3">
+          {worktrees.map((worktree) => <RepoRow key={worktree.id} repo={worktree} />)}
+        </ul>
+      )}
     </li>
   )
 }
@@ -44,10 +49,17 @@ export function RepoList() {
   if (q.isError) return <p className="text-sm text-destructive">Repositories are unavailable: {problemMessage(q.error, 'request failed')}</p>
   if (q.data.length === 0)
     return <p className="text-sm text-muted-foreground">No repositories yet. They appear when Claude Code works in one.</p>
+  const children = new Map<string, Repo[]>()
+  for (const repo of q.data) {
+    if (!repo.main_repo_id) continue
+    const group = children.get(repo.main_repo_id) ?? []
+    group.push(repo)
+    children.set(repo.main_repo_id, group)
+  }
   return (
     <ul aria-label="Repositories" className="flex flex-col">
-      {q.data.map((r) => (
-        <RepoRow key={r.id} repo={r} />
+      {q.data.filter((r) => !r.main_repo_id).map((r) => (
+        <RepoRow key={r.id} repo={r} worktrees={children.get(r.id)} />
       ))}
     </ul>
   )

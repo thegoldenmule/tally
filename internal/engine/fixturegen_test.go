@@ -91,13 +91,14 @@ type genSpec struct {
 }
 
 type extraFile struct {
-	Meetings  []model.CalendarOccurrence `json:"meetings"`
-	Commits   []model.Commit             `json:"commits"`
-	Entries   []model.Entry              `json:"entries"`
-	GapMarks  []model.GapMark            `json:"gap_marks"`
-	Rules     []model.Rule               `json:"rules"`
-	Catalog   model.Catalog              `json:"catalog"`
-	Suspended []model.Interval           `json:"suspended"`
+	WorktreeLinks []model.WorktreeLink       `json:"worktree_links,omitempty"`
+	Meetings      []model.CalendarOccurrence `json:"meetings"`
+	Commits       []model.Commit             `json:"commits"`
+	Entries       []model.Entry              `json:"entries"`
+	GapMarks      []model.GapMark            `json:"gap_marks"`
+	Rules         []model.Rule               `json:"rules"`
+	Catalog       model.Catalog              `json:"catalog"`
+	Suspended     []model.Interval           `json:"suspended"`
 }
 
 // builder records the hook events of a scenario.
@@ -232,8 +233,7 @@ func gitFor(cwd string) *spool.Git {
 		{apiExternal, "release/1"},
 	} {
 		if cwd == checkout.root || strings.HasPrefix(cwd, checkout.root+"/") {
-			return &spool.Git{RepoRoot: checkout.root, CommonRoot: apiRoot, Branch: checkout.branch,
-				RepoID: model.RepoIDForRoot(apiRoot), CheckoutID: model.RepoIDForRoot(checkout.root)}
+			return &spool.Git{RepoRoot: checkout.root, Branch: checkout.branch}
 		}
 	}
 	for root, branch := range genRepos {
@@ -410,7 +410,7 @@ func generate(t *testing.T, sp genSpec) {
 
 	d := mergeDerived(deriveInputs(t, recs), deriveCodex(t, codexRecs), len(codexRecs) > 0)
 	in := model.Inputs{
-		Turns: d.Turns, Interactions: d.Interactions, Meetings: extra.Meetings, Commits: extra.Commits,
+		Turns: d.Turns, Interactions: d.Interactions, Meetings: extra.Meetings, Commits: extra.Commits, WorktreeLinks: extra.WorktreeLinks,
 		Suspended: extra.Suspended, Entries: extra.Entries, GapMarks: extra.GapMarks, Rules: extra.Rules,
 		Catalog: extra.Catalog, Repos: d.Repos, DismissedProposalIDs: []string{}, IgnoredConflictIDs: []string{},
 		Status: model.DayOpen,

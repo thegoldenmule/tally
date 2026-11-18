@@ -1,9 +1,9 @@
 package model
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"path/filepath"
-
-	"github.com/thegoldenmule/tally/internal/runtime/gitmeta"
 	"time"
 )
 
@@ -96,7 +96,7 @@ type Rule struct {
 
 // Repo is a git repository discovered from hook events (PLAN.md §5.3 repo.discovered).
 type Repo struct {
-	ID        string    `json:"id" doc:"Stable repository ID, retained when a symlinked root acquires its physical spelling"`
+	ID        string    `json:"id" doc:"RepoIDForRoot(root)"`
 	Root      string    `json:"root"`
 	RemoteURL string    `json:"remote_url,omitempty"`
 	Name      string    `json:"name"`
@@ -108,17 +108,11 @@ type Repo struct {
 
 // RepoIDForRoot returns the stable repo id for a repository root: the first 16
 // hex characters of SHA-256 over the cleaned, slash-separated path. The repo
-// event stream uses the ID established at capture. New repositories use the
-// physical root. Existing repositories retain the ID of their original root.
+// event stream is "repo:" + RepoIDForRoot(root). It is the single definition
+// used by ingest, projections and the engine.
 func RepoIDForRoot(root string) string {
-	return gitmeta.RepoIDForRoot(root)
-}
-
-// RepoIDForRecordedRoot is the compatibility fallback for legacy Codex
-// events with a root but no ID. Interpret drive paths independently of the
-// host that replays the log.
-func RepoIDForRecordedRoot(root string) string {
-	return gitmeta.RepoIDForRecordedRoot(root)
+	sum := sha256.Sum256([]byte(filepath.ToSlash(filepath.Clean(root))))
+	return hex.EncodeToString(sum[:])[:16]
 }
 
 // DirKey is the attribution key for activity outside any git repo

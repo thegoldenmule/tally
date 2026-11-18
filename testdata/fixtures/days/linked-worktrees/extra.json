@@ -1,4 +1,18 @@
 {
+  "worktree_links": [
+    {
+      "worktree_repo_id": "e06c74d988cd610f",
+      "main_repo_id": "d3bcb7a418f29e5d",
+      "checkout_root": "/Users/me/src/acme-api/.claude/worktrees/agent-a",
+      "from": "2026-11-18T14:00:00Z"
+    },
+    {
+      "worktree_repo_id": "97b73e87f5095fa4",
+      "main_repo_id": "d3bcb7a418f29e5d",
+      "checkout_root": "/Users/me/worktrees/api-release",
+      "from": "2026-11-18T14:00:00Z"
+    }
+  ],
   "meetings": [],
   "commits": [
     {

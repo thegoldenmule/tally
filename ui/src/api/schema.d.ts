@@ -1575,6 +1575,20 @@ export interface components {
             plugin_version: string;
             session_id: string;
         };
+        ListedRepo: {
+            /** Format: date-time */
+            first_seen: string;
+            /** @description RepoIDForRoot(root) */
+            id: string;
+            ignored: boolean;
+            /** Format: date-time */
+            last_seen: string;
+            main_repo_id?: string;
+            name: string;
+            remote_url?: string;
+            root: string;
+            user_email?: string;
+        };
         LiveChangedEvent: {
             /** Format: date-time */
             at: string;
@@ -1817,7 +1831,7 @@ export interface components {
         Repo: {
             /** Format: date-time */
             first_seen: string;
-            /** @description Stable repository ID, retained when a symlinked root acquires its physical spelling */
+            /** @description RepoIDForRoot(root) */
             id: string;
             ignored: boolean;
             /** Format: date-time */
@@ -5231,7 +5245,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Repo"][];
+                    "application/json": components["schemas"]["ListedRepo"][];
                 };
             };
             /** @description Error */

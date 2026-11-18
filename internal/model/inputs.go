@@ -60,13 +60,11 @@ const (
 // that reported a different cwd (C0: CwdChanged does not fire for plugins, so
 // the per-event cwd is the source of truth).
 type TurnSegment struct {
-	At         time.Time `json:"at"`
-	Cwd        string    `json:"cwd"`
-	RepoID     string    `json:"repo_id,omitempty" doc:"shared repository id; empty outside git"`
-	RepoRoot   string    `json:"repo_root,omitempty"`
-	CommonRoot string    `json:"common_root,omitempty"`
-	CheckoutID string    `json:"checkout_id,omitempty"`
-	Branch     string    `json:"branch,omitempty"`
+	At       time.Time `json:"at"`
+	Cwd      string    `json:"cwd"`
+	RepoID   string    `json:"repo_id,omitempty" doc:"RepoIDForRoot(repo_root); empty outside git"`
+	RepoRoot string    `json:"repo_root,omitempty"`
+	Branch   string    `json:"branch,omitempty"`
 }
 
 // Turn is one human prompt and the work that followed, as built by the turns
@@ -209,6 +207,15 @@ type Commit struct {
 	AuthorEmail   string    `json:"author_email"`
 }
 
+// WorktreeLink is the scanner's recorded half-open interval. A nil end means open.
+type WorktreeLink struct {
+	WorktreeRepoID string     `json:"worktree_repo_id"`
+	MainRepoID     string     `json:"main_repo_id"`
+	CheckoutRoot   string     `json:"checkout_root"`
+	From           time.Time  `json:"from"`
+	Until          *time.Time `json:"until,omitempty"`
+}
+
 // Inputs is everything the engine needs to propose one day (PLAN.md §6):
 // engine.Propose(day LocalDate, tz *time.Location, in Inputs, s Settings) DayModel.
 //
@@ -216,16 +223,17 @@ type Commit struct {
 // idle_threshold on either side, so bridging across midnight works. The
 // engine must not assume any ordering; it sorts deterministically itself.
 type Inputs struct {
-	Turns        []Turn               `json:"turns"`
-	Interactions []Interaction        `json:"interactions"`
-	Meetings     []CalendarOccurrence `json:"meetings"`
-	Commits      []Commit             `json:"commits"`
-	Suspended    []Interval           `json:"suspended"`
-	Entries      []Entry              `json:"entries"`
-	GapMarks     []GapMark            `json:"gap_marks"`
-	Rules        []Rule               `json:"rules"`
-	Catalog      Catalog              `json:"catalog"`
-	Repos        []Repo               `json:"repos"`
+	WorktreeLinks []WorktreeLink       `json:"worktree_links,omitempty"`
+	Turns         []Turn               `json:"turns"`
+	Interactions  []Interaction        `json:"interactions"`
+	Meetings      []CalendarOccurrence `json:"meetings"`
+	Commits       []Commit             `json:"commits"`
+	Suspended     []Interval           `json:"suspended"`
+	Entries       []Entry              `json:"entries"`
+	GapMarks      []GapMark            `json:"gap_marks"`
+	Rules         []Rule               `json:"rules"`
+	Catalog       Catalog              `json:"catalog"`
+	Repos         []Repo               `json:"repos"`
 	// DismissedProposalIDs (proposal.dismissed minus proposal.undismissed on
 	// the day stream) are left out of the DayModel's proposals; their time
 	// becomes a gap. Ids are deterministic, so a dismissal stops matching when

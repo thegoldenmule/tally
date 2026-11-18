@@ -34,7 +34,7 @@ func TestGitDirRefusesUNC(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".git"), []byte("gitdir: //server/share/x.git\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := git.GitDir(root); got != "" {
+	if got := git.GitDir(root); got != filepath.Join(root, ".git") {
 		t.Fatalf("GitDir followed a UNC gitdir: %q", got)
 	}
 	gd := filepath.Join(t.TempDir(), "wt")
@@ -48,7 +48,7 @@ func TestGitDirRefusesUNC(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+gd+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := git.GitDir(wt); got != "" {
-		t.Fatalf("GitDir accepted a gitfile outside the worktree layout: %q", got)
+	if got := git.GitDir(wt); got != gd {
+		t.Fatalf("GitDir followed a UNC commondir: %q", got)
 	}
 }

@@ -221,11 +221,6 @@ type Repo struct {
 	Ignored   int64
 }
 
-type RepoWorktreeIgnore struct {
-	CheckoutID string
-	RepoID     string
-}
-
 type Rule struct {
 	ID       string
 	Version  int64
@@ -295,6 +290,13 @@ type TurnFact struct {
 	Attended      int64
 	FilePathsJson string
 	Agent         string
-	CommonRoot    string
-	CheckoutID    string
+}
+
+type WorktreeLink struct {
+	Seq            int64
+	WorktreeRepoID string
+	MainRepoID     string
+	CheckoutRoot   string
+	ValidFrom      string
+	ValidUntil     string
 }

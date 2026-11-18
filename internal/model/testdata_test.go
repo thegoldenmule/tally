@@ -96,13 +96,14 @@ type scenarioFile struct {
 }
 
 type extraFile struct {
-	Meetings  []CalendarOccurrence `json:"meetings"`
-	Commits   []Commit             `json:"commits"`
-	Entries   []Entry              `json:"entries"`
-	GapMarks  []GapMark            `json:"gap_marks"`
-	Rules     []Rule               `json:"rules"`
-	Catalog   Catalog              `json:"catalog"`
-	Suspended []Interval           `json:"suspended"`
+	WorktreeLinks []WorktreeLink       `json:"worktree_links,omitempty"`
+	Meetings      []CalendarOccurrence `json:"meetings"`
+	Commits       []Commit             `json:"commits"`
+	Entries       []Entry              `json:"entries"`
+	GapMarks      []GapMark            `json:"gap_marks"`
+	Rules         []Rule               `json:"rules"`
+	Catalog       Catalog              `json:"catalog"`
+	Suspended     []Interval           `json:"suspended"`
 }
 
 // TestDayFixtures checks every C5 day scenario: strict decoding of each file
@@ -147,7 +148,8 @@ func TestDayFixtures(t *testing.T) {
 				"meetings": {extra.Meetings, in.Meetings}, "commits": {extra.Commits, in.Commits},
 				"entries": {extra.Entries, in.Entries}, "gap_marks": {extra.GapMarks, in.GapMarks},
 				"rules": {extra.Rules, in.Rules}, "catalog": {extra.Catalog, in.Catalog},
-				"suspended": {extra.Suspended, in.Suspended},
+				"suspended":      {extra.Suspended, in.Suspended},
+				"worktree_links": {extra.WorktreeLinks, in.WorktreeLinks},
 			} {
 				a, _ := json.Marshal(pair[0])
 				b, _ := json.Marshal(pair[1])

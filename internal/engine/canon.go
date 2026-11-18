@@ -124,6 +124,10 @@ func canonical(in model.Inputs) model.Inputs {
 		out.Repos[i] = r
 	}
 	slices.SortFunc(out.Repos, func(a, b model.Repo) int { return cmp.Compare(a.ID, b.ID) })
+	out.WorktreeLinks = slices.Clone(in.WorktreeLinks)
+	slices.SortFunc(out.WorktreeLinks, func(a, b model.WorktreeLink) int {
+		return cmp.Or(cmp.Compare(a.WorktreeRepoID, b.WorktreeRepoID), a.From.Compare(b.From), cmp.Compare(a.MainRepoID, b.MainRepoID))
+	})
 	return out
 }
 

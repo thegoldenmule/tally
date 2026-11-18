@@ -164,15 +164,10 @@ func inputsHash(day model.LocalDate, tz string, in model.Inputs, s model.Setting
 	w.str(string(in.Status))
 	w.timep(in.ApprovedAt)
 	w.str(in.EntriesHash)
-	// Append checkout evidence when present so older inputs retain their hashes.
-	for i, t := range in.Turns {
-		for j, sg := range t.Segments {
-			if sg.CommonRoot != "" || sg.CheckoutID != "" {
-				w.int(i)
-				w.int(j)
-				w.str(sg.CommonRoot, sg.CheckoutID)
-			}
-		}
+	for _, l := range in.WorktreeLinks {
+		w.str(l.WorktreeRepoID, l.MainRepoID, l.CheckoutRoot)
+		w.time(l.From)
+		w.timep(l.Until)
 	}
 	w.flush()
 	return hex.EncodeToString(w.h.Sum(nil)[:16])

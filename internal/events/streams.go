@@ -29,7 +29,7 @@ func DayStream(d model.LocalDate) string { return "day:" + d.String() }
 // CalendarStream is "calendar:<source id>".
 func CalendarStream(sourceID string) string { return "calendar:" + sourceID }
 
-// RepoStream is "repo:<repo id>"; the id is the stable ID recorded at capture.
+// RepoStream is "repo:<repo id>"; the id is model.RepoIDForRoot(root).
 func RepoStream(repoID string) string { return "repo:" + repoID }
 
 // CatalogStream is "catalog:<id>" for clients, projects and tasks.

@@ -92,7 +92,7 @@ func TestMissingUpcasterIsAnError(t *testing.T) {
 // (the *.unarchived types are from CCR MCP-2, codex.rollout_seen from CCR CODEX-1).
 func TestCatalogComplete(t *testing.T) {
 	want := []string{
-		"claude.hook", "claude.transcript_seen", "codex.rollout_seen", "repo.discovered", "git.commit_seen",
+		"claude.hook", "claude.transcript_seen", "codex.rollout_seen", "repo.discovered", "repo.worktree_linked", "repo.worktree_unlinked", "git.commit_seen",
 		"calendar.source_added", "calendar.source_updated", "calendar.source_removed",
 		"calendar.event_upserted", "calendar.event_removed", "system.suspended",
 		"entry.created", "entry.updated", "entry.split", "entry.merged", "entry.deleted",

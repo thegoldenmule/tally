@@ -50,13 +50,16 @@ func (r *run) buildMeetings() {
 		if mi.counted {
 			seen := map[string]bool{}
 			for _, x := range r.in.Interactions {
-				if x.Kind == model.InteractionPrompt && !x.At.Before(occ.Start) && x.At.Before(occ.End) && !seen[x.SessionID] {
+				if x.Kind == model.InteractionPrompt && !x.At.Before(occ.Start) && x.At.Before(occ.End) && !seen[x.SessionID] && !r.ignoredAt(x.RepoID, x.At) {
 					seen[x.SessionID] = true
 					mi.prompts = append(mi.prompts, x.SessionID)
 				}
 			}
 			for _, t := range r.in.Turns {
 				if !t.PromptAt.Before(occ.Start) && t.PromptAt.Before(occ.End) && !seen[t.SessionID] {
+					if len(t.Segments) > 0 && r.ignoredAt(t.Segments[0].RepoID, t.PromptAt) {
+						continue
+					}
 					seen[t.SessionID] = true
 					mi.prompts = append(mi.prompts, t.SessionID)
 				}

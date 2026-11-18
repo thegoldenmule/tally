@@ -1,11 +1,9 @@
-// Package gitmeta reads local Git metadata without running Git.
+// Package gitmeta verifies reciprocal Git worktree pointers for the daemon.
 package gitmeta
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
+	"bytes"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 
@@ -14,216 +12,182 @@ import (
 
 const pointerLimit = 4 << 10
 
-// RepoIDForRoot hashes a local root. Capture callers canonicalize it first.
-func RepoIDForRoot(root string) string {
-	return hashRoot(filepath.ToSlash(filepath.Clean(root)))
-}
-
-// RepoIDForRecordedRoot handles legacy root-only events on any replay host.
-func RepoIDForRecordedRoot(root string) string {
-	if len(root) >= 3 && root[1] == ':' && (root[2] == '\\' || root[2] == '/') {
-		clean := path.Clean(strings.ReplaceAll(root[2:], "\\", "/"))
-		return hashRoot(root[:2] + clean)
-	}
-	return hashRoot(path.Clean(root))
-}
-
-func hashRoot(root string) string {
-	sum := sha256.Sum256([]byte(root))
-	return hex.EncodeToString(sum[:8])
-}
-
-// CanonicalRoot returns the physical path of a local checkout root.
-func CanonicalRoot(root string) string {
-	if safefile.LocalAbs(root) {
-		if p, err := filepath.EvalSymlinks(root); err == nil && safefile.LocalAbs(p) {
-			return p
-		}
-	}
-	return ""
-}
-
-// Metadata describes the metadata safely located for a canonical checkout root.
-type Metadata struct {
-	GitDir     string // shared config directory
-	CommonRoot string // repository identity if this is a verified linked checkout
-	Branch     string
-	Detached   bool
-}
-
-// ReadRepository resolves an exact repository root, including a bare repo.
-// A missing or unverified Git directory yields empty metadata.
-func ReadRepository(root string) (string, Metadata) {
-	canonical := CanonicalRoot(root)
-	if canonical == "" {
-		return "", Metadata{}
-	}
-	fi, err := os.Lstat(filepath.Join(canonical, ".git"))
-	if err == nil {
-		return canonical, ReadCheckout(canonical, fi)
-	}
-	if os.IsNotExist(err) && isBareDir(canonical) {
-		return canonical, Metadata{GitDir: canonical}
-	}
-	return canonical, Metadata{}
-}
-
-// ReadCheckout reads the .git entry of a canonical checkout. For linked
-// checkouts it verifies both pointers before reading HEAD. Standard submodule
-// gitdirs supply branch evidence and keep their checkout identity.
-func ReadCheckout(root string, dotGit os.FileInfo) Metadata {
-	dot := filepath.Join(root, ".git")
-	if dotGit.IsDir() {
-		b, _ := safefile.ReadFile(filepath.Join(dot, "HEAD"), pointerLimit)
-		branch, detached := parseHead(b)
-		return Metadata{GitDir: dot, Branch: branch, Detached: detached}
-	}
-	if !dotGit.Mode().IsRegular() {
-		return Metadata{}
-	}
-	b, _ := safefile.ReadFile(dot, pointerLimit)
-	gitDir := parsePath(b, root, "gitdir:")
-	if gitDir == "" {
-		return Metadata{}
-	}
-	worktrees := filepath.Dir(gitDir)
-	common := filepath.Dir(worktrees)
-	if !inSubmoduleGitDir(gitDir) && filepath.Base(worktrees) == "worktrees" {
-		return readWorktree(root, gitDir, common)
-	}
-	for parent := filepath.Dir(root); parent != root; parent = filepath.Dir(parent) {
-		modules := filepath.Join(parent, ".git", "modules")
-		if strings.HasPrefix(gitDir, modules+string(filepath.Separator)) {
-			dir, err := openPhysicalDir(gitDir)
-			if err != nil {
-				return Metadata{}
-			}
-			defer dir.Close()
-			b, _ := safefile.ReadRootFile(dir, "HEAD", pointerLimit)
-			branch, detached := parseHead(b)
-			// A submodule can report its own HEAD. Git commands may use
-			// its directory only when it has no additional pointer.
-			if _, err := dir.Lstat("commondir"); !os.IsNotExist(err) {
-				gitDir = ""
-			}
-			return Metadata{GitDir: gitDir, Branch: branch, Detached: detached}
-		}
-		if parent == filepath.Dir(parent) {
-			break
-		}
-	}
-	return Metadata{}
-}
-
-func readWorktree(root, gitDir, common string) Metadata {
-	main := common
-	if filepath.Base(common) == ".git" {
-		main = filepath.Dir(common)
-	}
-	if main == root {
-		return Metadata{}
-	}
-	dir, err := openPhysicalDir(gitDir)
+// WorktreeCommon returns the physical common Git directory and its local config.
+// A directory is opened component by component, including components before "..".
+func WorktreeCommon(checkout string) (string, [][]byte) {
+	root, err := openDir("", checkout)
 	if err != nil {
-		return Metadata{}
+		return "", nil
 	}
-	defer dir.Close()
-	// Also recognize common directories that are repositories themselves,
-	// such as a bare repo.git. Validate their layout before reading pointers.
-	if main == common && !isBareDir(common) {
-		return Metadata{}
+	defer root.Close()
+	forward := pointer(root, ".git", "gitdir: ")
+	entry, err := openDir(root.Name(), forward)
+	if err != nil {
+		return "", nil
 	}
-	back, _ := safefile.ReadRootFile(dir, "gitdir", pointerLimit)
-	if parsePath(back, gitDir, "") != filepath.Join(root, ".git") {
-		return Metadata{}
+	defer entry.Close()
+	entryPath := filepath.Clean(entry.Name()) // all components have now been checked
+	worktrees := filepath.Dir(entryPath)
+	common := filepath.Dir(worktrees)
+	if filepath.Base(worktrees) != "worktrees" || inModules(entryPath) {
+		return "", nil
 	}
-	shared, _ := safefile.ReadRootFile(dir, "commondir", pointerLimit)
-	if parsePath(shared, gitDir, "") != common {
-		return Metadata{}
+
+	back := pointer(entry, "gitdir", "")
+	// Split preserves unverified components. Dir and Join would clean them.
+	parent, name := filepath.Split(back)
+	if name != ".git" {
+		return "", nil
 	}
-	b, err := safefile.ReadRootFile(dir, "HEAD", pointerLimit)
-	branch, detached := parseHead(b)
-	if err != nil || (branch == "" && !detached) {
-		return Metadata{}
+	if parent == "" {
+		parent = "."
 	}
-	return Metadata{GitDir: common, CommonRoot: main, Branch: branch, Detached: detached}
+	backRoot, err := openDir(entry.Name(), parent)
+	if err != nil {
+		return "", nil
+	}
+	defer backRoot.Close()
+	a, err := root.Stat(".")
+	b, e := backRoot.Stat(".")
+	if err != nil || e != nil || !os.SameFile(a, b) {
+		return "", nil
+	}
+
+	shared, err := openDir(entry.Name(), pointer(entry, "commondir", ""))
+	if err != nil {
+		return "", nil
+	}
+	defer shared.Close()
+	if filepath.Clean(shared.Name()) != common {
+		return "", nil
+	}
+	for _, name := range []string{"objects", "refs"} {
+		fi, err := shared.Lstat(name)
+		if err != nil || !fi.IsDir() {
+			return "", nil
+		}
+	}
+	if !validHEAD(shared) || !validHEAD(entry) {
+		return "", nil
+	}
+	cfg, err := safefile.ReadRootFile(shared, "config", 64<<10)
+	if err != nil {
+		return "", nil
+	}
+	configs := [][]byte{cfg}
+	// Git may store the main checkout's core.bare in config.worktree.
+	local, err := safefile.ReadRootFile(shared, "config.worktree", 64<<10)
+	if err == nil {
+		configs = append(configs, local)
+	} else if !os.IsNotExist(err) {
+		return "", nil
+	}
+	return common, configs
 }
 
-// isBareDir reports whether a canonical directory has a bare Git layout.
-func isBareDir(dir string) bool {
-	root, err := openPhysicalDir(dir)
+func validHEAD(dir *os.Root) bool {
+	b, err := safefile.ReadRootFile(dir, "HEAD", pointerLimit)
+	if err != nil {
+		return false
+	}
+	line := strings.TrimSpace(string(b))
+	if ref, ok := strings.CutPrefix(line, "ref: refs/"); ok {
+		return ref != "" && !strings.ContainsAny(ref, " \t\r\n\x00")
+	}
+	return (len(line) == 40 || len(line) == 64) && strings.Trim(line, "0123456789abcdefABCDEF") == ""
+}
+
+func pointer(dir *os.Root, name, prefix string) string {
+	b, err := safefile.ReadRootFile(dir, name, pointerLimit)
+	if err != nil {
+		return ""
+	}
+	b = bytes.TrimSuffix(b, []byte("\n"))
+	b = bytes.TrimSuffix(b, []byte("\r"))
+	p, ok := bytes.CutPrefix(b, []byte(prefix))
+	if !ok || bytes.ContainsAny(p, "\r\n\x00") {
+		return ""
+	}
+	return filepath.FromSlash(string(p))
+}
+
+func inModules(p string) bool {
+	return strings.Contains(strings.ToLower(filepath.ToSlash(p))+"/", "/.git/modules/")
+}
+
+// openDir retains checked parent handles so ".." pops a real directory. Each
+// child must still be the directory observed by Lstat when its handle opens.
+func openDir(base, p string) (*os.Root, error) {
+	if p == "" || safefile.IsUNC(p) {
+		return nil, os.ErrInvalid
+	}
+	if !filepath.IsAbs(p) {
+		if base == "" || filepath.VolumeName(p) != "" || os.IsPathSeparator(p[0]) {
+			return nil, os.ErrInvalid
+		}
+		p = base + string(filepath.Separator) + p
+	}
+	volume := filepath.VolumeName(p)
+	root, err := os.OpenRoot(volume + string(filepath.Separator))
+	if err != nil {
+		return nil, err
+	}
+	stack := []*os.Root{root}
+	defer func() {
+		for _, d := range stack {
+			_ = d.Close()
+		}
+	}()
+	for _, name := range strings.Split(filepath.ToSlash(p[len(volume):]), "/") {
+		switch name {
+		case "", ".":
+			continue
+		case "..":
+			if len(stack) > 1 {
+				_ = stack[len(stack)-1].Close()
+				stack = stack[:len(stack)-1]
+			}
+		default:
+			parent := stack[len(stack)-1]
+			fi, err := parent.Lstat(name)
+			if err != nil || !fi.IsDir() {
+				return nil, os.ErrInvalid
+			}
+			// The trailing dot forces name to be opened as a directory, even
+			// if it is replaced with a FIFO between Lstat and OpenRoot.
+			child, err := parent.OpenRoot(name + string(filepath.Separator) + ".")
+			if err != nil {
+				return nil, err
+			}
+			stack = append(stack, child)
+			opened, err := child.Stat(".")
+			if err != nil || !os.SameFile(fi, opened) {
+				return nil, os.ErrInvalid
+			}
+		}
+	}
+	dir := stack[len(stack)-1]
+	stack = stack[:len(stack)-1]
+	return dir, nil
+}
+
+// StandaloneGitFile recognizes a separate gitdir (including a submodule).
+// It lets the scanner keep scanning those under their own IDs without handing
+// an unverified worktree pointer to Git.
+func StandaloneGitFile(checkout string) bool {
+	root, err := openDir("", checkout)
 	if err != nil {
 		return false
 	}
 	defer root.Close()
-	if fi, err := root.Lstat("objects"); err != nil || !fi.IsDir() {
+	entry, err := openDir(root.Name(), pointer(root, ".git", "gitdir: "))
+	if err != nil {
 		return false
 	}
-	b, err := safefile.ReadRootFile(root, "HEAD", pointerLimit)
-	return err == nil && strings.TrimSpace(string(b)) != ""
-}
-
-func inSubmoduleGitDir(p string) bool {
-	sep := string(filepath.Separator)
-	return strings.Contains(strings.ToLower(p), sep+".git"+sep+"modules"+sep)
-}
-
-// openPhysicalDir checks each component before descending. Relative opens
-// stay anchored to the parent handle even if directories are replaced.
-func openPhysicalDir(p string) (*os.Root, error) {
-	parent := filepath.Dir(p)
-	if parent == p {
-		return os.OpenRoot(p)
+	defer entry.Close()
+	if _, err := entry.Lstat("commondir"); !os.IsNotExist(err) {
+		return false
 	}
-	base, err := openPhysicalDir(parent)
-	if err != nil {
-		return nil, err
-	}
-	defer base.Close()
-	name := filepath.Base(p)
-	fi, err := base.Lstat(name)
-	if err != nil {
-		return nil, err
-	}
-	if !fi.IsDir() {
-		return nil, os.ErrInvalid
-	}
-	child, err := base.OpenRoot(name)
-	if err != nil {
-		return nil, err
-	}
-	if opened, err := child.Stat("."); err != nil || !os.SameFile(fi, opened) {
-		_ = child.Close()
-		return nil, os.ErrInvalid
-	}
-	return child, nil
-}
-
-func parsePath(b []byte, base, prefix string) string {
-	p, ok := strings.CutPrefix(strings.TrimSpace(string(b)), prefix)
-	p = filepath.FromSlash(strings.TrimSpace(p))
-	if !ok || p == "" || strings.ContainsAny(p, "\r\n\x00") || safefile.IsUNC(p) {
-		return ""
-	}
-	if !filepath.IsAbs(p) {
-		if filepath.VolumeName(p) != "" {
-			return ""
-		}
-		p = filepath.Join(base, p)
-	}
-	if !safefile.LocalAbs(p) {
-		return ""
-	}
-	return filepath.Clean(p)
-}
-
-func parseHead(b []byte) (branch string, detached bool) {
-	line, _, _ := strings.Cut(string(b), "\n")
-	line = strings.TrimSpace(line)
-	if ref, ok := strings.CutPrefix(line, "ref:"); ok {
-		if br, ok := strings.CutPrefix(strings.TrimSpace(ref), "refs/heads/"); ok && br != "" {
-			return br, false
-		}
-	}
-	return "", line != ""
+	objects, err := entry.Lstat("objects")
+	return err == nil && objects.IsDir() && validHEAD(entry)
 }

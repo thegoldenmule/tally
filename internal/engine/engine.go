@@ -61,6 +61,8 @@ type run struct {
 
 	rules    []compiledRule
 	mapCache map[string]*mapping
+	links    map[string][]model.WorktreeLink
+	commits  []model.Commit
 	repos    map[string]model.Repo
 	projects map[string]model.Project
 	tasks    map[string]model.Task
@@ -130,6 +132,24 @@ func Propose(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Se
 	}
 	for _, repo := range r.in.Repos {
 		r.repos[repo.ID] = repo
+	}
+	r.links = make(map[string][]model.WorktreeLink)
+	for _, l := range r.in.WorktreeLinks {
+		r.links[l.WorktreeRepoID] = append(r.links[l.WorktreeRepoID], l)
+	}
+	seenCommits := map[[2]string]bool{}
+	for _, c := range r.in.Commits {
+		if r.repos[c.RepoID].Ignored {
+			continue
+		}
+		if l := r.linkAt(c.RepoID, c.AuthorTime); l != nil {
+			c.RepoID = l.MainRepoID
+		}
+		key := [2]string{c.RepoID, c.SHA}
+		if !r.repos[c.RepoID].Ignored && !seenCommits[key] {
+			r.commits = append(r.commits, c)
+			seenCommits[key] = true
+		}
 	}
 	for _, p := range r.in.Catalog.Projects {
 		r.projects[p.ID] = p
@@ -299,9 +319,9 @@ func (r *run) lanes() model.Lanes {
 	}
 	lane := func(p *piece) *model.ActivityLane {
 		if lanes[p.lane] == nil {
-			root := r.repos[p.seg.RepoID].Root
-			if root == "" {
-				root = p.seg.RepoRoot
+			root := p.seg.RepoRoot
+			if p.seg.checkoutID != "" {
+				root = r.repos[p.seg.RepoID].Root
 			}
 			lanes[p.lane] = &model.ActivityLane{Key: p.lane, Label: r.laneLabel(p.lane, p.seg), RepoRoot: root,
 				Blocks: make([]model.ActivityBlock, 0, sizes[p.lane])}
@@ -314,7 +334,7 @@ func (r *run) lanes() model.Lanes {
 		segs := ti.segs
 		for j := range segs {
 			seg := &segs[j]
-			if seg.RepoID != "" && r.repos[seg.RepoID].Ignored {
+			if r.ignored(seg) {
 				continue
 			}
 			s, e := ti.own.Start, ti.own.End
@@ -386,10 +406,7 @@ func (r *run) lanes() model.Lanes {
 		})
 		l.Agents = append(l.Agents, *ln)
 	}
-	for _, c := range r.in.Commits {
-		if c.RepoID != "" && r.repos[c.RepoID].Ignored {
-			continue
-		}
+	for _, c := range r.commits {
 		if !c.AuthorTime.Before(r.bounds.Start) && c.AuthorTime.Before(r.bounds.End) {
 			l.Commits = append(l.Commits, model.CommitMarker{RepoID: c.RepoID, SHA: c.SHA, At: c.AuthorTime, Subject: c.Subject})
 		}

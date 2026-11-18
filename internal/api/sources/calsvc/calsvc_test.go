@@ -355,6 +355,39 @@ func TestRepos(t *testing.T) {
 	}
 }
 
+func TestListedRepoFollowsCurrentLink(t *testing.T) {
+	e := setup(t)
+	add := func(id string, payload any) {
+		t.Helper()
+		d, err := events.NewDraft(events.RepoStream(id), payload, events.Meta{Source: events.SourceGit, OccurredAt: now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.store.Append(ctx, []events.Draft{d}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want string) {
+		t.Helper()
+		var list []sources.ListedRepo
+		if code := e.do("GET", "/api/repos", nil, &list); code != 200 {
+			t.Fatal(code)
+		}
+		for _, r := range list {
+			if r.ID == "wt" && r.MainRepoID == want {
+				return
+			}
+		}
+		t.Fatalf("checkout parent %q missing from %+v", want, list)
+	}
+	add("main", events.RepoDiscoveredV1{Root: "/repo", Name: "repo"})
+	add("wt", events.RepoDiscoveredV1{Root: "/feature", Name: "feature"})
+	add("wt", events.RepoWorktreeLinkedV1{MainRepoID: "main", WorktreeRepoID: "wt", CheckoutRoot: "/feature", At: now})
+	check("main")
+	add("wt", events.RepoWorktreeUnlinkedV1{WorktreeRepoID: "wt", At: now.Add(time.Minute)})
+	check("")
+}
+
 func TestUnwiredReturns501(t *testing.T) {
 	mux := http.NewServeMux()
 	api.New(mux, api.Deps{})

@@ -9,13 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/thegoldenmule/tally/internal/runtime/gitmeta"
 	"github.com/thegoldenmule/tally/internal/spool"
 )
 
 // TestFindGitFIFO: a FIFO named .git or HEAD must not block the hook.
 func TestFindGitFIFO(t *testing.T) {
-	root := gitmeta.CanonicalRoot(t.TempDir())
+	root := t.TempDir()
 	fifoGit := filepath.Join(root, "fifo-git")
 	fifoHead := filepath.Join(root, "fifo-head")
 	if err := os.MkdirAll(fifoGit, 0o755); err != nil {
@@ -38,7 +37,7 @@ func TestFindGitFIFO(t *testing.T) {
 	}
 	// A FIFO or device .git is not a repository (nil); a FIFO HEAD keeps the
 	// root, without a branch.
-	want := map[string]*spool.Git{fifoGit: nil, zeroGit: nil, fifoHead: {RepoRoot: fifoHead, RepoID: gitmeta.RepoIDForRoot(fifoHead)}}
+	want := map[string]*spool.Git{fifoGit: nil, zeroGit: nil, fifoHead: {RepoRoot: fifoHead}}
 	for dir, w := range want {
 		done := make(chan *spool.Git, 1)
 		go func() { done <- FindGit(dir) }()

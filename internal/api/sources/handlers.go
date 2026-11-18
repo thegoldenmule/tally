@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/thegoldenmule/tally/internal/store/db"
 	"slices"
 	"strings"
 	"time"
@@ -214,11 +215,23 @@ func (h *handlers) listRepos(ctx context.Context, _ *struct{}) (*ReposOutput, er
 	if h.d.Read == nil {
 		return nil, apitypes.NotImplemented("listRepos")
 	}
+	links, err := db.New(h.d.Read).CurrentWorktreeLinks(ctx)
+	if err != nil {
+		return nil, err
+	}
 	rs, err := repos.List(ctx, h.d.Read)
 	if err != nil {
 		return nil, err
 	}
-	return &ReposOutput{Body: rs}, nil
+	parents := make(map[string]string, len(links))
+	for _, l := range links {
+		parents[l.WorktreeRepoID] = l.MainRepoID
+	}
+	list := make([]ListedRepo, 0, len(rs))
+	for _, r := range rs {
+		list = append(list, ListedRepo{Repo: r, MainRepoID: parents[r.ID]})
+	}
+	return &ReposOutput{Body: list}, nil
 }
 
 func (h *handlers) repo(ctx context.Context, id string) (model.Repo, error) {

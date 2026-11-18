@@ -14,7 +14,6 @@ import (
 	"github.com/oklog/ulid/v2"
 
 	"github.com/thegoldenmule/tally/internal/runtime"
-	"github.com/thegoldenmule/tally/internal/runtime/gitmeta"
 	"github.com/thegoldenmule/tally/internal/spool"
 )
 
@@ -24,7 +23,7 @@ const fixtureDir = "../../testdata/fixtures/hooks"
 // returns a FindGit that resolves fixture cwds (/Users/me/src/...) there.
 func fakeRepos(t *testing.T) func(string) *spool.Git {
 	t.Helper()
-	root := gitmeta.CanonicalRoot(t.TempDir())
+	root := t.TempDir()
 	for repo, head := range map[string]string{
 		"Users/me/src/acme-api": "ref: refs/heads/feature/ABC-123\n",
 		"Users/me/src/acme-web": "ref: refs/heads/main\n",
@@ -41,7 +40,6 @@ func fakeRepos(t *testing.T) func(string) *spool.Git {
 		g := FindGit(filepath.Join(root, filepath.FromSlash(cwd)))
 		if g != nil {
 			g.RepoRoot = filepath.ToSlash(strings.TrimPrefix(g.RepoRoot, root))
-			g.RepoID = "" // the legacy golden spool format omits the captured ID
 		}
 		return g
 	}

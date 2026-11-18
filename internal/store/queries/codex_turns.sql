@@ -33,7 +33,7 @@ ORDER BY started_at, prompt_id;
 -- name: ListTurnFactsBetween :many
 -- The facts of one key of a session in [from_at, to_at) (turn_facts_turn).
 SELECT event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch, attended,
-       file_paths_json, agent, common_root, checkout_id
+       file_paths_json, agent
 FROM turn_facts
 WHERE session_id = sqlc.arg(session_id) AND prompt_id = sqlc.arg(prompt_id)
   AND at >= sqlc.arg(from_at) AND at < sqlc.arg(to_at)
@@ -43,7 +43,7 @@ ORDER BY at, event_id;
 -- The facts of the root turns no user started ('codex:other:<turn id>')
 -- of a session in [from_at, to_at).
 SELECT event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch, attended,
-       file_paths_json, agent, common_root, checkout_id
+       file_paths_json, agent
 FROM turn_facts
 WHERE session_id = sqlc.arg(session_id) AND prompt_id >= 'codex:other:' AND prompt_id < 'codex:other;'
   AND at >= sqlc.arg(from_at) AND at < sqlc.arg(to_at)
@@ -53,7 +53,7 @@ ORDER BY at, event_id;
 -- The newest session or cwd line of a Codex session with a cwd before an
 -- instant: the working directory a turn starting then inherits.
 SELECT event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch, attended,
-       file_paths_json, agent, common_root, checkout_id
+       file_paths_json, agent
 FROM turn_facts
 WHERE session_id = sqlc.arg(session_id) AND prompt_id = 'codex:ctx' AND cwd <> '' AND at < sqlc.arg(before)
 ORDER BY at DESC, event_id DESC
@@ -63,7 +63,7 @@ LIMIT 1;
 -- The earliest session line of a Codex session (its originator decides
 -- whether its turns are attended).
 SELECT event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch, attended,
-       file_paths_json, agent, common_root, checkout_id
+       file_paths_json, agent
 FROM turn_facts
 WHERE session_id = sqlc.arg(session_id) AND prompt_id = 'codex:ctx' AND hook_event = 'codex.session'
 ORDER BY at, event_id

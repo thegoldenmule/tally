@@ -325,6 +325,17 @@ func (sc Scenario) Drafts() ([]events.Draft, error) {
 			return nil, err
 		}
 	}
+	for _, l := range sc.Inputs.WorktreeLinks {
+		stream := events.RepoStream(l.WorktreeRepoID)
+		if err := add(stream, events.RepoWorktreeLinkedV1{WorktreeRepoID: l.WorktreeRepoID, MainRepoID: l.MainRepoID, CheckoutRoot: l.CheckoutRoot, At: l.From}, l.From, events.SourceGit); err != nil {
+			return nil, err
+		}
+		if l.Until != nil {
+			if err := add(stream, events.RepoWorktreeUnlinkedV1{WorktreeRepoID: l.WorktreeRepoID, At: *l.Until}, *l.Until, events.SourceGit); err != nil {
+				return nil, err
+			}
+		}
+	}
 	for _, c := range sc.Inputs.Commits {
 		if err := add(events.RepoStream(c.RepoID), events.GitCommitSeenV1{Commit: c}, c.AuthorTime, events.SourceGit); err != nil {
 			return nil, err

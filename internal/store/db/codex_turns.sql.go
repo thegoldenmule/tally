@@ -95,7 +95,7 @@ func (q *Queries) CodexTurnOwning(ctx context.Context, arg CodexTurnOwningParams
 
 const firstCodexSessionFact = `-- name: FirstCodexSessionFact :one
 SELECT event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch, attended,
-       file_paths_json, agent, common_root, checkout_id
+       file_paths_json, agent
 FROM turn_facts
 WHERE session_id = ?1 AND prompt_id = 'codex:ctx' AND hook_event = 'codex.session'
 ORDER BY at, event_id
@@ -120,15 +120,13 @@ func (q *Queries) FirstCodexSessionFact(ctx context.Context, sessionID string) (
 		&i.Attended,
 		&i.FilePathsJson,
 		&i.Agent,
-		&i.CommonRoot,
-		&i.CheckoutID,
 	)
 	return i, err
 }
 
 const latestCodexCwdBefore = `-- name: LatestCodexCwdBefore :one
 SELECT event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch, attended,
-       file_paths_json, agent, common_root, checkout_id
+       file_paths_json, agent
 FROM turn_facts
 WHERE session_id = ?1 AND prompt_id = 'codex:ctx' AND cwd <> '' AND at < ?2
 ORDER BY at DESC, event_id DESC
@@ -158,15 +156,13 @@ func (q *Queries) LatestCodexCwdBefore(ctx context.Context, arg LatestCodexCwdBe
 		&i.Attended,
 		&i.FilePathsJson,
 		&i.Agent,
-		&i.CommonRoot,
-		&i.CheckoutID,
 	)
 	return i, err
 }
 
 const listCodexOtherFactsBetween = `-- name: ListCodexOtherFactsBetween :many
 SELECT event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch, attended,
-       file_paths_json, agent, common_root, checkout_id
+       file_paths_json, agent
 FROM turn_facts
 WHERE session_id = ?1 AND prompt_id >= 'codex:other:' AND prompt_id < 'codex:other;'
   AND at >= ?2 AND at < ?3
@@ -203,8 +199,6 @@ func (q *Queries) ListCodexOtherFactsBetween(ctx context.Context, arg ListCodexO
 			&i.Attended,
 			&i.FilePathsJson,
 			&i.Agent,
-			&i.CommonRoot,
-			&i.CheckoutID,
 		); err != nil {
 			return nil, err
 		}
@@ -256,7 +250,7 @@ func (q *Queries) ListCodexTurnsFrom(ctx context.Context, arg ListCodexTurnsFrom
 
 const listTurnFactsBetween = `-- name: ListTurnFactsBetween :many
 SELECT event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch, attended,
-       file_paths_json, agent, common_root, checkout_id
+       file_paths_json, agent
 FROM turn_facts
 WHERE session_id = ?1 AND prompt_id = ?2
   AND at >= ?3 AND at < ?4
@@ -298,8 +292,6 @@ func (q *Queries) ListTurnFactsBetween(ctx context.Context, arg ListTurnFactsBet
 			&i.Attended,
 			&i.FilePathsJson,
 			&i.Agent,
-			&i.CommonRoot,
-			&i.CheckoutID,
 		); err != nil {
 			return nil, err
 		}

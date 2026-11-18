@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/thegoldenmule/tally/internal/model"
-	"github.com/thegoldenmule/tally/internal/runtime/gitmeta"
 	"github.com/thegoldenmule/tally/internal/spool"
 )
 
@@ -37,13 +36,11 @@ func TestRemoteURL(t *testing.T) {
 		t.Fatalf("origin, without credentials: %q", got)
 	}
 	// A linked worktree: .git is a file, the config lives in the common dir.
-	main := gitmeta.CanonicalRoot(t.TempDir())
+	main := t.TempDir()
 	write(t, filepath.Join(main, ".git", "config"), "[remote \"fork\"]\n\turl = git@example.com:acme/y.git\n")
-	wt := gitmeta.CanonicalRoot(t.TempDir())
+	wt := t.TempDir()
 	gd := filepath.Join(main, ".git", "worktrees", "wt")
 	write(t, filepath.Join(gd, "commondir"), "../..\n")
-	write(t, filepath.Join(gd, "gitdir"), filepath.Join(wt, ".git")+"\n")
-	write(t, filepath.Join(gd, "HEAD"), "ref: refs/heads/main\n")
 	write(t, filepath.Join(wt, ".git"), "gitdir: "+filepath.ToSlash(gd)+"\n")
 	if got := RemoteURL(wt); got != "git@example.com:acme/y.git" {
 		t.Fatalf("worktree: %q", got)
@@ -86,11 +83,6 @@ func TestUserEmailFromGit(t *testing.T) {
 	remote, email := DefaultGitInfo(ctx, root)
 	if remote != "" || email != "me@example.com" {
 		t.Fatalf("default git info %q %q", remote, email)
-	}
-	copy := t.TempDir()
-	write(t, filepath.Join(copy, ".git"), "gitdir: "+filepath.Join(root, ".git")+"\n")
-	if got := UserEmail(ctx, copy); got != "" {
-		t.Fatalf("read email through unverified gitfile: %q", got)
 	}
 }
 

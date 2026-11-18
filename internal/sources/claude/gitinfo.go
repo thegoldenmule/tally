@@ -46,17 +46,13 @@ const gitInfoTimeout = 5 * time.Second
 // [gitsrc.Env]): a .cmd/.bat shim is refused on Windows and GIT_* variables
 // that could redirect or reconfigure git are dropped.
 func UserEmail(ctx context.Context, root string) string {
-	dir := gitsrc.GitDir(root)
-	if dir == "" {
-		return ""
-	}
 	bin, err := gitsrc.ResolveBinary("git")
 	if err != nil {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "-C", root, "--git-dir="+dir, "config", "user.email")
+	cmd := exec.CommandContext(ctx, bin, "-C", root, "config", "user.email")
 	cmd.Env = gitsrc.Env()
 	hideWindow(cmd)
 	out, err := cmd.Output()
@@ -67,8 +63,9 @@ func UserEmail(ctx context.Context, root string) string {
 }
 
 // RemoteURL returns the url of remote "origin" in the repository's git
-// config, else of the first remote, else "". It reads the config of the
-// verified checkout or its shared repository. Credentials in the URL (https://user:token@host/…) are removed.
+// config, else of the first remote, else "". It follows a .git file
+// (worktrees and submodules: "gitdir: <path>") and the worktree's
+// commondir. Credentials in the URL (https://user:token@host/…) are removed.
 // The config is read with [gitsrc.ReadConfig]: only regular files, each
 // with a size cap, so a crafted repository (a FIFO .git, a config
 // symlinked to /dev/zero) yields "" at once instead of blocking or

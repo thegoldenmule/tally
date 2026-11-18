@@ -19,9 +19,6 @@
   },
   "git": {
     "repo_root": "/Users/me/worktrees/api-release",
-    "repo_id": "d3bcb7a418f29e5d",
-    "checkout_id": "97b73e87f5095fa4",
-    "common_root": "/Users/me/src/acme-api",
     "branch": "release/1",
     "detached": false
   },

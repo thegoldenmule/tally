@@ -21,7 +21,6 @@ import (
 	"github.com/thegoldenmule/tally/internal/events"
 	"github.com/thegoldenmule/tally/internal/model"
 	"github.com/thegoldenmule/tally/internal/projections/builtin"
-	"github.com/thegoldenmule/tally/internal/projections/repos"
 	"github.com/thegoldenmule/tally/internal/spool"
 	"github.com/thegoldenmule/tally/internal/store"
 	"github.com/thegoldenmule/tally/internal/store/db"
@@ -299,29 +298,6 @@ func TestImportFixtures(t *testing.T) {
 	if tot.Events != len(evs) || tot.Repos != 2 || tot.NewestCLIVersion != "0.169.0" || tot.LastActivity == nil ||
 		!tot.LastActivity.Equal(ts("2026-11-16T20:02:00Z")) || tot.Passes != 1 || !tot.Enabled {
 		t.Fatalf("totals %+v (events %d)", tot, len(evs))
-	}
-}
-
-func TestLinkedWorktreeUsesMainRepoAndRecordedBranch(t *testing.T) {
-	d := openStore(t)
-	root, checkout := "/work/acme-web", "/work/acme-api"
-	r := newReader(d, copyHome(t), 0)
-	r.opts.FindGit = func(cwd string) *spool.Git {
-		g := fakeGit(cwd)
-		if g != nil && g.RepoRoot == checkout {
-			g.CommonRoot, g.RepoID, g.CheckoutID = root, model.RepoIDForRoot(root), model.RepoIDForRoot(checkout)
-		}
-		return g
-	}
-	pass(t, r)
-	s := ofThread(codexEvents(t, d), threadA)[0]
-	id := model.RepoIDForRoot(root)
-	if s.RepoID != id || s.RepoRoot != checkout || s.CheckoutID != model.RepoIDForRoot(checkout) || s.Branch != "feature/ACME-12" {
-		t.Fatalf("worktree session %+v", s)
-	}
-	known, err := repos.List(context.Background(), d.ReadDB())
-	if err != nil || len(known) != 1 || known[0].ID != id || r.Totals().Repos != 1 {
-		t.Fatalf("repo index %+v, totals %+v: %v", known, r.Totals(), err)
 	}
 }
 

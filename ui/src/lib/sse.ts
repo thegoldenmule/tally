@@ -27,6 +27,7 @@ export function handleStreamEvent(qc: QueryClient, name: StreamEventName, data: 
       void qc.invalidateQueries({ predicate: isPathQuery('/api/days/{date}') })
       void qc.invalidateQueries({ predicate: isPathQuery('/api/weeks/{isoWeek}') })
       void qc.invalidateQueries({ predicate: isPathQuery('/api/settings') })
+      void qc.invalidateQueries({ predicate: isPathQuery('/api/repos') })
       return
     case 'live.changed':
       void qc.invalidateQueries({ predicate: isPathQuery('/api/live') })

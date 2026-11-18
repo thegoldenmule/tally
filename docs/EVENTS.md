@@ -89,9 +89,7 @@ One Claude Code hook event, normalized from a spool record. Event id = spool id;
 | `cwd` | string | payload.cwd: the shell cwd, follows cd |
 | `transcript_path` | string | payload.transcript_path; reveals the real transcript root |
 | `repo_root?` | string | spool git.repo_root |
-| `repo_id?` | string | id of the main checkout when linked, otherwise the checkout id |
-| `common_root?` | string | main repository root for a linked worktree |
-| `checkout_id?` | string | id of the linked checkout, recorded at capture |
+| `repo_id?` | string | model.RepoIDForRoot(repo_root) |
 | `branch?` | string | spool git.branch |
 | `detached?` | boolean | spool git.detached |
 | `permission_mode?` | string | payload.permission_mode |
@@ -140,11 +138,7 @@ A transcript line seen by backfill (user/assistant). The turns projection uses i
 | `timestamp` | time | line timestamp (UTC) |
 | `type` | string | user\|assistant |
 | `cwd?` | string |  |
-| `git_branch?` | string | gitBranch from the transcript, or the branch observed at backfill |
-| `repo_id?` | string | repository id recorded at backfill |
-| `repo_root?` | string | checkout root recorded at backfill |
-| `common_root?` | string | main repository root for a linked worktree |
-| `checkout_id?` | string | id of the linked checkout, recorded at backfill |
+| `git_branch?` | string | gitBranch |
 | `entrypoint?` | string | cli\|sdk-cli |
 | `version?` | string | Claude Code version |
 | `prompt_id?` | string | promptId; joins the hook prompt_id |
@@ -172,9 +166,7 @@ One relevant line of a Codex session file (session start, turn start/end/abort, 
 | `at` | time | started_at / completed_at / item ms timestamps, else the line timestamp (UTC) |
 | `cwd?` | string | session_meta, turn_context or CommandExecution cwd; the thread's current cwd on turn start/end/abort |
 | `repo_root?` | string | git root of cwd (FindGit) |
-| `repo_id?` | string | id of the main checkout when linked, otherwise the checkout id |
-| `common_root?` | string | main repository root for a linked worktree |
-| `checkout_id?` | string | id of the linked checkout, recorded at capture |
+| `repo_id?` | string | model.RepoIDForRoot(repo_root) |
 | `branch?` | string | session_meta.git.branch for history in the session's cwd, else FindGit(cwd) |
 | `originator?` | string | session_meta.originator: codex-tui, codex_exec, … |
 | `thread_source?` | string | session_meta.thread_source: user\|subagent |
@@ -200,24 +192,43 @@ A commit authored by one of the user's identities. Point evidence for descriptio
 | `subject` | string |  |
 | `files_changed` | []string |  |
 | `author_email` | string |  |
-| `checkout_root?` | string | linked checkout that led to the scan |
-| `branch?` | string | branch of that checkout at scan time |
 
 ### `repo.discovered` v1, latest
 
 Stream `repo:<repo_id>` · Go `events.RepoDiscoveredV1`
 
-A Git repository with optional evidence from a linked checkout.
+A git repository seen for the first time in a hook event.
 
 | Field | Type | Notes |
 |---|---|---|
 | `root` | string |  |
-| `checkout_root?` | string | checkout observed while discovering the repository |
-| `checkout_id?` | string | id of the linked checkout, or its recorded legacy id when discovered by the scanner |
-| `branch?` | string | branch of the observed checkout |
 | `remote_url?` | string | from .git/config |
 | `name` | string | display name (last path element) |
 | `user_email?` | string | git -C <root> config user.email (includes global config) |
+
+### `repo.worktree_linked` v1, latest
+
+Stream `repo:<worktree_repo_id>` · Go `events.RepoWorktreeLinkedV1`
+
+The git scanner verified a linked checkout. Its activity belongs to the main repository from at until the link ends.
+
+| Field | Type | Notes |
+|---|---|---|
+| `worktree_repo_id` | string |  |
+| `main_repo_id` | string |  |
+| `checkout_root` | string |  |
+| `at` | time |  |
+
+### `repo.worktree_unlinked` v1, latest
+
+Stream `repo:<worktree_repo_id>` · Go `events.RepoWorktreeUnlinkedV1`
+
+The git scanner could no longer verify the checkout's previous link. Its validity ends at this instant.
+
+| Field | Type | Notes |
+|---|---|---|
+| `worktree_repo_id` | string |  |
+| `at` | time |  |
 
 ### `system.suspended` v1, latest
 

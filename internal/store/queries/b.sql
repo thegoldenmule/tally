@@ -104,19 +104,6 @@ ON CONFLICT (id) DO UPDATE SET
 SELECT id, root, remote_url, name, user_email, first_seen, last_seen, ignored
 FROM repos ORDER BY name, id;
 
--- name: BindPhysicalRepoRoot :exec
-UPDATE repos SET root = sqlc.arg(root) WHERE id = sqlc.arg(id) AND root <> sqlc.arg(root);
-
--- name: CarryWorktreeIgnore :execrows
--- Claim an ignored legacy checkout's preference once per verified pair.
-INSERT INTO repo_worktree_ignores (checkout_id, repo_id)
-SELECT sqlc.arg(checkout_id), sqlc.arg(repo_id)
-WHERE EXISTS (SELECT 1 FROM repos WHERE id = sqlc.arg(checkout_id) AND ignored <> 0)
-ON CONFLICT DO NOTHING;
-
--- name: IgnoreRepo :exec
-UPDATE repos SET ignored = 1 WHERE id = sqlc.arg(id);
-
 -- ---------------------------------------------------------------- entries
 
 -- name: GetEntry :one
@@ -297,16 +284,16 @@ UPDATE rules SET version = sqlc.arg(version) WHERE id = sqlc.arg(id);
 -- ---------------------------------------------------------------- turn facts
 
 -- name: InsertTurnFact :exec
-INSERT INTO turn_facts (event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, common_root, checkout_id, branch,
+INSERT INTO turn_facts (event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch,
                         attended, file_paths_json, agent)
 VALUES (sqlc.arg(event_id), sqlc.arg(session_id), sqlc.arg(prompt_id), sqlc.arg(at), sqlc.arg(hook_event),
-        sqlc.arg(cwd), sqlc.arg(repo_id), sqlc.arg(repo_root), sqlc.arg(common_root), sqlc.arg(checkout_id), sqlc.arg(branch), sqlc.arg(attended),
+        sqlc.arg(cwd), sqlc.arg(repo_id), sqlc.arg(repo_root), sqlc.arg(branch), sqlc.arg(attended),
         sqlc.arg(file_paths_json), sqlc.arg(agent))
 ON CONFLICT (event_id) DO NOTHING;
 
 -- name: ListTurnFacts :many
 SELECT event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch, attended,
-       file_paths_json, agent, common_root, checkout_id
+       file_paths_json, agent
 FROM turn_facts
 WHERE session_id = sqlc.arg(session_id) AND prompt_id = sqlc.arg(prompt_id)
 ORDER BY at, event_id;

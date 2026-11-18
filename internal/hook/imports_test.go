@@ -19,7 +19,6 @@ func TestImportsStayLight(t *testing.T) {
 		"github.com/thegoldenmule/tally/internal/hook":             true,
 		"github.com/thegoldenmule/tally/internal/spool":            true,
 		"github.com/thegoldenmule/tally/internal/runtime/safefile": true,
-		"github.com/thegoldenmule/tally/internal/runtime/gitmeta":  true,
 		"github.com/thegoldenmule/tally/internal/runtime":          true,
 		"github.com/oklog/ulid/v2":                                 true,
 	}

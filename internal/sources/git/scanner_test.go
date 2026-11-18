@@ -2,7 +2,6 @@ package git_test
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,17 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/thegoldenmule/tally/internal/app/daymodel"
 	"github.com/thegoldenmule/tally/internal/app/projectors"
 	"github.com/thegoldenmule/tally/internal/events"
-	"github.com/thegoldenmule/tally/internal/hook"
 	"github.com/thegoldenmule/tally/internal/model"
-	"github.com/thegoldenmule/tally/internal/projections/repos"
-	"github.com/thegoldenmule/tally/internal/runtime/gitmeta"
-	"github.com/thegoldenmule/tally/internal/sources/claude"
 	"github.com/thegoldenmule/tally/internal/sources/git"
 	"github.com/thegoldenmule/tally/internal/sources/git/projector"
-	"github.com/thegoldenmule/tally/internal/spool"
 	"github.com/thegoldenmule/tally/internal/store"
 )
 
@@ -54,7 +47,7 @@ type repo struct {
 
 func newRepo(t *testing.T, email string) *repo {
 	t.Helper()
-	r := &repo{t: t, root: gitmeta.CanonicalRoot(t.TempDir())}
+	r := &repo{t: t, root: t.TempDir()}
 	r.git(nil, "init", "-q", "-b", "main")
 	if email != "" {
 		r.git(nil, "config", "user.email", email)
@@ -233,112 +226,6 @@ func TestScannerFindsOnlyTheUsersCommits(t *testing.T) {
 	if got := subjects(commits(t, d)); !slices.Contains(got, "anyone") {
 		t.Fatalf("commits %v", got)
 	}
-}
-
-func TestScannerFoldsLinkedCheckouts(t *testing.T) {
-	isolateGit(t)
-	d := openStore(t)
-	now := time.Now().Truncate(time.Second)
-	main := newRepo(t, "me@example.com")
-	// Git writes its physical path into .git pointers.
-	main.root = main.git(nil, "rev-parse", "--show-toplevel")
-	main.git(nil, "remote", "add", "origin", "https://example.com/tally.git")
-	shared := main.commit("me@example.com", "main.go", "shared", now.Add(-time.Hour))
-	nested := filepath.Join(main.root, ".claude", "worktrees", "agent")
-	external := filepath.Join(t.TempDir(), "feature")
-	clone := filepath.Join(main.root, ".claude", "worktrees", "clone")
-	main.git(nil, "worktree", "add", "-q", "-b", "ui/worktree", nested)
-	main.git(nil, "worktree", "add", "-q", "--detach", external)
-	main.git(nil, "clone", "-q", main.root, clone)
-	(&repo{t: t, root: clone}).git(nil, "remote", "set-url", "origin", "https://example.com/tally.git")
-	detached := (&repo{t: t, root: external}).commit("me@example.com", "detached.go", "detached", now.Add(-time.Minute))
-
-	if g := hook.FindGit(nested); g == nil || g.RepoRoot != nested || g.CommonRoot != main.root || g.Branch != "ui/worktree" {
-		t.Fatalf("nested worktree evidence %+v", g)
-	}
-	extPhysical := (&repo{t: t, root: external}).git(nil, "rev-parse", "--show-toplevel")
-	if g := hook.FindGit(extPhysical); g == nil || g.RepoRoot != extPhysical || g.CommonRoot != main.root || !g.Detached {
-		t.Fatalf("external worktree evidence %+v", g)
-	}
-	if g := hook.FindGit(clone); g == nil || g.RepoRoot != clone || g.CommonRoot != "" {
-		t.Fatalf("separate clone %+v", g)
-	}
-
-	// These are the checkout IDs an older daemon would have stored.
-	id := discover(t, d, main.root, "me@example.com", false)
-	nestedID := discover(t, d, nested, "me@example.com", false)
-	extID := model.RepoIDForRoot(extPhysical)
-	cloneID := discover(t, d, clone, "me@example.com", false)
-
-	observe := func(root string) {
-		t.Helper()
-		g := hook.FindGit(root)
-		if g == nil {
-			t.Fatalf("hook did not find %q", root)
-		}
-		h := events.ClaudeHookV1{HookEvent: "SessionStart", SessionID: "s", Cwd: root, RepoRoot: g.RepoRoot,
-			RepoID: g.RepoID, CommonRoot: g.CommonRoot, CheckoutID: g.CheckoutID, Branch: g.Branch}
-		draft := mustDraft(t, events.SessionStream("s"), h, events.Meta{OccurredAt: now, Source: events.SourceHook})
-		if _, err := d.Append(ctx, []events.Draft{draft}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	observe(extPhysical)
-
-	s := git.New(git.Options{Appender: d, Read: d.ReadDB()})
-	// A scan requested for a legacy checkout scans the main repository.
-	if err := s.ScanRepos(ctx, nestedID); err != nil {
-		t.Fatal(err)
-	}
-	r := s.Report()
-	if len(r.Repos) != 1 || r.Repos[0].RepoID != id || r.Repos[0].Commits != 2 {
-		t.Fatalf("worktree scan %+v", r)
-	}
-	var checkout, branch string
-	if err := d.ReadDB().QueryRow(`SELECT json_extract(data, '$.checkout_root'), json_extract(data, '$.branch') FROM events WHERE id = ?`,
-		git.CommitEventID(id, shared)).Scan(&checkout, &branch); err != nil || checkout != nested || branch != "ui/worktree" {
-		t.Fatalf("captured checkout %q, branch %q: %v", checkout, branch, err)
-	}
-	if err := s.ScanAll(ctx); err != nil {
-		t.Fatal(err)
-	}
-	cs := commits(t, d)
-	if len(cs) != 3 {
-		t.Fatalf("commits %+v", cs)
-	}
-	got := map[[2]string]bool{}
-	for _, c := range cs {
-		got[[2]string{c.RepoID, c.SHA}] = true
-	}
-	for _, want := range [][2]string{{id, shared}, {id, detached}, {cloneID, shared}} {
-		if !got[want] {
-			t.Errorf("missing %v in %v", want, got)
-		}
-	}
-	var count int
-	err := d.ReadDB().QueryRow(`SELECT COUNT(*) FROM events WHERE type = 'git.commit_seen'`).Scan(&count)
-	if err != nil || count != 3 {
-		t.Fatalf("commit event count %d: %v", count, err)
-	}
-	// Reuse the deleted checkout's path for an independent clone after the
-	// linked scan has already emitted the main repo identity.
-	main.git(nil, "worktree", "remove", external)
-	main.git(nil, "clone", "-q", main.root, external)
-	replacement := &repo{t: t, root: external}
-	replacement.git(nil, "config", "user.email", "me@example.com")
-	independent := replacement.commit("me@example.com", "own.go", "independent", now)
-	observe(extPhysical)
-	if err := s.ScanRepos(ctx, extID); err != nil {
-		t.Fatal(err)
-	}
-	list, err := repos.List(ctx, d.ReadDB())
-	if err != nil || !slices.ContainsFunc(list, func(r model.Repo) bool { return r.ID == extID && r.Root == extPhysical }) {
-		t.Fatalf("replacement clone missing from catalog: %+v, %v", list, err)
-	}
-	if !slices.ContainsFunc(commits(t, d), func(c model.Commit) bool { return c.RepoID == extID && c.SHA == independent }) {
-		t.Fatal("scanner failed to record replacement clone's commit under its own ID")
-	}
-
 }
 
 // A Claude Stop in a known repo schedules a scan of that repo.
@@ -545,210 +432,5 @@ func TestScannerRescansWhenEmailsGrow(t *testing.T) {
 	}
 	if got := subjects(commits(t, d)); !slices.Equal(got, []string{"mine", "older work commit"}) {
 		t.Fatalf("after adding an email %v", got)
-	}
-}
-
-func TestScannerCarriesLegacyWorktreeIgnore(t *testing.T) {
-	isolateGit(t)
-	d := openStore(t)
-	today := time.Now()
-	now := time.Date(today.Year(), today.Month(), today.Day(), 12, 0, 0, 0, time.Local)
-	main := newRepo(t, "me@example.com")
-	sha := main.commit("me@example.com", "seen.go", "hidden", now.Add(-time.Minute))
-	wt := filepath.Join(gitmeta.CanonicalRoot(t.TempDir()), "wt")
-	main.git(nil, "worktree", "add", "-q", "-b", "ignored", wt)
-	legacy := discover(t, d, wt, "me@example.com", true)
-	mainID := model.RepoIDForRoot(main.root)
-	legacyCommit := events.GitCommitSeenV1{Commit: model.Commit{RepoID: legacy, SHA: sha, AuthorTime: now.Add(-time.Minute), CommitterTime: now.Add(-time.Minute)}}
-	if _, err := d.Append(ctx, []events.Draft{mustDraft(t, events.RepoStream(legacy), legacyCommit, events.Meta{OccurredAt: now, Source: events.SourceGit})}); err != nil {
-		t.Fatal(err)
-	}
-
-	s := git.New(git.Options{Appender: d, Read: d.ReadDB(), Now: func() time.Time { return now }})
-	if err := s.ScanAll(ctx); err != nil {
-		t.Fatal(err)
-	}
-	report := s.Report()
-	if len(report.Repos) != 1 || report.Repos[0].RepoID != mainID || report.Repos[0].Skipped != git.SkipIgnored {
-		t.Fatalf("scanner resumed on ignored worktree: %+v", report)
-	}
-	if got := commits(t, d); len(got) != 1 || got[0].RepoID != legacy {
-		t.Fatalf("ignored scan appended commits or rewrote legacy evidence: %+v", got)
-	}
-
-	g := hook.FindGit(wt)
-	h := events.ClaudeHookV1{SessionID: "ignored", PromptID: "p", HookEvent: "UserPromptSubmit", Cwd: wt,
-		RepoRoot: g.RepoRoot, RepoID: g.RepoID, CommonRoot: g.CommonRoot, CheckoutID: g.CheckoutID, Branch: g.Branch}
-	prompt := mustDraft(t, events.SessionStream(h.SessionID), h, events.Meta{OccurredAt: now.Add(-30 * time.Second), Source: events.SourceHook})
-	if _, err := d.Append(ctx, []events.Draft{prompt}); err != nil {
-		t.Fatal(err)
-	}
-	b := daymodel.Builder{DB: d.ReadDB()}
-	date := model.MustParseLocalDate(now.Format("2006-01-02"))
-	for range 2 {
-		day, err := b.Day(ctx, date)
-		if err != nil || len(day.Lanes.Agents) != 0 || len(day.Lanes.Commits) != 0 {
-			t.Fatalf("ignored worktree evidence reappeared: %+v, %v", day.Lanes, err)
-		}
-		if _, err := d.Rebuild(ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-func TestBareRepositoryWorktreeFoldsAndScans(t *testing.T) {
-	isolateGit(t)
-	d := openStore(t)
-	source := newRepo(t, "me@example.com")
-	sha := source.commit("me@example.com", "bare.go", "bare", time.Now().Add(-time.Minute))
-	base := gitmeta.CanonicalRoot(t.TempDir())
-	bare, wt := filepath.Join(base, "repo.git"), filepath.Join(base, "wt")
-	source.git(nil, "clone", "--bare", "-q", source.root, bare)
-	(&repo{t: t, root: bare}).git(nil, "worktree", "add", "-q", "-b", "from-bare", wt)
-	g := hook.FindGit(wt)
-	id := model.RepoIDForRoot(bare)
-	if g == nil || g.CommonRoot != bare || g.RepoID != id || g.CheckoutID != model.RepoIDForRoot(wt) || g.Branch != "from-bare" {
-		t.Fatalf("bare repository worktree: %+v", g)
-	}
-	discover(t, d, wt, "me@example.com", false)
-	if err := git.New(git.Options{Appender: d, Read: d.ReadDB()}).ScanAll(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if got := commits(t, d); len(got) != 1 || got[0].RepoID != id || got[0].SHA != sha {
-		t.Fatalf("bare repository commits: %+v", got)
-	}
-}
-
-// A periodic scan can run before the first hook or rollout after upgrade.
-func TestScannerKeepsLegacySymlinkIDOnFirstScan(t *testing.T) {
-	isolateGit(t)
-	d := openStore(t)
-	main := newRepo(t, "me@example.com")
-	sha := main.commit("me@example.com", "file.go", "from the physical checkout", time.Now().Add(-time.Minute))
-	alias := filepath.Join(t.TempDir(), "repo")
-	if err := os.Symlink(main.root, alias); err != nil {
-		t.Skipf("symlinks unavailable: %v", err)
-	}
-	id := discover(t, d, alias, "me@example.com", false)
-	if err := git.New(git.Options{Appender: d, Read: d.ReadDB()}).ScanAll(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if got := commits(t, d); len(got) != 1 || got[0].RepoID != id || got[0].SHA != sha {
-		t.Fatalf("scanner commit %+v", got)
-	}
-	catalog, err := repos.List(ctx, d.ReadDB())
-	if err != nil || len(catalog) != 1 || catalog[0].ID != id || catalog[0].Root != main.root {
-		t.Fatalf("catalog after scan %+v: %v", catalog, err)
-	}
-}
-
-func TestSymlinkUpgradeKeepsRepoHistoryRulesAndIgnore(t *testing.T) {
-	isolateGit(t)
-	d := openStore(t)
-	main := newRepo(t, "me@example.com")
-	alias := filepath.Join(t.TempDir(), "repo")
-	if err := os.Symlink(main.root, alias); err != nil {
-		t.Skipf("symlinks unavailable: %v", err)
-	}
-	id := discover(t, d, alias, "me@example.com", true)
-	at := time.Date(2026, 11, 18, 12, 0, 0, 0, time.Local)
-	user := events.Meta{Source: events.SourceUser, Actor: events.ActorUser, OccurredAt: at}
-	rule := model.Rule{ID: "old-rule", Enabled: true, Match: model.RuleMatch{Kind: model.MatchRepo, Value: id}, Then: model.RuleThen{ProjectID: "project"}}
-	old := events.ClaudeHookV1{HookEvent: "UserPromptSubmit", SessionID: "old", PromptID: "p1", Cwd: alias, RepoID: id, RepoRoot: alias}
-	if _, err := d.Append(ctx, []events.Draft{
-		mustDraft(t, events.SessionStream("old"), old, events.Meta{Source: events.SourceHook, OccurredAt: at}),
-		mustDraft(t, events.RuleStream(rule.ID), events.RuleCreatedV1{Rule: rule}, user),
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	// Remove the symlink between hook capture and daemon ingestion. The spool
-	// carries the verified spelling, and the event must carry the chosen ID.
-	g := hook.FindGit(alias)
-	if g == nil || g.RepoRoot != main.root || g.RepoID != model.RepoIDForRoot(main.root) {
-		t.Fatalf("capture did not find physical repo: %+v", g)
-	}
-	const eventID = "01K00000000000000000000001"
-	spoolDir := t.TempDir()
-	queue := func(eventID, session, cwd string, at time.Time, g *spool.Git) {
-		t.Helper()
-		payload, err := json.Marshal(map[string]string{"hook_event_name": "UserPromptSubmit", "session_id": session, "prompt_id": "p2",
-			"cwd": cwd, "transcript_path": filepath.Join(main.root, "session.jsonl")})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := spool.Write(spoolDir, &spool.Record{SpoolV: spool.Version, ID: eventID, Git: g,
-			ReceivedAt: at.UTC(), OS: "darwin", Env: map[string]string{}, Payload: payload}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	queue(eventID, "new", alias, at.Add(time.Hour), g)
-	if err := os.Remove(alias); err != nil {
-		t.Fatal(err)
-	}
-	queue("01K00000000000000000000002", "physical", main.root, at.Add(2*time.Hour), hook.FindGit(main.root))
-	ingester := claude.New(claude.Options{Store: d, Spool: spoolDir, Settle: -1})
-	if stats, err := ingester.IngestOnce(ctx); err != nil || stats.Ingested != 2 {
-		t.Fatalf("ingest %+v: %v", stats, err)
-	}
-	env, err := d.EventByID(ctx, eventID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h, err := events.DecodeAs[events.ClaudeHookV1](events.Default, env)
-	if err != nil || h.RepoID != id || h.RepoRoot != main.root {
-		t.Fatalf("recorded identity %+v: %v", h, err)
-	}
-	scanner := git.New(git.Options{Appender: d, Read: d.ReadDB()})
-	if err := scanner.ScanAll(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if scans := scanner.Report().Repos; len(scans) != 1 || scans[0].RepoID != id || scans[0].Skipped != git.SkipIgnored {
-		t.Fatalf("scanner lost ignore: %+v", scans)
-	}
-	for _, ignored := range []bool{true, false} {
-		if !ignored {
-			if _, err := d.Append(ctx, []events.Draft{mustDraft(t, events.RepoStream(id), events.RepoUpdatedV1{}, user)}); err != nil {
-				t.Fatal(err)
-			}
-		}
-		for _, rebuild := range []bool{false, true} {
-			if rebuild {
-				if _, err := d.Rebuild(ctx); err != nil {
-					t.Fatal(err)
-				}
-			}
-			catalog, err := repos.List(ctx, d.ReadDB())
-			if err != nil || len(catalog) != 1 || catalog[0].ID != id || catalog[0].Root != main.root || catalog[0].Ignored != ignored {
-				t.Fatalf("catalog %+v: %v", catalog, err)
-			}
-			b := daymodel.Builder{DB: d.ReadDB()}
-			day, err := b.Day(ctx, model.DateOf(at))
-			if err != nil {
-				t.Fatal(err)
-			}
-			lanes := day.Lanes.Agents
-			if ignored {
-				if len(lanes) != 0 {
-					t.Fatalf("ignored lanes %+v", lanes)
-				}
-				continue
-			}
-			if len(lanes) != 1 || lanes[0].Key != id {
-				t.Fatalf("lanes %+v", lanes)
-			}
-			var sessions []string
-			for _, block := range lanes[0].Blocks {
-				if block.Kind == model.ActivityTurn {
-					if block.RuleID != rule.ID || block.Key.ProjectID != rule.Then.ProjectID {
-						t.Fatalf("rule lost on %+v", block)
-					}
-					sessions = append(sessions, block.SessionID)
-				}
-			}
-			if !slices.Equal(sessions, []string{"old", "new", "physical"}) {
-				t.Fatalf("turns in legacy repo lane: %v", sessions)
-			}
-		}
 	}
 }

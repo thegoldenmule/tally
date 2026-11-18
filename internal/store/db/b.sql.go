@@ -10,41 +10,6 @@ import (
 	"database/sql"
 )
 
-const bindPhysicalRepoRoot = `-- name: BindPhysicalRepoRoot :exec
-UPDATE repos SET root = ?1 WHERE id = ?2 AND root <> ?1
-`
-
-type BindPhysicalRepoRootParams struct {
-	Root string
-	ID   string
-}
-
-func (q *Queries) BindPhysicalRepoRoot(ctx context.Context, arg BindPhysicalRepoRootParams) error {
-	_, err := q.db.ExecContext(ctx, bindPhysicalRepoRoot, arg.Root, arg.ID)
-	return err
-}
-
-const carryWorktreeIgnore = `-- name: CarryWorktreeIgnore :execrows
-INSERT INTO repo_worktree_ignores (checkout_id, repo_id)
-SELECT ?1, ?2
-WHERE EXISTS (SELECT 1 FROM repos WHERE id = ?1 AND ignored <> 0)
-ON CONFLICT DO NOTHING
-`
-
-type CarryWorktreeIgnoreParams struct {
-	CheckoutID string
-	RepoID     string
-}
-
-// Claim an ignored legacy checkout's preference once per verified pair.
-func (q *Queries) CarryWorktreeIgnore(ctx context.Context, arg CarryWorktreeIgnoreParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, carryWorktreeIgnore, arg.CheckoutID, arg.RepoID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const countBlobs = `-- name: CountBlobs :one
 SELECT CAST(COUNT(*) AS INTEGER) AS n FROM blobs
 `
@@ -334,15 +299,6 @@ func (q *Queries) GetTurn(ctx context.Context, arg GetTurnParams) (Turn, error) 
 	return i, err
 }
 
-const ignoreRepo = `-- name: IgnoreRepo :exec
-UPDATE repos SET ignored = 1 WHERE id = ?1
-`
-
-func (q *Queries) IgnoreRepo(ctx context.Context, id string) error {
-	_, err := q.db.ExecContext(ctx, ignoreRepo, id)
-	return err
-}
-
 const insertDismissedProposal = `-- name: InsertDismissedProposal :exec
 INSERT INTO dismissed_proposals (date, proposal_id) VALUES (?1, ?2)
 ON CONFLICT DO NOTHING
@@ -409,11 +365,11 @@ func (q *Queries) InsertInteraction(ctx context.Context, arg InsertInteractionPa
 
 const insertTurnFact = `-- name: InsertTurnFact :exec
 
-INSERT INTO turn_facts (event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, common_root, checkout_id, branch,
+INSERT INTO turn_facts (event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch,
                         attended, file_paths_json, agent)
 VALUES (?1, ?2, ?3, ?4, ?5,
-        ?6, ?7, ?8, ?9, ?10, ?11, ?12,
-        ?13, ?14)
+        ?6, ?7, ?8, ?9, ?10,
+        ?11, ?12)
 ON CONFLICT (event_id) DO NOTHING
 `
 
@@ -426,8 +382,6 @@ type InsertTurnFactParams struct {
 	Cwd           string
 	RepoID        string
 	RepoRoot      string
-	CommonRoot    string
-	CheckoutID    string
 	Branch        string
 	Attended      int64
 	FilePathsJson string
@@ -445,8 +399,6 @@ func (q *Queries) InsertTurnFact(ctx context.Context, arg InsertTurnFactParams) 
 		arg.Cwd,
 		arg.RepoID,
 		arg.RepoRoot,
-		arg.CommonRoot,
-		arg.CheckoutID,
 		arg.Branch,
 		arg.Attended,
 		arg.FilePathsJson,
@@ -916,7 +868,7 @@ func (q *Queries) ListTasks(ctx context.Context) ([]Task, error) {
 
 const listTurnFacts = `-- name: ListTurnFacts :many
 SELECT event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch, attended,
-       file_paths_json, agent, common_root, checkout_id
+       file_paths_json, agent
 FROM turn_facts
 WHERE session_id = ?1 AND prompt_id = ?2
 ORDER BY at, event_id
@@ -949,8 +901,6 @@ func (q *Queries) ListTurnFacts(ctx context.Context, arg ListTurnFactsParams) ([
 			&i.Attended,
 			&i.FilePathsJson,
 			&i.Agent,
-			&i.CommonRoot,
-			&i.CheckoutID,
 		); err != nil {
 			return nil, err
 		}

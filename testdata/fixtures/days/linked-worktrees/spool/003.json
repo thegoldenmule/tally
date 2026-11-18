@@ -18,9 +18,6 @@
   },
   "git": {
     "repo_root": "/Users/me/src/acme-api/.claude/worktrees/agent-a",
-    "repo_id": "d3bcb7a418f29e5d",
-    "checkout_id": "e06c74d988cd610f",
-    "common_root": "/Users/me/src/acme-api",
     "branch": "ui/block-popovers",
     "detached": false
   },

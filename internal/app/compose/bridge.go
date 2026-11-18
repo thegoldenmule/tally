@@ -293,6 +293,8 @@ func (b *Bridge) Handle(ctx context.Context, envs []events.Envelope) {
 			if p, err := events.DecodeAs[events.SystemSuspendedV1](events.Default, e); err == nil {
 				addRange(p.Start, p.End)
 			}
+		case e.Type == events.TypeRepoWorktreeLinked, e.Type == events.TypeRepoWorktreeUnlinked:
+			all, every = true, true
 		case e.Type == events.TypeGitCommitSeen:
 			if p, err := events.DecodeAs[events.GitCommitSeenV1](events.Default, e); err == nil {
 				addRange(p.AuthorTime, p.AuthorTime)

@@ -14,7 +14,7 @@ LIMIT 1;
 -- session between two instants; the IN term lets the planner use the
 -- partial index turn_facts_prompt_near.
 SELECT event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch, attended,
-       file_paths_json, agent, common_root, checkout_id
+       file_paths_json, agent
 FROM turn_facts
 WHERE session_id = sqlc.arg(session_id) AND hook_event IN ('UserPromptSubmit', 'transcript.prompt')
   AND hook_event = sqlc.arg(hook_event) AND at >= sqlc.arg(from_at) AND at <= sqlc.arg(to_at)

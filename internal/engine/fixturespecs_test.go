@@ -87,6 +87,10 @@ func fixtureSpecs() []genSpec {
 				b.at("15:43:00").stop(external)
 			},
 			extra: extraFile{
+				WorktreeLinks: []model.WorktreeLink{
+					{WorktreeRepoID: model.RepoIDForRoot(apiNested), MainRepoID: model.RepoIDForRoot(apiRoot), CheckoutRoot: apiNested, From: ts3("2026-11-18T14:00:00Z")},
+					{WorktreeRepoID: model.RepoIDForRoot(apiExternal), MainRepoID: model.RepoIDForRoot(apiRoot), CheckoutRoot: apiExternal, From: ts3("2026-11-18T14:00:00Z")},
+				},
 				Rules: []model.Rule{
 					apiRule("linked-worktrees"),
 					rule("linked-worktrees/dir", 100, model.MatchDir, apiNested, "prj-internal", "tsk-internal-notes"),

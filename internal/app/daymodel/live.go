@@ -38,12 +38,12 @@ func (b *Builder) Live(ctx context.Context, r store.Reader) (model.LiveModel, er
 	if err != nil {
 		return out, fmt.Errorf("daymodel: sessions: %w", err)
 	}
-	known, err := repos.List(ctx, b.DB)
+	rs, err := repos.List(ctx, b.DB)
 	if err != nil {
 		return out, fmt.Errorf("daymodel: repos: %w", err)
 	}
 	repoName := map[string]string{}
-	for _, x := range known {
+	for _, x := range rs {
 		repoName[x.ID] = x.Name
 	}
 	capd := s.MaxUnattendedTurn.Std()
@@ -77,7 +77,7 @@ func (b *Builder) Live(ctx context.Context, r store.Reader) (model.LiveModel, er
 					ls.Cwd = c.cwd
 				}
 				if c.repoRoot != "" {
-					ls.RepoID = c.repoID
+					ls.RepoID = model.RepoIDForRoot(c.repoRoot)
 					ls.RepoName = repoName[ls.RepoID]
 				}
 			}
@@ -89,7 +89,7 @@ func (b *Builder) Live(ctx context.Context, r store.Reader) (model.LiveModel, er
 				ls.Cwd = h.Cwd
 			}
 			if h.RepoRoot != "" {
-				ls.RepoID = h.RepoID
+				ls.RepoID = model.RepoIDForRoot(h.RepoRoot)
 				ls.RepoName = repoName[ls.RepoID]
 			}
 		}
@@ -104,8 +104,8 @@ func (b *Builder) Live(ctx context.Context, r store.Reader) (model.LiveModel, er
 
 // codexLive is what the Live view shows of a Codex session's latest lines.
 type codexLive struct {
-	kind                          string // the newest line's kind (turn_started, activity, …)
-	cwd, repoRoot, repoID, branch string // from the newest root-thread line with a cwd
+	kind                  string // the newest line's kind (turn_started, activity, …)
+	cwd, repoRoot, branch string // from the newest root-thread line with a cwd
 }
 
 // codexLiveWindow is how many of a Codex stream's newest events lastCodex
@@ -142,7 +142,7 @@ func lastCodex(ctx context.Context, r store.Reader, sessionID string) (codexLive
 		}
 		root := !c.IsHelper()
 		if root && c.Cwd != "" {
-			out.cwd, out.repoRoot, out.repoID, out.branch = c.Cwd, c.RepoRoot, c.RecordedRepoID(), c.Branch
+			out.cwd, out.repoRoot, out.branch = c.Cwd, c.RepoRoot, c.Branch
 			break
 		}
 	}

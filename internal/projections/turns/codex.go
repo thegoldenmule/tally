@@ -155,8 +155,11 @@ func (p Projector) codex(ctx context.Context, q *db.Queries, env events.Envelope
 	at := codexAt(env, c)
 	kind := codexKindOf(c)
 	f := db.InsertTurnFactParams{
-		EventID: env.ID, SessionID: sid, At: pjutil.Time(at), HookEvent: kind, Cwd: c.Cwd, RepoID: c.RecordedRepoID(),
-		RepoRoot: c.RepoRoot, CommonRoot: c.CommonRoot, CheckoutID: c.CheckoutID, Branch: c.Branch, Attended: codexAttendedOf(c.Originator), FilePathsJson: "[]", Agent: agentCodex,
+		EventID: env.ID, SessionID: sid, At: pjutil.Time(at), HookEvent: kind, Cwd: c.Cwd, RepoID: c.RepoID,
+		RepoRoot: c.RepoRoot, Branch: c.Branch, Attended: codexAttendedOf(c.Originator), FilePathsJson: "[]", Agent: agentCodex,
+	}
+	if f.RepoID == "" && f.RepoRoot != "" {
+		f.RepoID = model.RepoIDForRoot(f.RepoRoot)
 	}
 	helper := c.IsHelper()
 	switch {
@@ -376,7 +379,7 @@ func (p Projector) codexOwnHeartbeat(ctx context.Context, q *db.Queries, f db.In
 			if (len(segs) == 1 && lastSeg.Cwd == "") || f.At <= t.StartedAt {
 				return codexRecompute(ctx, q, sid, key)
 			}
-			seg, err := segmentOf(db.TurnFact{At: f.At, Cwd: f.Cwd, RepoID: f.RepoID, RepoRoot: f.RepoRoot, CommonRoot: f.CommonRoot, CheckoutID: f.CheckoutID, Branch: f.Branch})
+			seg, err := segmentOf(db.TurnFact{At: f.At, Cwd: f.Cwd, RepoID: f.RepoID, RepoRoot: f.RepoRoot, Branch: f.Branch})
 			if err != nil {
 				return err
 			}
