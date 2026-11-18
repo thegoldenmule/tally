@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -113,6 +114,99 @@ func TestMultitaskingClaimsSeeReorderedItems(t *testing.T) {
 	if !found || turnSeconds != 300 {
 		t.Errorf("multitasking found=%v, Claude candidate seconds %d, want 300", found, turnSeconds)
 	}
+}
+
+func TestMultitaskingCandidateIDsSurviveReordering(t *testing.T) {
+	s := reviewSettings()
+	s.LeadIn, s.TailAfterStop = 0, 0
+	turn := stopTurn("session", "prompt", apiRoot, "09:00:00", "09:20:00")
+	// Two separate non-repository lanes match the same directory rule and label.
+	first := model.TurnSegment{At: turn.PromptAt, Cwd: "/work/one/api"}
+	second := model.TurnSegment{At: at("09:15:00"), Cwd: "/work/two/api"}
+	turn.Segments = []model.TurnSegment{first, second}
+	in := model.Inputs{
+		Turns: []model.Turn{turn},
+		Rules: []model.Rule{{ID: "work", Enabled: true, Match: model.RuleMatch{Kind: model.MatchDir, Value: "/work"}, Then: model.RuleThen{ProjectID: "p"}}},
+		Meetings: []model.CalendarOccurrence{{
+			OccurrenceKey: "sync", Start: at("09:00:00"), End: at("09:20:00"), Title: "Sync",
+			Status: model.MeetingConfirmed, MyRSVP: model.RSVPAccepted, Transparency: model.Opaque,
+		}},
+	}
+	getConflict := func() model.Conflict {
+		for _, c := range Propose(reviewDay, time.UTC, in, s).Conflicts {
+			if c.Kind == model.ConflictMultitasking && len(c.Candidates) == 3 {
+				return c
+			}
+		}
+		t.Fatal("want one meeting candidate and two activity claims")
+		return model.Conflict{}
+	}
+	before := getConflict()
+	a, b := before.Candidates[1], before.Candidates[2]
+	if a.Key != b.Key || a.RuleID != b.RuleID || a.Label != b.Label || a.Refs[0] != b.Refs[0] {
+		t.Fatalf("want matching displayed claims from the same turn: %+v / %+v", a, b)
+	}
+	if a.CandidateID == "" || b.CandidateID == "" || a.CandidateID == b.CandidateID {
+		t.Fatalf("want distinct candidate IDs: %+v / %+v", a, b)
+	}
+
+	// Live capture moves the cwd transition and updates the turn ref. The same
+	// mapping claims remain, but their relative coverage and order reverse.
+	in.Turns[0].Segments[1].At = at("09:05:00")
+	in.Turns[0].PromptID = "new-prompt-ref"
+	after := getConflict()
+	if before.ID != after.ID || before.Candidates[0].CandidateID == "" ||
+		before.Candidates[0].CandidateID != after.Candidates[0].CandidateID ||
+		a.CandidateID != after.Candidates[2].CandidateID || b.CandidateID != after.Candidates[1].CandidateID {
+		t.Fatalf("candidate identities changed across recompute: %+v / %+v", before, after)
+	}
+	in.Meetings[0].OccurrenceKey = "other-sync"
+	other := getConflict()
+	if after.Candidates[0].CandidateID == other.Candidates[0].CandidateID {
+		t.Fatal("a different meeting occurrence reused the meeting candidate ID")
+	}
+	if a.CandidateID != other.Candidates[2].CandidateID || b.CandidateID != other.Candidates[1].CandidateID {
+		t.Fatal("the same coding lanes should retain their identities")
+	}
+}
+
+func TestMultitaskingRoundsCoverageAfterGrouping(t *testing.T) {
+	s := reviewSettings()
+	s.LeadIn, s.TailAfterStop = 0, 0
+	s.ParallelAttribution = model.AttributionSplitEven
+	a := stopTurn("a", "1", apiRoot, "09:00:00", "09:00:01")
+	b := stopTurn("b", "2", apiRoot, "09:00:00", "09:00:01")
+	b.Segments[0].Cwd += "/src"
+	c := stopTurn("c", "3", apiRoot, "09:00:00", "09:00:01")
+	c.Segments[0].Branch = "other"
+	d := stopTurn("d", "4", webRoot, "09:00:00", "09:00:01")
+	in := model.Inputs{Turns: []model.Turn{a, b, c, d}, Rules: reviewRules(), Meetings: []model.CalendarOccurrence{{
+		OccurrenceKey: "sync", Start: a.PromptAt, End: at("09:30:00"), Status: model.MeetingConfirmed,
+	}}}
+	// Main hashed all project keys, including d's quarter-second claim.
+	const persistedID = "c-ce0dbcd6ab33cd6a93ca9028a1c1f396"
+	for _, cf := range Propose(reviewDay, time.UTC, in, s).Conflicts {
+		if cf.Kind == model.ConflictMultitasking {
+			if cf.ID != persistedID {
+				t.Errorf("multitasking ID = %s, want %s", cf.ID, persistedID)
+			}
+			if len(cf.Candidates) != 2 {
+				t.Fatalf("expected meeting and merged checkout after rounding: %+v", cf.Candidates)
+			}
+			coding := cf.Candidates[1]
+			if coding.Seconds != 1 || !slices.Equal(coding.Refs, []string{"a/1", "b/2"}) || !slices.Equal(cf.SessionIDs, []string{"a", "b", "c", "d"}) {
+				t.Fatalf("lost coverage or provenance: %+v", cf)
+			}
+			in.IgnoredConflictIDs = []string{persistedID}
+			for _, remaining := range Propose(reviewDay, time.UTC, in, s).Conflicts {
+				if remaining.Kind == model.ConflictMultitasking {
+					t.Fatalf("ignored conflict reappeared as %s", remaining.ID)
+				}
+			}
+			return
+		}
+	}
+	t.Fatal("missing multitasking conflict")
 }
 
 // Finding 3: a free piece of a winning cell that the winner does not cover

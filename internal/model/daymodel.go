@@ -110,9 +110,10 @@ type Conflict struct {
 	Detail     string              `json:"detail,omitempty"`
 }
 
-// ConflictCandidate is one key competing in a conflict.
+// ConflictCandidate is one claim competing in a conflict.
 type ConflictCandidate struct {
-	Key ProjectKey `json:"key"`
+	CandidateID string     `json:"candidate_id" doc:"Stable identity of this claim within the conflict, independent of candidate order or coverage"`
+	Key         ProjectKey `json:"key"`
 	// RuleID is the rule that mapped Key, if any.
 	RuleID string `json:"rule_id,omitempty"`
 	// Source says where the claim comes from.

@@ -191,7 +191,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Ignore a conflict (conflict.ignored) */
+        /**
+         * Ignore a conflict (conflict.ignored)
+         * @description Repeated Ignore succeeds without another event. If the conflict is gone, the server returns 409 conflict_gone. Refetch the day to see its current conflicts.
+         */
         post: operations["ignoreConflict"];
         delete?: never;
         options?: never;
@@ -208,7 +211,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Resolve a conflict: give its time to one party or split it evenly (one correlation id) */
+        /**
+         * Resolve a conflict: give its time to one party or split it evenly (one correlation id)
+         * @description Give uses entry_id for an overlap and candidate_id for a candidate. A legacy key with an optional rule_id must match exactly one candidate when candidate_id is omitted. For a candidate split, send the displayed candidate_ids to guard against changes. Omitting candidate_ids splits among the current parties. A missing conflict returns 409 conflict_gone. A stale candidate_id or mismatched candidate_ids returns 409 party_gone. Refetch the day after either response. Ambiguous legacy selectors return 422.
+         */
         post: operations["resolveConflict"];
         delete?: never;
         options?: never;
@@ -1313,6 +1319,8 @@ export interface components {
             start: string;
         };
         ConflictCandidate: {
+            /** @description Stable identity of this claim within the conflict, independent of candidate order or coverage */
+            candidate_id: string;
             key: components["schemas"]["ProjectKey"];
             label?: string;
             refs: string[];
@@ -1830,13 +1838,17 @@ export interface components {
             ignored?: boolean;
         };
         ResolveConflictBody: {
+            /** @description give, candidates: the candidate_id from the conflict's current candidates. Takes precedence over key and rule_id. */
+            candidate_id?: string;
+            /** @description split_even, candidates: optional candidate IDs shown to the user, in any order. Omit to split among the current candidates. */
+            candidate_ids?: string[];
             /** @description give, overlap: the entry that gets the time */
             entry_id?: string;
-            /** @description give, candidates: the candidate key that gets the time */
+            /** @description give, legacy candidate selector: the candidate key, used when candidate_id is omitted */
             key?: components["schemas"]["ProjectKey"];
             /** @enum {string} */
             resolution: "give" | "split_even";
-            /** @description give, candidates: the candidate's rule (tells a rule tie apart) */
+            /** @description give, legacy candidate selector: optional rule to narrow the key to one candidate */
             rule_id?: string;
         };
         RetentionBody: {

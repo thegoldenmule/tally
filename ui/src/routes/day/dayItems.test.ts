@@ -44,12 +44,19 @@ describe('recentKeys', () => {
 })
 
 describe('conflictParties', () => {
-  it('names the candidates of a multitasking conflict, in the order resolve indexes them', () => {
+  it('names the candidates of a multitasking conflict, by stable ID in display order', () => {
     const c = day.conflicts.find((x) => x.kind === 'multitasking')!
     const parties = conflictParties(c, day.entries, catalog, tz)
-    expect(parties.map((p) => p.index)).toEqual([0, 1])
+    expect(parties.map((p) => p.id)).toEqual(c.candidates.map((cand) => cand.candidate_id))
+    expect(parties.map((p) => p.party)).toEqual(c.candidates.map((cand) => ({ candidate_id: cand.candidate_id })))
     expect(parties[0].name).toBe('Team standup')
     expect(parties[0].description).toMatch(/^Team standup → .+, 30 min$/)
+  })
+
+  it.each([1, 29, 59])('shows %i seconds of coverage as less than a minute', (seconds) => {
+    const c = day.conflicts.find((x) => x.kind === 'multitasking')!
+    const [party] = conflictParties({ ...c, candidates: [{ ...c.candidates[0], seconds }] }, [], catalog, tz)
+    expect(party.description).toMatch(/, <1 min$/)
   })
 
   it('names the two entries of an overlap, with their times when the projects match', () => {

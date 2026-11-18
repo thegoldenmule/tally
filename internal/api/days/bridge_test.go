@@ -10,6 +10,7 @@ import (
 	"github.com/thegoldenmule/tally/internal/api/live"
 	"github.com/thegoldenmule/tally/internal/app/compose"
 	"github.com/thegoldenmule/tally/internal/app/daymodel"
+	"github.com/thegoldenmule/tally/internal/model"
 )
 
 // TestEveryCommandRefreshesItsDay feeds every command's commit through the
@@ -78,6 +79,12 @@ func TestEveryCommandRefreshesItsDay(t *testing.T) {
 	expect("snap", tue)
 	h.cmd(http.MethodPost, "/api/entries/delete", map[string]any{"entry_ids": []string{a.ID}, "expected_versions": map[string]int64{a.ID: 10}})
 	expect("delete", tue)
+	id := h.conflictOf(tue, model.ConflictMeetingUnmapped).ID
+	conflictPath := "/api/days/" + tue + "/conflicts/" + id
+	h.cmd(http.MethodPost, conflictPath+"/ignore")
+	expect("ignore", tue)
+	h.cmd(http.MethodPost, conflictPath+"/unignore")
+	expect("unignore", tue)
 	dm := h.day(tue)
 	h.cmd(http.MethodPost, "/api/days/"+tue+"/accept", map[string]any{"all": true, "inputs_hash": dm.InputsHash})
 	expect("accept", tue)
@@ -85,10 +92,6 @@ func TestEveryCommandRefreshesItsDay(t *testing.T) {
 	expect("dismiss", tue)
 	h.cmd(http.MethodPost, "/api/days/"+tue+"/undismiss", map[string]any{"proposal_ids": []string{"p-x"}})
 	expect("undismiss", tue)
-	h.cmd(http.MethodPost, "/api/days/"+tue+"/conflicts/c-1/ignore")
-	expect("ignore", tue)
-	h.cmd(http.MethodPost, "/api/days/"+tue+"/conflicts/c-1/unignore")
-	expect("unignore", tue)
 	g := h.cmd(http.MethodPost, "/api/gaps", map[string]any{"date": tue, "start": at(tue, 12, 0), "end": at(tue, 13, 0), "kind": "personal"})
 	expect("mark gap", tue)
 	h.cmd(http.MethodDelete, "/api/gaps/"+g.GapMarks[0].GapID)

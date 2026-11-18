@@ -245,6 +245,7 @@
       ],
       "candidates": [
         {
+          "candidate_id": "cc-2c71635c66cc614bfbd91a5ee9fc9f10",
           "key": {
             "project_id": "prj-acme-web",
             "billable": true
@@ -258,6 +259,7 @@
           "label": "Client sync"
         },
         {
+          "candidate_id": "cc-804832a66c2ee64a7a8f4f8265a931e6",
           "key": {
             "project_id": "prj-acme-api",
             "task_id": "tsk-acme-api-dev",

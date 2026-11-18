@@ -19,6 +19,7 @@ import (
 	"github.com/thegoldenmule/tally/internal/app/projectors"
 	"github.com/thegoldenmule/tally/internal/app/scenario"
 	daycmd "github.com/thegoldenmule/tally/internal/commands/day"
+	"github.com/thegoldenmule/tally/internal/events"
 	"github.com/thegoldenmule/tally/internal/model"
 	"github.com/thegoldenmule/tally/internal/sources/claude"
 	"github.com/thegoldenmule/tally/internal/store"
@@ -197,6 +198,23 @@ func TestResolveRefusals(t *testing.T) {
 	}
 }
 
+func TestStaleIgnoreAfterResolution(t *testing.T) {
+	h := newScenarioHarness(t, "meeting-overlap")
+	const date = "2026-11-02"
+	c := h.conflictOf(date, model.ConflictMultitasking)
+	for _, body := range []map[string]any{giveCand(c.Candidates[0]), splitCandidates(c)} {
+		resolved := h.resolve(date, c.ID, body)
+		p := decodeProblem(t, h.call(http.StatusConflict, http.MethodPost, "/api/days/"+date+"/conflicts/"+c.ID+"/ignore"))
+		if len(p.Errors) == 0 || p.Errors[0].Value != string(daycmd.ConflictGone) {
+			t.Fatalf("stale ignore: %+v", p)
+		}
+		h.undo(resolved.CorrelationID)
+		if h.conflictOf(date, model.ConflictMultitasking).ID != c.ID {
+			t.Fatal("undo should restore the visible conflict")
+		}
+	}
+}
+
 // The meeting-overlap scenario has a multitasking conflict (prompting
 // Claude in acme-api during the team standup, 09:30–10:00 CST on
 // 2026-11-02) with two candidates, and an unmapped meeting with none.
@@ -231,15 +249,17 @@ func TestResolveCandidatesWithUndo(t *testing.T) {
 		}
 	}
 
-	// Split evenly: 15 minutes each, in candidate order, one undo step.
-	r := h.resolve(date, c.ID, split)
+	// Both legacy and guarded splits book 15 minutes each in one undo step.
 	mid := c.Start.Add(c.End.Sub(c.Start) / 2).In(chicago).Format("15:04")
 	want := append(slices.Clone(before),
 		at930+"-"+mid+" "+c.Candidates[0].Key.ProjectID, mid+"-"+at10+" "+c.Candidates[1].Key.ProjectID)
 	slices.Sort(want)
-	h.wantSpans(date, want...)
-	h.undo(r.CorrelationID)
-	h.wantSpans(date, before...)
+	for _, body := range []map[string]any{split, splitCandidates(c)} {
+		r := h.resolve(date, c.ID, body)
+		h.wantSpans(date, want...)
+		h.undo(r.CorrelationID)
+		h.wantSpans(date, before...)
+	}
 
 	// A key that is not one of the candidates: 409 party_gone, nothing appended.
 	gone := decodeProblem(t, h.call(http.StatusConflict, http.MethodPost, "/api/days/"+date+"/conflicts/"+c.ID+"/resolve",
@@ -248,7 +268,7 @@ func TestResolveCandidatesWithUndo(t *testing.T) {
 		t.Fatalf("party gone: %+v", gone)
 	}
 	// Resolving the same conflict twice: the second is 409 conflict_gone.
-	r = h.resolve(date, c.ID, giveCand(c.Candidates[1]))
+	r := h.resolve(date, c.ID, giveCand(c.Candidates[1]))
 	again := decodeProblem(t, h.call(http.StatusConflict, http.MethodPost, "/api/days/"+date+"/conflicts/"+c.ID+"/resolve", giveCand(c.Candidates[1])))
 	if again.Errors[0].Value != string(daycmd.ConflictGone) {
 		t.Fatalf("twice: %+v", again)
@@ -260,20 +280,170 @@ func TestResolveCandidatesWithUndo(t *testing.T) {
 	h.call(http.StatusUnprocessableEntity, http.MethodPost, "/api/days/"+date+"/conflicts/"+u.ID+"/resolve", giveCand(c.Candidates[0]))
 }
 
-// Naming the party by value books the named candidate wherever it is
-// listed: the engine orders candidates by their seconds, which live capture
-// changes while the conflict id stays the same.
-func TestResolveGivesTheNamedCandidateNotAPosition(t *testing.T) {
+func TestResolveMergedCheckoutAfterFileAndDirectoryChanges(t *testing.T) {
 	h := newScenarioHarness(t, "meeting-overlap")
 	const date = "2026-11-02"
-	c := h.conflictOf(date, model.ConflictMultitasking)
-	// What a client that loaded the day earlier saw: the same id, the
-	// candidates in the other order. It asks for the one it saw first.
-	seen := slices.Clone(c.Candidates)
-	slices.Reverse(seen)
-	r := h.resolve(date, c.ID, giveCand(seen[0]))
-	if got := r.Entries[0]; got.ProjectID != seen[0].Key.ProjectID || got.TaskID != seen[0].Key.TaskID {
-		t.Fatalf("booked %s/%s, asked for %+v", got.ProjectID, got.TaskID, seen[0].Key)
+	const root = "/Users/me/src/acme-api"
+	seen := h.conflictOf(date, model.ConflictMultitasking)
+	chosen := seen.Candidates[1]
+	ev := events.ClaudeHookV1{HookEvent: "PostToolUse", SessionID: seen.SessionIDs[0], PromptID: "3fa41206-b3aa-4227-9b96-b06dcbaed239",
+		Cwd: root, RepoRoot: root, RepoID: model.RepoIDForRoot(root), Branch: "feature/ABC-123", FilePaths: []string{root + "/new.go"}}
+	appendClaudeHook(h, ev, at(date, 9, 40))
+	current := h.conflictOf(date, model.ConflictMultitasking)
+	if current.ID != seen.ID || len(current.Candidates) != len(seen.Candidates) ||
+		current.Candidates[1].CandidateID != chosen.CandidateID {
+		t.Fatalf("a new file changed the claim: %+v / %+v", seen, current)
+	}
+	// A second turn in a subdirectory contributes to the same checkout claim.
+	ev.HookEvent = "UserPromptSubmit"
+	ev.PromptID = "another-prompt"
+	ev.Cwd = root + "/src"
+	ev.FilePaths = nil
+	appendClaudeHook(h, ev, at(date, 9, 55))
+	ev.HookEvent = "Stop"
+	appendClaudeHook(h, ev, at(date, 9, 56))
+	current = h.conflictOf(date, model.ConflictMultitasking)
+	if current.ID != seen.ID || len(current.Candidates) != 2 || len(current.Candidates[1].Refs) != 2 {
+		t.Fatalf("expected one claim for both turns in the checkout: %+v", current)
+	}
+	if current.Candidates[1].CandidateID != chosen.CandidateID || current.Candidates[1].Seconds != 21*60 {
+		t.Fatalf("expected the original candidate to gain coverage: %+v", current.Candidates[1])
+	}
+	halves := h.resolve(date, seen.ID, splitCandidates(seen))
+	if len(halves.Entries) != 2 {
+		t.Fatalf("want a meeting share and one coding share: %+v", halves.Entries)
+	}
+	for i, e := range halves.Entries {
+		if e.End.Sub(e.Start) != 15*time.Minute || e.ProjectID != seen.Candidates[i].Key.ProjectID {
+			t.Fatalf("unexpected split share: %+v", e)
+		}
+	}
+	h.undo(halves.CorrelationID)
+	result := h.resolve(date, seen.ID, map[string]any{"resolution": "give", "candidate_id": chosen.CandidateID})
+	if len(result.Entries) != 1 || result.Entries[0].ProjectID != chosen.Key.ProjectID {
+		t.Fatalf("give with the original candidate ID: %+v", result.Entries)
+	}
+}
+
+func TestResolveSplitRejectsChangedCandidateSet(t *testing.T) {
+	h := newScenarioHarness(t, "meeting-overlap")
+	const date = "2026-11-02"
+	const root = "/Users/me/src/acme-api"
+	seen := h.conflictOf(date, model.ConflictMultitasking)
+	// A new branch in the same session adds a claim with the same project and rule.
+	ev := events.ClaudeHookV1{HookEvent: "UserPromptSubmit", SessionID: seen.SessionIDs[0], PromptID: "other-prompt",
+		Cwd: root, RepoRoot: root, RepoID: model.RepoIDForRoot(root), Branch: "other"}
+	appendClaudeHook(h, ev, at(date, 9, 55))
+	ev.HookEvent = "Stop"
+	appendClaudeHook(h, ev, at(date, 9, 56))
+	current := h.conflictOf(date, model.ConflictMultitasking)
+	if current.ID != seen.ID || len(seen.Candidates) != 2 || len(current.Candidates) != 3 ||
+		current.Candidates[1].Key != current.Candidates[2].Key {
+		t.Fatalf("expected an added candidate for the same key and conflict: %+v / %+v", seen, current)
+	}
+	before := h.spans(date)
+	path := "/api/days/" + date + "/conflicts/" + seen.ID + "/resolve"
+	// A same-length list containing a duplicate also fails the set check.
+	duplicate := []string{current.Candidates[0].CandidateID, current.Candidates[1].CandidateID, current.Candidates[1].CandidateID}
+	for _, body := range []map[string]any{splitCandidates(seen),
+		{"resolution": "split_even", "candidate_ids": duplicate},
+		{"resolution": "split_even", "candidate_ids": []string{}},
+	} {
+		stale := decodeProblem(t, h.call(http.StatusConflict, http.MethodPost, path, body))
+		if len(stale.Errors) == 0 || stale.Errors[0].Value != string(daycmd.ConflictPartyGone) {
+			t.Fatalf("changed parties: %+v", stale)
+		}
+	}
+	h.wantSpans(date, before...)
+
+	// The set is what matters, regardless of the order in which it was shown.
+	slices.Reverse(current.Candidates)
+	result := h.resolve(date, current.ID, splitCandidates(current))
+	if len(result.Entries) != 3 {
+		t.Fatalf("split after refetch: %+v", result.Entries)
+	}
+}
+
+func splitCandidates(c model.Conflict) map[string]any {
+	ids := make([]string, 0, len(c.Candidates))
+	for _, candidate := range c.Candidates {
+		ids = append(ids, candidate.CandidateID)
+	}
+	return map[string]any{"resolution": "split_even", "candidate_ids": ids}
+}
+
+func appendClaudeHook(h *harness, ev events.ClaudeHookV1, stamp time.Time) {
+	h.t.Helper()
+	d, err := events.NewDraft(events.SessionStream(ev.SessionID), ev, events.Meta{Source: events.SourceHook, OccurredAt: stamp})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if _, err := h.store.Append(context.Background(), []events.Draft{d}); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func TestResolveGivesEitherSameKeyCandidateAfterReorder(t *testing.T) {
+	h := newScenarioHarness(t, "meeting-overlap")
+	const date = "2026-11-02"
+	const root = "/Users/me/src/acme-api"
+	ctx := context.Background()
+	// A second branch maps through the same repo rule. Its late prompt
+	// gives it a smaller share than the activity already in the fixture.
+	for _, hook := range []struct {
+		name string
+		min  int
+	}{{"UserPromptSubmit", 55}, {"Stop", 56}} {
+		ev := events.ClaudeHookV1{HookEvent: hook.name, SessionID: "second-session", PromptID: "second-prompt",
+			Cwd: root, RepoRoot: root, RepoID: model.RepoIDForRoot(root), Branch: "other"}
+		d, err := events.NewDraft(events.SessionStream(ev.SessionID), ev, events.Meta{Source: events.SourceHook, OccurredAt: at(date, 9, hook.min)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.store.Append(ctx, []events.Draft{d}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seen := h.conflictOf(date, model.ConflictMultitasking)
+	if len(seen.Candidates) != 3 {
+		t.Fatalf("want two activity candidates: %+v", seen.Candidates)
+	}
+	a, b := seen.Candidates[1], seen.Candidates[2]
+	if a.Key != b.Key || a.RuleID != b.RuleID || a.Label == b.Label || a.CandidateID == "" || b.CandidateID == "" || a.CandidateID == b.CandidateID {
+		t.Fatalf("want distinct claims for the same key and rule: %+v / %+v", a, b)
+	}
+
+	// Blocking part of the longer claim reverses their order while both
+	// claims and the conflict remain current.
+	h.cmd(http.MethodPost, "/api/gaps", map[string]any{"date": date, "start": at(date, 9, 35), "end": at(date, 9, 52), "kind": "personal"})
+	current := h.conflictOf(date, model.ConflictMultitasking)
+	if current.ID != seen.ID || len(current.Candidates) != 3 || current.Candidates[1].CandidateID != b.CandidateID || current.Candidates[2].CandidateID != a.CandidateID {
+		t.Fatalf("want reordered candidates with the same identities: %+v / %+v", seen, current)
+	}
+
+	path := "/api/days/" + date + "/conflicts/" + seen.ID + "/resolve"
+	before := h.spans(date)
+	h.call(http.StatusUnprocessableEntity, http.MethodPost, path, giveCand(a))
+	stale := giveCand(seen.Candidates[0]) // valid legacy selector must not override a stale ID
+	stale["candidate_id"] = "cc-obsolete"
+	pp := decodeProblem(t, h.call(http.StatusConflict, http.MethodPost, path, stale))
+	if len(pp.Errors) == 0 || pp.Errors[0].Value != string(daycmd.ConflictPartyGone) {
+		t.Fatalf("stale candidate: %+v", pp)
+	}
+	h.wantSpans(date, before...)
+
+	for _, want := range []model.ConflictCandidate{a, b} {
+		r := h.resolve(date, seen.ID, map[string]any{"resolution": "give", "candidate_id": want.CandidateID})
+		if len(r.Entries) != 2 {
+			t.Fatalf("want an entry on either side of the gap: %+v", r.Entries)
+		}
+		for _, e := range r.Entries {
+			if e.ProjectID != want.Key.ProjectID || e.TaskID != want.Key.TaskID || e.Billable != want.Key.Billable || e.Description != want.Label {
+				t.Fatalf("booked %+v, wanted %+v", e, want)
+			}
+		}
+		h.undo(r.CorrelationID)
+		h.wantSpans(date, before...)
 	}
 }
 
@@ -334,7 +504,7 @@ func TestResolveSplitAmongThreeCandidates(t *testing.T) {
 	if len(c.Candidates) != 3 {
 		t.Fatalf("candidates: %+v", c.Candidates)
 	}
-	r := h.resolve(date, c.ID, split)
+	r := h.resolve(date, c.ID, splitCandidates(c))
 	if len(r.Entries) != 3 {
 		t.Fatalf("entries: %+v", r.Entries)
 	}
