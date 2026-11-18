@@ -357,7 +357,7 @@ export function Timeline(props: TimelineProps) {
     if (!sc) return
     // The popover's anchor was the block's place in sight: scrolled away, it closes.
     const open = popRef.current
-    if (open?.seen && sc.scrollLeft !== open.scrollLeft) closePopover(true)
+    if (open && open.n === scrollDismissFor.current && sc.scrollLeft !== open.scrollLeft) closePopover(true)
     if (!scrolls || trackPx <= 0) return
     leftAt.current = timeOfPx(sc.scrollLeft)
     updateCues(sc.scrollLeft)
@@ -436,6 +436,22 @@ export function Timeline(props: TimelineProps) {
     popRef.current = pop
   })
   const popSerial = useRef(0)
+  const scrollDismissFor = useRef<number | null>(null)
+  const shownPopover = pop?.seen ? pop.n : null
+  useLayoutEffect(() => {
+    if (shownPopover === null) return
+    // Let mount-time scroll events finish before a change of offset can dismiss the popover.
+    // This works for any scroll input, including native scrollbar drags.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        scrollDismissFor.current = shownPopover
+      })
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      scrollDismissFor.current = null
+    }
+  }, [shownPopover])
   /** A press on the block whose popover it closed: its click must not open it again. */
   const pressClosed = useRef<string | null>(null)
   const pickerRef = useRef<HTMLButtonElement>(null)
@@ -443,7 +459,7 @@ export function Timeline(props: TimelineProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   /** A block to focus without scrolling anything (after a popover closes). */
   const quietFocus = useRef<string | null>(null)
-  /** Set while focusing quietly: the block's focus handler then does not scroll it into view. */
+  /** Set while focusing an opening or closing popover's trigger. */
   const noReveal = useRef(false)
   /** The block last focused, with its lane and start, to focus its nearest neighbour if it vanishes. */
   const lastFocus = useRef<{ id: string; laneId: string; start: Instant } | null>(null)
@@ -476,20 +492,24 @@ export function Timeline(props: TimelineProps) {
   const focusId = rawFocusId && findBlock(lanes, rawFocusId) ? rawFocusId : null
 
   // A block selected from outside the timeline scrolls in when it is out of sight.
+  // Opening a popover selects its trigger in place.
   const onlySelected = selection.selected.length === 1 ? selection.selected[0] : undefined
   useEffect(() => {
-    if (onlySelected) reveal(blockRefs.current.get(onlySelected), true)
+    if (!onlySelected) return
+    const open = popRef.current
+    if (open && resolveBlockId(open.blockId) === resolveBlockId(onlySelected)) return
+    reveal(blockRefs.current.get(onlySelected), true)
   }, [onlySelected, reveal])
 
-  /** The part of a block in sight, in client coordinates (a block can run far off-screen). */
+  /** The part of a block in sight, or the nearest track edge when it's off-screen. */
   const anchorBox = useCallback(
     (blockId: string): ClientBox => {
       const r = blockRefs.current.get(blockId)?.getBoundingClientRect()
       const vis = visibleX()
       let at: ClientBox = r ? { left: r.left, top: r.top, width: r.width, height: r.height } : { left: 0, top: 0, width: 0, height: 0 }
-      if (r && vis && Math.min(r.right, vis.right) > Math.max(r.left, vis.left)) {
-        const left = Math.max(r.left, vis.left)
-        at = { ...at, left, width: Math.min(r.right, vis.right) - left }
+      if (r && vis) {
+        const left = Math.min(Math.max(r.left, vis.left), vis.right)
+        at = { ...at, left, width: Math.max(0, Math.min(r.right, vis.right) - left) }
       }
       return at
     },
@@ -518,30 +538,6 @@ export function Timeline(props: TimelineProps) {
     [anchorBox, setGapPopover, closePopover],
   )
 
-  /** Opens block `b`'s popover (`multi`: the popover of the selection it is part of). */
-  const openPopover = useCallback(
-    (b: TLBlock, multi: boolean) => {
-      if (!props.renderBlockPopover) return
-      // The trigger is already focused. The popover owns focus from this point.
-      pendingFocus.current = null
-      quietFocus.current = null
-      setGapPopover(null)
-      setMenu(null)
-      const next: PopState = {
-        blockId: b.id,
-        multi,
-        at: anchorBox(b.id),
-        scrollLeft: scrollerRef.current?.scrollLeft ?? 0,
-        seen: true,
-        focusPicker: false,
-        n: ++popSerial.current,
-      }
-      popRef.current = next
-      setPop(next)
-    },
-    [props.renderBlockPopover, anchorBox],
-  )
-
   useEffect(() => {
     const id = pendingFocus.current
     if (!id) return
@@ -565,13 +561,7 @@ export function Timeline(props: TimelineProps) {
     [],
   )
 
-  // After a popover closes: back to its block, without scrolling the page or the track (a scroll
-  // may be what closed it).
-  useEffect(() => {
-    const id = quietFocus.current
-    if (!id) return
-    quietFocus.current = null
-    const el = blockRefs.current.get(id)
+  const focusWithoutReveal = useCallback((el: HTMLElement | undefined) => {
     if (!el) return
     noReveal.current = true
     try {
@@ -579,14 +569,46 @@ export function Timeline(props: TimelineProps) {
     } finally {
       noReveal.current = false
     }
+  }, [])
+
+  // After a popover closes: back to its block, without scrolling the page or the track.
+  useEffect(() => {
+    const id = quietFocus.current
+    if (!id) return
+    quietFocus.current = null
+    focusWithoutReveal(blockRefs.current.get(id))
   })
 
-  const focusBlock = useCallback((id: string, laneId: string, { preventScroll = pointerInput.current } = {}) => {
-    pendingFocus.current = id
+  const focusBlock = useCallback((id: string, laneId: string, { preventScroll = pointerInput.current, quiet = false } = {}) => {
+    pendingFocus.current = quiet ? null : id
     setFocusId(id)
     setLaneMemory((m) => (m[laneId] === id ? m : { ...m, [laneId]: id }))
-    blockRefs.current.get(id)?.focus({ preventScroll })
-  }, [setFocusId, setLaneMemory])
+    const el = blockRefs.current.get(id)
+    if (quiet) focusWithoutReveal(el)
+    else el?.focus({ preventScroll })
+  }, [focusWithoutReveal])
+
+  /** Opens block `b`'s popover (`multi`: the popover of the selection it is part of). */
+  const openPopover = useCallback(
+    (b: TLBlock, multi: boolean) => {
+      quietFocus.current = null
+      focusBlock(b.id, b.laneId, { quiet: true })
+      setGapPopover(null)
+      setMenu(null)
+      const next: PopState = {
+        blockId: b.id,
+        multi,
+        at: anchorBox(b.id),
+        scrollLeft: scrollerRef.current?.scrollLeft ?? 0,
+        seen: true,
+        focusPicker: false,
+        n: ++popSerial.current,
+      }
+      popRef.current = next
+      setPop(next)
+    },
+    [anchorBox, focusBlock],
+  )
 
   // The popover's lifecycle. A new entry's popover shows once the entry is on the timeline.
   // An open popover closes when its block leaves the timeline
@@ -601,8 +623,7 @@ export function Timeline(props: TimelineProps) {
         }
         return
       }
-      focusBlock(popBlock.id, popBlock.laneId)
-      pendingFocus.current = null
+      focusBlock(popBlock.id, popBlock.laneId, { quiet: true })
       announce('Entry created. Choose its project.', 'polite')
       const next = { ...pop, seen: true, at: anchorBox(popBlock.id), scrollLeft: scrollerRef.current?.scrollLeft ?? 0 }
       popRef.current = next
@@ -679,15 +700,15 @@ export function Timeline(props: TimelineProps) {
    */
   const afterCreate = useCallback(
     (id: string) => {
-      onSelection({ type: 'set', ids: [`entry:${id}`] })
       if (!props.renderBlockPopover) {
         pendingFocus.current = `entry:${id}`
-        return
+      } else {
+        setGapPopover(null)
+        const next: PopState = { blockId: `entry:${id}`, multi: false, scrollLeft: 0, seen: false, focusPicker: true, n: ++popSerial.current }
+        popRef.current = next
+        setPop(next)
       }
-      setGapPopover(null)
-      const next: PopState = { blockId: `entry:${id}`, multi: false, scrollLeft: 0, seen: false, focusPicker: true, n: ++popSerial.current }
-      popRef.current = next
-      setPop(next)
+      onSelection({ type: 'set', ids: [`entry:${id}`] })
     },
     [onSelection, props.renderBlockPopover],
   )
@@ -723,14 +744,15 @@ export function Timeline(props: TimelineProps) {
           }
           const b = findBlock(lanes, o.blockId)
           if (!b) return
+          // Shift-click only selects; a press that closed this block's popover leaves it closed.
+          const opens = !o.additive && pressClosed.current !== b.id
+          if (opens && b.kind !== 'gap' && props.renderBlockPopover) openPopover(b, false)
+          else focusBlock(b.id, b.laneId)
           if (o.additive) onSelection({ type: 'toggle', id: b.id })
           else onSelection({ type: 'set', ids: [b.id] })
-          focusBlock(b.id, b.laneId)
-          // Shift-click only selects; a press that closed this block's popover leaves it closed.
-          if (o.additive || pressClosed.current === b.id) return
-          if (b.kind === 'gap') {
+          if (opens && b.kind === 'gap') {
             if (props.renderGapPopover && !readOnly) openGapPopover(b)
-          } else openPopover(b, false)
+          }
           return
         }
         case 'move': {
@@ -772,7 +794,7 @@ export function Timeline(props: TimelineProps) {
         }
       }
     },
-    [lanes, onSelection, focusBlock, commands, tz, createFrom, props.renderGapPopover, readOnly, openGapPopover, openPopover, afterCreate],
+    [lanes, onSelection, focusBlock, commands, tz, createFrom, props.renderGapPopover, props.renderBlockPopover, readOnly, openGapPopover, openPopover, afterCreate],
   )
 
   // ------------------------------------------------------------------------------------------
@@ -1045,8 +1067,8 @@ export function Timeline(props: TimelineProps) {
       return
     }
     if (!props.renderBlockPopover) return
-    if (!selected.has(b.id)) onSelection({ type: 'set', ids: [b.id] })
     openPopover(b, usesBulkActions(b))
+    if (!selected.has(b.id)) onSelection({ type: 'set', ids: [b.id] })
   }
 
   const onBlockKey = (e: KeyboardEvent, b: TLBlock | undefined, laneId: string) => {
@@ -1457,7 +1479,7 @@ export function Timeline(props: TimelineProps) {
                 closePopover(true)
                 return
               }
-              focusBlock(b.id, b.laneId)
+              if (b.kind === 'gap' || !props.renderBlockPopover) focusBlock(b.id, b.laneId)
               activate(b)
             }}
             {...keyboardProps}

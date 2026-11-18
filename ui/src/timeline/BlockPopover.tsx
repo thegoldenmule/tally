@@ -1,6 +1,6 @@
 // The overlay contains keyboard focus while outside presses can still reach the timeline.
 import { XIcon } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { DismissButton, Overlay, useOverlay, useOverlayPosition } from 'react-aria'
 import { Dialog as AriaDialog } from 'react-aria-components'
 import { Button } from '@/components/ui/button'
@@ -69,11 +69,11 @@ export function BlockPopover(p: BlockPopoverProps) {
     return () => document.removeEventListener('pointerdown', onDown, true)
   }, [closesOn, onClose])
 
-  // Focus: the heading when it opens; the project picker once it is enabled, when asked for (a
-  // new entry's server id can still be on its way, and the picker waits for it).
+  // Focus the heading before the dialog's fallback autofocus runs. For a new entry, focus
+  // its project picker as soon as it is enabled (it can be waiting for the server id).
   const headingDone = useRef(false)
   const pickerWanted = useRef(!!p.focusPicker)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dlg = dialogRef.current
     if (!dlg) return
     const picker = p.pickerRef?.current
