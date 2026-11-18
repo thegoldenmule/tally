@@ -42,7 +42,7 @@ type Resolution struct {
 	EntryID string
 	// CandidateID names the candidate that gets the time (give).
 	CandidateID string
-	// CandidateIDs is the set shown to the user (split_even with candidates).
+	// CandidateIDs optionally guards split_even with the set shown to the user.
 	CandidateIDs []string
 	// Key and RuleID are the legacy selector when CandidateID is omitted.
 	// An empty RuleID matches any rule. Exactly one candidate must match.
@@ -69,7 +69,7 @@ type Resolution struct {
 // The conflict's time that no entry or gap mark covers yet becomes entries:
 //   - give to A: entries with A's key over all of it;
 //   - split evenly: consecutive equal shares, one per candidate in the
-//     order listed, if the supplied candidate ID set still matches.
+//     order listed. If supplied, the candidate ID set must still match.
 //
 // Cuts fall on the nearest whole minute unless that would leave a share
 // empty, which only happens for shares under about a minute; then the cut is
@@ -103,7 +103,7 @@ func (s *Service) ResolveConflict(ctx context.Context, date model.LocalDate, id 
 				Message: "conflict " + id + " is no longer a conflict of " + date.String() + "; refetch the day"}
 		}
 		cf := dm.Conflicts[i]
-		if r.Kind == ResolveSplitEven {
+		if r.Kind == ResolveSplitEven && r.CandidateIDs != nil {
 			if err := validateSplitCandidates(cf.Candidates, r.CandidateIDs); err != nil {
 				return err
 			}
@@ -127,9 +127,6 @@ func partyGone(what string) error {
 
 // validateSplitCandidates compares the seen and current candidate IDs regardless of order.
 func validateSplitCandidates(candidates []model.ConflictCandidate, seen []string) error {
-	if len(candidates) > 0 && seen == nil {
-		return invalid("candidate_ids", "splitting needs the candidate_ids shown for the conflict")
-	}
 	current := make([]string, 0, len(candidates))
 	for _, candidate := range candidates {
 		current = append(current, candidate.CandidateID)

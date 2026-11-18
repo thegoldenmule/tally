@@ -554,12 +554,9 @@ export class MockDb {
     if (lock) return lock
     const c = this.getDay(date).conflicts.find((x) => x.id === id)
     if (!c) return conflict('conflict_gone', `conflict ${id} is no longer a conflict of ${date}`)
-    if (body.resolution === 'split_even') {
+    if (body.resolution === 'split_even' && body.candidate_ids) {
       const current = c.candidates.map((x) => x.candidate_id).sort()
-      if (current.length && !body.candidate_ids) {
-        return problem(422, 'Unprocessable Entity', 'splitting needs the candidate_ids shown for the conflict')
-      }
-      const seen = (body.candidate_ids ?? []).toSorted()
+      const seen = body.candidate_ids.toSorted()
       if (current.length !== seen.length || current.some((id, i) => id !== seen[i])) {
         return conflict('party_gone', "the conflict's candidates changed; refetch the day")
       }

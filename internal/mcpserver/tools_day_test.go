@@ -430,12 +430,24 @@ func TestDayTools(t *testing.T) {
 		if !contains(msg, "matches none", "prj-internal", "prj-acme-api", "rule_id") {
 			t.Fatal(msg)
 		}
-		// split_even, by the API; undo.
-		w = wrote[writeOut](t, f, cs, "resolve_conflict", map[string]any{"date": day, "conflict_id": mt.ID, "action": "split_even"})
-		if len(w.Entries) != 2 {
-			t.Fatalf("split_even %+v", w)
+		// A stale reviewed set is refused, even though the conflict still exists.
+		split := map[string]any{"date": day, "conflict_id": mt.ID, "action": "split_even",
+			"candidate_ids": []string{mt.Candidates[0].CandidateID, "cc-stale"}}
+		beforeSplit := f.lastSeq(t)
+		if msg := fails(t, cs, "resolve_conflict", split); !contains(msg, "the conflict's candidates changed", hintRefetch) {
+			t.Fatal(msg)
 		}
-		wrote[writeOut](t, f, cs, "undo", map[string]any{"correlation_id": w.CorrelationID})
+		if f.lastSeq(t) != beforeSplit {
+			t.Fatal("stale split appended events")
+		}
+		split["candidate_ids"] = []string{mt.Candidates[1].CandidateID, mt.Candidates[0].CandidateID}
+		for _, args := range []map[string]any{split, {"date": day, "conflict_id": mt.ID, "action": "split_even"}} {
+			w = wrote[writeOut](t, f, cs, "resolve_conflict", args)
+			if len(w.Entries) != 2 {
+				t.Fatalf("split_even %+v", w)
+			}
+			wrote[writeOut](t, f, cs, "undo", map[string]any{"correlation_id": w.CorrelationID})
+		}
 		// ignore and unignore.
 		mu := conflictOfKind(t, d, "meeting_unmapped")
 		wrote[writeOut](t, f, cs, "resolve_conflict", map[string]any{"date": day, "conflict_id": mu.ID, "action": "ignore"})
