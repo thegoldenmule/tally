@@ -13,7 +13,7 @@ import { RememberThisDialog } from '@/timeline/RememberThisDialog'
 import { Timeline } from '@/timeline/Timeline'
 import { forgetRefused, useDayCommands } from '@/timeline/commands'
 import type { Zoom } from '@/timeline/geometry'
-import { buildLanes, type BlockFilter, type Catalog } from '@/timeline/model'
+import { buildLanes, type BlockFilter, type Catalog, type TLBlock } from '@/timeline/model'
 import { applyOps, hiddenProposals, resolveId, useOverlay } from '@/timeline/overlay'
 import { reviewFilter, unresolvedItems, useReviewBadge } from '@/timeline/review'
 import { emptySelection, selectionReducer } from '@/timeline/selection'
@@ -79,7 +79,8 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
   // "Remember this" lives here, with a snapshot of the rule, not in the block's popover: a live
   // refetch that replaces the block (or closes its popover) must not close it mid-edit. `from` is
   // the block it was opened from, for focus when it closes.
-  const [remembering, setRemembering] = useState<{ rule: RuleBody; from: string } | null>(null)
+  const [remembering, setRemembering] = useState<{ rule: RuleBody; from: Pick<TLBlock, 'id' | 'laneId' | 'start'> } | null>(null)
+  const timelineAreaRef = useRef<HTMLElement>(null)
   const now = useNow(30_000)
   const actions = useDayActions(date, dayQ.data?.entries_hash, commands)
 
@@ -200,6 +201,7 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
         {/* The full width of the page. Not a scroller: the timeline scrolls itself sideways (its
             lane names sticky), at any width and either zoom. */}
         <section
+          ref={timelineAreaRef}
           aria-label={`Timeline for ${day.date}`}
           className="min-w-0 px-4 pt-3 pb-3"
           data-testid="timeline-area"
@@ -243,7 +245,7 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
                   commands={commands}
                   readOnly={readOnly}
                   close={api.close}
-                  onRemember={(rule) => setRemembering({ rule, from: block.id })}
+                  onRemember={(rule) => setRemembering({ rule, from: block })}
                   gridMinutes={grid}
                   headingId={api.headingId}
                   pickerRef={api.pickerRef}
@@ -264,15 +266,28 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
           rule={remembering.rule}
           catalog={catalog}
           onClose={() => {
-            const from = resolveBlockId(remembering.from)
+            const from = remembering.from
             setRemembering(null)
-            // The dialog gives focus back to the Remember this button; if that is gone with its
-            // popover, to the block (when it is still on the timeline).
-            // (Two frames: the dialog restores focus in the next one.)
+            // Give RAC's focus restoration a frame to return to the Remember this button.
+            // If the source has gone away, return to the nearest block or the lane.
             requestAnimationFrame(() =>
               requestAnimationFrame(() => {
-                if (document.activeElement && document.activeElement !== document.body) return
-                document.querySelector<HTMLElement>(`[data-testid="timeline"] [data-block-id="${CSS.escape(from)}"]`)?.focus()
+                const area = timelineAreaRef.current
+                if (!area || document.activeElement !== document.body) return
+                const find = (id: string) => area.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(id)}"]`)
+                const block = find(resolveBlockId(from.id))
+                if (block) {
+                  block.focus({ preventScroll: true })
+                  return
+                }
+                const lane = lanes.find((l) => l.id === from.laneId) ?? lanes.find((l) => l.id === 'timesheet')
+                if (!lane) return
+                const nearest = lane.blocks.reduce<TLBlock | undefined>((best, b) => {
+                  if (!find(b.id)) return best
+                  return !best || Math.abs(b.start - from.start) < Math.abs(best.start - from.start) ? b : best
+                }, undefined)
+                const target = nearest ? find(nearest.id) : area.querySelector<HTMLElement>(`[role="group"][data-lane-id="${CSS.escape(lane.id)}"]`)
+                target?.focus({ preventScroll: true })
               }),
             )
           }}

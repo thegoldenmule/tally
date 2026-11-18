@@ -1,16 +1,7 @@
-// The block popover's shell (PLAN.md redesign §B): a small dialog anchored to the part of a
-// timeline block in sight, holding one of BlockDetails' bodies. It owns positioning, focus and
-// dismissal; the Timeline owns when it opens and what it shows.
-//
-// It is a non-modal RAC Popover, unlike the gap popover: a modal one lays an underlay over the
-// page and makes the rest of it inert, so a press on the timeline would only close it and could
-// not also start a drag there. Instead keyboard focus is held inside it (FocusScope contain, as a
-// modal dialog would), Escape and the close button dismiss it, and a pointer press anywhere else
-// on the page closes it and goes on to do what it does (the Timeline closes it for presses on its
-// tracks itself, so a press on the open block's own block can close it without reopening it).
+// Use RAC's non-modal positioning so an outside press reaches the timeline. The Dialog contains
+// keyboard focus, and the timeline owns dismissal for presses on its tracks.
 import { XIcon } from 'lucide-react'
 import { useEffect, useRef, type ReactNode, type RefObject } from 'react'
-import { FocusScope } from 'react-aria'
 import { Dialog as AriaDialog, Popover } from 'react-aria-components'
 import { Button } from '@/components/ui/button'
 
@@ -31,7 +22,7 @@ export interface BlockPopoverProps {
   /** The popover asks to close: Escape, the close button, a scroll of the page, or a press elsewhere. */
   onClose: (how: 'dismiss' | 'outside') => void
   /**
-   * Whether a pointer press (or focus) on `el`, outside the popover, closes it. Elements of other
+   * Whether a pointer press on `el`, outside the popover, closes it. Elements of other
    * overlays (the project list, the Remember this dialog) and the Timeline's tracks answer false.
    */
   closesOn: (el: Element) => boolean
@@ -42,31 +33,27 @@ export interface BlockPopoverProps {
 }
 
 /** Whether a control is disabled (a native disabled button, or an ARIA one). */
-function isDisabled(el: HTMLElement): boolean {
-  return (el as HTMLButtonElement).disabled || el.getAttribute('aria-disabled') === 'true' || el.hasAttribute('data-disabled')
+function isDisabled(el: HTMLButtonElement): boolean {
+  return el.disabled || el.getAttribute('aria-disabled') === 'true' || el.hasAttribute('data-disabled')
 }
 
 /** The block popover. */
 export function BlockPopover(p: BlockPopoverProps) {
+  const { closesOn, onClose } = p
   const anchorRef = useRef<HTMLDivElement>(null)
+  const popoverRef = useRef<HTMLDivElement>(null)
   const dialogRef = useRef<HTMLElement>(null)
-  const closesOn = useRef(p.closesOn)
-  const onClose = useRef(p.onClose)
-  useEffect(() => {
-    closesOn.current = p.closesOn
-    onClose.current = p.onClose
-  })
 
   // A press elsewhere on the page closes it (non-modal popovers do not do this themselves).
   useEffect(() => {
     const onDown = (e: PointerEvent) => {
       const t = e.target
-      if (!(t instanceof Element) || dialogRef.current?.contains(t) || !closesOn.current(t)) return
-      onClose.current('outside')
+      if (!(t instanceof Element) || popoverRef.current?.contains(t) || !closesOn(t)) return
+      onClose('outside')
     }
     document.addEventListener('pointerdown', onDown, true)
     return () => document.removeEventListener('pointerdown', onDown, true)
-  }, [])
+  }, [closesOn, onClose])
 
   // Focus: the heading when it opens; the project picker once it is enabled, when asked for (a
   // new entry's server id can still be on its way, and the picker waits for it).
@@ -75,14 +62,14 @@ export function BlockPopover(p: BlockPopoverProps) {
   useEffect(() => {
     const dlg = dialogRef.current
     if (!dlg) return
-    if (!headingDone.current) {
-      headingDone.current = true
-      dlg.querySelector<HTMLElement>(`[id="${CSS.escape(p.headingId)}"]`)?.focus({ preventScroll: true })
-    }
     const picker = p.pickerRef?.current
     if (pickerWanted.current && picker?.isConnected && dlg.contains(picker) && !isDisabled(picker)) {
       pickerWanted.current = false
+      headingDone.current = true
       picker.focus({ preventScroll: true })
+    } else if (!headingDone.current) {
+      headingDone.current = true
+      dlg.querySelector<HTMLElement>(`[id="${CSS.escape(p.headingId)}"]`)?.focus({ preventScroll: true })
     }
   })
 
@@ -96,6 +83,7 @@ export function BlockPopover(p: BlockPopoverProps) {
         style={{ left: p.at.left, top: p.at.top, width: p.at.width, height: p.at.height }}
       />
       <Popover
+        ref={popoverRef}
         triggerRef={anchorRef}
         isOpen
         isNonModal
@@ -106,21 +94,18 @@ export function BlockPopover(p: BlockPopoverProps) {
         className="z-50 w-80 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-lg bg-popover p-3 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none"
         data-block-popover
       >
-        <FocusScope contain>
-          <AriaDialog ref={dialogRef} aria-labelledby={p.headingId} className="relative pr-6 outline-none" data-testid="block-popover">
-            {p.children}
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Close"
-              className="absolute -top-1 -right-1"
-              onPress={() => p.onClose('dismiss')}
-              data-testid="block-popover-close"
-            >
-              <XIcon aria-hidden />
-            </Button>
-          </AriaDialog>
-        </FocusScope>
+        <AriaDialog ref={dialogRef} aria-labelledby={p.headingId} className="relative pr-6 outline-none" data-testid="block-popover">
+          {p.children}
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Close"
+            className="absolute -top-1 -right-1"
+            onPress={() => p.onClose('dismiss')}
+          >
+            <XIcon aria-hidden />
+          </Button>
+        </AriaDialog>
       </Popover>
     </>
   )
