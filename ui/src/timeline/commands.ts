@@ -615,13 +615,22 @@ function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<Comman
 
 /** Undo or redo the most recent step, after every queued command has recorded its own. */
 function runUndoRedo(qc: QueryClient, date: string, dir: 'undo' | 'redo'): Promise<boolean> {
-  const confirm = startHistoryAction(qc, date)
+  const nothing = () => {
+    announce(dir === 'undo' ? 'Nothing to undo.' : 'Nothing to redo.', 'polite')
+    return false
+  }
+  // Earlier commands can still put a step on the stack.
+  const queued = queueOf(date).active > 0
+  if (!queued && !undoStore.get()[dir].length) return Promise.resolve(nothing())
+  let confirm = queued ? undefined : startHistoryAction(qc, date)
   return schedule(qc, date, async (q) => {
     const { step, next } = dir === 'undo' ? takeUndo(undoStore.get()) : takeRedo(undoStore.get())
     if (!step) {
-      announce(dir === 'undo' ? 'Nothing to undo.' : 'Nothing to redo.', 'polite')
-      return false
+      confirm?.([])
+      confirm = undefined
+      return nothing()
     }
+    if (queued) confirm = startHistoryAction(qc, date, true)
     if (step.conflictDate) q.dirty.add(step.conflictDate)
     undoStore.set(next) // moved optimistically; settled below if the server refuses
     const order = dir === 'undo' ? [...step.ids].reverse() : step.ids
@@ -661,7 +670,7 @@ function runUndoRedo(qc: QueryClient, date: string, dir: 'undo' | 'redo'): Promi
     }
     announce(dir === 'undo' ? 'Undone.' : 'Redone.', 'polite')
     return true
-  }, confirm)
+  }, (dates) => confirm?.(dates))
 }
 
 // ---------------------------------------------------------------------------------------------

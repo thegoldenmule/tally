@@ -20,7 +20,7 @@ import {
   matchCreated,
   resetCommandState,
 } from './commands'
-import { conflictPending } from './conflictActions'
+import { clearConflictActions, conflictPending } from './conflictActions'
 import { applyOps, overlayStore, resolveId } from './overlay'
 import { emptyUndo, undoStore } from './undoStack'
 
@@ -117,7 +117,7 @@ const E = '01M6F4DGR04RE2FNA6Z78Y6YCF'
 const HOUR = 3600_000
 let qc: QueryClient
 
-const cardActions = () => qc.getQueryData(['conflict-actions']) ?? []
+const cardActions = () => qc.getQueryData(['conflict-actions', D]) ?? []
 
 function seed() {
   qc.setQueryData(dayQueryKey(D), h.db.getDay(D))
@@ -156,6 +156,31 @@ beforeEach(() => {
 })
 
 describe('undo and redo', () => {
+  it.each(['undo', 'redo'] as const)('empty %s leaves the drawer idle and skips the day refresh', async (dir) => {
+    const c = createDayCommands(qc, D)
+    const read = vi.fn(() => h.db.getDay(D))
+    const observer = new QueryObserver(qc, { queryKey: dayQueryKey(D), queryFn: read, refetchOnMount: false })
+    onTestFinished(observer.subscribe(() => {}))
+
+    const result = c[dir]()
+    expect(conflictPending(qc, { date: D, id: 'c-1' })).toBe(false)
+    await result
+    expect(cardActions()).toEqual([])
+    expect(calls(`/api/${dir}`)).toHaveLength(0)
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('an empty redo queued behind an edit never locks the drawer', async () => {
+    const c = createDayCommands(qc, D)
+    h.hold = true
+    const edit = c.move([E], HOUR, 'moved')
+    const redo = c.redo()
+    expect(conflictPending(qc, { date: D, id: 'c-1' })).toBe(false)
+    await drain(Promise.all([edit, redo]))
+    expect(calls('/api/redo')).toHaveLength(0)
+    expect(cardActions()).toEqual([])
+  })
+
   it('two quick undos undo two different steps, newest first; redo replays them', async () => {
     const c = createDayCommands(qc, D)
     await c.move([E], HOUR, 'moved')
@@ -658,7 +683,7 @@ describe('gaps and conflicts (WP L)', () => {
     expect(cardActions()).toEqual([])
   })
 
-  it('rejects duplicate writes even when a slow write outlives the feedback deadline', async () => {
+  it.each(['offline', 'timeout'] as const)('rejects duplicate writes when %s interrupts feedback during a slow write', async (reason) => {
     vi.useFakeTimers()
     try {
       const c = createDayCommands(qc, D)
@@ -666,7 +691,10 @@ describe('gaps and conflicts (WP L)', () => {
       h.hold = true
       const first = c.ignoreConflict(id)
       expect(await c.ignoreConflict(id)).toBe(false)
-      await vi.advanceTimersByTimeAsync(10_000)
+      expect(h.gates).toHaveLength(1)
+      if (reason === 'offline') onlineManager.setOnline(false)
+      else await vi.advanceTimersByTimeAsync(10_000)
+      expect(cardActions()).toContainEqual(expect.objectContaining({ id, status: 'failed' }))
       expect(conflictPending(qc, { date: D, id })).toBe(false)
       expect(await c.ignoreConflict(id)).toBe(false)
       expect(calls('/api/days/{date}/conflicts/{id}/ignore')).toHaveLength(1)
@@ -674,6 +702,7 @@ describe('gaps and conflicts (WP L)', () => {
       expect(await first).toBe(true)
       expect(conflictPending(qc, { date: D, id })).toBe(false)
     } finally {
+      onlineManager.setOnline(true)
       vi.useRealTimers()
     }
   })
@@ -746,7 +775,7 @@ describe('gaps and conflicts (WP L)', () => {
     expect(conflictPending(qc, { date: D, id: seen.id })).toBe(false)
   })
 
-  it('locks every visible card while undo or redo and its confirming read are in flight', async () => {
+  it('locks the invoking drawer during replay and the affected day during its confirming read', async () => {
     const c = createDayCommands(qc, D)
     const seen = multitasking()
     const other = h.db.getDay(D).conflicts.find((card) => card.id !== seen.id)!
@@ -770,8 +799,9 @@ describe('gaps and conflicts (WP L)', () => {
       read.mockImplementationOnce(() => gate.then(() => h.db.getDay(D)))
       h.hold = true
       const write = history[dir]()
-      expect(pending()).toBe(true)
-      expect(await c.ignoreConflict(other.id)).toBe(false)
+      expect(pending()).toBe(false)
+      expect(conflictPending(qc, { date: '2026-11-03', id: other.id })).toBe(true)
+      expect(await history.ignoreConflict(other.id)).toBe(false)
       await drain(write)
       h.hold = false
       expect(pending()).toBe(true)
@@ -780,6 +810,28 @@ describe('gaps and conflicts (WP L)', () => {
       await vi.waitFor(() => expect(pending()).toBe(false))
       expect(present()).toBe(dir === 'undo')
     }
+  })
+
+  it('drops a history lock when its drawer unmounts before the reply', async () => {
+    const c = createDayCommands(qc, D)
+    const id = multitasking().id
+    const yesterday = '2026-11-01'
+    // Another observer keeps today's query active after its drawer unmounts.
+    const observer = new QueryObserver(qc, { queryKey: dayQueryKey(D), queryFn: (): Promise<DayModel> => new Promise(() => {}), refetchOnMount: false })
+    onTestFinished(observer.subscribe(() => {}))
+    await c.move([E], HOUR, 'moved')
+    h.hold = true
+    const undo = c.undo()
+    await vi.waitFor(() => expect(h.gates).toHaveLength(1))
+    expect(conflictPending(qc, { date: D, id })).toBe(true)
+    expect(conflictPending(qc, { date: yesterday, id })).toBe(false)
+    clearConflictActions(qc, D)
+    expect(cardActions()).toEqual([])
+    h.gates.shift()!()
+    await undo
+    expect(observer.getCurrentResult().isFetching).toBe(true)
+    expect(cardActions()).toEqual([])
+    expect(conflictPending(qc, { date: yesterday, id })).toBe(false)
   })
 
   it('bounds confirmation for history from an ordinary entry edit', async () => {
