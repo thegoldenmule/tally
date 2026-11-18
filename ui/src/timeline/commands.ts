@@ -35,12 +35,12 @@ import { replaceEqualDeep, useQueryClient, type QueryClient } from '@tanstack/re
 import { announce } from '@react-aria/live-announcer'
 import { api } from '@/api/client'
 import { dayQueryKey, isPathQuery } from '@/api/queryKeys'
-import type { CommandResult, CreateEntryBody, DayModel, Entry, ErrorModel, GapMark, GridMinutes, PatchEntryBody, ProjectKey } from '@/api/types'
+import type { CommandResult, CreateEntryBody, DayModel, Entry, ErrorModel, GapMark, GridMinutes, PatchEntryBody } from '@/api/types'
 import { formatInstant, parseInstant, type Instant, type Interval } from '@/lib/intervals'
 import { toast } from '@/lib/toast'
 import { duplicateRange, entryInterval, mergeEntries, shiftEntries, snapEntries, splitEntry, withRange, type SnapContext } from './entryOps'
 import { applyOps, bindTempId, hiddenProposals, newTempId, overlayStore, resolveId, type PendingOp } from './overlay'
-import { recordStep, settleStep, takeRedo, takeUndo, undoStore, useUndoState, type UndoStep } from './undoStack'
+import { recordStep, settleStep, takeRedo, takeUndo, undoStore, useUndoState } from './undoStack'
 
 /** What an openapi-fetch call resolves to. */
 interface Reply {
@@ -87,7 +87,6 @@ interface Command {
   precondition?: (q: DayQueue) => string | undefined
   /** Temporary ids the command makes (create, split, accept): a failure is one of theirs too. */
   makes?: string[]
-  onSuccess?: (results: CommandResult[]) => void
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -301,7 +300,7 @@ async function refreshWithin(qc: QueryClient, date: string, go: () => Promise<un
 /** Said when a day's latest version could not be loaded in time. */
 export const RELOAD_LATE = 'The latest version of the day did not load in time; it is loaded again shortly.'
 
-/** Whether a failed reply is a conflict someone already settled (409 conflict_gone, party_gone). */
+/** Whether the conflict or party in the request is stale (409 conflict_gone, party_gone). */
 function settled(failure: Reply | 'network' | 'timeout'): boolean {
   return typeof failure !== 'string' && failure.response.status === 409 && SETTLED_REASONS.has(conflictReason(failure.error) ?? '')
 }
@@ -374,10 +373,10 @@ async function handleFailure(qc: QueryClient, date: string, q: DayQueue, reply: 
   }
   const { response, error } = reply
   if (settled(reply)) {
-    // Someone (another tab, or this one a moment ago) already settled it. Only this command
-    // failed: refetch the day without dropping queued commands or optimistic edits.
-    toast('That conflict was already resolved. Showing the latest version.', 'info')
-    announce('That conflict was already resolved.', 'polite')
+    // The conflict or its party changed. Keep queued commands and refresh when they drain.
+    const msg = 'This conflict changed; here is the latest'
+    toast(msg, 'info')
+    announce(msg, 'polite')
     q.dirty.add(date) // refetched when the queue drains
     return
   }
@@ -473,7 +472,7 @@ function failedSince(q: DayQueue, since: number, id: string): boolean {
   return q.failed.some((f) => f.seq > since && keys.some((k) => f.ids.has(k)))
 }
 
-function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<CommandResult[] | undefined> {
+function runCommand(qc: QueryClient, date: string, cmd: Command, onRequestFailure?: () => void): Promise<CommandResult[] | undefined> {
   const q = queueOf(date)
   const mySeq = ++seq
   const gen = q.generation
@@ -559,13 +558,14 @@ function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<Comman
       const consumed = cmd.op.hideProposals
       if (results.length && !failure && consumed?.length) writeDay(qc, date, (x) => (x ? withoutProposals(x, consumed) : x))
       if (results.length) {
-        cmd.onSuccess?.(results)
-        undoStore.set(recordStep(undoStore.get(), results.map((r) => r.correlation_id).filter(Boolean)))
+        const ids = results.map((r) => r.correlation_id).filter(Boolean)
+        undoStore.set(recordStep(undoStore.get(), { ids }))
       }
       if (failure && typeof failure !== 'string' && failure.response.status === 423 && results.length === 0) {
         refused.set(lockedDate(failure.error, date), { queue: date, cmd })
       }
       if (failure) {
+        onRequestFailure?.()
         if (!settled(failure)) logFailure(q, mySeq, [...cmd.touches, ...(cmd.makes ?? [])])
         await handleFailure(qc, date, q, failure)
         return undefined
@@ -595,14 +595,17 @@ function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<Comman
 
 /** Undo or redo the most recent step, after every queued command has recorded its own. */
 function runUndoRedo(qc: QueryClient, date: string, dir: 'undo' | 'redo'): Promise<boolean> {
+  const nothing = () => {
+    announce(dir === 'undo' ? 'Nothing to undo.' : 'Nothing to redo.', 'polite')
+    return false
+  }
+  // Earlier commands can still put a step on the stack.
+  if (!queueOf(date).active && !undoStore.get()[dir].length) return Promise.resolve(nothing())
   return schedule(qc, date, async (q) => {
     const { step, next } = dir === 'undo' ? takeUndo(undoStore.get()) : takeRedo(undoStore.get())
-    if (!step) {
-      announce(dir === 'undo' ? 'Nothing to undo.' : 'Nothing to redo.', 'polite')
-      return false
-    }
+    if (!step) return nothing()
     undoStore.set(next) // moved optimistically; settled below if the server refuses
-    const order: UndoStep = dir === 'undo' ? [...step].reverse() : step
+    const order = dir === 'undo' ? [...step.ids].reverse() : step.ids
     const done: string[] = []
     let failure: Reply | 'network' | 'timeout' | undefined
     for (const cid of order) {
@@ -652,12 +655,11 @@ export type NewEntryFields = Omit<CreateEntryBody, 'start' | 'end'>
 export type ConflictResolution = 'give' | 'split_even'
 
 /**
- * Who gets a conflict's time (`give`), by value, never by position: the entry of an overlap, or
- * a candidate's key (and rule, for a rule tie). Live capture can reorder the candidates.
+ * Who gets a conflict's time (`give`): the overlap entry or the stable candidate ID.
  */
-export type ConflictParty = { entry_id: string } | { key: ProjectKey; rule_id?: string }
+export type ConflictParty = { entry_id: string } | { candidate_id: string }
 
-/** 409 reasons that mean the conflict (or its party) was already settled: refetch, keep the queue. */
+/** 409 reasons that mean the conflict or its party changed: refetch, keep the queue. */
 const SETTLED_REASONS = new Set(['conflict_gone', 'party_gone'])
 
 /** The `reason` detail of a 409 problem, if any. */
@@ -698,10 +700,9 @@ export interface DayCommands {
   /** Ignores a conflict (allowed on approved days too). */
   ignoreConflict(id: string): Promise<boolean>
   /**
-   * Resolves a conflict in one command (one undo step): `give` its time to `party`, or
-   * `split_even`.
+   * Resolves a conflict in one undo step. Give names a party and split supplies the displayed candidate IDs.
    */
-  resolveConflict(id: string, resolution: ConflictResolution, party?: ConflictParty, done?: string): Promise<boolean>
+  resolveConflict(id: string, resolution: ConflictResolution, selection?: ConflictParty | { candidate_ids: string[] }, done?: string): Promise<boolean>
   /** Reopens the (approved) day, then retries the edit it refused with 423, if any. */
   reopen(): Promise<boolean>
   canUndo: boolean
@@ -997,8 +998,14 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
 
   // Day-stream commands: nothing to apply optimistically to entries; the day is refetched when
   // the queue drains (gap marks and conflicts come from the DayModel).
-  const dayCommand = async (request: Request, done: string) =>
-    (await run({ op: { apply: (es) => es }, touches: [], requests: [request], done })) !== undefined
+  const dayCommand = async (request: Request, done: string, onRequestFailure?: () => void) =>
+    (await runCommand(qc, date, { op: { apply: (es) => es }, touches: [], requests: [request], done }, onRequestFailure)) !== undefined
+
+  // A refused write can start a recovery read. Settle the card as soon as its write fails.
+  const conflictCommand = (request: Request, done: string) =>
+    new Promise<boolean>((resolve, reject) => {
+      dayCommand(request, done, () => resolve(false)).then(resolve, reject)
+    })
 
   const markGap: DayCommands['markGap'] = (range, kind, done = 'Gap marked.') =>
     dayCommand((ctx) => api.POST('/api/gaps', { signal: ctx.signal, body: { date, start: formatInstant(range.start), end: formatInstant(range.end), kind } }), done)
@@ -1007,11 +1014,14 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
     dayCommand((ctx) => api.DELETE('/api/gaps/{gap_id}', { signal: ctx.signal, params: { path: { gap_id: gapId } } }), 'Gap mark removed.')
 
   const ignoreConflict: DayCommands['ignoreConflict'] = (id) =>
-    dayCommand((ctx) => api.POST('/api/days/{date}/conflicts/{id}/ignore', { signal: ctx.signal, params: { path: { date, id } } }), 'Conflict ignored.')
+    conflictCommand(
+      (ctx) => api.POST('/api/days/{date}/conflicts/{id}/ignore', { signal: ctx.signal, params: { path: { date, id } } }),
+      'Conflict ignored.',
+    )
 
-  const resolveConflict: DayCommands['resolveConflict'] = (id, resolution, party, done = 'Conflict resolved.') =>
-    dayCommand(
-      (ctx) => api.POST('/api/days/{date}/conflicts/{id}/resolve', { signal: ctx.signal, params: { path: { date, id } }, body: { resolution, ...(resolution === 'give' ? party : {}) } }),
+  const resolveConflict: DayCommands['resolveConflict'] = (id, resolution, selection, done = 'Conflict resolved.') =>
+    conflictCommand(
+      (ctx) => api.POST('/api/days/{date}/conflicts/{id}/resolve', { signal: ctx.signal, params: { path: { date, id } }, body: { resolution, ...selection } }),
       done,
     )
 

@@ -409,18 +409,45 @@ func TestDayTools(t *testing.T) {
 			t.Fatalf("give %+v", w)
 		}
 		wrote[writeOut](t, f, cs, "undo", map[string]any{"correlation_id": w.CorrelationID})
+
+		// Pass the ID copied from get_day straight back to resolve_conflict.
+		id := mt.Candidates[1].CandidateID
+		if id == "" {
+			t.Fatal("get_day omitted candidate_id")
+		}
+		w = wrote[writeOut](t, f, cs, "resolve_conflict", map[string]any{"date": day, "conflict_id": mt.ID, "action": "give", "candidate_id": id})
+		if len(w.Entries) != 1 || w.Entries[0].Project.Code != mt.Candidates[1].Project.Code {
+			t.Fatalf("give by candidate_id: %+v", w)
+		}
+		wrote[writeOut](t, f, cs, "undo", map[string]any{"correlation_id": w.CorrelationID})
+		if msg := fails(t, cs, "resolve_conflict", map[string]any{"date": day, "conflict_id": mt.ID, "action": "give", "candidate_id": "cc-stale"}); !contains(msg, "cc-stale", hintRefetch) {
+			t.Fatal(msg)
+		}
+
 		// A candidate that matches none lists the candidates.
 		msg := fails(t, cs, "resolve_conflict", map[string]any{"date": day, "conflict_id": mt.ID, "action": "give",
 			"candidate": map[string]any{"project_id": "ACME-WEB"}})
 		if !contains(msg, "matches none", "prj-internal", "prj-acme-api", "rule_id") {
 			t.Fatal(msg)
 		}
-		// split_even, by the API; undo.
-		w = wrote[writeOut](t, f, cs, "resolve_conflict", map[string]any{"date": day, "conflict_id": mt.ID, "action": "split_even"})
-		if len(w.Entries) != 2 {
-			t.Fatalf("split_even %+v", w)
+		// A stale reviewed set is refused, even though the conflict still exists.
+		split := map[string]any{"date": day, "conflict_id": mt.ID, "action": "split_even",
+			"candidate_ids": []string{mt.Candidates[0].CandidateID, "cc-stale"}}
+		beforeSplit := f.lastSeq(t)
+		if msg := fails(t, cs, "resolve_conflict", split); !contains(msg, "candidates changed", hintRefetch) {
+			t.Fatal(msg)
 		}
-		wrote[writeOut](t, f, cs, "undo", map[string]any{"correlation_id": w.CorrelationID})
+		if f.lastSeq(t) != beforeSplit {
+			t.Fatal("stale split appended events")
+		}
+		split["candidate_ids"] = []string{mt.Candidates[1].CandidateID, mt.Candidates[0].CandidateID}
+		for _, args := range []map[string]any{split, {"date": day, "conflict_id": mt.ID, "action": "split_even"}} {
+			w = wrote[writeOut](t, f, cs, "resolve_conflict", args)
+			if len(w.Entries) != 2 {
+				t.Fatalf("split_even %+v", w)
+			}
+			wrote[writeOut](t, f, cs, "undo", map[string]any{"correlation_id": w.CorrelationID})
+		}
 		// ignore and unignore.
 		mu := conflictOfKind(t, d, "meeting_unmapped")
 		wrote[writeOut](t, f, cs, "resolve_conflict", map[string]any{"date": day, "conflict_id": mu.ID, "action": "ignore"})
@@ -736,6 +763,22 @@ func TestWriteResultNamesNewProjects(t *testing.T) {
 	w := ok[writeOut](t, cs, "undo", map[string]any{"correlation_id": deleted.CorrelationID})
 	if len(w.Entries) != 1 || w.Entries[0].Project == nil || w.Entries[0].Project.Code != "NEW-1" || w.Entries[0].Project.Name != "Brand new" || w.Note != "" {
 		t.Fatalf("undo result %+v", w)
+	}
+}
+
+func TestGiveCandidateBodyFromOlderDaemon(t *testing.T) {
+	const dayJSON = `{"conflicts":[{"id":"c","candidates":[{"key":{"project_id":"p","task_id":"t","billable":true},"rule_id":"r"}]}]}`
+	var dm model.DayModel
+	if err := json.Unmarshal([]byte(dayJSON), &dm); err != nil {
+		t.Fatal(err)
+	}
+	k, err := pickCandidate(newCatalog(model.Catalog{}), dm.Conflicts[0], candidateIn{ProjectID: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"resolution": "give", "key": model.ProjectKey{ProjectID: "p", TaskID: "t", Billable: true}, "rule_id": "r"}
+	if got := giveCandidateBody(k); !reflect.DeepEqual(got, want) {
+		t.Fatalf("give request = %+v, want %+v", got, want)
 	}
 }
 

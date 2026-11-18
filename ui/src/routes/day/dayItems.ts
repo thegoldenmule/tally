@@ -59,8 +59,8 @@ export function conflictKindText(kind: Conflict['kind'], agents = 'Claude'): str
 
 /** One party of a conflict: who can get its time. */
 export interface ConflictParty {
-  /** Position in the list (React key only; resolve names the party by `party`). */
-  index: number
+  /** Stable entry or candidate ID for React reconciliation. */
+  id: string
   /** The party as the resolve command takes it: by value, never by position. */
   party: Party
   /** Short name for buttons, e.g. "Acme API". */
@@ -75,25 +75,26 @@ export interface ConflictParty {
  */
 export function conflictParties(c: Conflict, entries: Entry[], catalog: Catalog, tz: string): ConflictParty[] {
   if (c.kind === 'overlap' && c.entry_ids.length === 2) {
-    const parties = c.entry_ids.map((id, index) => {
+    const parties = c.entry_ids.map((id) => {
       const e = entries.find((x) => x.id === id)
       const name = e ? entryProjectLabel(e, catalog) : 'Entry'
       const when = e ? formatRange(parseInstant(e.start), parseInstant(e.end), tz) : ''
-      return { index, party: { entry_id: id }, name, when, description: [name, when, e?.description ? `“${e.description}”` : ''].filter(Boolean).join(', ') }
+      return { id, party: { entry_id: id }, name, when, description: [name, when, e?.description ? `“${e.description}”` : ''].filter(Boolean).join(', ') }
     })
     // Two entries of one project: tell them apart by their times.
     const same = parties[0].name === parties[1].name
     return parties.map(({ when, ...p }) => (same && when ? { ...p, name: `${p.name} ${when}` } : p))
   }
-  return c.candidates.map((cand, index) => {
+  return c.candidates.map((cand) => {
     const project = keyLabel(cand.key, catalog)
     const name = cand.label || project
+    const coverage = cand.seconds > 0 && cand.seconds < 60 ? '<1 min' : formatDuration(cand.seconds * 1000)
     const target = cand.label && cand.key.project_id ? ` → ${project}` : ''
     return {
-      index,
-      party: { key: cand.key, ...(cand.rule_id ? { rule_id: cand.rule_id } : {}) },
+      id: cand.candidate_id,
+      party: { candidate_id: cand.candidate_id },
       name,
-      description: `${name}${target}, ${formatDuration(cand.seconds * 1000)}`,
+      description: `${name}${target}, ${coverage}`,
     }
   })
 }

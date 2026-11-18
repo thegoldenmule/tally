@@ -253,6 +253,7 @@
       ],
       "candidates": [
         {
+          "candidate_id": "cc-c1e4cd3df6c9a192098113fda4be3edb",
           "key": {
             "project_id": "prj-internal",
             "task_id": "tsk-internal-standup",
@@ -267,6 +268,7 @@
           "label": "Standup"
         },
         {
+          "candidate_id": "cc-0b2deb5743e76b0cdfd7a197124e18dc",
           "key": {
             "project_id": "prj-acme-api",
             "task_id": "tsk-acme-api-dev",

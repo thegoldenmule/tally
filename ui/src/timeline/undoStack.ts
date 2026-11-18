@@ -6,7 +6,9 @@
 import { useSyncExternalStore } from 'react'
 
 /** The correlation ids of one user action, in the order they were applied. */
-export type UndoStep = readonly string[]
+export interface UndoStep {
+  ids: readonly string[]
+}
 
 /** Undoable steps (last = most recent) and redoable ones. */
 export interface UndoState {
@@ -19,7 +21,7 @@ export const emptyUndo: UndoState = { undo: [], redo: [] }
 
 /** A new action was recorded: it becomes undoable and the redo branch is dropped. */
 export function recordStep(s: UndoState, step: UndoStep): UndoState {
-  return step.length ? { undo: [...s.undo, step], redo: [] } : s
+  return step.ids.length ? { undo: [...s.undo, step], redo: [] } : s
 }
 
 /** Takes the most recent undoable step and moves it to the redo stack before it is sent. */
@@ -42,16 +44,16 @@ export function takeRedo(s: UndoState): { step?: UndoStep; next: UndoState } {
  * `dir` is the direction the step was taken in.
  */
 export function settleStep(s: UndoState, dir: 'undo' | 'redo', step: UndoStep, done: readonly string[], forget: boolean): UndoState {
-  if (done.length === step.length) return s
-  const rest = step.filter((c) => !done.includes(c))
-  const doneStep = step.filter((c) => done.includes(c))
+  if (done.length === step.ids.length) return s
+  const rest = step.ids.filter((c) => !done.includes(c))
+  const doneStep = step.ids.filter((c) => done.includes(c))
   const target = dir === 'undo' ? 'redo' : 'undo'
   const source = dir === 'undo' ? 'undo' : 'redo'
   // The taken step sits on top of `target`; replace it with what actually happened.
   const top = s[target].lastIndexOf(step)
   const targetList = [...s[target]]
-  if (top >= 0) targetList.splice(top, 1, ...(doneStep.length ? [doneStep] : []))
-  const sourceList = forget || rest.length === 0 ? s[source] : [...s[source], rest]
+  if (top >= 0) targetList.splice(top, 1, ...(doneStep.length ? [{ ...step, ids: doneStep }] : []))
+  const sourceList = forget || rest.length === 0 ? s[source] : [...s[source], { ...step, ids: rest }]
   return { [target]: targetList, [source]: sourceList } as unknown as UndoState
 }
 

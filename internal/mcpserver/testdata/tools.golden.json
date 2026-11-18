@@ -553,7 +553,7 @@
       "readOnlyHint": false,
       "title": "Resolve a conflict"
     },
-    "description": "Settle a conflict from get_day. give: its time goes to one party, entry_id for an overlap conflict, otherwise candidate (project_id, and task_id, billable or rule_id when needed to pick one, copied from the conflict's candidates). split_even: the time is divided evenly among the parties. ignore hides the conflict; unignore shows it again (get_day lists ignored_conflict_ids).",
+    "description": "Settle a conflict from get_day. give: its time goes to one party, entry_id for an overlap conflict, otherwise candidate_id from get_day (or the legacy candidate filters project_id, task_id, billable and rule_id). split_even: the time is divided evenly among the parties. Pass the candidate_ids you reviewed in get_day to ensure the split uses that same set of candidates. ignore hides the conflict; unignore shows it again (get_day lists ignored_conflict_ids).",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -563,7 +563,7 @@
         },
         "candidate": {
           "additionalProperties": false,
-          "description": "give, other conflicts: the candidate that gets the time, copied from the conflict's candidates",
+          "description": "give, legacy selector: filters that match exactly one candidate when candidate_id is omitted",
           "properties": {
             "billable": {
               "description": "The candidate's billable flag",
@@ -588,6 +588,20 @@
           "type": [
             "null",
             "object"
+          ]
+        },
+        "candidate_id": {
+          "description": "give, other conflicts: the candidate_id from get_day",
+          "type": "string"
+        },
+        "candidate_ids": {
+          "description": "split_even: the candidate IDs you reviewed in get_day, in any order",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
           ]
         },
         "conflict_id": {

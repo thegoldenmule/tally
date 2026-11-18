@@ -1,6 +1,7 @@
 package day
 
 import (
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -102,5 +103,35 @@ func TestFindCandidateIsByValue(t *testing.T) {
 	}
 	if i := findCandidate(withTie, b.Key, "r2"); withTie[i].RuleID != "r2" {
 		t.Fatalf("rule r2: %d", i)
+	}
+}
+
+func TestGiveCandidateSelection(t *testing.T) {
+	key := model.ProjectKey{ProjectID: "a"}
+	first := model.ConflictCandidate{CandidateID: "first", Key: key, RuleID: "rule", Label: "First"}
+	second := model.ConflictCandidate{CandidateID: "second", Key: key, RuleID: "rule", Label: "Second"}
+	for _, candidates := range [][]model.ConflictCandidate{{first, second}, {second, first}} {
+		for _, want := range candidates {
+			i, err := giveCandidate(candidates, Resolution{CandidateID: want.CandidateID})
+			if err != nil || candidates[i].Label != want.Label {
+				t.Fatalf("select %s: got index %d, error %v", want.CandidateID, i, err)
+			}
+		}
+	}
+
+	// A key plus a rule is still ambiguous when both claims used that rule.
+	candidates := []model.ConflictCandidate{first, second}
+	var invalidErr *InvalidError
+	if _, err := giveCandidate(candidates, Resolution{Key: &key, RuleID: first.RuleID}); !errors.As(err, &invalidErr) || invalidErr.Field != "candidate_id" {
+		t.Fatalf("ambiguous legacy selector: %v", err)
+	}
+	candidates[1].RuleID = "other"
+	if i, err := giveCandidate(candidates, Resolution{Key: &key, RuleID: "other"}); i != 1 || err != nil {
+		t.Fatalf("unique legacy selector: got index %d, error %v", i, err)
+	}
+	// A stale ID cannot fall back to the accompanying, otherwise valid key.
+	var conflictErr *ConflictError
+	if _, err := giveCandidate(candidates, Resolution{CandidateID: "stale", Key: &key, RuleID: "other"}); !errors.As(err, &conflictErr) || conflictErr.Reason != ConflictPartyGone {
+		t.Fatalf("stale candidate ID: %v", err)
 	}
 }
