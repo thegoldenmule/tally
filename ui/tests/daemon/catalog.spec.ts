@@ -58,7 +58,7 @@ test('project, rule, week, approve and export on the real daemon', async ({ page
     }, { timeout: 20_000 })
     .toBeGreaterThan(0)
   await page.goto(`/#/day/${DATE}`)
-  // (A click on a suggestion accepts it, which is WP H's command; a Claude turn just selects.)
+  // Open the activity details and assign the project for the rule.
   await page.getByRole('group', { name: 'Claude activity in acme-api', exact: true }).getByRole('button').first().click()
   const details = page.getByTestId('block-popover')
   await details.getByTestId('project-picker').click()
