@@ -142,6 +142,8 @@ The drawer shows **No conflicts** on a clean day and a warning icon beside the c
 | Needs a project | Activity that no rule maps to a project |
 | Meeting without a project | A meeting no rule maps to a project |
 
+With **Client work takes precedence over internal work** on, tally settles a meeting overlap when billable work for a single client project and task overlaps mapped internal work. Internal work includes non-billable time and projects without a client. For example, two minutes of Mastercard coding during a 30-minute OCI Internal meeting yield a two-minute Mastercard suggestion and 28 minutes of meeting suggestions. Internal coding during a 30-minute Mastercard meeting leaves all 30 minutes with Mastercard. Entries and gap marks are removed first. Concurrent turns for the same client project and task count overlapping minutes once. Overlapping meetings must share a key. For an internal meeting, any internal coding must match its project, task and billable status. For a client meeting, all remaining coding must share one internal key. If these conditions fail, your meeting precedence setting applies to the whole contest. Its conflict card and any previous Ignore still apply.
+
 Use **Give to** on overlaps and conflicts that list candidates. **Split evenly** needs at least two parties. For conflicts with no parties, use **Ignore** or edit the affected blocks. A resolution takes one undo step. On an approved day, **Ignore** is available. Reopen the day to give or split time. Each **Give to** button selects its own candidate, even when several candidates map to the same project and rule. If the conflict, the selected candidate, or the set of candidates to split changed, you’ll see “This conflict changed; here is the latest” and the day refreshes.
 
 Live updates and window focus refresh the drawer in the background. Your own edits temporarily pause its actions while they save. If a refresh fails, the drawer keeps showing the last loaded day and displays a short status note.
@@ -475,7 +477,7 @@ Use your own data directory and port (`daemon.json` in the data directory has th
 ### Codex on the timeline and in Live
 
 - On the Day timeline, Claude and Codex activity in the same repo or folder shares a lane. Expand a mixed lane to see the agents' turns on separate rows. Open an activity bar with turns from both agents to see their recorded time and any overlap. Turn descriptions and suggestion evidence identify Codex turns by name. See [Lanes](#lanes) and [Block details](#block-details).
-- **Meetings:** prompting Codex during a meeting raises **Codex during a meeting**, as for Claude. The meeting precedence [setting](#preferences) applies to both agents; its options read **Meeting over agent** and **Agent over meeting** (stored as `meeting_over_claude` and `claude_over_meeting`).
+- **Meetings:** an unresolved Codex prompt during a meeting raises **Codex during a meeting**, as for Claude. The meeting precedence [setting](#preferences) applies to both agents; its options read **Meeting over agent** and **Agent over meeting** (stored as `meeting_over_claude` and `claude_over_meeting`).
 - **Live:** each Codex session shows a **Codex** badge, its repo, branch and folder, the running turn, its last event (a session-file line kind such as `turn_started` or `activity`) and "Recorded from: Codex session files" instead of a plugin version. `codex exec` sessions are marked unattended.
 
 ### Codex and MCP
@@ -542,6 +544,7 @@ Settings → Preferences, route `#/settings/preferences`. Change fields, then **
 | | Idle threshold (`idle_threshold`) | 10m | 2m to 60m |
 | | Longest unattended turn (`max_unattended_turn`) | 30m | 5m to 4h |
 | | Parallel sessions (`parallel_attribution`) | `last_prompt` | `last_prompt`, `split_even`, `longest` |
+| | Client work takes precedence over internal work (`conflicts.prefer_client`) | on | Billable work on a project linked to a catalog client wins its overlap with mapped internal work. Turn off to use meeting precedence alone. |
 | | Meeting precedence (`meeting_precedence`) | Meeting over agent (`meeting_over_claude`) | Meeting over agent, Agent over meeting (`claude_over_meeting`), `conflict`. Applies to Claude and Codex |
 | | Count tentative meetings (`count_tentative`) | on | on or off |
 | Work week | Time zone (`timezone`) | `system` | An IANA name such as `Europe/Berlin`, or `system` |
@@ -569,12 +572,12 @@ For each local day, tally combines four kinds of evidence and proposes blocks of
 
 1. **Turns.** A turn starts when you submit a prompt to Claude Code and ends at Claude's `Stop`. A [Codex](#codex) turn starts at your prompt and ends when Codex records it complete or interrupted. tally counts the time from `lead_in` (2 minutes) before the prompt to `tail_after_stop` (3 minutes) after the end. If the next prompt of the same session comes within `idle_threshold` (10 minutes), the gap is bridged, because you were probably reading or thinking. An interrupted turn (Esc) leaves no end event, so tally ends it at the earliest of your next prompt, the session end, Claude's idle notification, or a minute after the last activity. No turn is ever counted for longer than `max_unattended_turn` (30 minutes), and a capped turn is flagged.
 2. **Attention.** You cannot attend to two sessions at once. When sessions overlap, the `parallel_attribution` setting decides who gets the time: `last_prompt` (the session you prompted most recently), `split_even`, or `longest`. Sleep and suspend periods that the daemon detected are removed.
-3. **Meetings.** A meeting counts as busy time when it is not all-day, not cancelled, not declined, not marked free, and not an unanswered invitation from someone else. Tentative meetings count only if `count_tentative` is on, and with low confidence. If you prompted Claude or Codex during a meeting, `meeting_precedence` decides: the meeting wins (default, and a "Claude during a meeting" or "Codex during a meeting" conflict is raised), the agent wins, or neither wins and you decide.
+3. **Meetings.** A meeting counts as busy time when it is not all-day, not cancelled, not declined, not marked free, and not an unanswered invitation from someone else. Tentative meetings count only if `count_tentative` is on, and with low confidence. Client precedence applies first. For remaining overlaps with Claude or Codex, `meeting_precedence` decides: the meeting wins (default, and a "Claude during a meeting" or "Codex during a meeting" conflict is raised), the agent wins, or neither wins and you decide.
 4. **Commits.** Commits you authored are point evidence. They do not create time by themselves; they feed descriptions and confidence.
 
 **Projects.** Each piece of activity and each meeting is mapped to a project by your [rules](#rules). Anything unmapped becomes "needs project".
 
-**The grid.** The day is cut into `grid_minutes` cells. In each cell, the project with the most coverage wins if it covers at least `min_cell_fill` (34%) of the cell. Adjacent cells with the same project merge into one suggestion. Time already covered by one of your entries or gap marks is left alone, so a suggestion edge is either a grid line or the edge of something you entered.
+**The grid.** The day is cut into `grid_minutes` cells. In each cell, the project with the most coverage wins if it covers at least `min_cell_fill` (34%) of the cell. Adjacent cells with the same project merge into one suggestion. Time already covered by one of your entries or gap marks is left alone, and client precedence keeps the exact edges of the time it settles.
 
 **Confidence.** *High*: one source (only coding-agent activity, or only a meeting), at least 80% average cell coverage, no conflicts. *Low*: a tentative meeting, a capped turn, a fragmented cell, or no project. *Medium*: everything else. Open a suggestion to see its evidence, with the exact minutes each source contributed.
 

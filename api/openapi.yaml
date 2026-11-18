@@ -658,6 +658,16 @@ components:
         - refs
         - seconds
       type: object
+    ConflictSettings:
+      additionalProperties: false
+      properties:
+        prefer_client:
+          default: true
+          description: Prefer billable work for a catalog client over overlapping internal work before applying meeting precedence
+          type: boolean
+      required:
+        - prefer_client
+      type: object
     CorrelationBody:
       additionalProperties: false
       properties:
@@ -766,7 +776,7 @@ components:
         ready_for_review:
           type: boolean
         settings:
-          $ref: "#/components/schemas/Settings"
+          $ref: "#/components/schemas/DaySettings"
           description: Settings snapshot the day was computed with
         start:
           format: date-time
@@ -804,6 +814,117 @@ components:
         - ignored_conflict_ids
         - totals
         - settings
+      type: object
+    DaySettings:
+      additionalProperties: false
+      properties:
+        backups:
+          $ref: "#/components/schemas/BackupSettings"
+        calendar_poll:
+          description: Calendar poll interval (5m–1h)
+          type: string
+        codex:
+          $ref: "#/components/schemas/CodexSettings"
+        conflicts:
+          $ref: "#/components/schemas/ConflictSettings"
+        count_tentative:
+          description: Count tentative meetings (low confidence)
+          type: boolean
+        description_template:
+          description: Template for proposal descriptions (PLAN.md §6.5)
+          type: string
+        git_scan:
+          description: Git scan interval (5m–1h)
+          type: string
+        grid_minutes:
+          description: Snap grid in minutes
+          enum:
+            - 5
+            - 6
+            - 10
+            - 15
+            - 30
+            - 60
+          format: int64
+          type: integer
+        identity:
+          $ref: "#/components/schemas/IdentitySettings"
+        idle_threshold:
+          description: Bridge gaps shorter than this between turns (2–60m)
+          type: string
+        lead_in:
+          description: Time before a prompt counted as engaged (0–10m)
+          type: string
+        max_unattended_turn:
+          description: Cap on a single turn's length (5m–4h)
+          type: string
+        mcp:
+          $ref: "#/components/schemas/MCPSettings"
+        meeting_precedence:
+          enum:
+            - meeting_over_claude
+            - claude_over_meeting
+            - conflict
+          type: string
+        min_cell_fill:
+          description: Fraction of a cell the winner must cover
+          format: double
+          maximum: 1
+          minimum: 0.1
+          type: number
+        parallel_attribution:
+          enum:
+            - last_prompt
+            - split_even
+            - longest
+          type: string
+        prompt_retention_days:
+          description: Days to keep prompt/command blobs; 0 = don't store, -1 = forever
+          format: int64
+          minimum: -1
+          type: integer
+        review_time:
+          description: Local time the day becomes ready for review, HH:MM
+          type: string
+        server:
+          $ref: "#/components/schemas/ServerSettings"
+        tail_after_stop:
+          description: Time after Stop counted as engaged (0–15m)
+          type: string
+        ticket_regex:
+          description: Regex that extracts ticket ids from branch names
+          type: string
+        timezone:
+          description: IANA zone name or "system"
+          type: string
+        update:
+          $ref: "#/components/schemas/UpdateSettings"
+        work_hours:
+          $ref: "#/components/schemas/WorkHours"
+      required:
+        - grid_minutes
+        - min_cell_fill
+        - lead_in
+        - tail_after_stop
+        - idle_threshold
+        - max_unattended_turn
+        - parallel_attribution
+        - meeting_precedence
+        - count_tentative
+        - work_hours
+        - timezone
+        - review_time
+        - ticket_regex
+        - identity
+        - description_template
+        - prompt_retention_days
+        - calendar_poll
+        - git_scan
+        - update
+        - server
+        - backups
+        - mcp
+        - codex
       type: object
     DayStatusBody:
       additionalProperties: false
@@ -2050,115 +2171,6 @@ components:
       required:
         - preferred_port
       type: object
-    Settings:
-      additionalProperties: false
-      properties:
-        backups:
-          $ref: "#/components/schemas/BackupSettings"
-        calendar_poll:
-          description: Calendar poll interval (5m–1h)
-          type: string
-        codex:
-          $ref: "#/components/schemas/CodexSettings"
-        count_tentative:
-          description: Count tentative meetings (low confidence)
-          type: boolean
-        description_template:
-          description: Template for proposal descriptions (PLAN.md §6.5)
-          type: string
-        git_scan:
-          description: Git scan interval (5m–1h)
-          type: string
-        grid_minutes:
-          description: Snap grid in minutes
-          enum:
-            - 5
-            - 6
-            - 10
-            - 15
-            - 30
-            - 60
-          format: int64
-          type: integer
-        identity:
-          $ref: "#/components/schemas/IdentitySettings"
-        idle_threshold:
-          description: Bridge gaps shorter than this between turns (2–60m)
-          type: string
-        lead_in:
-          description: Time before a prompt counted as engaged (0–10m)
-          type: string
-        max_unattended_turn:
-          description: Cap on a single turn's length (5m–4h)
-          type: string
-        mcp:
-          $ref: "#/components/schemas/MCPSettings"
-        meeting_precedence:
-          enum:
-            - meeting_over_claude
-            - claude_over_meeting
-            - conflict
-          type: string
-        min_cell_fill:
-          description: Fraction of a cell the winner must cover
-          format: double
-          maximum: 1
-          minimum: 0.1
-          type: number
-        parallel_attribution:
-          enum:
-            - last_prompt
-            - split_even
-            - longest
-          type: string
-        prompt_retention_days:
-          description: Days to keep prompt/command blobs; 0 = don't store, -1 = forever
-          format: int64
-          minimum: -1
-          type: integer
-        review_time:
-          description: Local time the day becomes ready for review, HH:MM
-          type: string
-        server:
-          $ref: "#/components/schemas/ServerSettings"
-        tail_after_stop:
-          description: Time after Stop counted as engaged (0–15m)
-          type: string
-        ticket_regex:
-          description: Regex that extracts ticket ids from branch names
-          type: string
-        timezone:
-          description: IANA zone name or "system"
-          type: string
-        update:
-          $ref: "#/components/schemas/UpdateSettings"
-        work_hours:
-          $ref: "#/components/schemas/WorkHours"
-      required:
-        - grid_minutes
-        - min_cell_fill
-        - lead_in
-        - tail_after_stop
-        - idle_threshold
-        - max_unattended_turn
-        - parallel_attribution
-        - meeting_precedence
-        - count_tentative
-        - work_hours
-        - timezone
-        - review_time
-        - ticket_regex
-        - identity
-        - description_template
-        - prompt_retention_days
-        - calendar_poll
-        - git_scan
-        - update
-        - server
-        - backups
-        - mcp
-        - codex
-      type: object
     SettingsBody:
       additionalProperties: false
       properties:
@@ -2169,6 +2181,8 @@ components:
           type: string
         codex:
           $ref: "#/components/schemas/CodexSettings"
+        conflicts:
+          $ref: "#/components/schemas/ConflictSettings"
         count_tentative:
           description: Count tentative meetings (low confidence)
           type: boolean
@@ -2256,6 +2270,7 @@ components:
         - max_unattended_turn
         - parallel_attribution
         - meeting_precedence
+        - conflicts
         - count_tentative
         - work_hours
         - timezone

@@ -11,9 +11,9 @@ import (
 
 // meetingInfo is one calendar occurrence with its qualification and mapping.
 type meetingInfo struct {
-	occ *model.CalendarOccurrence
-	// counted: the occurrence is busy time (PLAN.md §6.1 step 4).
-	counted   bool
+	occ       *model.CalendarOccurrence
+	settled   bool // client precedence settled the whole occurrence
+	counted   bool // the occurrence is busy time (PLAN.md §6.1 step 4)
 	tentative bool
 	m         *mapping
 	inDay     intervals.Interval
@@ -82,6 +82,9 @@ type item struct {
 	// start, the meeting's start), for the "earliest-starting evidence"
 	// tie-break of step 7.
 	start time.Time
+	// Applied once to the containing proposal. Settled items are disjoint
+	// and each belongs in full to one proposal.
+	totalsAdjustment time.Duration
 }
 
 // keyIndex interns a project key.
@@ -181,36 +184,22 @@ func (r *run) buildItems() {
 		}
 	}
 
-	ivsOf := func(items []item) []intervals.Interval {
-		out := make([]intervals.Interval, len(items))
-		for i, it := range items {
-			out[i] = it.iv
-		}
-		return intervals.Union(out)
-	}
-	minus := func(items []item, cut []intervals.Interval) []item {
-		out := make([]item, 0, len(items))
-		for _, it := range items {
-			buf = intervals.SubtractInto(buf[:0], it.iv, cut)
-			for _, f := range buf {
-				c := it
-				c.iv = f
-				out = append(out, c)
-			}
-		}
-		return out
-	}
+	r.applyMeetingPolicy(turnItems, meetItems)
+	r.findSettlements(turnItems, meetItems)
+}
+
+func (r *run) applyMeetingPolicy(turnItems, meetItems []item) {
 	switch r.s.MeetingPrecedence {
 	case model.ClaudeOverMeeting:
-		meetItems = minus(meetItems, ivsOf(turnItems))
+		meetItems = subtractItems(meetItems, itemIntervals(turnItems))
 	case model.MeetingConflict:
-		r.contested = intervals.Intersect(ivsOf(turnItems), ivsOf(meetItems))
-		turnItems = minus(turnItems, r.contested)
-		meetItems = minus(meetItems, r.contested)
+		r.contested = intervals.Intersect(itemIntervals(turnItems), itemIntervals(meetItems))
+		turnItems = subtractItems(turnItems, r.contested)
+		meetItems = subtractItems(meetItems, r.contested)
 	default: // meeting_over_claude
-		turnItems = minus(turnItems, ivsOf(meetItems))
+		turnItems = subtractItems(turnItems, itemIntervals(meetItems))
 	}
-	r.items = append(turnItems, meetItems...)
+	r.items = slices.Concat(turnItems, meetItems)
 	slices.SortFunc(r.items, func(a, b item) int {
 		return cmp.Or(a.iv.Start.Compare(b.iv.Start), a.iv.End.Compare(b.iv.End), cmp.Compare(a.kind, b.kind), cmp.Compare(a.ref, b.ref))
 	})
@@ -219,4 +208,29 @@ func (r *run) buildItems() {
 func secondsOf(units int64) int64 {
 	den := fullWeight * int64(time.Second)
 	return (units + den/2) / den
+}
+
+func itemIntervals(items []item) []intervals.Interval {
+	out := make([]intervals.Interval, len(items))
+	for i, it := range items {
+		out[i] = it.iv
+	}
+	return intervals.Union(out)
+}
+
+func subtractItems(items []item, cut []intervals.Interval) []item {
+	if len(cut) == 0 {
+		return items
+	}
+	var buf []intervals.Interval
+	out := make([]item, 0, len(items))
+	for _, it := range items {
+		buf = intervals.SubtractInto(buf[:0], it.iv, cut)
+		for _, f := range buf {
+			c := it
+			c.iv = f
+			out = append(out, c)
+		}
+	}
+	return out
 }

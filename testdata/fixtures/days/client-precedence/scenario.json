@@ -1,0 +1,17 @@
+{
+  "name": "client-precedence",
+  "description": "Two minutes of trex-pilot client attention interrupt School drop-off. The remaining 28 minutes go to OCI Internal. Internal coding during Mastercard DSU leaves the full meeting with Mastercard.",
+  "date": "2026-11-03",
+  "timezone": "America/Chicago",
+  "settings": {
+    "identity": {
+      "emails": [
+        "me@example.com"
+      ]
+    },
+    "lead_in": "0s",
+    "tail_after_stop": "0s",
+    "timezone": "America/Chicago"
+  },
+  "expected": "golden"
+}
