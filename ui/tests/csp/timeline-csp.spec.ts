@@ -23,7 +23,11 @@ test('the timeline works with no CSP violations', async ({ page }) => {
   await page.mouse.up()
   await expect(entry).toHaveAttribute('aria-label', /2:00–3:00 pm/)
 
-  // Context menu, select popover, dialog, toast, theme.
+  // Block details, context menu, select popover, dialog, toast, theme.
+  await entry.click()
+  await expect(page.getByTestId('block-popover')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(entry).toBeFocused()
   await entry.click({ button: 'right' })
   await expect(page.getByRole('menu')).toBeVisible()
   await page.keyboard.press('Escape')

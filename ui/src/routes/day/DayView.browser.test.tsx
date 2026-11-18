@@ -86,6 +86,13 @@ const conflictItem = (id: string) => drawer().element().querySelector(`[data-con
 
 async function loaded() {
   await expect.element(page.getByTestId('timeline')).toBeVisible()
+  // The catalog (projects, then tasks) loads after the day: until every query settles, the
+  // summary names projects and tasks by id or not at all, and the longer names that replace
+  // them can change its height. Layout snapshots must start from the loaded page.
+  await vi.waitFor(() => expect(page.getByTestId('day-summary-panel').element().textContent).not.toMatch(/\bprj-/))
+  await vi.waitFor(() => expect(qc.isFetching()).toBe(0))
+  // Under load the web font can arrive after the first paint and re-wrap the text once.
+  await document.fonts.ready
 }
 
 async function openGap(start: string) {
@@ -148,6 +155,15 @@ describe('conflicts drawer', () => {
     // The unmapped meeting has nothing to choose between: only Ignore.
     const other = conflictItem('c-2')!
     expect(Array.from(other.querySelectorAll('button'), (b) => b.textContent)).toEqual(['Ignore'])
+  })
+
+  it('tells users to open the suggestion when a conflict needs a project', async () => {
+    await loaded()
+    const model = day()
+    const conflict = model.conflicts.find((c) => c.id === 'c-2')!
+    worker.use(http.get('/api/days/:date', () => HttpResponse.json({ ...model, conflicts: [{ ...conflict, kind: 'needs_project' }] })))
+    await act(() => qc.invalidateQueries())
+    await expect.element(drawer().getByText('Open the suggestion and choose a project, or add a rule with “Remember this”.')).toBeVisible()
   })
 
   for (const [name, party] of [
@@ -510,6 +526,20 @@ describe('Accept all in the Suggested lane header', () => {
   })
 })
 
+/** The open block popover (its dialog). */
+const popover = () => page.getByTestId('block-popover')
+
+/** Opens a block's popover with a press without movement on it, as a pointer user would. */
+async function openBlock(id: string) {
+  await loaded()
+  const el = block(id)!
+  const r = el.getBoundingClientRect()
+  const at = { bubbles: true, cancelable: true, pointerId: 3, button: 0, clientX: r.left + Math.min(10, r.width / 2), clientY: r.top + r.height / 2 }
+  act(() => void el.dispatchEvent(new PointerEvent('pointerdown', at)))
+  act(() => void el.dispatchEvent(new PointerEvent('pointerup', at)))
+  await expect.element(popover()).toBeVisible()
+}
+
 describe('Remember this', () => {
   const REPO = 'd3bcb7a418f29e5d' // the sample's acme-api lane
   beforeEach(() => {
@@ -517,11 +547,8 @@ describe('Remember this', () => {
   })
 
   async function openDialog() {
-    await loaded()
-    const el = block(`entry:${ENTRY}`)!
-    act(() => el.focus())
-    await userEvent.keyboard(' ') // Space selects
-    await userEvent.click(page.getByRole('button', { name: 'Remember this' }))
+    await openBlock(`entry:${ENTRY}`)
+    await userEvent.click(popover().getByRole('button', { name: 'Remember this' }))
     await expect.element(page.getByTestId('remember-dialog')).toBeVisible()
   }
 
@@ -545,7 +572,7 @@ describe('Remember this', () => {
     expect(page.getByTestId('remember-target').element().textContent).toContain('Acme API')
     expect(page.getByTestId('remember-priority').element().textContent).toMatch(/^100/)
     await userEvent.click(page.getByRole('button', { name: 'Create rule' }))
-    await expect.element(page.getByRole('dialog').getByRole('alert')).toHaveTextContent('An identical rule already exists.')
+    await expect.element(page.getByTestId('remember-dialog').getByRole('alert')).toHaveTextContent('An identical rule already exists.')
     // Edit the match: a branch regex instead; its default priority applies.
     await userEvent.selectOptions(page.getByLabelText('When the evidence is'), 'branch_regex')
     await userEvent.clear(page.getByLabelText('Matching'))
@@ -557,15 +584,49 @@ describe('Remember this', () => {
     await expect.element(page.getByText(/Rule created/)).toBeVisible()
   })
 
-  it('stays open while a live refetch replaces or deselects the block', async () => {
+  it('keeps the rule draft across a refetch and restores timeline focus when its source is gone', async () => {
     await openDialog()
-    // Another window deletes the entry: the refetch drops it, and with it the selection.
+    // Another window deletes the entry: the refetch drops it, its popover with it.
     const e = day().entries.find((x) => x.id === ENTRY)!
     db.deleteEntry(ENTRY, e.version)
     await act(() => qc.invalidateQueries())
     await vi.waitFor(() => expect(block(`entry:${ENTRY}`)).toBeNull())
+    await expect.element(popover()).not.toBeInTheDocument()
     await expect.element(page.getByTestId('remember-dialog')).toBeVisible()
     expect(page.getByTestId('remember-target').element().textContent).toContain('Acme API')
+    await userEvent.click(page.getByRole('button', { name: 'Cancel' }))
+    await expect.element(page.getByTestId('remember-dialog')).not.toBeInTheDocument()
+    await vi.waitFor(() => expect((document.activeElement as HTMLElement).dataset.laneId).toBe('timesheet'))
+  })
+
+  it('keeps the same activity popover and project choice through a refetch and page scrolling', async () => {
+    const viewport = { width: window.innerWidth, height: window.innerHeight }
+    onTestFinished(async () => {
+      await page.viewport(viewport.width, viewport.height)
+      window.scrollTo(0, 0)
+    })
+    await page.viewport(1400, 550)
+    host.style.minHeight = '1000px'
+    await loaded()
+    window.scrollTo(0, 0)
+    const activity = page.getByTestId('timeline').element().querySelector<HTMLElement>('[data-kind="span"]')!
+    await openBlock(activity.dataset.blockId!)
+    const dialog = popover().element()
+    await userEvent.click(popover().getByTestId('project-picker'))
+    await userEvent.click(page.getByRole('option', { name: 'Acme Web', exact: true }))
+
+    const entry = day().entries.find((e) => e.id === ENTRY)!
+    expect(db.patchEntry(ENTRY, { expected_version: entry.version, description: 'Updated elsewhere' }).status).toBe(200)
+    await act(() => qc.invalidateQueries())
+    act(() => {
+      window.scrollTo(0, 60)
+      window.dispatchEvent(new Event('scroll'))
+    })
+    expect(window.scrollY).toBeGreaterThan(0)
+    await expect.element(popover()).toBeVisible()
+    expect(popover().element()).toBe(dialog)
+    await userEvent.click(popover().getByRole('button', { name: 'Remember this' }))
+    await expect.element(page.getByTestId('remember-target')).toHaveTextContent('Acme Web')
   })
 
   it('creates a broad directory rule disabled and says why; a leaf folder stays enabled', async () => {
@@ -605,29 +666,28 @@ describe('Remember this', () => {
     await vi.waitFor(() => expect(live()).toContain('Rule created, disabled.'))
   })
 
-  it('on a span of Claude activity: lists its turns, and the rule uses its turn’s repo', async () => {
+  it('on a span of Claude activity: its time and commits, no turns, and the rule uses its turn’s repo', async () => {
     await loaded()
     // The span the fixture's commit was made in.
     const span = Array.from(page.getByTestId('timeline').element().querySelectorAll<HTMLElement>('[data-kind="span"]')).find((el) =>
       /1 commit/.test(el.getAttribute('aria-label') ?? ''),
     )!
-    act(() => span.focus())
-    await userEvent.keyboard(' ')
-    await expect.element(page.getByRole('heading', { name: 'Turns' })).toBeVisible()
-    await expect.element(page.getByRole('list', { name: 'Evidence' })).toMatchTextContent(/^Claude turn in acme-api on feature\/ABC-123, /)
-    // Each turn says how much of it falls inside the bar (a turn can run past a piece).
-    await expect.element(page.getByRole('list', { name: 'Evidence' })).toMatchTextContent(/ in this bar$/)
-    // It says how long it was active, and lists the commit made during it.
-    await expect.element(page.getByText(/^9:38–9:55\sam · 17 min active$/)).toBeVisible()
-    await expect.element(page.getByRole('region', { name: 'Commits' })).toMatchTextContent(/^Commits25c21fd ABC-123: use a fake clock in TestCheckout/)
-    await userEvent.click(page.getByRole('button', { name: 'Remember this' }))
+    await openBlock(span.dataset.blockId!)
+    await expect.element(popover().getByRole('heading', { level: 2 })).toHaveAccessibleName(/^Activity, acme-api, /)
+    // How long it was active, and the commit made during it; no turn count, no turns list.
+    await expect.element(popover().getByText(/^9:38–9:55\sam · 17 min active$/)).toBeVisible()
+    const commits = popover().getByRole('region', { name: 'Commits' })
+    await expect.element(commits.getByText('25c21fd', { exact: true })).toBeVisible()
+    await expect.element(commits.getByText('ABC-123: use a fake clock in TestCheckout', { exact: true })).toBeVisible()
+    expect(popover().element().textContent).not.toMatch(/turn/i)
+    await userEvent.click(popover().getByRole('button', { name: 'Remember this' }))
     await expect.element(page.getByTestId('remember-dialog')).toBeVisible()
     expect(page.getByLabelText('When the evidence is').element()).toHaveProperty('value', 'repo')
     await vi.waitFor(() => expect(page.getByLabelText('Matching').element().tagName).toBe('SELECT'))
     await expect.element(page.getByLabelText('Matching')).toHaveValue(REPO)
   })
 
-  it('Cancel creates nothing', async () => {
+  it('Cancel creates nothing and gives focus back to Remember this, its popover still open', async () => {
     let posted = false
     worker.use(
       http.post('/api/rules', () => {
@@ -639,43 +699,131 @@ describe('Remember this', () => {
     await userEvent.click(page.getByRole('button', { name: 'Cancel' }))
     await expect.element(page.getByTestId('remember-dialog')).not.toBeInTheDocument()
     expect(posted).toBe(false)
+    await expect.element(popover()).toBeVisible()
+    await vi.waitFor(() => expect(document.activeElement).toBe(popover().getByRole('button', { name: 'Remember this' }).element()))
   })
 })
 
-describe('layout: the panel under a full-width timeline', () => {
+describe('block popovers', () => {
+  const live = () => Array.from(document.querySelectorAll('[aria-live]'), (n) => n.textContent ?? '').join(' | ')
+
+  it('an entry’s popover edits it: the times (the non-drag alternative), billable, and Escape returns to the block', async () => {
+    await openBlock(`entry:${ENTRY}`)
+    await expect.element(popover()).toHaveAccessibleName(/^Time entry, Acme API · Development, 1:00–2:00\spm, 1 h$/)
+    const end = popover().getByLabelText('End', { exact: true })
+    await expect.element(popover().getByLabelText('Start', { exact: true })).toHaveValue('1:00 pm')
+    await userEvent.clear(end)
+    await userEvent.type(end, '2:30 pm{Enter}')
+    await vi.waitFor(() => expect(day().entries[0].end).toBe('2026-11-02T20:30:00Z'))
+    await userEvent.click(popover().getByText('Billable', { exact: true }))
+    await vi.waitFor(() => expect(day().entries[0].billable).toBe(false))
+    await userEvent.keyboard('{Escape}')
+    await expect.element(popover()).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(block(`entry:${ENTRY}`))
+  })
+
+  it('a new entry’s popover opens with the project picker focused, and choosing one sets it', async () => {
+    await loaded()
+    const lane = page.getByTestId('timeline').element().querySelector('[role=group][data-lane-id="timesheet"]')!
+    // N on the Timesheet lane: a new entry after the fixture's one.
+    act(() => block(`entry:${ENTRY}`)!.focus())
+    await userEvent.keyboard('n')
+    await expect.element(popover()).toBeVisible()
+    const picker = popover().getByTestId('project-picker')
+    await vi.waitFor(() => expect(document.activeElement).toBe(picker.element()))
+    await vi.waitFor(() => expect(live()).toContain('Entry created. Choose its project.'))
+    const made = day().entries.find((e) => e.start === '2026-11-02T20:00:00Z')!
+    expect(made.project_id).toBeUndefined()
+    await userEvent.keyboard('{Enter}')
+    await userEvent.click(page.getByRole('option', { name: 'Internal meetings', exact: true }))
+    await vi.waitFor(() => expect(day().entries.find((e) => e.id === made.id)?.project_id).toBe('prj-internal'))
+    // The popover stays, focus in it, until dismissed.
+    await expect.element(popover()).toBeVisible()
+    expect(lane.contains(document.activeElement)).toBe(false)
+  })
+
+  it('keeps focus on the duplicated entry’s heading when the server confirms its id', async () => {
+    let confirm!: () => void
+    const pending = new Promise<void>((resolve) => (confirm = resolve))
+    const mockDb = db
+    onTestFinished(() => confirm())
+    worker.use(http.post<never, Parameters<MockDb['createEntry']>[0]>('/api/entries', async ({ request }) => {
+      const body = await request.json()
+      await pending
+      const reply = mockDb.createEntry(body)
+      return HttpResponse.json(reply.body as never, { status: reply.status })
+    }))
+
+    await openBlock(`entry:${ENTRY}`)
+    await userEvent.click(popover().getByRole('button', { name: 'Duplicate' }))
+    await userEvent.keyboard('{Escape}')
+    await expect.element(popover()).not.toBeInTheDocument()
+    const temporary = () => page.getByTestId('timeline').element().querySelector<HTMLElement>('[data-block-id^="entry:tmp-"]')
+    await vi.waitFor(() => expect(temporary()).not.toBeNull())
+    await openBlock(temporary()!.dataset.blockId!)
+    const heading = popover().getByRole('heading', { level: 2 })
+    const picker = popover().getByTestId('project-picker')
+    await expect.element(heading).toHaveFocus()
+    await expect.element(picker).toBeDisabled()
+    const focusedHeading = heading.element()
+
+    confirm()
+    await expect.element(picker).toBeEnabled()
+    expect(temporary()).toBeNull()
+    const duplicate = day().entries.find((e) => e.id !== ENTRY)!
+    expect(block(`entry:${duplicate.id}`)?.getAttribute('aria-expanded')).toBe('true')
+    expect(heading.element()).toBe(focusedHeading)
+    expect(document.activeElement).toBe(focusedHeading)
+  })
+
+  it('a suggestion’s popover accepts it; focus moves to its neighbour, not <body>', async () => {
+    await openBlock('proposal:p-4')
+    await userEvent.click(popover().getByRole('button', { name: 'Accept', exact: true }))
+    await expect.element(popover()).not.toBeInTheDocument()
+    await vi.waitFor(() => expect(day().proposals.map((p) => p.id)).not.toContain('p-4'))
+    await vi.waitFor(() => expect((document.activeElement as HTMLElement).dataset.laneId).toBe('suggested'))
+  })
+
+  it('shows evidence from activity that review mode filters out of the timeline', async () => {
+    await loaded()
+    const activity = page.getByTestId('timeline').element().querySelector<HTMLElement>('[data-kind="span"][aria-label*="9:03–9:23 am"]')!
+    const activityId = activity.dataset.blockId!
+    const start = '2026-11-02T15:00:00Z'
+    expect(db.createEntry({ start, end: '2026-11-02T15:30:00Z' }).status).toBe(201)
+    const newEntry = day().entries.find((e) => e.start === start)!
+    await act(() => qc.invalidateQueries())
+    await userEvent.click(page.getByTestId('review-toggle'))
+    expect(block(activityId)).toBeNull()
+    await openBlock(`entry:${newEntry.id}`)
+    await expect.element(popover().getByRole('list', { name: 'Evidence' })).toMatchTextContent(/feature\/ABC-123/)
+  })
+
+  it('on an approved day every popover is read-only and says why', async () => {
+    await loaded()
+    await userEvent.click(page.getByRole('button', { name: 'Approve day' }))
+    await expect.element(page.getByTestId('day-status')).toHaveTextContent('Approved')
+    await openBlock(`entry:${ENTRY}`)
+    await expect.element(popover().getByTestId('read-only-note')).toHaveTextContent('Approved. Reopen the day to edit.')
+    await expect.element(popover().getByLabelText('Start', { exact: true })).toBeDisabled()
+    await expect.element(popover().getByRole('button', { name: 'Delete' })).toBeDisabled()
+  })
+
+  it('a press on the header closes it and still does what it does', async () => {
+    await openBlock(`entry:${ENTRY}`)
+    await userEvent.click(page.getByRole('button', { name: 'Export' }))
+    await expect.element(popover()).not.toBeInTheDocument()
+    await expect.element(page.getByText('Exported to exports/mock.csv')).toBeVisible()
+  })
+})
+
+describe('layout: the day summary under a full-width timeline', () => {
   const area = () => page.getByTestId('timeline-area').element()
-  const panel = () => page.getByTestId('selection-panel').element()
+  const panel = () => page.getByTestId('day-summary-panel').element()
   const tracks = () => getComputedStyle(panel().querySelector('[data-testid="panel-columns"]')!).gridTemplateColumns.split(' ').length
-
-  async function selectEntry() {
-    const el = block(`entry:${ENTRY}`)!
-    act(() => el.focus({ preventScroll: true }))
-    await userEvent.keyboard(' ') // Space selects
-    await expect.element(page.getByRole('complementary', { name: 'Selection' }).getByText('Time entry')).toBeInTheDocument()
-  }
-
-  const below = () => panel().parentElement!.dataset.panelBelow
-  const cue = () => page.getByTestId('details-cue')
-  /** Waits for the page to paint twice (a reveal runs in the next animation frame). */
-  const frames = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))
-  /** The page's y offset of the bottom of the timeline area. */
-  const areaBottom = () => Math.ceil(area().getBoundingClientRect().bottom + window.scrollY)
-
-  /**
-   * Sets the window's height (the frame's width is 1400 unless given), scrolled to the top. With
-   * `room`, the page can scroll past the panel (in the app, a short panel ends the page).
-   */
-  async function sizeWindow(height: number, { width = 1400, room = true } = {}) {
-    await page.viewport(width, Math.round(height))
-    const spacer = document.createElement('div')
-    spacer.style.height = room ? '2000px' : '0'
-    document.body.append(spacer)
-    onTestFinished(async () => {
-      spacer.remove()
-      window.scrollTo(0, 0)
-      await page.viewport(414, 896)
-    })
-    window.scrollTo(0, 0)
+  /** What the panel shows and where: it must not change with the selection or a popover. */
+  const panelState = () => {
+    const r = panel().getBoundingClientRect()
+    return `${r.top}/${r.height}/${r.width} ${panel().textContent}`
   }
 
   it('puts the panel below the timeline, which spans the full width', async () => {
@@ -689,13 +837,28 @@ describe('layout: the panel under a full-width timeline', () => {
     expect(p.width).toBeCloseTo(h.width, 0)
     // The timeline fills the area inside its padding.
     expect(page.getByTestId('timeline').element().getBoundingClientRect().width).toBeGreaterThanOrEqual(a.width - 32 - 0.5)
-    // Nothing selected: the day summary beside the conflict cards.
-    expect(panel().textContent).toContain('Day summary')
+    // The day summary beside the conflict cards.
+    await expect.element(page.getByRole('complementary', { name: 'Day summary' })).toBeVisible()
     expect(tracks()).toBe(2)
     const summary = page.getByText('Day summary').element().getBoundingClientRect()
     const conflicts = drawer().element().getBoundingClientRect()
     expect(conflicts.left).toBeGreaterThan(summary.right)
     expect(Math.abs(conflicts.top - summary.top)).toBeLessThan(40)
+  })
+
+  it('is one column at a narrow width', async () => {
+    host.style.width = '600px'
+    await loaded()
+    expect(tracks()).toBe(1)
+    expect(drawer().element().getBoundingClientRect().top).toBeGreaterThan(page.getByTestId('day-summary-table').element().getBoundingClientRect().bottom)
+  })
+
+  it('totals the time by project in a footer row', async () => {
+    await loaded()
+    const table = page.getByTestId('day-summary-table').element() as HTMLTableElement
+    const foot = table.tFoot!.rows[0]
+    expect(Array.from(foot.cells, (c) => c.textContent)).toEqual(['Total', '1 h', expect.any(String)])
+    expect(foot.cells[0].tagName).toBe('TH')
   })
 
   it('sets the panel off from the timeline with a 2px rule', async () => {
@@ -707,37 +870,72 @@ describe('layout: the panel under a full-width timeline', () => {
     expect(s.borderTopColor).not.toBe(getComputedStyle(page.getByTestId('day-title').element().closest('.border-b')!).borderBottomColor)
   })
 
-  it.each([1400, 390])('keeps the timeline in place through a save, approve, reopen, review mode and an export at %ipx', async (width) => {
-    host.style.width = `${width}px`
-    await loaded()
-    const top = () => area().getBoundingClientRect().top
-    const want = top()
-    const tops: [string, number][] = []
-    const at = (name: string) => tops.push([name, top()])
-    // A save: the billable switch of the selected entry.
-    await selectEntry()
-    await userEvent.click(page.getByText('Billable', { exact: true }))
-    at('saving')
-    await vi.waitFor(() => expect(day().entries[0].version).toBeGreaterThan(1))
-    at('saved')
-    await userEvent.click(page.getByRole('button', { name: 'Approve day' }))
-    await expect.element(page.getByTestId('day-status')).toHaveTextContent('Approved')
-    at('approved')
-    await userEvent.click(page.getByTestId('review-toggle'))
-    await expect.element(page.getByTestId('review-summary')).toHaveTextContent('This day is approved')
-    at('review mode, approved')
-    await userEvent.click(page.getByRole('button', { name: 'Reopen day' }))
-    await expect.element(page.getByTestId('day-status')).toHaveTextContent('Open')
-    await vi.waitFor(() => expect(page.getByTestId('review-summary').element().textContent).toMatch(/ left$/))
-    at('review mode, reopened')
-    await userEvent.click(page.getByTestId('review-toggle'))
-    await expect.element(page.getByTestId('review-summary')).not.toBeInTheDocument()
-    at('review mode off')
-    await userEvent.click(page.getByRole('button', { name: 'Export' }))
-    await expect.element(page.getByText('Exported to exports/mock.csv')).toBeVisible()
-    at('exported')
-    expect(tops.filter(([, y]) => y !== want)).toEqual([])
-  })
+  it.each([1400, 390])(
+    'keeps the timeline in place through a popover, a save, approve, reopen, review mode and an export at %ipx; the panel never changes with a popover',
+    async (width) => {
+      const viewport = { width: window.innerWidth, height: window.innerHeight }
+      onTestFinished(() => page.viewport(viewport.width, viewport.height))
+      await page.viewport(width, 900)
+      host.style.width = `${width}px`
+      await loaded()
+      const top = () => area().getBoundingClientRect().top
+      const want = top()
+      const positions: [string, number, number][] = []
+      const at = (name: string) => positions.push([name, top(), window.scrollY])
+      const before = panelState()
+      at('initial')
+      // A popover opens, a save from it, and it closes.
+      await openBlock(`entry:${ENTRY}`)
+      at('popover open')
+      expect(panelState()).toBe(before)
+      db.latencyMs = 400
+      await userEvent.click(popover().getByText('Billable', { exact: true }))
+      at('saving')
+      const updating = drawer().getByText('Updating…', { exact: true })
+      await expect.element(updating).toBeVisible()
+      expect(updating.element().closest('[aria-hidden="true"]')).not.toBeNull()
+      expect(updating.element().closest('[role="status"], [aria-live]')).toBeNull()
+      expect(panelState()).toBe(before)
+      await vi.waitFor(() => expect(day().entries[0].version).toBeGreaterThan(1))
+      db.latencyMs = 0
+      at('saved')
+      await userEvent.keyboard('{Escape}')
+      await expect.element(popover()).not.toBeInTheDocument()
+      at('popover closed')
+      expect(panelState()).toBe(before)
+      const approve = page.getByRole('button', { name: 'Approve day' })
+      const reopen = page.getByRole('button', { name: 'Reopen day' })
+      const review = page.getByTestId('review-toggle')
+      const exportDay = page.getByRole('button', { name: 'Export' })
+      // The mock updates its entry before replying. Wait for the client to finish saving so
+      // Playwright does not scroll the page while retrying a click on the pending button.
+      await expect.element(approve).not.toHaveAttribute('aria-disabled', 'true')
+      await userEvent.click(approve)
+      await expect.element(page.getByTestId('day-status')).toHaveTextContent('Approved')
+      expect(document.activeElement).toBe(reopen.element())
+      at('approved')
+      await userEvent.click(review)
+      await expect.element(page.getByTestId('review-summary')).toHaveTextContent('This day is approved')
+      expect(document.activeElement).toBe(review.element())
+      at('review mode, approved')
+      await expect.element(reopen).not.toHaveAttribute('aria-disabled', 'true')
+      await userEvent.click(reopen)
+      await expect.element(page.getByTestId('day-status')).toHaveTextContent('Open')
+      await vi.waitFor(() => expect(page.getByTestId('review-summary').element().textContent).toMatch(/ left$/))
+      expect(document.activeElement).toBe(approve.element())
+      at('review mode, reopened')
+      await userEvent.click(review)
+      await expect.element(page.getByTestId('review-summary')).not.toBeInTheDocument()
+      expect(document.activeElement).toBe(review.element())
+      at('review mode off')
+      await expect.element(exportDay).not.toHaveAttribute('aria-disabled', 'true')
+      await userEvent.click(exportDay)
+      await expect.element(page.getByText('Exported to exports/mock.csv')).toBeVisible()
+      expect(document.activeElement).toBe(exportDay.element())
+      at('exported')
+      expect(positions.filter(([, y, scrollY]) => y !== want || scrollY !== 0)).toEqual([])
+    },
+  )
 
   it("review mode's summary sits outside the timeline area, so it does not scroll sideways with it", async () => {
     await loaded()
@@ -747,195 +945,25 @@ describe('layout: the panel under a full-width timeline', () => {
     expect(bar.getBoundingClientRect().bottom).toBeLessThanOrEqual(area().getBoundingClientRect().top + 0.5)
   })
 
-  it('selecting a block shows its details in the panel below, in columns, without scrolling the page', async () => {
+  it('a click on a block opens its details in a popover on the timeline; the panel below stays the day summary, and the page does not scroll', async () => {
+    const viewport = { width: window.innerWidth, height: window.innerHeight }
+    onTestFinished(() => page.viewport(viewport.width, viewport.height))
+    await page.viewport(1400, 900)
     await loaded()
-    const y = window.scrollY
-    await selectEntry()
-    const p = page.getByRole('complementary', { name: 'Selection' })
-    await expect.element(p.getByLabelText('Start', { exact: true })).toHaveValue('1:00 pm')
-    await expect.element(p.getByRole('list', { name: 'Evidence' })).toBeInTheDocument()
-    expect(panel().getBoundingClientRect().top).toBeGreaterThanOrEqual(area().getBoundingClientRect().bottom - 0.5)
-    expect(tracks()).toBe(3)
-    expect(window.scrollY).toBe(y)
-  })
-
-  it('is one column at a narrow width', async () => {
-    host.style.width = '600px'
-    await loaded()
-    expect(tracks()).toBe(1)
-    await selectEntry()
-    expect(tracks()).toBe(1)
-    const cols = Array.from(panel().querySelectorAll('[data-testid="panel-column"]')).map((c) => c.getBoundingClientRect())
-    expect(cols.length).toBe(3)
-    for (let i = 1; i < cols.length; i++) {
-      expect(cols[i].left).toBeCloseTo(cols[0].left, 0)
-      expect(cols[i].top).toBeGreaterThanOrEqual(cols[i - 1].bottom)
-    }
-  })
-
-  it('offers "Details below" only while something is selected and the panel is out of sight; it scrolls there and focuses the heading', async () => {
-    await loaded()
-    await sizeWindow(areaBottom() + 40)
-    // The observer has reported the panel out of sight; with nothing selected there is no cue.
-    await vi.waitFor(() => expect(below()).toBe('true'))
-    await frames()
-    expect(cue().query()).toBeNull()
-    await selectEntry()
-    await expect.element(cue()).toBeVisible()
-    expect(window.scrollY).toBe(0) // selecting never scrolls
-    // Bottom left, over the (sticky) lane headers: not over the visible tracks, which scroll under
-    // the headers (it would take drags), and clear of the toasts at the bottom right.
-    const pill = cue().element().getBoundingClientRect()
-    expect(pill.right).toBeLessThanOrEqual(page.getByTestId('lane-headers').element().getBoundingClientRect().right)
-    expect(pill.bottom).toBeGreaterThan(window.innerHeight - 40)
-    const spy = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
-    onTestFinished(() => spy.mockRestore())
-    await userEvent.click(cue())
-    expect(spy).toHaveBeenCalledWith({ block: 'nearest', behavior: 'smooth' })
-    expect(spy.mock.contexts[0]).toBe(panel())
-    await vi.waitFor(() => expect(panel().getBoundingClientRect().top).toBeLessThan(window.innerHeight - 96))
-    await expect.element(cue()).not.toBeInTheDocument()
-    // Screen reader and keyboard users land in the panel.
-    expect(document.activeElement).toBe(page.getByRole('heading', { name: 'Time entry' }).element())
-  })
-
-  it('"Details below" scrolls without animation when the user prefers reduced motion', async () => {
-    const real = window.matchMedia.bind(window)
-    const mm = vi
-      .spyOn(window, 'matchMedia')
-      .mockImplementation((q: string) => (q.includes('prefers-reduced-motion') ? ({ matches: true, media: q } as MediaQueryList) : real(q)))
-    onTestFinished(() => mm.mockRestore())
-    await loaded()
-    await sizeWindow(areaBottom() + 40)
-    await selectEntry()
-    const spy = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
-    onTestFinished(() => spy.mockRestore())
-    await userEvent.click(cue())
-    expect(spy).toHaveBeenCalledWith({ block: 'nearest', behavior: 'auto' })
-    // Not animated: already there.
-    expect(panel().getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight + 0.5)
-  })
-
-  it('a panel scrolled past (above the window) is not "below": no cue', async () => {
-    await loaded()
-    await sizeWindow(areaBottom() + 40)
-    await selectEntry()
-    await expect.element(cue()).toBeVisible()
-    window.scrollTo(0, document.documentElement.scrollHeight)
-    expect(panel().getBoundingClientRect().bottom).toBeLessThan(0)
-    await vi.waitFor(() => expect(below()).toBe('false'))
-    await expect.element(cue()).not.toBeInTheDocument()
-  })
-
-  it('Tab into a panel out of sight shows all of it, at the bottom, when it fits', async () => {
-    await loaded()
-    await selectEntry()
-    const h = Math.ceil(panel().getBoundingClientRect().height)
-    // Just taller than the panel, so the browser's own scroll (the picker to the middle) would
-    // leave the panel's bottom cut off.
-    await sizeWindow(h + 20)
-    expect(area().getBoundingClientRect().bottom).toBeGreaterThan(window.innerHeight - 96)
-    await vi.waitFor(() => expect(below()).toBe('true'))
-    // Tab from the Timesheet lane (the last lane) lands on the project picker, the panel's first control.
-    await userEvent.tab()
-    expect(document.activeElement).toBe(page.getByTestId('project-picker').element())
-    await vi.waitFor(() => {
-      const r = panel().getBoundingClientRect()
-      expect(r.top).toBeGreaterThanOrEqual(-0.5)
-      expect(Math.abs(r.bottom - window.innerHeight)).toBeLessThan(1)
-    })
-    await expect.element(cue()).not.toBeInTheDocument()
-  })
-
-  it('a panel taller than the window scrolls to its top when focus moves in', async () => {
-    host.style.width = '600px' // one column: taller than the window
-    await loaded()
-    await sizeWindow(areaBottom() + 80)
-    await selectEntry()
-    await userEvent.tab()
-    const picker = page.getByTestId('project-picker').element()
-    expect(document.activeElement).toBe(picker)
-    // Its heading and the focused picker both show, not just the picker wherever the browser puts it.
-    await vi.waitFor(() => {
-      const r = panel().getBoundingClientRect()
-      expect(r.height).toBeGreaterThan(window.innerHeight)
-      expect(r.top).toBeGreaterThanOrEqual(-0.5)
-      expect(r.top).toBeLessThanOrEqual(16.5) // its scroll margin
-      expect(picker.getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight)
-    })
-  })
-
-  it('Tab into a panel already in sight does not scroll the page', async () => {
-    await loaded()
-    await sizeWindow(areaBottom() + 200) // 200 px of panel show, its bottom does not
-    await selectEntry()
-    await vi.waitFor(() => expect(below()).toBe('false'))
-    await userEvent.tab()
-    expect(document.activeElement).toBe(page.getByTestId('project-picker').element())
-    await frames()
-    expect(window.scrollY).toBe(0)
-  })
-
-  it('focus moving within the panel does not scroll the page, even with the panel out of sight', async () => {
-    await loaded()
-    await selectEntry()
-    await userEvent.tab() // into the panel, which is in sight in the default window
-    expect(document.activeElement).toBe(page.getByTestId('project-picker').element())
-    await sizeWindow(areaBottom() + 40)
-    await vi.waitFor(() => expect(below()).toBe('true'))
-    const start = page.getByRole('complementary', { name: 'Selection' }).getByLabelText('Start', { exact: true }).element() as HTMLElement
-    act(() => start.focus({ preventScroll: true }))
-    expect(document.activeElement).toBe(start)
-    await frames()
-    expect(window.scrollY).toBe(0)
-  })
-
-  it('a pointer press on a control in a panel peeking into view does not scroll the page', async () => {
-    await loaded()
-    await sizeWindow(areaBottom() + 40) // the panel's first row peeks in
-    await selectEntry()
-    await vi.waitFor(() => expect(below()).toBe('true'))
-    const label = page.getByRole('complementary', { name: 'Selection' }).getByText('Billable', { exact: true }).element()
-    expect(label.getBoundingClientRect().bottom).toBeLessThan(window.innerHeight)
-    // A press on the switch's label: the pointer goes down, then its input takes the focus. (A
-    // real click is not used: the test frame may sit partly outside the runner's window.)
-    const input = label.closest('label')!.querySelector('input')!
-    act(() => {
-      label.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' }))
-      input.focus()
-    })
-    expect(document.activeElement).toBe(input)
-    await frames()
-    expect(window.scrollY).toBe(0)
-  })
-
-  it('keeps its height when it gets shorter at the end of the page, until the user scrolls up', async () => {
-    host.style.width = '600px'
-    await loaded()
-    await sizeWindow(500, { width: 600, room: false })
-    await selectEntry()
-    window.scrollTo(0, document.documentElement.scrollHeight)
-    const y = window.scrollY
-    expect(y).toBeGreaterThan(100)
-    await frames()
-    await userEvent.keyboard('{Escape}') // the entry block still has focus: clears the selection
-    await expect.element(page.getByText('Day summary')).toBeInTheDocument()
-    expect(window.scrollY).toBe(y)
-    const held = () => parseFloat(panel().style.minHeight || '0')
-    const natural = () => panel().firstElementChild!.getBoundingClientRect().height
-    expect(held()).toBeGreaterThan(natural() + 32) // the summary is shorter: the page would have jumped
-    // Scrolling up gives the height back gradually (no more blank space than the page needs below
-    // the window), and the page never jumps.
-    const before = held()
-    window.scrollTo(0, y - 50)
-    await frames()
-    expect(window.scrollY).toBe(y - 50)
-    expect(Math.abs(held() - (before - 50))).toBeLessThanOrEqual(1)
     window.scrollTo(0, 0)
-    await vi.waitFor(() => expect(panel().style.minHeight).toBe(''))
-    // The next selection, away from the end of the page, holds nothing.
-    await selectEntry()
-    await frames()
-    expect(panel().style.minHeight).toBe('')
+    const y = window.scrollY
+    const before = panelState()
+    await userEvent.click(page.getByRole('button', { name: /^Acme API · Development, 1:00–2:00\spm/ }))
+    await expect.element(popover()).toBeVisible()
+    await expect.element(popover().getByRole('list', { name: 'Evidence' })).toBeInTheDocument()
+    expect(popover().element().closest('[data-testid="day-summary-panel"]')).toBeNull()
+    expect(panelState()).toBe(before)
+    expect(window.scrollY).toBe(y)
+    // Several selected: still the day summary.
+    await userEvent.keyboard('{Escape}')
+    act(() => block('proposal:p-4')!.focus())
+    await userEvent.keyboard('{Shift>} {/Shift}{Enter}')
+    await expect.element(popover()).toHaveAccessibleName('2 selected')
+    expect(panelState()).toBe(before)
   })
 })

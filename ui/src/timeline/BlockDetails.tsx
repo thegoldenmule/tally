@@ -53,7 +53,8 @@ export interface BlockDetailsProps {
 export function BlockDetails(p: BlockDetailsProps) {
   switch (p.block.kind) {
     case 'entry':
-      return <EntryDetails key={p.block.id} {...p} />
+      // The popover is keyed by its opening, so the entry keeps focus when its server id arrives.
+      return <EntryDetails {...p} />
     case 'proposal':
       return <SuggestionDetails key={p.block.id} {...p} />
     case 'span':
@@ -75,17 +76,16 @@ function snapContext(day: DayModel, gridMinutes?: GridMinutes): SnapContext {
 /** "Time entry" and its range: the dialog's name, e.g. "Time entry, Acme API, 9:00–10:15 am". */
 function Header({ id, kind, title, range, extra }: { id: string; kind: string; title?: string; range: string; extra?: string }) {
   return (
-    <h2 id={id} tabIndex={-1} data-block-heading className="flex flex-col outline-none">
-      <span className="font-heading text-sm font-semibold">
-        {kind}
-        {title && <span className="sr-only">, </span>}
-      </span>
-      {title && (
-        <span className="break-words">
-          {title}
-          <span className="sr-only">, </span>
-        </span>
-      )}
+    // Named as one phrase: the stacked lines would otherwise read with stray spaces before commas.
+    <h2
+      id={id}
+      tabIndex={-1}
+      data-block-heading
+      aria-label={[kind, title, range, extra].filter(Boolean).join(', ')}
+      className="flex flex-col outline-none"
+    >
+      <span className="font-heading text-sm font-semibold">{kind}</span>
+      {title && <span className="break-words">{title}</span>}
       <span className="text-xs font-normal text-muted-foreground tabular-nums">
         {range}
         {extra && ` · ${extra}`}
@@ -94,10 +94,10 @@ function Header({ id, kind, title, range, extra }: { id: string; kind: string; t
   )
 }
 
-/** A body's frame: a labelled group, the read-only note, and its sections. */
-function Body({ headingId, readOnly, testId, children }: { headingId: string; readOnly: boolean; testId: string; children: ReactNode }) {
+/** A body's frame, including the read-only note. */
+function Body({ readOnly, testId, children }: { readOnly: boolean; testId: string; children: ReactNode }) {
   return (
-    <div role="group" aria-labelledby={headingId} className="flex flex-col gap-3 text-sm" data-testid={testId}>
+    <div className="flex flex-col gap-3 text-sm" data-testid={testId}>
       {children}
       {readOnly && (
         <p className="flex items-center gap-1 text-xs text-muted-foreground" data-testid="read-only-note">
@@ -157,7 +157,7 @@ function useHeadingId(given?: string) {
  * A time entry: project and task, description, billable, start and end (the typed non-drag
  * alternative), its evidence (at most five rows) and "Remember this"; a footer with Split, Merge
  * with next, Duplicate and Delete. A temporary (`tmp-`) entry is still saving: its fields are
- * disabled until the server's id arrives (the body is keyed by block id, so a draft would be lost).
+ * disabled until the server's id arrives.
  */
 export function EntryDetails(p: BlockDetailsProps) {
   const headingId = useHeadingId(p.headingId)
@@ -184,7 +184,7 @@ export function EntryDetails(p: BlockDetailsProps) {
     void p.commands.setRange(entry.id, r, `Times set to ${formatRange(r.start, r.end, tz)}.`)
   }
   return (
-    <Body headingId={headingId} readOnly={p.readOnly} testId="entry-details">
+    <Body readOnly={p.readOnly} testId="entry-details">
       <div>
         <Header
           id={headingId}
@@ -327,7 +327,7 @@ export function SuggestionDetails(p: BlockDetailsProps) {
   const [taskId, setTaskId] = useState(b.key?.task_id)
   const evidence = evidenceFor({ start: b.start, end: b.end }, p.lanes, p.day, p.catalog)
   return (
-    <Body headingId={headingId} readOnly={p.readOnly} testId="suggestion-details">
+    <Body readOnly={p.readOnly} testId="suggestion-details">
       <Header id={headingId} kind="Suggestion" title={proposal.description || keyLabel(b.key, p.catalog)} range={formatRange(b.start, b.end, p.day.timezone)} extra={formatDuration(b.end - b.start)} />
       <p>
         Maps to <strong>{keyLabel(b.key, p.catalog)}</strong> with {proposal.confidence} confidence.
@@ -413,7 +413,7 @@ function ClassifyAndCreate({ p, evidence }: { p: BlockDetailsProps; evidence: TL
 
 /**
  * A stretch of coding-agent activity, read-only: its project, branches, range, active time, what
- * it maps to, conflicts and commits (at most three). No turns: what counts is the time. The
+ * it maps to, conflicts and its three most recent commits. No turns: what counts is the time. The
  * picker chooses the project of "Remember this" and of "Create entry".
  */
 export function ActivityDetails(p: BlockDetailsProps) {
@@ -424,7 +424,7 @@ export function ActivityDetails(p: BlockDetailsProps) {
   const branches = [...new Set((b.turns ?? []).map((t) => (t.ref as ActivityBlock).branch).filter((x): x is string => !!x))]
   const commits = b.commits ?? []
   return (
-    <Body headingId={headingId} readOnly={p.readOnly} testId="activity-details">
+    <Body readOnly={p.readOnly} testId="activity-details">
       <Header id={headingId} kind="Activity" title={project} range={formatRange(b.start, b.end, tz)} extra={b.active !== undefined ? `${formatDuration(b.active)} active` : undefined} />
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
         {branches.length > 0 && (
@@ -449,7 +449,7 @@ export function ActivityDetails(p: BlockDetailsProps) {
       {commits.length > 0 && (
         <Section title="Commits">
           <ul className="flex flex-col gap-1">
-            {commits.slice(0, COMMIT_CAP).map((c) => {
+            {commits.slice(-COMMIT_CAP).map((c) => {
               const m = c.ref as CommitMarker
               const at = formatClockAt(c.start, tz)
               // A long subject truncates; the sha and the time stay whole.
@@ -475,7 +475,7 @@ export function MeetingDetails(p: BlockDetailsProps) {
   const headingId = useHeadingId(p.headingId)
   const b = p.block
   return (
-    <Body headingId={headingId} readOnly={p.readOnly} testId="meeting-details">
+    <Body readOnly={p.readOnly} testId="meeting-details">
       <Header id={headingId} kind="Meeting" title={b.title} range={formatRange(b.start, b.end, p.day.timezone)} extra={formatDuration(b.end - b.start)} />
       {b.muted && <p className="text-xs text-muted-foreground">Not counted (declined, or shown as free).</p>}
       <ConflictLine block={b} day={p.day} />
@@ -500,7 +500,7 @@ export function GapMarkDetails(p: BlockDetailsProps) {
   const mark = p.block.ref as GapMark
   const b = p.block
   return (
-    <Body headingId={headingId} readOnly={p.readOnly} testId="gapmark-details">
+    <Body readOnly={p.readOnly} testId="gapmark-details">
       <Header id={headingId} kind="Marked gap" title={gapMarkText(mark.kind)} range={formatRange(b.start, b.end, p.day.timezone)} extra={formatDuration(b.end - b.start)} />
       <p className="flex items-center gap-1.5">
         {MARK_ICONS[mark.kind]} Marked as {gapMarkText(mark.kind).toLowerCase()}
@@ -556,7 +556,7 @@ export function SelectionDetails(p: SelectionDetailsProps) {
     void f()
   }
   return (
-    <Body headingId={headingId} readOnly={p.readOnly} testId="selection-details">
+    <Body readOnly={p.readOnly} testId="selection-details">
       <div>
         <h2 id={headingId} tabIndex={-1} data-block-heading className="font-heading text-sm font-semibold outline-none">
           {p.selected.length} selected
