@@ -3,10 +3,29 @@
 // foreign server named tally is replaced or removed only with `replace`, and no codex is a 424.
 import { http, HttpResponse } from 'msw'
 import type { components } from '@/api/schema'
+import type { ActivityBlock, DayModel } from '@/api/types'
 
 type S = components['schemas']
 export type CodexIntegration = S['CodexIntegration']
 export type CodexMCPBody = S['CodexMCPBody']
+
+/** Add a Claude turn to acme-web in the claude-codex-overlap golden to exercise a mixed lane. */
+export function withMixedAgentLane(day: DayModel): DayModel {
+  const agents = day.lanes.agents.map((lane) => {
+    if (lane.label !== 'acme-web') return lane
+    const codexTurn = lane.blocks.find((b) => b.kind === 'turn')!
+    const claudeTurn: ActivityBlock = {
+      ...codexTurn,
+      agent: 'claude',
+      session_id: 'mock-claude-acme-web',
+      prompt_id: 'mock-claude-acme-web-prompt',
+      start: '2026-11-03T15:20:00Z',
+      end: '2026-11-03T15:34:00Z',
+    }
+    return { ...lane, blocks: [...lane.blocks, claudeTurn] }
+  })
+  return { ...day, lanes: { ...day.lanes, agents } }
+}
 
 /** tally's command in the mock, as codexsvc reports it. */
 export const MOCK_TALLY = { command: '/Users/me/Library/Application Support/tally/bin/tally', args: ['mcp', '--data-dir', '/Users/me/Library/Application Support/tally'] }

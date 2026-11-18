@@ -87,6 +87,8 @@ export interface TLBlock {
    * counted, not the pauses it bridges.
    */
   active?: number
+  /** The disjoint intervals that make up a span's active time. */
+  activeIntervals?: Interval[]
   /**
    * The span's own turns: those with the mapping it shows (all of them when none has it). "Remember
    * this" uses the longest.
@@ -127,6 +129,8 @@ export interface TLLane {
   a11yLabel?: string
   /** A project lane's header glyphs: the agents with activity in it (Claude, Codex or both). */
   agents?: Agent[]
+  /** Turn intervals by agent, available when both agents worked in the lane. */
+  agentRows?: AgentRow[]
   /** Header tooltip: the folders behind a project lane, one per line. */
   detail?: string
   /** Focusable blocks in time order. */
@@ -135,6 +139,17 @@ export interface TLLane {
   /** All-day meetings, shown as chips in the lane header. */
   chips: string[]
   colour?: number
+}
+
+export interface AgentRow {
+  agent: Agent
+  intervals: Interval[]
+}
+
+/** The union of each agent's turns, in display order, when both agents have turns. */
+export function agentRowsFor(turns: readonly TLBlock[], agents = agentsOf(turns.flatMap((b) => b.agents ?? []))): AgentRow[] | undefined {
+  if (agents.length < 2) return undefined
+  return agents.map((agent) => ({ agent, intervals: union(turns.filter((b) => b.agents?.includes(agent))) }))
 }
 
 /** Catalog lookups used for labels. */
@@ -372,13 +387,14 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
     commits.sort(byStart)
     const spans = spanBlocks(turns, attention, commits, { name, laneId: id, colour, idle }, day.conflicts, cat, tz)
     const paths = [...new Set([...g.agents.map((l) => laneRoot(l) ?? l.label), ...g.repoRoots])]
-    const laneAgents = agentsOf(g.agents.flatMap((l) => l.blocks.filter((b) => b.kind === 'turn').map((b) => b.agent)))
+    const laneAgents = agentsOf(turns.flatMap((b) => b.agents ?? []))
     lanes.push({
       id,
       kind: 'project',
       label: name,
       a11yLabel: `${agentsText(laneAgents)} activity in ${name}`,
       agents: laneAgents,
+      agentRows: agentRowsFor(turns, laneAgents),
       detail: paths.join('\n'),
       colour,
       chips: [],
@@ -685,6 +701,7 @@ function spanBlocks(
       commits: mine,
       maps: maps.map((m) => keys.get(m)!),
       active,
+      activeIntervals: counted,
       joined: { before, after: r + 1 < runs.length && pieces[runs[r + 1][0]].start === end },
     }
   })

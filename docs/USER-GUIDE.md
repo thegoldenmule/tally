@@ -49,6 +49,8 @@ The lanes cover the whole day, midnight to midnight (23 or 25 hours on a dayligh
 3. **Suggested**: what tally proposes, as ghost blocks. The border style shows confidence. To accept one, select it and press `A`, or choose **Accept** in its popover or **Accept suggestion** from its context menu. Both places also offer dismissal. **Accept all** under the lane name accepts every suggestion on the day, exactly like the toolbar's Accept all suggestions (one undo step); it is disabled when there is nothing left to accept or the day is approved. In review mode it accepts only the suggestions the lane shows, and says how many (**Accept 2**); the toolbar's button still accepts all.
 4. **Timesheet**: your entries, as solid editable blocks. An entry that still needs a project is grey with a dashed border and a question mark. Hatched regions inside work hours are **gaps**; a gap you marked shows its kind's icon (a cup for a break, a person for personal, a wallet for non-billable, a dashed circle for left unknown).
 
+When both Claude and Codex worked in a repo or folder, use the chevron beside its lane name to show two small rows labelled **Claude** and **Codex**. Each row shows when that agent's turns ran, with overlapping turns merged. In Review, the rows show only the time covered by visible activity bars. If the lane has no visible bars, the chevron and rows are hidden. The rows are for viewing and arrow-key navigation still moves between the main lanes. The lane starts collapsed each time you open the day.
+
 Blocks carry no text. Hover a block to see what it is: a meeting's title and time, a bar's project, branches, time, number of turns, active minutes and commits, or a suggestion's or entry's description and project; click it to open its details. Screen readers read each block's full name. While you move or resize an entry (with the pointer, or grabbed with the keyboard), its times show in a small label above it (for several entries moving together, how many and the time they span). A meeting that does not count (declined, or shown as free) is faded with a dashed border and a line drawn through it; a bar capped at the unattended limit shows a timer icon.
 
 A conflict is drawn with a red outline, a hatch pattern and a warning icon, never by colour alone. A bar of Claude activity (or piece of one) is flagged when a conflict of one of its turns falls inside it. The line for the current time moves live on today's view, and the day refreshes when new activity arrives.
@@ -106,7 +108,7 @@ Click a block or press **Enter** or **Space** to open its popover. When you add 
 
 - **Entries** offer project and task, description, billable status, start and end times, evidence, and **Remember this**. The popover also offers split, merge, duplicate and delete.
 - **Suggestions** show their mapping and confidence, the evidence that contributed to the suggestion, **Accept**, **Dismiss**, and **Remember this**.
-- **Activity and meetings** show the source and time range. Activity also shows active minutes, branches, mapping and up to three of its most recent commits. Use the project picker with **Create entry** or **Remember this**.
+- **Activity and meetings** show the source and time range. Activity also shows active minutes, branches, mapping and up to three of its most recent commits. When both agents have turns in the bar, a line such as **Claude 0:14 · Codex 0:48 · 0:14 overlap** shows each agent's recorded turn time within the bar's active intervals, rounded to the nearest minute and displayed as hours and minutes. Overlapping turns from the same agent count once. Time when both agents ran appears in both figures and is labelled **overlap**. Overlap under a minute appears as **<1 min overlap**. The active total counts shared time once and also includes any attention tally counted between turns. Use the project picker with **Create entry** or **Remember this**.
 - **Gap marks** show their kind and range and offer **Remove mark**.
 - **Several selected blocks** that include entries or suggestions show counts and totals, with actions to snap or delete entries, or accept or dismiss suggestions.
 
@@ -129,7 +131,7 @@ Each choice fills exactly the gap and is one undoable step. Break, Personal and 
 
 ### Conflicts drawer
 
-One card per conflict (as many cards side by side as the panel has room for), with the parties and the actions **Give to A**, **Give to B**, **Split evenly** and **Ignore**. Button names say what they do, such as "Give 9:30–10:00 am to Team standup". The kinds are:
+The drawer shows **No conflicts** on a clean day and a warning icon beside the count when conflicts exist. It shows one card per conflict (as many cards side by side as the panel has room for), with the parties and the actions **Give to A**, **Give to B**, **Split evenly** and **Ignore**. Button names say what they do, such as "Give 9:30–10:00 am to Team standup". The kinds are:
 
 | Kind (as shown) | Meaning |
 |---|---|
@@ -468,7 +470,7 @@ Use your own data directory and port (`daemon.json` in the data directory has th
 
 ### Codex on the timeline and in Live
 
-- **Day:** Codex bars sit in the repo and folder lanes beside Claude's; the lane header shows the Codex glyph and the lane's name says "Codex activity" ([Lanes](#lanes)). Bars carry no badge or text. Turn descriptions say "Codex turn", and a suggestion's evidence names Codex turns as such.
+- On the Day timeline, Claude and Codex activity in the same repo or folder shares a lane. Expand a mixed lane to see the agents' turns on separate rows. Open an activity bar with turns from both agents to see their recorded time and any overlap. Turn descriptions and suggestion evidence identify Codex turns by name. See [Lanes](#lanes) and [Block details](#block-details).
 - **Meetings:** prompting Codex during a meeting raises **Codex during a meeting**, as for Claude. The meeting precedence [setting](#preferences) applies to both agents; its options read **Meeting over agent** and **Agent over meeting** (stored as `meeting_over_claude` and `claude_over_meeting`).
 - **Live:** each Codex session shows a **Codex** badge, its repo, branch and folder, the running turn, its last event (a session-file line kind such as `turn_started` or `activity`) and "Recorded from: Codex session files" instead of a plugin version. `codex exec` sessions are marked unattended.
 
