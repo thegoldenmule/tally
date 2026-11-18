@@ -35,7 +35,7 @@ import { replaceEqualDeep, useQueryClient, type QueryClient } from '@tanstack/re
 import { announce } from '@react-aria/live-announcer'
 import { api } from '@/api/client'
 import { dayQueryKey, isPathQuery } from '@/api/queryKeys'
-import type { CommandResult, CreateEntryBody, DayModel, Entry, ErrorModel, GapMark, GridMinutes, PatchEntryBody } from '@/api/types'
+import type { CommandResult, Conflict, CreateEntryBody, DayModel, Entry, ErrorModel, GapMark, GridMinutes, PatchEntryBody } from '@/api/types'
 import { formatInstant, parseInstant, type Instant, type Interval } from '@/lib/intervals'
 import { toast } from '@/lib/toast'
 import { duplicateRange, entryInterval, mergeEntries, shiftEntries, snapEntries, splitEntry, withRange, type SnapContext } from './entryOps'
@@ -87,8 +87,12 @@ interface Command {
   precondition?: (q: DayQueue) => string | undefined
   /** Temporary ids the command makes (create, split, accept): a failure is one of theirs too. */
   makes?: string[]
-  onSuccess?: (results: CommandResult[]) => void
+  /** Conflict card to hide on success. Each conflict command has one correlation id. */
+  conflictId?: string
 }
+
+/** Keeps a removed card for as long as its undo/redo step is on the stack. */
+const hiddenConflicts = new WeakMap<UndoStep, { date: string; conflict: Conflict; index: number }>()
 
 // ---------------------------------------------------------------------------------------------
 // Per-tab queue state
@@ -254,6 +258,10 @@ function writeDay(qc: QueryClient, date: string, fn: (x: DayModel | undefined) =
   } finally {
     ownWrite = false
   }
+}
+
+function hideConflict(qc: QueryClient, date: string, id: string) {
+  writeDay(qc, date, (day) => day && { ...day, conflicts: day.conflicts.filter((conflict) => conflict.id !== id) })
 }
 
 /** Rejects with 'timeout' (and aborts `ctrl`) when `p` takes longer than COMMAND_TIMEOUT_MS. */
@@ -532,6 +540,7 @@ function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<Comman
           return Math.max(knownVersions.get(real) ?? 0, cacheVersion(qc, date, real) ?? 0)
         },
       }
+      const conflictsBefore = cmd.conflictId ? ctx.day()?.conflicts : undefined
       const results: CommandResult[] = []
       let failure: Reply | 'network' | 'timeout' | undefined
       let skipped = false
@@ -559,8 +568,14 @@ function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<Comman
       const consumed = cmd.op.hideProposals
       if (results.length && !failure && consumed?.length) writeDay(qc, date, (x) => (x ? withoutProposals(x, consumed) : x))
       if (results.length) {
-        cmd.onSuccess?.(results)
-        undoStore.set(recordStep(undoStore.get(), results.map((r) => r.correlation_id).filter(Boolean)))
+        const step = results.map((r) => r.correlation_id).filter(Boolean)
+        if (cmd.conflictId) {
+          const index = conflictsBefore?.findIndex((conflict) => conflict.id === cmd.conflictId) ?? -1
+          const conflict = conflictsBefore?.[index]
+          if (conflict && step.length) hiddenConflicts.set(step, { date, conflict, index })
+          hideConflict(qc, date, cmd.conflictId)
+        }
+        undoStore.set(recordStep(undoStore.get(), step))
       }
       if (failure && typeof failure !== 'string' && failure.response.status === 423 && results.length === 0) {
         refused.set(lockedDate(failure.error, date), { queue: date, cmd })
@@ -603,6 +618,7 @@ function runUndoRedo(qc: QueryClient, date: string, dir: 'undo' | 'redo'): Promi
     }
     undoStore.set(next) // moved optimistically; settled below if the server refuses
     const order: UndoStep = dir === 'undo' ? [...step].reverse() : step
+    const hidden = hiddenConflicts.get(step)
     const done: string[] = []
     let failure: Reply | 'network' | 'timeout' | undefined
     for (const cid of order) {
@@ -618,6 +634,14 @@ function runUndoRedo(qc: QueryClient, date: string, dir: 'undo' | 'redo'): Promi
       if (reply.response.ok && reply.data) {
         done.push(cid)
         await applyResults(qc, date, q, [reply.data])
+        if (hidden) {
+          const { date: affectedDate, conflict, index } = hidden
+          if (dir === 'redo') hideConflict(qc, affectedDate, conflict.id)
+          else writeDay(qc, affectedDate, (day) => {
+            if (!day || day.conflicts.some((current) => current.id === conflict.id)) return day
+            return { ...day, conflicts: day.conflicts.toSpliced(index, 0, conflict) }
+          })
+        }
       } else {
         failure = reply
         break
@@ -995,8 +1019,8 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
 
   // Day-stream commands: nothing to apply optimistically to entries; the day is refetched when
   // the queue drains (gap marks and conflicts come from the DayModel).
-  const dayCommand = async (request: Request, done: string, onSuccess?: Command['onSuccess']) =>
-    (await run({ op: { apply: (es) => es }, touches: [], requests: [request], done, onSuccess })) !== undefined
+  const dayCommand = async (request: Request, done: string, conflictId?: string) =>
+    (await run({ op: { apply: (es) => es }, touches: [], requests: [request], done, conflictId })) !== undefined
 
   const markGap: DayCommands['markGap'] = (range, kind, done = 'Gap marked.') =>
     dayCommand((ctx) => api.POST('/api/gaps', { signal: ctx.signal, body: { date, start: formatInstant(range.start), end: formatInstant(range.end), kind } }), done)
@@ -1004,22 +1028,18 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
   const unmarkGap: DayCommands['unmarkGap'] = (gapId) =>
     dayCommand((ctx) => api.DELETE('/api/gaps/{gap_id}', { signal: ctx.signal, params: { path: { gap_id: gapId } } }), 'Gap mark removed.')
 
-  // Remove the card before the pending command clears. The next day fetch supplies the current conflicts.
-  const hideConflict = (id: string) =>
-    writeDay(qc, date, (day) => day && { ...day, conflicts: day.conflicts.filter((conflict) => conflict.id !== id) })
-
   const ignoreConflict: DayCommands['ignoreConflict'] = (id) =>
     dayCommand(
       (ctx) => api.POST('/api/days/{date}/conflicts/{id}/ignore', { signal: ctx.signal, params: { path: { date, id } } }),
       'Conflict ignored.',
-      () => hideConflict(id),
+      id,
     )
 
   const resolveConflict: DayCommands['resolveConflict'] = (id, resolution, selection, done = 'Conflict resolved.') =>
     dayCommand(
       (ctx) => api.POST('/api/days/{date}/conflicts/{id}/resolve', { signal: ctx.signal, params: { path: { date, id } }, body: { resolution, ...selection } }),
       done,
-      () => hideConflict(id),
+      id,
     )
 
   const reopen: DayCommands['reopen'] = async () => {

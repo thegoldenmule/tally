@@ -289,7 +289,7 @@ There are 25 tools in four tiers. As with any MCP tool, Claude Code asks for you
 | `delete_entries` | Delete entries |
 | `fill_gap` | Book part of a gap to a project, or mark it as break, personal, non-billable or unknown |
 | `unmark_gap` | Remove a gap mark |
-| `resolve_conflict` | Give a conflict's time to one party, split it evenly, ignore it or show it again, as the [conflicts drawer](#conflicts-drawer) does. For Give, copy `candidate_id` from `get_day`, or use `entry_id` for an overlap. Ignore and show again check the conflict id the same way dismiss does |
+| `resolve_conflict` | Give a conflict's time to one party, split it evenly, ignore it or show it again, as the [conflicts drawer](#conflicts-drawer) does. For Give, copy `candidate_id` from `get_day`, or use `entry_id` for an overlap. For a candidate split, pass the `candidate_ids` you reviewed in `get_day`. If the set changed, call `get_day` again and review the new set. Omitting the field splits among the current parties. Ignore and show again check the conflict id the same way dismiss does |
 | `undo` | Undo one write by its `correlation_id`, or redo it |
 | `export` | Export approved days to a CSV or JSON file in `<data>/exports/`. Claude gets the file's path and counts, not its content |
 

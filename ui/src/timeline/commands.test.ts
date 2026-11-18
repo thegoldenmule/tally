@@ -581,6 +581,39 @@ describe('gaps and conflicts (WP L)', () => {
     expect(h.db.getDay(D).conflicts.map((x) => x.id)).toContain(conflict.id)
   })
 
+  it.each(['ignore', 'give', 'split_even'] as const)('restores the cached card when undoing %s even if refresh fails', async (action) => {
+    const c = createDayCommands(qc, D)
+    const seen = multitasking()
+    let failRefresh = false
+    const observer = new QueryObserver(qc, {
+      queryKey: dayQueryKey(D),
+      queryFn: async () => {
+        if (failRefresh) throw new Error('Day refresh failed')
+        return h.db.getDay(D)
+      },
+      refetchOnMount: false,
+      retry: false,
+    })
+    onTestFinished(observer.subscribe(() => {}))
+    const cached = () => observer.getCurrentResult().data?.conflicts.filter((x) => x.id === seen.id)
+    const result = action === 'ignore'
+      ? await c.ignoreConflict(seen.id)
+      : await c.resolveConflict(seen.id, action, action === 'give'
+        ? { candidate_id: seen.candidates[0].candidate_id }
+        : { candidate_ids: seen.candidates.map((x) => x.candidate_id) })
+    expect(result).toBe(true)
+    await vi.waitFor(() => expect(observer.getCurrentResult().isFetching).toBe(false))
+    expect(cached()).toEqual([])
+
+    failRefresh = true
+    await c.undo()
+    await vi.waitFor(() => expect(observer.getCurrentResult().isRefetchError).toBe(true))
+    expect(cached()).toEqual([seen])
+
+    await c.redo()
+    expect(cached()).toEqual([])
+  })
+
   it('a resolution on an approved day is refused with 423 and records no step', async () => {
     const c = createDayCommands(qc, D)
     h.db.approve(D, h.db.getDay(D).entries_hash!)

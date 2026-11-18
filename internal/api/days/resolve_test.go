@@ -232,15 +232,17 @@ func TestResolveCandidatesWithUndo(t *testing.T) {
 		}
 	}
 
-	// Split evenly: 15 minutes each, in candidate order, one undo step.
-	r := h.resolve(date, c.ID, splitCandidates(c))
+	// Both legacy and guarded splits book 15 minutes each in one undo step.
 	mid := c.Start.Add(c.End.Sub(c.Start) / 2).In(chicago).Format("15:04")
 	want := append(slices.Clone(before),
 		at930+"-"+mid+" "+c.Candidates[0].Key.ProjectID, mid+"-"+at10+" "+c.Candidates[1].Key.ProjectID)
 	slices.Sort(want)
-	h.wantSpans(date, want...)
-	h.undo(r.CorrelationID)
-	h.wantSpans(date, before...)
+	for _, body := range []map[string]any{split, splitCandidates(c)} {
+		r := h.resolve(date, c.ID, body)
+		h.wantSpans(date, want...)
+		h.undo(r.CorrelationID)
+		h.wantSpans(date, before...)
+	}
 
 	// A key that is not one of the candidates: 409 party_gone, nothing appended.
 	gone := decodeProblem(t, h.call(http.StatusConflict, http.MethodPost, "/api/days/"+date+"/conflicts/"+c.ID+"/resolve",
@@ -249,7 +251,7 @@ func TestResolveCandidatesWithUndo(t *testing.T) {
 		t.Fatalf("party gone: %+v", gone)
 	}
 	// Resolving the same conflict twice: the second is 409 conflict_gone.
-	r = h.resolve(date, c.ID, giveCand(c.Candidates[1]))
+	r := h.resolve(date, c.ID, giveCand(c.Candidates[1]))
 	again := decodeProblem(t, h.call(http.StatusConflict, http.MethodPost, "/api/days/"+date+"/conflicts/"+c.ID+"/resolve", giveCand(c.Candidates[1])))
 	if again.Errors[0].Value != string(daycmd.ConflictGone) {
 		t.Fatalf("twice: %+v", again)
@@ -311,10 +313,12 @@ func TestResolveSplitRejectsChangedCandidateSet(t *testing.T) {
 	}
 	before := h.spans(date)
 	path := "/api/days/" + date + "/conflicts/" + seen.ID + "/resolve"
-	h.call(http.StatusUnprocessableEntity, http.MethodPost, path, split)
 	// A same-length list containing a duplicate also fails the set check.
 	duplicate := []string{current.Candidates[0].CandidateID, current.Candidates[1].CandidateID, current.Candidates[1].CandidateID}
-	for _, body := range []map[string]any{splitCandidates(seen), {"resolution": "split_even", "candidate_ids": duplicate}} {
+	for _, body := range []map[string]any{splitCandidates(seen),
+		{"resolution": "split_even", "candidate_ids": duplicate},
+		{"resolution": "split_even", "candidate_ids": []string{}},
+	} {
 		stale := decodeProblem(t, h.call(http.StatusConflict, http.MethodPost, path, body))
 		if len(stale.Errors) == 0 || stale.Errors[0].Value != string(daycmd.ConflictPartyGone) {
 			t.Fatalf("changed parties: %+v", stale)
