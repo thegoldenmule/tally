@@ -65,7 +65,7 @@ export interface BlockPopoverApi {
   headingId: string
   /** The entry body's project picker, focused after a create. */
   pickerRef: RefObject<HTMLButtonElement | null>
-  /** After the body created an entry: selects it, and opens it to choose a project if it has none. */
+  /** After the body created an entry: selects it and opens its project picker. */
   onCreated: (entryId: string) => void
 }
 
@@ -83,8 +83,6 @@ interface PopState {
   seen: boolean
   /** Opened for a new entry: focus the project picker. */
   focusPicker: boolean
-  /** Opened for a new entry: it shows only if the entry needs a project. */
-  created: boolean
   /** A serial number, so each opening is a fresh popover. */
   n: number
 }
@@ -362,7 +360,7 @@ export function Timeline(props: TimelineProps) {
     if (hoverX.current !== null) cursorRef.current = tAt(hoverX.current)
     // The popover's anchor was the block's place in sight: scrolled away, it closes.
     const open = popRef.current
-    if (open && Math.abs(sc.scrollLeft - open.scrollLeft) > 1) closePopover(true)
+    if (open?.seen && sc.scrollLeft !== open.scrollLeft) closePopover(true)
   }
 
   /**
@@ -459,13 +457,20 @@ export function Timeline(props: TimelineProps) {
   const menuAnchorRef = useRef<HTMLDivElement>(null)
   const pendingFocus = useRef<string | null>(null)
 
+  useEffect(() => {
+    if (readOnly && gapPopover) {
+      pendingFocus.current = gapPopover.blockId
+      setGapPopover(null)
+    }
+  }, [readOnly, gapPopover])
+
   const selected = useMemo(() => new Set(selection.selected), [selection.selected])
   const entryById = useMemo(() => new Map(entries.map((e) => [e.id, e])), [entries])
 
   // A focused block can vanish (deleted, merged, temporary id replaced): treat it as unfocused.
   const focusId = rawFocusId && findBlock(lanes, rawFocusId) ? rawFocusId : null
 
-  // A block selected from outside the timeline (the details panel below the timeline, a conflict, review) that is out of sight scrolls in.
+  // A block selected from outside the timeline scrolls in when it is out of sight.
   const onlySelected = selection.selected.length === 1 ? selection.selected[0] : undefined
   useEffect(() => {
     if (onlySelected) reveal(blockRefs.current.get(onlySelected), true)
@@ -493,11 +498,11 @@ export function Timeline(props: TimelineProps) {
   const closePopover = useCallback((refocus: boolean) => {
     const open = popRef.current
     if (!open) return
+    popRef.current = null
+    if (refocus) quietFocus.current = resolveBlockId(open.blockId)
     const a = document.activeElement
     if (a instanceof HTMLElement && a.closest('[data-block-popover]')) a.blur()
-    popRef.current = null
     setPop(null)
-    if (refocus) quietFocus.current = resolveBlockId(open.blockId)
   }, [])
 
   const openGapPopover = useCallback(
@@ -514,7 +519,15 @@ export function Timeline(props: TimelineProps) {
       if (!props.renderBlockPopover) return
       setGapPopover(null)
       setMenu(null)
-      const next: PopState = { blockId: b.id, multi, at: anchorBox(b.id), scrollLeft: scrollerRef.current?.scrollLeft ?? 0, seen: true, focusPicker: false, created: false, n: ++popSerial.current }
+      const next: PopState = {
+        blockId: b.id,
+        multi,
+        at: anchorBox(b.id),
+        scrollLeft: scrollerRef.current?.scrollLeft ?? 0,
+        seen: true,
+        focusPicker: false,
+        n: ++popSerial.current,
+      }
       popRef.current = next
       setPop(next)
     },
@@ -526,20 +539,23 @@ export function Timeline(props: TimelineProps) {
     if (!id) return
     const el = blockRefs.current.get(id) ?? laneRefs.current.get(id)
     if (el) {
-      el.focus()
+      el.focus({ preventScroll: pointerInput.current })
       pendingFocus.current = null
     }
   })
 
   /** The open popover's block, as the timeline shows it now (undefined: not, or no longer, shown). */
-  const popBlock = pop ? findBlock(lanes, resolveBlockId(pop.blockId)) : undefined
+  const popBlock = pop ? findBlock(lanes, resolveBlockId(pop.blockId)) ?? findBlock(lanes, pop.blockId) : undefined
 
   /**
    * Pointer presses and focus moves that close the popover: those on the page, apart from the
    * tracks (whose own press handler closes it), not those in another overlay's portal (the
    * project list, the Remember this dialog, a toast).
    */
-  const closesOn = useCallback((el: Element) => !tracksRef.current?.contains(el) && topOf(el) === topOf(rootRef.current), [])
+  const closesOn = useCallback(
+    (el: Element) => !tracksRef.current?.contains(el) && (el === document.body || topOf(el) === topOf(rootRef.current)),
+    [],
+  )
 
   // After a popover closes: back to its block, without scrolling the page or the track (a scroll
   // may be what closed it).
@@ -561,39 +577,35 @@ export function Timeline(props: TimelineProps) {
     pendingFocus.current = id
     setFocusId(id)
     setLaneMemory((m) => (m[laneId] === id ? m : { ...m, [laneId]: id }))
-    blockRefs.current.get(id)?.focus()
+    blockRefs.current.get(id)?.focus({ preventScroll: pointerInput.current })
   }, [setFocusId, setLaneMemory])
 
-  // The popover's lifecycle. A new entry's popover shows once the entry is on the timeline, and
-  // only if it needs a project; any other popover closes when its block leaves the timeline
+  // The popover's lifecycle. A new entry's popover shows once the entry is on the timeline.
+  // An open popover closes when its block leaves the timeline
   // (deleted, merged away, accepted, or resolved and so hidden in review mode) or, for the
   // selection's, when fewer than two blocks are left selected.
   useLayoutEffect(() => {
     if (!pop) return
     if (popBlock) {
       if (pop.seen) {
-        if (pop.multi && !(selection.selected.length > 1 && selection.selected.includes(popBlock.id))) closePopover(true)
+        if (pop.multi && !(selection.selected.length > 1 && selection.selected.some((id) => resolveBlockId(id) === resolveBlockId(popBlock.id)))) {
+          closePopover(true)
+        }
         return
       }
-      const entry = entryById.get(entryIdOf(popBlock.id) ?? '')
       focusBlock(popBlock.id, popBlock.laneId)
-      if (entry?.project_id) {
-        popRef.current = null
-        setPop(null)
-        return
-      }
       announce('Entry created. Choose its project.', 'polite')
       const next = { ...pop, seen: true, at: anchorBox(popBlock.id), scrollLeft: scrollerRef.current?.scrollLeft ?? 0 }
       popRef.current = next
       setPop(next)
       return
     }
-    if (!pop.seen) return
+    const hidden = !!findBlock(allLanes, resolveBlockId(pop.blockId))
+    if (!pop.seen && !hidden) return
     popRef.current = null
     setPop(null)
-    const hidden = !!findBlock(allLanes, resolveBlockId(pop.blockId))
     announce(hidden ? 'Resolved; hidden in review mode.' : 'Closed: the block is no longer on the timeline.', 'polite')
-  }, [pop, popBlock, selection.selected, entryById, allLanes, anchorBox, focusBlock, closePopover])
+  }, [pop, popBlock, selection.selected, allLanes, anchorBox, focusBlock, closePopover])
 
   // A focused gap that the quick-fill popover filled (WP L) is replaced by the entry or gap mark
   // that starts where it did: move focus there instead of leaving it on <body>.
@@ -625,7 +637,7 @@ export function Timeline(props: TimelineProps) {
     if (!last || findBlock(lanes, last.id) || findBlock(lanes, resolveBlockId(last.id)) || last.id.startsWith('gap:')) return
     if (document.activeElement && document.activeElement !== document.body) return
     lastFocus.current = null
-    const lane = lanes.find((l) => l.id === last.laneId)
+    const lane = lanes.find((l) => l.id === last.laneId) ?? lanes.find((l) => l.id === 'timesheet')
     if (!lane) return
     if (lane.blocks.length === 0) {
       pendingFocus.current = lane.id
@@ -655,8 +667,8 @@ export function Timeline(props: TimelineProps) {
   const selectedEntryIds = selectedOf(selection, 'entry:')
 
   /**
-   * After a create: select the new entry and focus it; if it has no project, open its popover with
-   * the project picker focused (once the entry is on the timeline).
+   * After a create: select the new entry and open its popover with the project picker focused
+   * once the entry is on the timeline.
    */
   const afterCreate = useCallback(
     (id: string) => {
@@ -666,7 +678,7 @@ export function Timeline(props: TimelineProps) {
         return
       }
       setGapPopover(null)
-      const next: PopState = { blockId: `entry:${id}`, multi: false, scrollLeft: 0, seen: false, focusPicker: true, created: true, n: ++popSerial.current }
+      const next: PopState = { blockId: `entry:${id}`, multi: false, scrollLeft: 0, seen: false, focusPicker: true, n: ++popSerial.current }
       popRef.current = next
       setPop(next)
     },
@@ -938,7 +950,7 @@ export function Timeline(props: TimelineProps) {
   const onContextMenu = (e: React.MouseEvent) => {
     const blockEl = (e.target as HTMLElement).closest<HTMLElement>('[data-block-id]')
     const b = blockEl ? findBlock(lanes, blockEl.dataset.blockId) : undefined
-    if (!b || b.kind === 'gap' || b.kind === 'gapmark') return
+    if (!b || ((b.kind === 'gap' || b.kind === 'gapmark') && !menuMulti(b).on)) return
     e.preventDefault()
     if (!selected.has(b.id)) onSelection({ type: 'set', ids: [b.id] })
     focusBlock(b.id, b.laneId)
@@ -1201,7 +1213,7 @@ export function Timeline(props: TimelineProps) {
   }
 
   const openMenuFor = (b: TLBlock) => {
-    if (b.kind === 'gap' || b.kind === 'gapmark') return
+    if ((b.kind === 'gap' || b.kind === 'gapmark') && !menuMulti(b).on) return
     const el = blockRefs.current.get(b.id)
     const r = el?.getBoundingClientRect()
     // At the block's start, or the visible track's left edge when the block starts out of sight.
@@ -1275,6 +1287,9 @@ export function Timeline(props: TimelineProps) {
       case 'create':
         void createFrom(b)
         break
+      case 'details':
+        openPopover(b, false)
+        return
       case 'snap':
         if (!readOnly) void commands.snap(selectedEntryIds.length ? selectedEntryIds : [entryIdOf(b.id)!], gridMinutes, ctx)
         break
@@ -1440,6 +1455,10 @@ export function Timeline(props: TimelineProps) {
               if (e.detail !== 0) return
               const b = findBlock(lanes, (e.target as HTMLElement).closest<HTMLElement>('[data-block-id]')?.dataset.blockId)
               if (!b) return
+              if (popRef.current && resolveBlockId(popRef.current.blockId) === resolveBlockId(b.id)) {
+                closePopover(true)
+                return
+              }
               focusBlock(b.id, b.laneId)
               activate(b)
             }}
@@ -1617,14 +1636,15 @@ export function Timeline(props: TimelineProps) {
               </ContextMenuItem>
             </>
           )}
-          {(menuBlock?.kind === 'meeting' || menuBlock?.kind === 'span') && !menuSel?.on && (
-            <ContextMenuItem id="create" isDisabled={readOnly}>
-              Create entry from this
-            </ContextMenuItem>
-          )}
+          {(menuBlock?.kind === 'meeting' || menuBlock?.kind === 'span') && !menuSel?.on &&
+            (props.renderBlockPopover ? (
+              <ContextMenuItem id="details">Open details</ContextMenuItem>
+            ) : (
+              <ContextMenuItem id="create" isDisabled={readOnly}>Create entry from this</ContextMenuItem>
+            ))}
         </Menu>
       </Popover>
-      {gapPopover && props.renderGapPopover && (
+      {gapPopover && !readOnly && props.renderGapPopover && (
         <Popover
           triggerRef={gapAnchorRef}
           isOpen

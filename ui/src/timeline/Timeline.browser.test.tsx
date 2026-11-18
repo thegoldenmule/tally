@@ -982,17 +982,21 @@ describe('block popover', () => {
   })
 
   it('a drag, a resize, a marquee or a Shift-click never opens it', async () => {
+    press(entryEl())
+    await expect.element(page.getByRole('dialog')).toBeVisible()
     const r = entryEl().getBoundingClientRect()
     drag(entryEl(), [r.left + r.width / 2, midY(entryEl())], [xOf('2026-11-02T20:33:00Z'), midY(entryEl())])
     await vi.waitFor(() => expect(commands.move).toHaveBeenCalled())
+    await expect.element(page.getByRole('dialog')).not.toBeInTheDocument()
     const edge = entryEl().querySelector('[data-edge="end"]')!
     drag(edge, [r.right - 2, midY(entryEl())], [xOf('2026-11-02T20:30:00Z'), midY(entryEl())])
     await vi.waitFor(() => expect(commands.setRange).toHaveBeenCalled())
+    expect(dialog()).toBeNull()
     const lane = host.querySelector('[role=group][data-lane-id="timesheet"]')!
     drag(lane, [xOf('2026-11-02T17:00:00Z'), midY(lane)], [xOf('2026-11-02T20:30:00Z'), midY(lane)], { shiftKey: true })
+    expect(dialog()).toBeNull()
     press(host.querySelector('[data-block-id="proposal:p-1"]')!, { shiftKey: true })
     expect(selection.selected).toContain('proposal:p-1')
-    await new Promise((r) => setTimeout(r, 50))
     expect(dialog()).toBeNull()
   })
 
@@ -1064,20 +1068,28 @@ describe('block popover', () => {
     await vi.waitFor(() => expect(document.activeElement?.closest('[role=dialog]')).not.toBeNull())
   })
 
-  it('anchors to the part of the block in sight at the edge of the scrolled track', async () => {
+  it.each(['left', 'right'] as const)('anchors to the visible part of a block at the %s scroll edge', async (edge) => {
     const scroller = host.querySelector<HTMLElement>('[data-testid="timeline-scroller"]')!
+    const visibleLeft = host.querySelector('[data-testid="lane-header-timesheet"]')!.getBoundingClientRect().right
     const visibleRight = scroller.getBoundingClientRect().left + scroller.clientWidth
-    // Only the entry's first 40 px show, at the right edge.
-    act(() => void (scroller.scrollLeft += entryEl().getBoundingClientRect().left - (visibleRight - 40)))
+    const initial = entryEl().getBoundingClientRect()
+    // Leave 40 px showing along the specified edge.
+    const offset = edge === 'left' ? initial.right - (visibleLeft + 40) : initial.left - (visibleRight - 40)
+    act(() => void (scroller.scrollLeft += offset))
     act(() => void scroller.dispatchEvent(new Event('scroll')))
+    const scrollLeft = scroller.scrollLeft
     const r = entryEl().getBoundingClientRect()
-    expect(r.right).toBeGreaterThan(visibleRight)
-    drag(entryEl(), [visibleRight - 20, midY(entryEl())], [visibleRight - 20, midY(entryEl())])
+    const left = Math.max(r.left, visibleLeft)
+    const right = Math.min(r.right, visibleRight)
+    expect(Math.abs(right - left - 40)).toBeLessThan(1)
+    const at: [number, number] = [(left + right) / 2, midY(entryEl())]
+    drag(entryEl(), at, at)
     await expect.element(page.getByRole('dialog')).toBeVisible()
     const anchor = host.querySelector<HTMLElement>('[data-testid="block-popover-anchor"]')!.getBoundingClientRect()
-    expect(anchor.left).toBeCloseTo(r.left, 0)
-    expect(anchor.right).toBeCloseTo(visibleRight, 0)
+    expect(anchor.left).toBeCloseTo(left, 0)
+    expect(anchor.right).toBeCloseTo(right, 0)
     expect(anchor.top).toBeCloseTo(r.top, 0)
+    expect(scroller.scrollLeft).toBe(scrollLeft)
   })
 
   it('closes when the timeline scrolls, leaving the track where it was scrolled and focus on the block', async () => {
@@ -1095,7 +1107,7 @@ describe('block popover', () => {
 
   it('a block resolved and hidden by review mode closes its popover and moves focus to its nearest neighbour', async () => {
     const needs = { ...day.entries[0], project_id: undefined, task_id: undefined }
-    const unresolved: BlockFilter = (b) => b.kind !== 'entry' || b.variant === 'needs-project'
+    const unresolved: BlockFilter = (b) => b.kind === 'entry' && b.variant === 'needs-project'
     filter = unresolved
     const other = { ...later, project_id: undefined, task_id: undefined }
     render({ ...day, entries: [needs, other] })
@@ -1108,8 +1120,7 @@ describe('block popover', () => {
     expect(host.querySelector(`[data-block-id="${ENTRY}"]`)).toBeNull()
     await vi.waitFor(() => expect(live()).toContain('Resolved; hidden in review mode.'))
     // Not <body>: the nearest block still shown in the Timesheet lane.
-    await vi.waitFor(() => expect((document.activeElement as HTMLElement).dataset.laneId).toBe('timesheet'))
-    expect((document.activeElement as HTMLElement).dataset.blockId).toBeDefined()
+    await vi.waitFor(() => expect((document.activeElement as HTMLElement).dataset.blockId).toBe('entry:later'))
   })
 
   it('opens read-only on an approved day: Enter says nothing, Shift+Enter still says why not', async () => {

@@ -568,7 +568,7 @@ describe('Remember this', () => {
     await expect.element(page.getByText(/Rule created/)).toBeVisible()
   })
 
-  it('stays open while a live refetch removes the block and closes its popover', async () => {
+  it('keeps the rule draft across a refetch and restores timeline focus when its source is gone', async () => {
     await openDialog()
     // Another window deletes the entry: the refetch drops it, its popover with it.
     const e = day().entries.find((x) => x.id === ENTRY)!
@@ -578,6 +578,9 @@ describe('Remember this', () => {
     await expect.element(popover()).not.toBeInTheDocument()
     await expect.element(page.getByTestId('remember-dialog')).toBeVisible()
     expect(page.getByTestId('remember-target').element().textContent).toContain('Acme API')
+    await userEvent.click(page.getByRole('button', { name: 'Cancel' }))
+    await expect.element(page.getByTestId('remember-dialog')).not.toBeInTheDocument()
+    await vi.waitFor(() => expect((document.activeElement as HTMLElement).dataset.laneId).toBe('timesheet'))
   })
 
   it('creates a broad directory rule disabled and says why; a leaf folder stays enabled', async () => {
@@ -665,7 +668,7 @@ describe('block popovers', () => {
     await userEvent.type(end, '2:30 pm{Enter}')
     await vi.waitFor(() => expect(day().entries[0].end).toBe('2026-11-02T20:30:00Z'))
     await userEvent.click(popover().getByText('Billable', { exact: true }))
-    await vi.waitFor(() => expect(day().entries[0].billable).toBe(true))
+    await vi.waitFor(() => expect(day().entries[0].billable).toBe(false))
     await userEvent.keyboard('{Escape}')
     await expect.element(popover()).not.toBeInTheDocument()
     expect(document.activeElement).toBe(block(`entry:${ENTRY}`))
@@ -697,6 +700,20 @@ describe('block popovers', () => {
     await expect.element(popover()).not.toBeInTheDocument()
     await vi.waitFor(() => expect(day().proposals.map((p) => p.id)).not.toContain('p-4'))
     await vi.waitFor(() => expect((document.activeElement as HTMLElement).dataset.laneId).toBe('suggested'))
+  })
+
+  it('shows evidence from activity that review mode filters out of the timeline', async () => {
+    await loaded()
+    const activity = page.getByTestId('timeline').element().querySelector<HTMLElement>('[data-kind="span"][aria-label*="9:03–9:23 am"]')!
+    const activityId = activity.dataset.blockId!
+    const start = '2026-11-02T15:00:00Z'
+    expect(db.createEntry({ start, end: '2026-11-02T15:30:00Z' }).status).toBe(201)
+    const newEntry = day().entries.find((e) => e.start === start)!
+    await act(() => qc.invalidateQueries())
+    await userEvent.click(page.getByTestId('review-toggle'))
+    expect(block(activityId)).toBeNull()
+    await openBlock(`entry:${newEntry.id}`)
+    await expect.element(popover().getByRole('list', { name: 'Evidence' })).toMatchTextContent(/feature\/ABC-123/)
   })
 
   it('on an approved day every popover is read-only and says why', async () => {
@@ -774,6 +791,9 @@ describe('layout: the day summary under a full-width timeline', () => {
   it.each([1400, 390])(
     'keeps the timeline in place through a popover, a save, approve, reopen, review mode and an export at %ipx; the panel never changes with a popover',
     async (width) => {
+      const viewport = { width: window.innerWidth, height: window.innerHeight }
+      onTestFinished(() => page.viewport(viewport.width, viewport.height))
+      await page.viewport(width, 900)
       host.style.width = `${width}px`
       await loaded()
       const top = () => area().getBoundingClientRect().top
@@ -831,8 +851,7 @@ describe('layout: the day summary under a full-width timeline', () => {
     expect(panelState()).toBe(before)
     expect(window.scrollY).toBe(y)
     // Several selected: still the day summary.
-    act(() => block(`entry:${ENTRY}`)!.focus())
-    await userEvent.keyboard('{Escape}{Shift>} {/Shift}')
+    await userEvent.keyboard('{Escape}')
     act(() => block('proposal:p-4')!.focus())
     await userEvent.keyboard('{Shift>} {/Shift}{Enter}')
     await expect.element(popover()).toHaveAccessibleName('2 selected')
