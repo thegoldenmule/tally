@@ -19,6 +19,9 @@ type conflictDraft struct {
 	refs []string
 	// own is the proposal this conflict is about (needs_project), if any.
 	own string
+	// ignoreAs also matches a persisted Ignore under the other (whole
+	// meeting or narrowed range) identity of this card.
+	ignoreAs string
 }
 
 func (r *run) addConflict(d conflictDraft) {
@@ -27,11 +30,9 @@ func (r *run) addConflict(d conflictDraft) {
 	c.EntryIDs = sortedSet(c.EntryIDs)
 	c.SessionIDs = sortedSet(c.SessionIDs)
 	c.OccurrenceKeys = sortedSet(c.OccurrenceKeys)
-	refs := slices.Concat(d.refs, c.EntryIDs, c.SessionIDs, c.OccurrenceKeys)
-	for _, cand := range c.Candidates {
-		refs = append(refs, "key:"+keyString(cand.Key))
+	if c.ID == "" {
+		c.ID = d.id()
 	}
-	c.ID = ConflictID(c.Kind, c.Start, c.End, refs)
 	// Persisted ignores include every distinct project key, even when its
 	// coverage rounds to zero. Only positive-weight candidates are actionable.
 	c.Candidates = slices.DeleteFunc(c.Candidates, func(p model.ConflictCandidate) bool { return p.Seconds == 0 })
@@ -39,6 +40,15 @@ func (r *run) addConflict(d conflictDraft) {
 		c.Candidates = []model.ConflictCandidate{}
 	}
 	r.drafts = append(r.drafts, d)
+}
+
+func (d conflictDraft) id() string {
+	c := &d.c
+	refs := slices.Concat(d.refs, c.EntryIDs, c.SessionIDs, c.OccurrenceKeys)
+	for _, cand := range c.Candidates {
+		refs = append(refs, "key:"+keyString(cand.Key))
+	}
+	return ConflictID(c.Kind, c.Start, c.End, refs)
 }
 
 // candidateID identifies a claim by its provenance. Coverage and display
@@ -182,7 +192,7 @@ func (r *run) buildConflicts() {
 	seen := map[string]bool{}
 	for _, d := range r.drafts {
 		c := d.c
-		if ignored[c.ID] || seen[c.ID] {
+		if ignored[c.ID] || (d.ignoreAs != "" && ignored[d.ignoreAs]) || seen[c.ID] {
 			continue
 		}
 		seen[c.ID] = true
@@ -218,19 +228,42 @@ func (r *run) multitasking() {
 	agents := r.sessionAgents()
 	for j := range r.meetings {
 		mi := &r.meetings[j]
-		if !mi.counted || intervals.Empty(mi.inDay) {
+		if !mi.counted || intervals.Empty(mi.inDay) || (mi.remaining != nil && len(mi.remaining) == 0) {
 			continue
 		}
-		for _, contest := range mi.contests {
-			r.meetingConflict(mi, contest, agents)
+		original := r.meetingConflict(mi, mi.original, agents)
+		if original == nil {
+			continue
+		}
+		if mi.remaining == nil {
+			r.addConflict(*original)
+			continue
+		}
+		// A persisted Ignore for the original contest covers all its fragments.
+		// Keep that ID on the first card. Later cards need distinct IDs so
+		// Give/Split can address each disjoint range independently.
+		originalID := original.id()
+		first := true
+		for _, contest := range mi.remaining {
+			d := r.meetingConflict(mi, contest, agents)
+			if d == nil {
+				continue
+			}
+			d.ignoreAs = originalID
+			if first {
+				d.ignoreAs = d.id() // honor a previously ignored range-specific ID
+				d.c.ID = originalID
+				first = false
+			}
+			r.addConflict(*d)
 		}
 	}
 }
 
-func (r *run) meetingConflict(mi *meetingInfo, contest meetingContest, agents sessionAgentMap) {
+func (r *run) meetingConflict(mi *meetingInfo, contest meetingContest, agents sessionAgentMap) *conflictDraft {
 	free := intervals.Subtract([]intervals.Interval{contest.iv}, r.blocked)
 	if len(free) == 0 {
-		return
+		return nil
 	}
 	contested := false
 	if len(r.contested) > 0 {
@@ -242,7 +275,7 @@ func (r *run) meetingConflict(mi *meetingInfo, contest meetingContest, agents se
 		}
 	}
 	if len(contest.prompts) == 0 && !contested {
-		return
+		return nil
 	}
 	cands := []model.ConflictCandidate{{
 		CandidateID: candidateID(model.ConflictMultitasking, mi.m.key, string(model.EvidenceMeeting), mi.m.ruleID, mi.occ.OccurrenceKey),
@@ -263,10 +296,10 @@ func (r *run) meetingConflict(mi *meetingInfo, contest meetingContest, agents se
 	if len(contest.prompts) == 0 {
 		detail = agents.names(sessions) + " activity overlaps a meeting (meeting_precedence = conflict); the overlapping cells have no proposal"
 	}
-	r.addConflict(conflictDraft{c: model.Conflict{
+	return &conflictDraft{c: model.Conflict{
 		Kind: model.ConflictMultitasking, Start: contest.iv.Start, End: contest.iv.End,
 		SessionIDs: sessions, OccurrenceKeys: []string{mi.occ.OccurrenceKey}, Candidates: cands, Detail: detail,
-	}})
+	}}
 }
 
 // sessionAgentMap maps session ids to their coding agent.

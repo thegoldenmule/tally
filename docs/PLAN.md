@@ -1479,7 +1479,7 @@ type Exporter interface {
 | `idle_threshold` | 10m | 2–60m |
 | `max_unattended_turn` | 30m | 5m–4h |
 | `parallel_attribution` | `last_prompt` | `last_prompt`, `split_even`, `longest` |
-| `conflicts.prefer_client` | true | Give a single billable client key its actual overlap with internal work before applying meeting precedence (§6.1). Included in the inputs hash. |
+| `conflicts.prefer_client` | true | Give a single billable client key its actual overlap with internal work before applying meeting precedence (§6.1). Changing it affects the inputs hash only on days with an eligible contest. |
 | `meeting_precedence` | `meeting_over_claude` | `meeting_over_claude`, `claude_over_meeting`, `conflict`. Applies to every coding agent; the UI labels them "Meeting over agent" and "Agent over meeting" (stored names unchanged, CODEX-PLAN.md §3.5) |
 | `count_tentative` | true | bool |
 | `work_hours` | Mon–Fri 08:00–18:00 | per weekday ranges |

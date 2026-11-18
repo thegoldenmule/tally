@@ -17,9 +17,8 @@ type meetingInfo struct {
 	tentative bool
 	m         *mapping
 	inDay     intervals.Interval
-	// prompts are the sessions that prompted a coding agent during the meeting.
-	prompts  []string
-	contests []meetingContest
+	original  meetingContest
+	remaining []meetingContest // nil until client precedence narrows the original contest
 }
 
 // qualifies decides whether an occurrence counts as busy time. Excluded:
@@ -49,8 +48,7 @@ func (r *run) buildMeetings() {
 		mi.m = r.mapMeeting(occ)
 		mi.inDay = intervals.Clip(intervals.New(occ.Start, occ.End), r.bounds)
 		if mi.counted {
-			mi.prompts = r.promptsDuring(intervals.New(occ.Start, occ.End))
-			mi.contests = []meetingContest{{iv: mi.inDay, prompts: mi.prompts}}
+			mi.original = meetingContest{iv: mi.inDay, prompts: r.promptsDuring(intervals.New(occ.Start, occ.End))}
 		}
 	}
 }
@@ -158,13 +156,10 @@ func (r *run) buildItems() {
 	slices.SortStableFunc(freeTurns, byItemStart)
 	freeMeetings := subtractItems(meetItems, r.blocked)
 	for _, mt := range freeMeetings {
-		c := &r.meetings[mt.meet].contests[0]
+		c := &r.meetings[mt.meet].original
 		c.claims = r.collectClaims(c.claims, freeTurns, mt.iv)
 	}
-	var preferred []item
-	if r.s.Conflicts.PreferClient {
-		turnItems, meetItems, preferred = r.applyClientPrecedence(turnItems, meetItems)
-	}
+	turnItems, meetItems, preferred := r.applyClientPrecedence(turnItems, meetItems)
 
 	if len(preferred) == 0 {
 		turnItems, meetItems = freeTurns, freeMeetings

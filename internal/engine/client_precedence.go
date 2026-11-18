@@ -38,7 +38,7 @@ func (r *run) classifyMeeting(mt *meetingInfo, turns []item) meetingClaims {
 		return c
 	}
 	r.considerKey(&c, mt.m.key)
-	for _, claim := range mt.contests[0].claims {
+	for _, claim := range mt.original.claims {
 		if claim.units > 0 {
 			r.considerKey(&c, r.keys[claim.key])
 		}
@@ -76,9 +76,12 @@ func during(it item, iv intervals.Interval) item {
 // applyClientPrecedence replaces only intervals settled by the client rule,
 // leaving all other items for the existing meeting policy and cell scorer.
 func (r *run) applyClientPrecedence(turns, meetings []item) ([]item, []item, []item) {
+	if len(turns) == 0 || len(meetings) == 0 || len(r.in.Catalog.Clients) == 0 {
+		return turns, meetings, nil
+	}
 	claims := make([]meetingClaims, len(r.meetings))
 	for j := range r.meetings {
-		if r.meetings[j].counted {
+		if r.meetings[j].counted && !r.fullyPinned(r.meetings[j].inDay) {
 			claims[j] = r.classifyMeeting(&r.meetings[j], turns)
 		}
 	}
@@ -101,46 +104,41 @@ func (r *run) applyClientPrecedence(turns, meetings []item) ([]item, []item, []i
 	edges = slices.CompactFunc(edges, time.Time.Equal)
 
 	var parts meetingPartition
-	touched := make([]bool, len(claims))
 	for i, start := range edges[:len(edges)-1] {
 		mts, active := ms.at(start), ts.at(start)
 		client, ok := sharedClient(mts, claims)
 		if !ok {
 			continue
 		}
-		before := len(parts.preferred)
 		parts.assign(mts, active, client, intervals.New(start, edges[i+1]))
-		if len(parts.preferred) > before {
-			for _, mt := range mts {
-				touched[mt.meet] = true
-			}
-		}
 	}
 	if len(parts.preferred) == 0 {
+		return turns, meetings, nil
+	}
+	r.hasClientContest = true
+	if !r.s.Conflicts.PreferClient {
 		return turns, meetings, nil
 	}
 	cut := intervals.Union(parts.replaced)
 	turns = append(subtractItems(turns, cut), parts.remainingTurns...)
 	meetings = append(subtractItems(meetings, cut), parts.remainingMeetings...)
 	slices.SortStableFunc(turns, byItemStart)
-	turnTime := itemIntervals(turns)
-	// Keep each Give/Split action inside the remaining disputed time.
-	for j, changed := range touched {
-		if !changed {
+	// A duplicate same-key occurrence can expose a Give/Split action even
+	// when another occurrence owns all its scoring items.
+	settled := itemIntervals(parts.preferred)
+	disputed := intervals.Subtract(itemIntervals(turns), r.blocked)
+	for j := range r.meetings {
+		mi := &r.meetings[j]
+		occurrence := []intervals.Interval{mi.inDay}
+		if !mi.counted || len(intervals.Intersect(occurrence, settled)) == 0 {
 			continue
 		}
-		mi := &r.meetings[j]
-		mi.contests = nil
-		var remaining []intervals.Interval
-		for _, mt := range meetings {
-			if mt.meet == j {
-				remaining = append(remaining, mt.iv)
-			}
-		}
-		for _, iv := range intervals.Subtract(intervals.Intersect(remaining, turnTime), r.blocked) {
+		mi.remaining = []meetingContest{}
+		for _, iv := range intervals.Intersect(occurrence, disputed) {
 			r.addRemainingContest(mi, iv, turns)
 		}
 	}
+
 	return turns, meetings, parts.preferred
 }
 
@@ -176,19 +174,23 @@ func (p *meetingPartition) prefer(it item, iv intervals.Interval) {
 }
 
 func (p *meetingPartition) assign(mts, turns []item, client model.ProjectKey, iv intervals.Interval) {
-	if slices.ContainsFunc(turns, func(t item) bool { return t.m.key.ProjectID == "" }) {
-		return
-	}
-	if len(mts) > 1 && len(turns) == 0 {
-		return
-	} // no meeting/attention contest
-	for _, mt := range mts {
-		if mt.m.key == client {
-			p.prefer(mt, iv)
-			return
+	if len(turns) == 0 {
+		if len(mts) == 1 {
+			p.prefer(mts[0], iv)
 		}
+		return
 	}
-	if !slices.ContainsFunc(turns, func(t item) bool { return t.m.key == client }) {
+	clientMeeting := slices.IndexFunc(mts, func(mt item) bool { return mt.m.key == client })
+	if clientMeeting >= 0 && !slices.ContainsFunc(turns, func(t item) bool { return t.m.key.ProjectID == "" }) {
+		p.prefer(mts[clientMeeting], iv)
+		return
+	}
+	// Partition only when this interval contains a mapped claim for the
+	// client rule. Otherwise leave competing turns at their ordinary weights.
+	hasClientClaim := func(t item) bool {
+		return t.m.key == client || (clientMeeting >= 0 && t.m.key.ProjectID != "")
+	}
+	if !slices.ContainsFunc(turns, hasClientClaim) {
 		if len(mts) == 1 && !slices.ContainsFunc(turns, func(t item) bool { return t.key != mts[0].key }) {
 			p.prefer(mts[0], iv)
 		}
@@ -208,12 +210,14 @@ func (p *meetingPartition) assign(mts, turns []item, client model.ProjectKey, iv
 		}
 		t.w = fullWeight
 		switch {
+		case clientMeeting >= 0 && t.m.key.ProjectID != "":
+			p.prefer(mts[clientMeeting], share)
 		case t.m.key == client:
 			p.prefer(t, share)
 		case len(mts) == 1 && t.key == mts[0].key:
 			p.prefer(mts[0], share)
 		default:
-			// This internal share still competes with a different mapping.
+			// Ordinary meeting precedence decides this share.
 			p.replaced = append(p.replaced, share)
 			p.remainingTurns = append(p.remainingTurns, during(t, share))
 			for _, mt := range mts {
@@ -231,10 +235,10 @@ func (p *meetingPartition) assign(mts, turns []item, client model.ProjectKey, iv
 func (r *run) addRemainingContest(mi *meetingInfo, iv intervals.Interval, turns []item) {
 	claims := r.collectClaims(nil, turns, iv)
 	prompts := r.promptsDuring(iv)
-	for _, session := range mi.prompts {
+	for _, session := range mi.original.prompts {
 		if slices.ContainsFunc(claims, func(c *overlapClaim) bool { return c.sessions[session] }) {
 			prompts = append(prompts, session)
 		}
 	}
-	mi.contests = append(mi.contests, meetingContest{iv: iv, prompts: sortedSet(prompts), claims: claims})
+	mi.remaining = append(mi.remaining, meetingContest{iv: iv, prompts: sortedSet(prompts), claims: claims})
 }
