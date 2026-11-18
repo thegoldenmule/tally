@@ -49,11 +49,10 @@ func (r *run) findSettlements(turns, meetings []item) {
 			}
 		}
 		pieces := subtractItems(settleMeetingTime(client, span, turns, meetings), intervals.Union(reserved))
-		if len(pieces) == 0 {
+		slices.SortFunc(pieces, func(a, b item) int { return a.iv.Start.Compare(b.iv.Start) })
+		if !accountSettlement(client, pieces) {
 			return
 		}
-		slices.SortFunc(pieces, func(a, b item) int { return a.iv.Start.Compare(b.iv.Start) })
-		accountSettlement(client, pieces)
 		r.settlements = append(r.settlements, settlement{meetings: slices.Clone(group), pieces: pieces})
 	}
 	// Canonical occurrences are sorted by start. An overlap covered entirely
@@ -74,15 +73,19 @@ func (r *run) findSettlements(turns, meetings []item) {
 	settle()
 }
 
+// A settlement requires at least one whole client second after reservations.
 // The client gets the whole seconds in its exact union. Carry the client's
 // remaining fraction into the meeting so both allocations sum to the whole
 // seconds of available meeting time, including across pinned breaks.
-func accountSettlement(client model.ProjectKey, pieces []item) {
+func accountSettlement(client model.ProjectKey, pieces []item) bool {
 	var clientTime time.Duration
 	for _, p := range pieces {
 		if p.m.key == client {
 			clientTime += intervals.Len(p.iv)
 		}
+	}
+	if clientTime < time.Second {
+		return false
 	}
 	var clientCarry time.Duration
 	meetingCarry := clientTime % time.Second
@@ -97,6 +100,7 @@ func accountSettlement(client model.ProjectKey, pieces []item) {
 		p.totalsAdjustment = total.Truncate(time.Second) - duration
 		*carry = total % time.Second
 	}
+	return true
 }
 
 // All occurrences must agree on the meeting key. An internal meeting may
