@@ -949,6 +949,16 @@ describe('horizontal scroll', () => {
 describe('block popover', () => {
   const entryEl = () => host.querySelector<HTMLElement>(`[data-block-id="${ENTRY}"]`)!
   const dialog = () => document.querySelector<HTMLElement>('[data-testid="block-popover"]')
+  const scroller = () => host.querySelector<HTMLElement>('[data-testid="timeline-scroller"]')!
+  const visibleRight = () => scroller().getBoundingClientRect().left + scroller().clientWidth
+  const scrollPosition = () => [scroller().scrollLeft, window.scrollX, window.scrollY]
+  const staysOpenInPlace = async (before: number[]) => {
+    await expect.element(page.getByRole('dialog')).toBeVisible()
+    const opened = dialog()
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    expect(dialog()).toBe(opened)
+    expect(scrollPosition()).toEqual(before)
+  }
   const midY = (el: Element) => {
     const r = el.getBoundingClientRect()
     return r.top + r.height / 2
@@ -1100,41 +1110,65 @@ describe('block popover', () => {
     await vi.waitFor(() => expect(document.activeElement?.closest('[role=dialog]')).not.toBeNull())
   })
 
-  it.each(['left', 'right'] as const)('anchors to the visible part of a block at the %s scroll edge', async (edge) => {
-    const scroller = host.querySelector<HTMLElement>('[data-testid="timeline-scroller"]')!
+  it.each(['left', 'right'] as const)('stays open at the visible part of a block clipped at the %s scroll edge', async (edge) => {
+    const sc = scroller()
+    const wideTrack = sc.scrollWidth
+    await page.viewport(390, 900)
+    host.style.width = '390px'
+    await vi.waitFor(() => expect(sc.scrollWidth).toBeLessThan(wideTrack))
+
     const visibleLeft = host.querySelector('[data-testid="lane-header-timesheet"]')!.getBoundingClientRect().right
-    const visibleRight = scroller.getBoundingClientRect().left + scroller.clientWidth
+    const edgeRight = visibleRight()
     const initial = entryEl().getBoundingClientRect()
-    // Leave 40 px showing along the specified edge.
-    const offset = edge === 'left' ? initial.right - (visibleLeft + 40) : initial.left - (visibleRight - 40)
-    act(() => void (scroller.scrollLeft += offset))
-    act(() => void scroller.dispatchEvent(new Event('scroll')))
-    const scrollLeft = scroller.scrollLeft
+    // Leave half the entry showing along the specified edge.
+    const shownWidth = initial.width / 2
+    const offset = edge === 'left' ? initial.right - (visibleLeft + shownWidth) : initial.left - (edgeRight - shownWidth)
+    act(() => void (sc.scrollLeft += offset))
+    const before = scrollPosition()
     const r = entryEl().getBoundingClientRect()
     const left = Math.max(r.left, visibleLeft)
-    const right = Math.min(r.right, visibleRight)
-    expect(Math.abs(right - left - 40)).toBeLessThan(1)
-    const at: [number, number] = [(left + right) / 2, midY(entryEl())]
-    drag(entryEl(), at, at)
-    await expect.element(page.getByRole('dialog')).toBeVisible()
+    const right = Math.min(r.right, edgeRight)
+    expect(Math.abs(right - left - shownWidth)).toBeLessThan(1)
+    const viewport = sc.getBoundingClientRect()
+    // Click the visible half using scroller coordinates so Playwright leaves the block clipped.
+    await page.getByTestId('timeline-scroller').click({
+      position: { x: (left + right) / 2 - viewport.left, y: midY(entryEl()) - viewport.top },
+    })
+    await staysOpenInPlace(before)
     const anchor = document.querySelector<HTMLElement>('[data-testid="block-popover-anchor"]')!.getBoundingClientRect()
     expect(anchor.left).toBeCloseTo(left, 0)
     expect(anchor.right).toBeCloseTo(right, 0)
     expect(anchor.top).toBeCloseTo(r.top, 0)
-    expect(scroller.scrollLeft).toBe(scrollLeft)
   })
 
-  it('closes when the timeline scrolls, leaving the track where it was scrolled and focus on the block', async () => {
-    act(() => entryEl().focus())
+  it('opens a wholly hidden block through a synthesized click without revealing it', async () => {
+    act(() => void (scroller().scrollLeft += 2000))
+    const visibleLeft = host.querySelector('[data-testid="lane-header-timesheet"]')!.getBoundingClientRect().right
+    expect(entryEl().getBoundingClientRect().right).toBeLessThan(visibleLeft)
+    const before = scrollPosition()
+    act(() => entryEl().click())
+    await staysOpenInPlace(before)
+  })
+
+  it('opens in place after arrow navigation reveals a hidden block, then closes on a wheel scroll', async () => {
+    const late = { ...day.entries[0], id: 'late', start: '2026-11-03T03:00:00Z', end: '2026-11-03T04:00:00Z' }
+    render({ ...day, entries: [...day.entries, late] })
+    const target = host.querySelector<HTMLElement>('[data-block-id="entry:late"]')!
+    expect(target.getBoundingClientRect().left).toBeGreaterThan(visibleRight())
+    act(() => entryEl().focus({ preventScroll: true }))
+    for (let i = 0; i < 6 && document.activeElement !== target; i++) await userEvent.keyboard('{ArrowRight}')
+    expect(document.activeElement).toBe(target)
+    expect(target.getBoundingClientRect().right).toBeLessThanOrEqual(visibleRight())
+
+    const before = scrollPosition()
     await userEvent.keyboard('{Enter}')
-    await expect.element(page.getByRole('dialog')).toBeVisible()
-    const scroller = host.querySelector<HTMLElement>('[data-testid="timeline-scroller"]')!
-    // Far enough that the entry is out of sight: focus must not pull the track back to it.
-    act(() => void (scroller.scrollLeft += 2000))
-    const at = scroller.scrollLeft
+    await staysOpenInPlace(before)
+
+    await userEvent.wheel(page.getByTestId('lane-headers'), { delta: { x: -2000 } })
     await expect.element(page.getByRole('dialog')).not.toBeInTheDocument()
-    expect(document.activeElement).toBe(entryEl())
-    expect(scroller.scrollLeft).toBe(at)
+    expect(document.activeElement).toBe(target)
+    expect(scroller().scrollLeft).toBeLessThan(before[0])
+    expect(target.getBoundingClientRect().left).toBeGreaterThan(visibleRight())
   })
 
   it('a block resolved and hidden by review mode closes its popover and moves focus to its nearest neighbour', async () => {
