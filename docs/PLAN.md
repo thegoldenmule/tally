@@ -444,7 +444,7 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
    The result is a non-overlapping Claude attention timeline, or weighted coverage for `split_even`.
 3. **Subtract** `system.suspended` intervals.
 4. **Meetings.** Qualifying occurrences are busy and accepted (tentative only if `count_tentative`). Excluded: all-day, declined, transparent/free. After mapping and subtracting entries and gap marks, apply `conflicts.prefer_client` (default on) to the meeting and its attributed coding attention. A client key is a billable (project, task, billable) key whose project belongs to a catalog client. A mapped key is internal if it is non-billable or has no catalog client.
-   - A contest includes counted occurrences that overlap in available time. If any claim is unmapped or two distinct client keys compete, the whole contest follows ordinary meeting precedence, with its original conflict range, candidates and ID. Persisted Ignores still apply.
+   - A contest includes counted occurrences that overlap in available time. All occurrences must share a meeting key. An internal meeting needs remaining coding attention on exactly one client key. Any internal coding must match the meeting key. For a client meeting, all remaining coding must map to one internal key. Every other contest follows ordinary meeting precedence, with its original conflict range, candidates and ID. Persisted Ignores still apply.
    - With one client key and mapped internal work, a client meeting keeps its available time. An internal meeting yields the union of the client's attention intervals and keeps the rest. Concurrent client turns count each instant once, including under `split_even`. Where several internal meetings cover the same remaining instant, the first occurrence in canonical order supplies its evidence. A settled contest produces no multitasking card. Turning the preference off uses ordinary meeting precedence throughout.
 
    For ordinary overlaps with coding attention, `meeting_precedence` applies:
@@ -468,7 +468,7 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
 10. **Conflicts:**
     - `multitasking`: prompting during a meeting.
     - `overlap`: user entries overlapping each other.
-    - `fragmented`: three or more keys competing inside one cell.
+    - `fragmented`: three or more keys competing inside one original grid cell, scored before client precedence splits proposal time.
     - `unattended_cap`: a turn was capped by `max_unattended_turn`.
     - `needs_project`.
     - `meeting_unmapped`.

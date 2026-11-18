@@ -168,7 +168,17 @@ func (r *run) buildConflicts(ordinary *run) {
 	r.drafts = r.drafts[:0]
 	r.multitasking(ordinary)
 	r.overlaps()
-	r.fragmented()
+	if ordinary == r {
+		r.fragmented()
+	} else {
+		// Settlement splits proposal cells. Keep the original grid's
+		// fragmented cards and link them to the visible proposals below.
+		for _, d := range ordinary.drafts {
+			if d.c.Kind == model.ConflictFragmented {
+				r.drafts = append(r.drafts, d)
+			}
+		}
+	}
 	r.unattended()
 	r.needsProject()
 	r.meetingUnmapped()
