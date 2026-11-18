@@ -217,7 +217,7 @@ Each calendar shows its sync status and has **Sync now**, **Rename** and **Remov
 
 Repos appear when Claude Code or Codex is used in them. Each has an **Ignore** switch: an ignored repo is not scanned for commits. (Its Claude and Codex activity is still captured; map or leave it with rules.)
 
-Each discovered worktree has its own row and commit scan, using its own Git email. For a turn folded into its parent’s lane, tally tries the checkout’s rules first and falls back to the parent’s repo rules. Directory rules use the actual working directory. “Remember this” drafts a repo rule for the parent.
+Each discovered worktree has its own row, ignore setting and commit scan, using its own Git email. Folding matches the recorded spelling of the parent path and `.claude/worktrees`, including case. Windows paths can use either slash. Checkout names beginning with `~` keep their own lane. For a turn folded into its parent’s lane, tally tries the checkout’s rules first and falls back to the parent’s repo rules. Directory rules use the actual working directory. “Remember this” drafts a repo rule for the parent.
 
 ### Identity emails
 

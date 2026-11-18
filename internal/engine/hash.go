@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/thegoldenmule/tally/internal/intervals"
 	"github.com/thegoldenmule/tally/internal/model"
 )
 
@@ -18,11 +19,12 @@ import (
 // [Propose]. It is order-independent like Propose: the inputs are put into
 // canonical order first.
 func InputsHash(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Settings) string {
-	if tz == nil {
-		tz = time.UTC
+	r := newRun(day, tz, in, s)
+	if len(r.parents) > 0 {
+		r.indexSessions()
+		r.timeTurns()
 	}
-	in = canonical(in)
-	return inputsHash(day, tz.String(), in, s, worktreeParents(in))
+	return r.inputsHash()
 }
 
 // hashedSettings is model.Settings as the inputs hash sees it: without
@@ -45,17 +47,18 @@ type hashedSettings struct {
 // version, day, zone, settings (as JSON) and every field of the canonical
 // inputs, as 32 lowercase hex characters. TestHasherCoversInputs fails when
 // a model type gains a field this encoder does not write.
-func inputsHash(day model.LocalDate, tz string, in model.Inputs, s model.Settings, parents map[string]model.Repo) string {
+func (r *run) inputsHash() string {
+	in := r.in
 	w := &hasher{h: sha256.New(), buf: make([]byte, 0, 16<<10)}
 	w.str("tally/inputs/v1")
 	w.int(Version)
-	w.str(day.String())
-	w.str(tz)
-	settings, _ := json.Marshal(hashedSettings{Settings: s}) // a few hundred bytes; cannot fail
+	w.str(r.day.String())
+	w.str(r.loc.String())
+	settings, _ := json.Marshal(hashedSettings{Settings: r.s}) // a few hundred bytes; cannot fail
 	w.str(string(settings))
 
 	w.int(len(in.Turns))
-	for _, t := range in.Turns {
+	for i, t := range in.Turns {
 		w.str(t.SessionID, t.PromptID)
 		w.time(t.PromptAt)
 		w.timep(t.EndedAt)
@@ -63,11 +66,17 @@ func inputsHash(day model.LocalDate, tz string, in model.Inputs, s model.Setting
 		w.time(t.LastHeartbeatAt)
 		w.bool(t.Attended)
 		w.int(len(t.Segments))
-		for _, sg := range t.Segments {
+		for j, sg := range t.Segments {
 			w.time(sg.At)
 			w.str(sg.Cwd, sg.RepoID, sg.RepoRoot, sg.Branch)
-			if parent, ok := parents[sg.RepoRoot]; ok {
-				w.str("worktree-lane", parent.ID)
+			// Only tag folded time on this day. Padded inputs otherwise keep
+			// their original encoding, including when a turn changes checkout.
+			if parent, ok := r.parents[sg.RepoRoot]; ok && !r.repos[sg.RepoID].Ignored {
+				ti := &r.turns[i]
+				if intervals.Overlaps(ti.segmentInterval(j, ti.own), r.bounds) ||
+					intervals.Overlaps(ti.segmentInterval(j, ti.engaged), r.bounds) {
+					w.str("worktree-lane", parent.ID)
+				}
 			}
 		}
 		w.strs(t.FilePaths)

@@ -14,7 +14,7 @@ func TestAgentWorktreeOwnership(t *testing.T) {
 	const checkout = `C:\src\app\.claude\worktrees\agent-x`
 	id := model.RepoIDForRoot(root)
 	parent := stopTurn("parent", "p1", root, "09:00:00", "09:30:00")
-	parent.Segments[0].RepoRoot = `c:\SRC\app`
+	parent.Segments[0].RepoRoot = `C:\src\app`
 	agent := stopTurn("agent", "p2", checkout, "09:10:00", "09:25:00")
 	agent.Agent = model.AgentCodex
 	agent.Segments[0].Cwd = cwd
@@ -58,6 +58,11 @@ func TestAgentWorktreeOwnership(t *testing.T) {
 	if len(dm.Lanes.Agents) != 1 || dm.Lanes.Agents[0].Blocks[0].Key.ProjectID != "glob" {
 		t.Fatalf("checkout-relative glob with parent repo scope: %+v", dm.Lanes.Agents)
 	}
+	in.Turns[0].FilePaths = []string{`pkg\file.go`}
+	dm = Propose(reviewDay, time.UTC, in, s)
+	if got := dm.Lanes.Agents[0].Blocks[0].Key.ProjectID; got != "glob" {
+		t.Fatalf("relative Windows file path mapped to %q", got)
+	}
 	// A checkout-specific repo rule wins before even a higher-priority parent rule.
 	in.Rules = append(in.Rules, rule("checkout", 50, model.MatchRepo, agent.Segments[0].RepoID, "checkout", ""))
 	dm = Propose(reviewDay, time.UTC, in, s)
@@ -69,9 +74,61 @@ func TestAgentWorktreeOwnership(t *testing.T) {
 	if got := dm.Lanes.Agents[0].Blocks[0].Key.ProjectID; got != "dir" {
 		t.Fatalf("checkout directory rule: got %s", got)
 	}
-	in.Repos = []model.Repo{{ID: id, Root: root, Ignored: true}}
-	if dm = Propose(reviewDay, time.UTC, in, s); len(dm.Lanes.Agents) != 0 {
-		t.Fatalf("ignored parent still has activity: %+v", dm.Lanes.Agents)
+}
+
+func TestWorktreeIgnoreUsesRecordedRepo(t *testing.T) {
+	turn := stopTurn("s", "p", worktreeRoot, "09:00:00", "10:00:00")
+	childID := turn.Segments[0].RepoID
+	in := model.Inputs{Turns: []model.Turn{turn},
+		Repos: []model.Repo{{ID: "parent", Root: apiRoot, Ignored: true}, {ID: childID, Root: worktreeRoot}},
+		Rules: []model.Rule{rule("checkout", 100, model.MatchRepo, childID, "project", "")}}
+	s := reviewSettings()
+	s.LeadIn, s.TailAfterStop = 0, 0
+	dm := Propose(reviewDay, time.UTC, in, s)
+	if len(dm.Proposals) != 1 || dm.Proposals[0].Key.ProjectID != "project" ||
+		!dm.Proposals[0].Start.Equal(at("09:00:00")) || !dm.Proposals[0].End.Equal(at("10:00:00")) {
+		t.Fatalf("unignored checkout should retain its hour: %+v", dm.Proposals)
+	}
+	if len(dm.Lanes.Agents) != 1 || dm.Lanes.Agents[0].Key != "parent" || len(dm.Lanes.Agents[0].Blocks) != 2 {
+		t.Fatalf("missing checkout turn or attention: %+v", dm.Lanes.Agents)
+	}
+	in.Repos[0].Ignored, in.Repos[1].Ignored = false, true
+	dm = Propose(reviewDay, time.UTC, in, s)
+	if len(dm.Proposals) != 0 || len(dm.Lanes.Agents) != 0 {
+		t.Fatal("ignored checkout contributed activity")
+	}
+}
+
+func TestWorktreeHashUsesLocalDaySegment(t *testing.T) {
+	// Midnight in this zone falls at 06:00 UTC. The loader may include turns on either side.
+	loc := time.FixedZone("UTC-6", -6*60*60)
+	in := model.Inputs{Repos: []model.Repo{{ID: "parent", Root: apiRoot}}}
+	s := reviewSettings()
+	s.LeadIn, s.TailAfterStop = 0, 0
+	// Hashes from main (60ce4c3) for the same padded inputs.
+	for _, tc := range []struct {
+		name, stop, switchRoot, mainHash string
+		fold                             bool
+	}{
+		{"ended at 23:50", "05:50:00", "", "19ca54bb9c1daac3fc19c20903bf1840", false},
+		{"touches midnight", "06:00:00", "", "1f263c8bd32cfa50f3065dd24e529c1e", false},
+		{"changes to parent at midnight", "06:05:00", "06:00:00", "f7d751be1e7ba31263cbf3b34ae66c02", false},
+		{"checkout crosses midnight", "06:05:00", "", "364db9b450cade28b776e9f19ec02262", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			turn := stopTurn("s", "p", worktreeRoot, "05:45:00", tc.stop)
+			if tc.switchRoot != "" {
+				turn.Segments = append(turn.Segments, model.TurnSegment{At: at(tc.switchRoot), RepoRoot: apiRoot, RepoID: "parent"})
+			}
+			in.Turns = []model.Turn{turn}
+			got := InputsHash(reviewDay, loc, in, s)
+			if (got != tc.mainHash) != tc.fold {
+				t.Errorf("hash %s, main encoding %s, want fold %v", got, tc.mainHash, tc.fold)
+			}
+			if dm := Propose(reviewDay, loc, in, s); dm.InputsHash != got {
+				t.Errorf("proposal hash %s, cache hash %s", dm.InputsHash, got)
+			}
+		})
 	}
 }
 
@@ -125,6 +182,13 @@ func TestHistoricalWorktreeCommits(t *testing.T) {
 	if !slices.Equal(refs, want) {
 		t.Fatalf("proposal commit refs %v, want %v", refs, want)
 	}
+	// Activity in the parent or another checkout does not fold this checkout's SHA.
+	for _, root := range []string{apiRoot, apiRoot + "/.claude/worktrees/sibling"} {
+		in.Turns = []model.Turn{stopTurn("s", "p", root, "09:00:00", "10:00:00")}
+		if got := Propose(reviewDay, time.UTC, in, reviewSettings()).Lanes.Commits; len(got) != len(in.Commits) {
+			t.Errorf("activity only in %s lost a marker: %+v", root, got)
+		}
+	}
 	in.Turns = nil
 	if got := Propose(reviewDay, time.UTC, in, reviewSettings()).Lanes.Commits; len(got) != len(in.Commits) {
 		t.Fatalf("markers without a folded lane: %+v", got)
@@ -155,10 +219,16 @@ func TestFoldOnlyRecordedCheckoutRoot(t *testing.T) {
 		{"drive relative", "C:repo/.claude/worktrees/x", "C:repo", false},
 		{"posix marker case", "/repo/.Claude/worktrees/x", "/repo", false},
 		{"posix parent case", wt, "/Repo", false},
-		{"drive", `c:\SRC\App\.CLAUDE\Worktrees\Agent`, "C:/src/app", true},
-		{"unc", `\\SERVER\Share\App\.Claude\WORKTREES\X`, "//server/share/app", true},
+		{"drive", `C:\src\App\.claude\worktrees\Agent`, "C:/src/App", true},
+		{"drive case", `c:\src\App\.claude\worktrees\Agent`, "C:/src/App", false},
+		{"drive parent case", `C:\SRC\App\.claude\worktrees\Agent`, "C:/src/App", false},
+		{"drive marker case", `C:\src\App\.CLAUDE\worktrees\Agent`, "C:/src/App", false},
+		{"unc", `\\SERVER\Share\App\.claude\worktrees\X`, "//SERVER/Share/App", true},
+		{"unc case", `\\SERVER\Share\App\.claude\worktrees\X`, "//server/Share/App", false},
 		{"filesystem root", "/.claude/worktrees/x", "/", true},
-		{"drive root", "c:/.Claude/Worktrees/X", `C:\`, true},
+		{"drive root", "C:/.claude/worktrees/X", `C:\`, true},
+		{"tilde name", "/repo/.claude/worktrees/~", "/repo", false},
+		{"tilde-prefixed name", "/repo/.claude/worktrees/~user", "/repo", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			turn := stopTurn("s", "p", tc.root, "09:00:00", "09:15:00")
@@ -214,5 +284,26 @@ func TestFoldedBlocksKeepCheckoutChangesOnSameBranch(t *testing.T) {
 		if !slices.Equal(paths, []string{a, b}) {
 			t.Errorf("%s paths %v", kind, paths)
 		}
+	}
+}
+
+func TestCaseDistinctCatalogParents(t *testing.T) {
+	const root = `C:\Src\App`
+	in := model.Inputs{Turns: []model.Turn{stopTurn("s", "p", root+`\.claude\worktrees\x`, "09:00:00", "10:00:00")},
+		Repos: []model.Repo{{ID: "a", Root: "C:/Src/App"}, {ID: "z", Root: "C:/src/App"}}}
+	dm := Propose(reviewDay, time.UTC, in, reviewSettings())
+	if got := dm.Lanes.Agents[0].Key; got != "a" {
+		t.Errorf("folded into %s, want the exact parent a", got)
+	}
+}
+
+func TestRecordedWindowsRulePaths(t *testing.T) {
+	turn := stopTurn("s", "p", `\\HOST\share\App`, "09:00:00", "10:00:00")
+	in := model.Inputs{Turns: []model.Turn{turn}, Rules: []model.Rule{
+		rule("single-slash", 200, model.MatchDir, "/HOST/share/App", "posix", ""),
+		rule("dir", 100, model.MatchDir, "//HOST/share/App", "unc", "")}}
+	dm := Propose(reviewDay, time.UTC, in, reviewSettings())
+	if got := dm.Lanes.Agents[0].Blocks[0].Key.ProjectID; got != "unc" {
+		t.Errorf("recorded UNC directory mapped to %q", got)
 	}
 }
