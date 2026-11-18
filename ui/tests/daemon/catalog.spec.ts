@@ -60,9 +60,10 @@ test('project, rule, week, approve and export on the real daemon', async ({ page
   await page.goto(`/#/day/${DATE}`)
   // (A click on a suggestion accepts it, which is WP H's command; a Claude turn just selects.)
   await page.getByRole('group', { name: 'Claude activity in acme-api', exact: true }).getByRole('button').first().click()
-  await page.getByTestId('project-picker').click()
+  const details = page.getByTestId('block-popover')
+  await details.getByTestId('project-picker').click()
   await page.getByRole('option', { name: NAME }).click()
-  await page.getByRole('button', { name: 'Remember this' }).click()
+  await details.getByRole('button', { name: 'Remember this' }).click()
   // WP L: a dialog shows the rule (a repo match at the default priority) before creating it.
   const remember = page.getByTestId('remember-dialog')
   await expect(remember.getByLabel('When the evidence is')).toHaveValue('repo')

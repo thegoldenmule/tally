@@ -58,12 +58,6 @@ async function openDay(page: Page, date: string) {
 
 const block = (page: Page, id: string) => page.locator(`[data-block-id="entry:${id}"]`)
 
-async function select(page: Page, id: string, modifiers: 'Shift'[] = []) {
-  const el = block(page, id)
-  const box = (await el.boundingBox())!
-  await el.click({ position: { x: 6, y: box.height / 2 }, modifiers })
-}
-
 test.beforeEach(async ({ page }) => {
   await signIn(page)
 })
@@ -104,7 +98,7 @@ test('click-drag on the empty timesheet creates an entry', async ({ page }, test
   await page.mouse.move(await xAt(page, `${date}T20:50:00Z`), y, { steps: 8 })
   await page.mouse.up()
   await expect.poll(() => ranges(page, date)).toEqual([`${date}T20:00:00Z/${date}T21:00:00Z`])
-  await expect(page.getByTestId('project-picker')).toBeFocused()
+  await expect(page.getByTestId('block-popover').getByTestId('project-picker')).toBeFocused()
 })
 
 test('S splits, M merges, and undo/redo replay them on the server', async ({ page }, testInfo) => {
@@ -112,7 +106,7 @@ test('S splits, M merges, and undo/redo replay them on the server', async ({ pag
   await freshDay(page, date) // repeatable: earlier runs left entries here
   const e = await createEntry(page, `${date}T15:00:00Z`, `${date}T17:00:00Z`) // 09:00–11:00
   await openDay(page, date)
-  await select(page, e.id)
+  await block(page, e.id).focus()
   await page.keyboard.press('s')
   const split = [`${date}T15:00:00Z/${date}T16:00:00Z`, `${date}T16:00:00Z/${date}T17:00:00Z`]
   await expect.poll(() => ranges(page, date)).toEqual(split)
@@ -152,7 +146,7 @@ test('S, M and D pressed before any reply arrives all reach the server, one undo
   const whole = `${date}T15:00:00Z/${date}T17:00:00Z`
   const halves = [`${date}T15:00:00Z/${date}T16:00:00Z`, `${date}T16:00:00Z/${date}T17:00:00Z`]
   const copy = `${date}T17:00:00Z/${date}T19:00:00Z`
-  await select(page, e.id)
+  await block(page, e.id).focus()
   await page.keyboard.press('s')
   await page.keyboard.press('m')
   await page.keyboard.press('d')
@@ -179,8 +173,10 @@ test('deleting two entries is one undo step', async ({ page }, testInfo) => {
   const a = await createEntry(page, `${date}T15:00:00Z`, `${date}T16:00:00Z`)
   const b = await createEntry(page, `${date}T17:00:00Z`, `${date}T18:00:00Z`)
   await openDay(page, date)
-  await select(page, a.id)
-  await select(page, b.id, ['Shift'])
+  await block(page, a.id).focus()
+  await page.keyboard.press('Shift+Space')
+  await block(page, b.id).focus()
+  await page.keyboard.press('Shift+Space')
   await page.keyboard.press('Delete')
   await expect.poll(() => ranges(page, date)).toEqual([])
   await page.keyboard.press('ControlOrMeta+z')
@@ -201,9 +197,8 @@ test('accepting a suggestion creates an entry, and undo brings the suggestion ba
   const before = await day(page, date)
   const p = before.proposals[0]
   await openDay(page, date)
-  // Blocks carry no buttons: select the suggestion and press A.
   await page.getByRole('button', { name: /^Suggested: / }).first().click()
-  await page.keyboard.press('a')
+  await page.getByTestId('block-popover').getByRole('button', { name: 'Accept', exact: true }).click()
   await expect
     .poll(async () => (await day(page, date)).entries.filter((e) => e.origin === 'proposal').map((e) => `${e.start}/${e.end}`))
     .toEqual([`${p.start}/${p.end}`])

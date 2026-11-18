@@ -30,10 +30,10 @@ test.describe('fixture day', () => {
   })
 
   test('a typed time without am/pm keeps the am or pm of its field; retyping the same time saves nothing', async ({ page }) => {
-    const panel = page.getByRole('complementary', { name: 'Selection' })
+    const details = page.getByTestId('block-popover')
     await clickBlock(page, 'entry:01M6F4DGR04RE2FNA6Z78Y6YCF')
-    const start = panel.getByLabel('Start', { exact: true })
-    const end = panel.getByLabel('End', { exact: true })
+    const start = details.getByLabel('Start', { exact: true })
+    const end = details.getByLabel('End', { exact: true })
     await expect(start).toHaveValue('1:00 pm')
 
     // The same time spelled another way: no save, no undo step, no announcement.
@@ -47,13 +47,13 @@ test.describe('fixture day', () => {
     await end.fill('2:30')
     await end.press('Enter')
     await expectServerEntry(page, '2026-11-02T19:00:00Z', '2026-11-02T20:30:00Z')
-    await expect(panel.getByLabel('End', { exact: true })).toHaveValue('2:30 pm')
+    await expect(details.getByLabel('End', { exact: true })).toHaveValue('2:30 pm')
 
     // Across noon, the reading nearer the time in the field wins: 11:45 over 1:00 pm is 11:45 am
     // (11:45 pm would also follow an 11 am start), and 11:30 over 12:00 pm is 11:30 am.
     const set = async (field: 'Start' | 'End', text: string, start: string, end: string) => {
-      await panel.getByLabel(field, { exact: true }).fill(text)
-      await panel.getByLabel(field, { exact: true }).press('Enter')
+      await details.getByLabel(field, { exact: true }).fill(text)
+      await details.getByLabel(field, { exact: true }).press('Enter')
       await expectServerEntry(page, start, end)
     }
     await set('Start', '11am', '2026-11-02T17:00:00Z', '2026-11-02T20:30:00Z')
@@ -64,13 +64,14 @@ test.describe('fixture day', () => {
     await set('Start', '11:30', '2026-11-02T17:30:00Z', '2026-11-02T19:00:00Z')
 
     // On a morning entry (the 10:15–11:00 am suggestion, accepted), 2:30 is 2:30 am.
-    await clickBlock(page, 'proposal:p-3')
+    await page.keyboard.press('Escape')
+    await page.locator('[data-block-id="proposal:p-3"]').focus()
     await page.keyboard.press('a')
     await expectServerEntry(page, '2026-11-02T16:15:00Z', '2026-11-02T17:00:00Z')
     await page.locator('[data-kind="entry"][aria-label*="10:15–11:00 am"]').click({ position: { x: 4, y: 4 } })
-    await expect(panel.getByLabel('Start', { exact: true })).toHaveValue('10:15 am')
-    await panel.getByLabel('Start', { exact: true }).fill('2:30')
-    await panel.getByLabel('Start', { exact: true }).press('Enter')
+    await expect(details.getByLabel('Start', { exact: true })).toHaveValue('10:15 am')
+    await details.getByLabel('Start', { exact: true }).fill('2:30')
+    await details.getByLabel('Start', { exact: true }).press('Enter')
     await expectServerEntry(page, '2026-11-02T08:30:00Z', '2026-11-02T17:00:00Z')
   })
 
@@ -93,14 +94,14 @@ test.describe('fixture day', () => {
   test('two quick Cmd/Ctrl+Z undo two edits in order, and redo replays them', async ({ page }) => {
     // Slow replies so each grab starts, and each undo is pressed, while earlier writes are in flight.
     await page.evaluate(() => (window.__tallyMock!.db.latencyMs = 300))
-    await fixtureEntry(page).click()
-    await page.keyboard.press('Enter')
+    await fixtureEntry(page).focus()
+    await page.keyboard.press('Shift+Enter')
     await page.keyboard.press('ArrowRight')
     const firstWrite = page.waitForResponse((r) => r.request().method() !== 'GET' && new URL(r.url()).pathname.startsWith('/api/'))
     await page.keyboard.press('Enter')
     // Grab again while the first write is in flight, and drop only after it has returned: the
     // version seen at grab time predates our own write, which must not count as a conflict.
-    await page.keyboard.press('Enter')
+    await page.keyboard.press('Shift+Enter')
     await firstWrite
     await expectServerEntry(page, '2026-11-02T19:15:00Z', '2026-11-02T20:15:00Z')
     await page.keyboard.press('ArrowRight')
@@ -117,10 +118,11 @@ test.describe('fixture day', () => {
   })
 
   test('a multi-delete is one undo step', async ({ page }) => {
-    await clickBlock(page, 'proposal:p-1')
+    await page.locator('[data-block-id="proposal:p-1"]').focus()
     await page.keyboard.press('a')
     await expect(entryBlocks(page)).toHaveCount(2)
     await fixtureEntry(page).click()
+    await page.keyboard.press('Escape')
     await entryBlocks(page).first().click({ modifiers: ['Shift'] })
     await page.keyboard.press('Delete')
     await expect.poll(async () => (await serverEntries(page)).length).toBe(0)
@@ -135,22 +137,22 @@ test.describe('typed times on DST days', () => {
     await page.locator('[role=group][data-lane-id="timesheet"]').focus()
     await page.keyboard.press('n')
     await expectServerEntry(page, '2026-11-01T05:00:00Z', '2026-11-01T05:15:00Z', '2026-11-01')
-    const panel = page.getByRole('complementary', { name: 'Selection' })
-    const end = panel.getByLabel('End', { exact: true })
+    const details = page.getByTestId('block-popover')
+    const end = details.getByLabel('End', { exact: true })
     await end.fill('12 am')
     await end.press('Enter')
     await expectServerEntry(page, '2026-11-01T05:00:00Z', '2026-11-02T06:00:00Z', '2026-11-01')
-    await expect(panel.getByLabel('End', { exact: true })).toHaveValue('12:00 am')
+    await expect(details.getByLabel('End', { exact: true })).toHaveValue('12:00 am')
 
-    const start = panel.getByLabel('Start', { exact: true })
+    const start = details.getByLabel('Start', { exact: true })
     await start.fill('1:30')
     await start.press('Enter')
     await expectServerEntry(page, '2026-11-01T06:30:00Z', '2026-11-02T06:00:00Z', '2026-11-01')
-    await panel.getByLabel('Start occurrence').selectOption({ label: 'CST' })
+    await details.getByLabel('Start occurrence').selectOption({ label: 'CST' })
     await expectServerEntry(page, '2026-11-01T07:30:00Z', '2026-11-02T06:00:00Z', '2026-11-01')
     await expect(page.locator('[data-kind="entry"]')).toHaveAttribute('aria-label', /^No project, 1:30 am CST–12:00 am/)
     await expect(start).toHaveValue('1:30 am')
-    await expect(panel.getByLabel('Start occurrence')).toHaveValue('1')
+    await expect(details.getByLabel('Start occurrence')).toHaveValue('1')
 
     // 24-hour input still works: 24:00 is the end of the day too.
     await end.fill('23:00')
@@ -179,7 +181,7 @@ test.describe('typed times on DST days', () => {
     await openDay(page, '2026-03-08')
     await page.locator('[role=group][data-lane-id="timesheet"]').focus()
     await page.keyboard.press('n')
-    const start = page.getByRole('complementary', { name: 'Selection' }).getByLabel('Start', { exact: true })
+    const start = page.getByTestId('block-popover').getByLabel('Start', { exact: true })
     await start.fill('2:30')
     await start.press('Enter')
     await expect(page.getByText('That time does not exist on this day')).toBeVisible()
