@@ -254,8 +254,8 @@ func (r *run) multitasking() {
 			refs := sortedKeys(cl.refs)
 			sessions = append(sessions, sortedKeys(cl.sessions)...)
 			key := r.keys[cl.key]
-			id := candidateID(model.ConflictMultitasking, key, string(model.EvidenceTurn), cl.ruleID, cl.root, cl.branch)
-			cands = append(cands, model.ConflictCandidate{CandidateID: id, Key: key, RuleID: cl.ruleID, Source: model.EvidenceTurn,
+			id := candidateID(model.ConflictMultitasking, key, string(model.EvidenceTurn), cl.m.ruleID, cl.m.root, cl.m.branch)
+			cands = append(cands, model.ConflictCandidate{CandidateID: id, Key: key, RuleID: cl.m.ruleID, Source: model.EvidenceTurn,
 				Refs: refs, Seconds: secondsOf(cl.units), Label: cl.label})
 		}
 		sortCandidates(cands[1:])

@@ -107,29 +107,46 @@ func TestWorktreeMultitaskingCandidateIdentity(t *testing.T) {
 		seg := turn.Segments[0]
 		in.WorktreeLinks = append(in.WorktreeLinks, model.WorktreeLink{MainRepoID: parent, MainRoot: apiRoot, WorktreeRepoID: seg.RepoID, CheckoutRoot: seg.RepoRoot, From: at("08:00:00")})
 	}
-	check := func(branch string) {
+	type wantClaim struct {
+		root, branch string
+		seconds      int64
+		refs         []string
+	}
+	check := func(wants ...wantClaim) {
 		t.Helper()
 		for _, c := range Propose(reviewDay, time.UTC, in, s).Conflicts {
 			if c.Kind != model.ConflictMultitasking {
 				continue
 			}
-			if len(c.Candidates) != 2 {
-				t.Fatalf("expected one coding candidate: %+v", c.Candidates)
+			if len(c.Candidates) != 1+len(wants) || c.Candidates[0].Source != model.EvidenceMeeting {
+				t.Fatalf("expected meeting and %d coding candidates: %+v", len(wants), c.Candidates)
 			}
-			coding := c.Candidates[1]
-			want := candidateID(c.Kind, coding.Key, string(model.EvidenceTurn), "", cleanSlash(apiRoot), branch)
-			if coding.Seconds != 900 || len(coding.Refs) != 3 || coding.CandidateID != want {
-				t.Fatalf("merged candidate %+v", coding)
+			for _, want := range wants {
+				id := candidateID(c.Kind, model.ProjectKey{}, string(model.EvidenceTurn), "", cleanSlash(want.root), want.branch)
+				if !slices.ContainsFunc(c.Candidates[1:], func(got model.ConflictCandidate) bool {
+					return got.CandidateID == id && got.Seconds == want.seconds && slices.Equal(got.Refs, sortedSet(want.refs))
+				}) {
+					t.Fatalf("missing claim %+v in %+v", want, c.Candidates)
+				}
 			}
 			return
 		}
 		t.Fatal("no multitasking conflict")
 	}
-	check("")
+	mainRef, nestedRef, externalRef := apiRoot+"/p", apiNested+"/p", apiExternal+"/p"
+	check(wantClaim{apiRoot, "main", 300, []string{mainRef}},
+		wantClaim{apiRoot, "nested", 300, []string{nestedRef}},
+		wantClaim{apiRoot, "external", 300, []string{externalRef}})
 	for i := range in.Turns {
 		in.Turns[i].Segments[0].Branch = "main"
 	}
-	check("main")
+	check(wantClaim{apiRoot, "main", 900, []string{mainRef, nestedRef, externalRef}})
+
+	// Only the middle minute of the nested checkout's turn is linked.
+	until := at("09:08:00")
+	in.WorktreeLinks[0].From, in.WorktreeLinks[0].Until = at("09:07:00"), &until
+	check(wantClaim{apiRoot, "main", 660, []string{mainRef, nestedRef, externalRef}},
+		wantClaim{apiNested, "main", 240, []string{nestedRef}})
 }
 
 func TestDayHashIgnoresPaddingAndCommitOnlyWorktrees(t *testing.T) {

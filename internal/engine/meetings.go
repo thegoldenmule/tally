@@ -2,9 +2,7 @@ package engine
 
 import (
 	"cmp"
-	"maps"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/thegoldenmule/tally/internal/intervals"
@@ -96,16 +94,11 @@ func (r *run) keyIndex(k model.ProjectKey) int {
 	return len(r.keys) - 1
 }
 
-type claimGroup struct {
-	key          int
-	ruleID, root string
-}
-
-// overlapClaim is coding attention that overlapped a counted meeting before precedence.
+// overlapClaim is coding attention that overlapped a counted meeting,
+// before precedence, per key, rule, repository root and branch.
 type overlapClaim struct {
-	claimGroup
-	branch   string
-	linked   bool
+	key      int
+	m        *mapping
 	refs     map[string]bool
 	sessions map[string]bool
 	label    string
@@ -173,34 +166,33 @@ func (r *run) buildItems() {
 			}
 			p := &r.pieces[r.att[tt.att].piece]
 			for span, link := range r.displaySpans(p.seg.RepoID, ov) {
-				group := claimGroup{key: tt.key, ruleID: tt.m.ruleID, root: tt.m.root}
+				m := tt.m
 				if link != nil {
-					group.root = cleanSlash(r.parentLane(link).RepoRoot)
-					if group.root == "" {
-						group.root = link.MainRepoID
+					// Fold the claim root only for this span. Other spans and
+					// checkout evidence still use the original mapping.
+					folded := *m
+					folded.root = cleanSlash(r.parentLane(link).RepoRoot)
+					if folded.root == "" {
+						folded.root = link.MainRepoID
 					}
+					m = &folded
 				}
 				var c *overlapClaim
 				for _, x := range r.claims[mt.meet] {
-					if x.claimGroup == group && x.branch == tt.m.branch {
+					if x.key == tt.key && x.m.ruleID == m.ruleID && x.m.root == m.root && x.m.branch == m.branch {
 						c = x
 						break
 					}
 				}
 				if c == nil {
-					c = &overlapClaim{claimGroup: group, branch: tt.m.branch, refs: map[string]bool{}, sessions: map[string]bool{}, label: r.itemLabel(tt, link)}
+					c = &overlapClaim{key: tt.key, m: m, refs: map[string]bool{}, sessions: map[string]bool{}, label: r.itemLabel(tt, link)}
 					r.claims[mt.meet] = append(r.claims[mt.meet], c)
 				}
-				c.linked = c.linked || link != nil
 				c.refs[tt.ref] = true
 				c.sessions[p.session] = true
 				c.units += int64(intervals.Len(span)) * tt.w
 			}
 		}
-	}
-
-	for i, claims := range r.claims {
-		r.claims[i] = foldClaims(claims)
 	}
 
 	ivsOf := func(items []item) []intervals.Interval {
@@ -241,41 +233,4 @@ func (r *run) buildItems() {
 func secondsOf(units int64) int64 {
 	den := fullWeight * int64(time.Second)
 	return (units + den/2) / den
-}
-
-// Branches distinguish ordinary checkout claims. When a linked checkout
-// contributes, combine that repository's claims for the same mapping.
-func foldClaims(claims []*overlapClaim) []*overlapClaim {
-	groups := map[claimGroup]*overlapClaim{}
-	for _, c := range claims {
-		if c.linked {
-			groups[c.claimGroup] = nil
-		}
-	}
-	if len(groups) == 0 {
-		return claims
-	}
-	out := claims[:0]
-	for _, c := range claims {
-		dest, folded := groups[c.claimGroup]
-		if !folded {
-			out = append(out, c)
-			continue
-		}
-		if dest == nil {
-			groups[c.claimGroup] = c
-			out = append(out, c)
-			continue
-		}
-		// Keep the ordinary candidate ID when all checkouts share a branch.
-		// A claim spanning branches identifies the repo and mapping alone.
-		if dest.branch != c.branch {
-			dest.label = strings.TrimSuffix(dest.label, " · "+dest.branch)
-			dest.branch = ""
-		}
-		dest.units += c.units
-		maps.Copy(dest.refs, c.refs)
-		maps.Copy(dest.sessions, c.sessions)
-	}
-	return out
 }
