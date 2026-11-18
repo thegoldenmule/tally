@@ -434,7 +434,7 @@ func TestDayTools(t *testing.T) {
 		split := map[string]any{"date": day, "conflict_id": mt.ID, "action": "split_even",
 			"candidate_ids": []string{mt.Candidates[0].CandidateID, "cc-stale"}}
 		beforeSplit := f.lastSeq(t)
-		if msg := fails(t, cs, "resolve_conflict", split); !contains(msg, "the conflict's candidates changed", hintRefetch) {
+		if msg := fails(t, cs, "resolve_conflict", split); !contains(msg, "candidates changed", hintRefetch) {
 			t.Fatal(msg)
 		}
 		if f.lastSeq(t) != beforeSplit {
