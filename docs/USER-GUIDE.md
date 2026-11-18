@@ -142,7 +142,7 @@ The drawer shows **No conflicts** on a clean day and a warning icon beside the c
 | Needs a project | Activity that no rule maps to a project |
 | Meeting without a project | A meeting no rule maps to a project |
 
-Use **Give to** on overlaps and conflicts that list candidates. **Split evenly** needs at least two parties. For conflicts with no parties, use **Ignore** or edit the affected blocks. A resolution takes one undo step. On an approved day, **Ignore** is available. Reopen the day to give or split time. Each **Give to** button selects its own candidate, even when several candidates map to the same project and rule. If the conflict or the selected candidate changed, you’ll see “This conflict changed; here is the latest” and the day refreshes.
+Use **Give to** on overlaps and conflicts that list candidates. **Split evenly** needs at least two parties. For conflicts with no parties, use **Ignore** or edit the affected blocks. A resolution takes one undo step. On an approved day, **Ignore** is available. Reopen the day to give or split time. Each **Give to** button selects its own candidate, even when several candidates map to the same project and rule. If the conflict, the selected candidate, or the set of candidates to split changed, you’ll see “This conflict changed; here is the latest” and the day refreshes.
 
 Live updates and window focus refresh the drawer in the background. Your own edits temporarily pause its actions while they save. If a refresh fails, the drawer keeps showing the last loaded day and displays a short status note.
 
@@ -289,7 +289,7 @@ There are 25 tools in four tiers. As with any MCP tool, Claude Code asks for you
 | `delete_entries` | Delete entries |
 | `fill_gap` | Book part of a gap to a project, or mark it as break, personal, non-billable or unknown |
 | `unmark_gap` | Remove a gap mark |
-| `resolve_conflict` | Give a conflict's time to one party, split it evenly, ignore it or show it again, as the [conflicts drawer](#conflicts-drawer) does. Ignore and show again check the conflict id the same way dismiss does |
+| `resolve_conflict` | Give a conflict's time to one party, split it evenly, ignore it or show it again, as the [conflicts drawer](#conflicts-drawer) does. For Give, copy `candidate_id` from `get_day`, or use `entry_id` for an overlap. Ignore and show again check the conflict id the same way dismiss does |
 | `undo` | Undo one write by its `correlation_id`, or redo it |
 | `export` | Export approved days to a CSV or JSON file in `<data>/exports/`. Claude gets the file's path and counts, not its content |
 

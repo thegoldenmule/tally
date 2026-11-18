@@ -268,7 +268,7 @@
           "label": "Standup"
         },
         {
-          "candidate_id": "cc-5674016e1fd83fc5fd3f2fe11e68d86b",
+          "candidate_id": "cc-40d2bd81227094f75538d81c1ba69d4b",
           "key": {
             "project_id": "prj-acme-api",
             "task_id": "tsk-acme-api-dev",

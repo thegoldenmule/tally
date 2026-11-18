@@ -210,7 +210,7 @@ export interface paths {
         put?: never;
         /**
          * Resolve a conflict: give its time to one party or split it evenly (one correlation id)
-         * @description Give uses entry_id for an overlap and candidate_id for a candidate. A legacy key with an optional rule_id must match exactly one candidate when candidate_id is omitted. A missing conflict returns 409 conflict_gone and a stale or unknown candidate_id returns 409 party_gone. Refetch the day after either response. Ambiguous legacy selectors return 422.
+         * @description Give uses entry_id for an overlap and candidate_id for a candidate. A legacy key with an optional rule_id must match exactly one candidate when candidate_id is omitted. Split evenly requires the displayed candidate_ids for a candidate conflict. A missing conflict returns 409 conflict_gone. A stale candidate_id or changed candidate set returns 409 party_gone. Refetch the day after either response. Ambiguous legacy selectors return 422.
          */
         post: operations["resolveConflict"];
         delete?: never;
@@ -1837,6 +1837,8 @@ export interface components {
         ResolveConflictBody: {
             /** @description give, candidates: the candidate_id from the conflict's current candidates. Takes precedence over key and rule_id. */
             candidate_id?: string;
+            /** @description split_even, candidates: the candidate IDs shown to the user, in any order. Required for candidate conflicts. */
+            candidate_ids?: string[];
             /** @description give, overlap: the entry that gets the time */
             entry_id?: string;
             /** @description give, legacy candidate selector: the candidate key, used when candidate_id is omitted */

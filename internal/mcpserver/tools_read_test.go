@@ -275,6 +275,18 @@ func TestProblemText(t *testing.T) {
 	}
 }
 
+func TestGetDayShapesCandidateID(t *testing.T) {
+	dm := model.DayModel{
+		Conflicts: []model.Conflict{{Candidates: []model.ConflictCandidate{{CandidateID: "cc-checkout"}}}},
+	}
+	sh := shaper{cat: &catalog{}, loc: time.UTC}
+	for _, full := range []bool{false, true} {
+		if got := mustJSON(t, shapeDay(dm, sh, full)); !strings.Contains(got, `"candidate_id":"cc-checkout"`) {
+			t.Errorf("full=%t: missing candidate_id in %s", full, got)
+		}
+	}
+}
+
 // TestUnattendedCapDetail: the engine's unattended_cap detail names the
 // turn's prompt id; summary mode says "A turn" instead, full mode keeps it.
 func TestUnattendedCapDetail(t *testing.T) {

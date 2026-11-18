@@ -409,6 +409,21 @@ func TestDayTools(t *testing.T) {
 			t.Fatalf("give %+v", w)
 		}
 		wrote[writeOut](t, f, cs, "undo", map[string]any{"correlation_id": w.CorrelationID})
+
+		// Pass the ID copied from get_day straight back to resolve_conflict.
+		id := mt.Candidates[1].CandidateID
+		if id == "" {
+			t.Fatal("get_day omitted candidate_id")
+		}
+		w = wrote[writeOut](t, f, cs, "resolve_conflict", map[string]any{"date": day, "conflict_id": mt.ID, "action": "give", "candidate_id": id})
+		if len(w.Entries) != 1 || w.Entries[0].Project.Code != mt.Candidates[1].Project.Code {
+			t.Fatalf("give by candidate_id: %+v", w)
+		}
+		wrote[writeOut](t, f, cs, "undo", map[string]any{"correlation_id": w.CorrelationID})
+		if msg := fails(t, cs, "resolve_conflict", map[string]any{"date": day, "conflict_id": mt.ID, "action": "give", "candidate_id": "cc-stale"}); !contains(msg, "cc-stale", hintRefetch) {
+			t.Fatal(msg)
+		}
+
 		// A candidate that matches none lists the candidates.
 		msg := fails(t, cs, "resolve_conflict", map[string]any{"date": day, "conflict_id": mt.ID, "action": "give",
 			"candidate": map[string]any{"project_id": "ACME-WEB"}})

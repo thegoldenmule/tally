@@ -9,7 +9,7 @@ import type { DayModel, Entry } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { parseInstant } from '@/lib/intervals'
 import { formatRange } from '@/lib/time'
-import type { ConflictParty, ConflictResolution, DayCommands } from '@/timeline/commands'
+import type { DayCommands } from '@/timeline/commands'
 import type { Catalog } from '@/timeline/model'
 import { conflictAgentsText, conflictKindText, conflictParties } from './dayItems'
 
@@ -68,7 +68,6 @@ export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, bus
         {day.conflicts.map((c) => {
           const when = formatRange(parseInstant(c.start), parseInstant(c.end), tz)
           const parties = conflictParties(c, entries, catalog, tz)
-          const resolve = (r: ConflictResolution, party: ConflictParty | undefined, done: string) => after(commands.resolveConflict(c.id, r, party, done))
           const titleId = `${headingId}-${c.id}`
           return (
             <li
@@ -105,7 +104,7 @@ export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, bus
                       variant="outline"
                       isDisabled={readOnly || waiting}
                       aria-label={`Give ${when} to ${p.name}`}
-                      onPress={() => resolve('give', p.party, `${when} given to ${p.name}.`)}
+                      onPress={() => after(commands.resolveConflict(c.id, 'give', p.party, `${when} given to ${p.name}.`))}
                     >
                       Give to {p.name}
                     </Button>
@@ -116,7 +115,9 @@ export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, bus
                       variant="outline"
                       isDisabled={readOnly || waiting}
                       aria-label={`Split ${when} evenly`}
-                      onPress={() => resolve('split_even', undefined, `${when} split evenly.`)}
+                      onPress={() =>
+                        after(commands.resolveConflict(c.id, 'split_even', { candidate_ids: c.candidates.map((p) => p.candidate_id) }, `${when} split evenly.`))
+                      }
                     >
                       Split evenly
                     </Button>
