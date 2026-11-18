@@ -383,7 +383,7 @@ export function Timeline(props: TimelineProps) {
     const col = headerColRef.current
     if (!sc || !col) return undefined
     const r = sc.getBoundingClientRect()
-    let left = col.getBoundingClientRect().right
+    let left = Math.max(0, col.getBoundingClientRect().right, r.left + sc.clientLeft)
     let right = r.left + sc.clientLeft + sc.clientWidth
     for (let el = sc.parentElement; el && el !== document.body; el = el.parentElement) {
       if (getComputedStyle(el).overflowX === 'visible') continue
@@ -417,18 +417,25 @@ export function Timeline(props: TimelineProps) {
     [visibleX],
   )
 
-  /** A keyboard move of the focused block is under way: reveal it when its range next changes. */
-  const followFocus = useRef(false)
+  /** The focused block and its expected range after a keyboard move. */
+  const followFocus = useRef<(Interval & { id: string }) | null>(null)
   /** Whether the last input was the pointer (focus then only scrolls a block that is out of sight). */
   const pointerInput = useRef(false)
   useEffect(() => {
+    const cancelFollow = () => {
+      followFocus.current = null
+    }
     // Runs before the timeline's own key handling, which sets followFocus again for a move.
     const onKey = () => {
       pointerInput.current = false
-      followFocus.current = false
+      cancelFollow()
     }
     window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
+    window.addEventListener('blur', cancelFollow, true)
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('blur', cancelFollow, true)
+    }
   }, [])
 
   const [rawFocusId, setFocusId] = useState<string | null>(null)
@@ -474,7 +481,7 @@ export function Timeline(props: TimelineProps) {
   /** The block last focused, with its lane and start, to focus its nearest neighbour if it vanishes. */
   const lastFocus = useRef<{ id: string; laneId: string; start: Instant } | null>(null)
   /** The disclosure that had focus when its ref detached, before the DOM node was removed. */
-  const detachedDisclosure = useRef<{ button: HTMLButtonElement; laneId: string } | null>(null)
+  const detachedDisclosure = useRef<{ button: HTMLButtonElement; laneId: string; laneIds: string[] } | null>(null)
   const pressRef = useRef<Press | null>(null)
   /** Entry versions when the current press started (sent as expected_version). */
   const pressVersions = useRef<BaseVersions>({})
@@ -605,13 +612,39 @@ export function Timeline(props: TimelineProps) {
     detachedDisclosure.current = null
     // A ref can also detach during a re-render while its button stays in the DOM.
     if (!detached || detached.button.isConnected || document.activeElement !== document.body) return
+    followFocus.current = null
     const index = lanes.findIndex((lane) => lane.id === detached.laneId)
     const lane = lanes[index]
+    const oldIndex = detached.laneIds.indexOf(detached.laneId)
+    const candidates = lane
+      ? lanes.slice(index, index + 2).flatMap((candidate) => candidate.blocks)
+      : [...detached.laneIds.slice(oldIndex + 1), ...detached.laneIds.slice(0, oldIndex).reverse()]
+          .flatMap((id) => lanes.find((candidate) => candidate.id === id)?.blocks ?? [])
+
     const visible = visibleX()
-    const next = lane && visible && lanes.slice(index, index + 2).flatMap((candidate) => candidate.blocks).find((block) => {
-      const rect = blockRefs.current.get(block.id)?.getBoundingClientRect()
-      return rect && rect.right > visible.left && rect.left < visible.right
-    })
+    const sc = scrollerRef.current
+    let next: TLBlock | undefined
+    if (sc && visible && visible.left < visible.right) {
+      const scTop = sc.getBoundingClientRect().top + sc.clientTop
+      let top = Math.max(0, scTop)
+      let bottom = Math.min(scTop + sc.clientHeight, document.documentElement.clientHeight)
+      for (let el = sc.parentElement; el && el !== document.body; el = el.parentElement) {
+        if (getComputedStyle(el).overflowY === 'visible') continue
+        const edge = el.getBoundingClientRect().top + el.clientTop
+        top = Math.max(top, edge)
+        bottom = Math.min(bottom, edge + el.clientHeight)
+      }
+      for (const block of candidates) {
+        const rect = blockRefs.current.get(block.id)?.getBoundingClientRect()
+        if (!rect || rect.right <= visible.left || rect.left >= visible.right) continue
+        // Keep the first horizontal match if every candidate is vertically clipped.
+        next ??= block
+        if (top < bottom && rect.bottom > top && rect.top < bottom) {
+          next = block
+          break
+        }
+      }
+    }
     if (next) {
       focusBlock(next.id, next.laneId, { quiet: true })
     } else {
@@ -834,7 +867,7 @@ export function Timeline(props: TimelineProps) {
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     pointerInput.current = true
-    followFocus.current = false
+    followFocus.current = null
     const target = e.target as HTMLElement
     // A press anywhere on the tracks closes the block popover and goes on to do what it does (a
     // drag starts, a click selects and opens what it hits); on the open block's own block it
@@ -1103,6 +1136,14 @@ export function Timeline(props: TimelineProps) {
     if (!selected.has(b.id)) onSelection({ type: 'set', ids: [b.id] })
   }
 
+  const followKeyboardCommand = (block: TLBlock, range: Interval, run: () => Promise<void>) => {
+    const move = range.start === block.start && range.end === block.end ? null : { id: block.id, ...range }
+    followFocus.current = move
+    void run().finally(() => {
+      if (followFocus.current === move) followFocus.current = null
+    })
+  }
+
   const onBlockKey = (e: KeyboardEvent, b: TLBlock | undefined, laneId: string) => {
     const lane = lanes.find((l) => l.id === laneId)
     if (!lane) return false
@@ -1111,8 +1152,10 @@ export function Timeline(props: TimelineProps) {
     if (grab) {
       const step = (dir: 1 | -1) => {
         const r = e.shiftKey ? stepResize(grab.range, 'end', dir, ctx) : e.altKey ? stepResize(grab.range, 'start', dir, ctx) : stepMove(grab.range, dir, ctx)
-        followFocus.current = true
-        setGrab({ ...grab, range: r })
+        if (r.start !== grab.range.start || r.end !== grab.range.end) {
+          followFocus.current = { id: grab.blockId, ...r }
+          setGrab({ ...grab, range: r })
+        }
         announceGrabRange(r)
       }
       switch (e.key) {
@@ -1171,8 +1214,10 @@ export function Timeline(props: TimelineProps) {
       case 'ArrowRight': {
         const dir = e.key === 'ArrowLeft' ? -1 : 1
         if (multi && !mod && !readOnly) {
-          followFocus.current = true
-          void commands.move(selectedEntryIds, dir * gridMinutes * 60_000, `Moved ${selectedEntryIds.length} entries ${dir < 0 ? 'earlier' : 'later'} by ${gridMinutes} minutes.`)
+          const delta = dir * gridMinutes * 60_000
+          followKeyboardCommand(b, { start: b.start + delta, end: b.end + delta }, () =>
+            commands.move(selectedEntryIds, delta, `Moved ${selectedEntryIds.length} entries ${dir < 0 ? 'earlier' : 'later'} by ${gridMinutes} minutes.`),
+          )
           return true
         }
         const nb = lane.blocks[idx + dir]
@@ -1252,8 +1297,9 @@ export function Timeline(props: TimelineProps) {
       case 'g': {
         const ids = selectedEntryIds.length ? selectedEntryIds : b.kind === 'entry' ? [entryIdOf(b.id)!] : []
         if (ids.length && !readOnly) {
-          followFocus.current = true
-          void commands.snap(ids, gridMinutes, ctx)
+          const id = entryIdOf(b.id)
+          const range = id && ids.some((selectedId) => resolveId(selectedId) === resolveId(id)) ? snapRange(b, ctx) : b
+          followKeyboardCommand(b, range, () => commands.snap(ids, gridMinutes, ctx))
         }
         return true
       }
@@ -1369,17 +1415,20 @@ export function Timeline(props: TimelineProps) {
         ? { blockId: preview.id, range: preview.range, count: 1 }
         : undefined
 
-  // A keyboard move (grab and arrows, arrows on several selected entries, G) can carry the focused
-  // block out of sight: follow it, once, when its range changes. Only those keys set `followFocus`,
-  // so a range changed by anything else (a live span growing, an edit from the CLI) never pulls the
-  // track back from where the user scrolled it. Pointer drags auto-scroll instead.
+  // Follow a keyboard move once the focused block takes on the range requested by the key.
+  // Pointer drags auto-scroll separately.
   const focusBlockNow = focusId ? findBlock(lanes, focusId) : undefined
   const focusRange = focusBlockNow ? rangeOf(focusBlockNow) : undefined
   useLayoutEffect(() => {
-    if (!focusId || !followFocus.current) return
-    followFocus.current = false
-    const el = blockRefs.current.get(focusId)
-    if (el && el === document.activeElement) reveal(el, false)
+    const move = followFocus.current
+    if (!move) return
+    const el = blockRefs.current.get(move.id)
+    if (focusId !== move.id || !el || el !== document.activeElement) {
+      followFocus.current = null
+    } else if (focusRange?.start === move.start && focusRange.end === move.end) {
+      followFocus.current = null
+      reveal(el, false)
+    }
   }, [focusId, focusRange?.start, focusRange?.end, reveal])
 
   /** Scrolls to the nearest block out of sight on one side (an off-screen cue's press). */
@@ -1487,7 +1536,9 @@ export function Timeline(props: TimelineProps) {
                           ref={(button) => {
                             if (!button) return
                             return () => {
-                              if (button === document.activeElement) detachedDisclosure.current = { button, laneId: lane.id }
+                              if (button === document.activeElement) {
+                                detachedDisclosure.current = { button, laneId: lane.id, laneIds: lanes.map((l) => l.id) }
+                              }
                             }
                           }}
                           variant="ghost"
