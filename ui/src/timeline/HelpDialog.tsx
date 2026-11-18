@@ -17,7 +17,7 @@ export const SHORTCUTS: { group: string; items: [string[], string][] }[] = [
       [['Enter'], "Open the block's details (Space too)"],
       [['Esc'], 'Close the details; again: clear the selection'],
       [['Shift', 'Space'], 'Add to or remove from the selection'],
-      [['Enter'], 'With several selected: their counts and actions'],
+      [['Enter'], 'With several selected, including an entry or suggestion: show counts and actions'],
     ],
   },
   {
@@ -62,7 +62,7 @@ export const SHORTCUTS: { group: string; items: [string[], string][] }[] = [
       [['Drag'], 'On empty timesheet space: create an entry'],
       [['Drag'], 'A meeting, turn or suggestion onto the timesheet: create an entry'],
       [['Shift', 'Click'], 'Multi-select; Shift-drag on empty space draws a marquee'],
-      [['Right-click'], 'Split at cursor, merge, duplicate, delete; with several selected, act on all'],
+      [['Right-click'], 'Open the block’s actions or the selection’s entry and suggestion actions'],
     ],
   },
 ]

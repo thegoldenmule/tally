@@ -73,7 +73,7 @@ export interface BlockPopoverApi {
 interface PopState {
   /** The block it belongs to (a temporary entry id resolves to the server's once confirmed). */
   blockId: string
-  /** Opened with Enter or Space on a block of a selection of two or more: the selection's popover. */
+  /** Opened with Enter or Space on a block in a selection with bulk actions. */
   multi: boolean
   /** The part of the block in sight when it opened. */
   at?: ClientBox
@@ -466,6 +466,10 @@ export function Timeline(props: TimelineProps) {
   }, [readOnly, gapPopover])
 
   const selected = useMemo(() => new Set(selection.selected), [selection.selected])
+  const selectedEntryIds = selectedOf(selection, 'entry:')
+  const selectedProposalIds = selectedOf(selection, 'proposal:')
+  const hasBulkSelection = selected.size > 1 && (selectedEntryIds.length > 0 || selectedProposalIds.length > 0)
+  const usesBulkActions = (b: TLBlock) => hasBulkSelection && selected.has(b.id)
   const entryById = useMemo(() => new Map(entries.map((e) => [e.id, e])), [entries])
 
   // A focused block can vanish (deleted, merged, temporary id replaced): treat it as unfocused.
@@ -587,12 +591,12 @@ export function Timeline(props: TimelineProps) {
   // The popover's lifecycle. A new entry's popover shows once the entry is on the timeline.
   // An open popover closes when its block leaves the timeline
   // (deleted, merged away, accepted, or resolved and so hidden in review mode) or, for the
-  // selection's, when fewer than two blocks are left selected.
+  // selection's, when its anchor is no longer selected or its bulk actions no longer apply.
   useLayoutEffect(() => {
     if (!pop) return
     if (popBlock) {
       if (pop.seen) {
-        if (pop.multi && !(selection.selected.length > 1 && selection.selected.some((id) => resolveBlockId(id) === resolveBlockId(popBlock.id)))) {
+        if (pop.multi && !(hasBulkSelection && selection.selected.some((id) => resolveBlockId(id) === resolveBlockId(popBlock.id)))) {
           closePopover(true)
         }
         return
@@ -610,7 +614,7 @@ export function Timeline(props: TimelineProps) {
     popRef.current = null
     setPop(null)
     announce(hidden ? 'Resolved; hidden in review mode.' : 'Closed: the block is no longer on the timeline.', 'polite')
-  }, [pop, popBlock, selection.selected, allLanes, anchorBox, focusBlock, closePopover])
+  }, [pop, popBlock, hasBulkSelection, selection.selected, allLanes, anchorBox, focusBlock, closePopover])
 
   // A focused gap that the quick-fill popover filled (WP L) is replaced by the entry or gap mark
   // that starts where it did: move focus there instead of leaving it on <body>.
@@ -669,8 +673,6 @@ export function Timeline(props: TimelineProps) {
   // ------------------------------------------------------------------------------------------
   // Commands from gestures and keys
 
-  const selectedEntryIds = selectedOf(selection, 'entry:')
-
   /**
    * After a create: select the new entry and open its popover with the project picker focused
    * once the entry is on the timeline.
@@ -704,7 +706,6 @@ export function Timeline(props: TimelineProps) {
         billable: b.key?.billable,
         description: b.kind === 'meeting' ? b.title : undefined,
       })
-      // A span whose time several projects shared (split_even) has no default: the user picks.
       if (id) afterCreate(id)
     },
     [commands, ctx, readOnly, afterCreate],
@@ -955,7 +956,7 @@ export function Timeline(props: TimelineProps) {
   const onContextMenu = (e: React.MouseEvent) => {
     const blockEl = (e.target as HTMLElement).closest<HTMLElement>('[data-block-id]')
     const b = blockEl ? findBlock(lanes, blockEl.dataset.blockId) : undefined
-    if (!b || ((b.kind === 'gap' || b.kind === 'gapmark') && !menuMulti(b).on)) return
+    if (!b || (b.kind === 'gap' && !usesBulkActions(b))) return
     e.preventDefault()
     if (!selected.has(b.id)) onSelection({ type: 'set', ids: [b.id] })
     focusBlock(b.id, b.laneId)
@@ -1015,8 +1016,7 @@ export function Timeline(props: TimelineProps) {
   const deleteSelection = (b: TLBlock) => {
     if (readOnly) return
     if (b.kind === 'proposal') {
-      const ids = selectedOf(selection, 'proposal:')
-      void commands.dismiss(ids.length && selected.has(b.id) ? ids : [proposalIdOf(b.id)!])
+      void commands.dismiss(selectedProposalIds.length && selected.has(b.id) ? selectedProposalIds : [proposalIdOf(b.id)!])
       return
     }
     if (b.kind !== 'entry') return
@@ -1034,8 +1034,8 @@ export function Timeline(props: TimelineProps) {
   }
 
   /**
-   * Enter, Space or a synthesized click on a block: opens its popover (the selection's, when it
-   * is one of two or more selected), or a gap's quick fill.
+   * Enter, Space or a synthesized click on a block: opens its popover, the selection's if it
+   * has bulk actions, or a gap's quick fill.
    */
   const activate = (b: TLBlock) => {
     if (b.kind === 'gap') {
@@ -1045,9 +1045,8 @@ export function Timeline(props: TimelineProps) {
       return
     }
     if (!props.renderBlockPopover) return
-    const multi = selection.selected.length > 1 && selected.has(b.id)
-    if (!multi && !(selection.selected.length === 1 && selected.has(b.id))) onSelection({ type: 'set', ids: [b.id] })
-    openPopover(b, multi)
+    if (!selected.has(b.id)) onSelection({ type: 'set', ids: [b.id] })
+    openPopover(b, usesBulkActions(b))
   }
 
   const onBlockKey = (e: KeyboardEvent, b: TLBlock | undefined, laneId: string) => {
@@ -1193,8 +1192,7 @@ export function Timeline(props: TimelineProps) {
         return true
       case 'a':
         if (b.kind === 'proposal' && !readOnly) {
-          const ids = selectedOf(selection, 'proposal:')
-          void commands.accept(ids.length && selected.has(b.id) ? ids : [proposalIdOf(b.id)!])
+          void commands.accept(selectedProposalIds.length && selected.has(b.id) ? selectedProposalIds : [proposalIdOf(b.id)!])
         }
         return true
       case 'g': {
@@ -1218,7 +1216,7 @@ export function Timeline(props: TimelineProps) {
   }
 
   const openMenuFor = (b: TLBlock) => {
-    if ((b.kind === 'gap' || b.kind === 'gapmark') && !menuMulti(b).on) return
+    if (b.kind === 'gap' && !usesBulkActions(b)) return
     const el = blockRefs.current.get(b.id)
     const r = el?.getBoundingClientRect()
     // At the block's start, or the visible track's left edge when the block starts out of sight.
@@ -1244,34 +1242,28 @@ export function Timeline(props: TimelineProps) {
     },
   })
 
-  /** The selection a context menu on `b` acts on: two or more selected, `b` among them. */
-  const menuMulti = (b: TLBlock) => {
-    const on = selection.selected.length > 1 && selected.has(b.id)
-    return { on, entries: on ? selectedEntryIds : [], proposals: on ? selectedOf(selection, 'proposal:') : [] }
-  }
-
   const onMenuAction = (key: React.Key) => {
     const m = menu
     setMenu(null)
     if (!m) return
     const b = findBlock(lanes, m.blockId)
     if (!b) return
-    const multi = menuMulti(b)
+    const bulk = usesBulkActions(b)
     switch (key) {
       case 'snap-all':
-        if (!readOnly && multi.entries.length) void commands.snap(multi.entries, gridMinutes, ctx)
+        if (!readOnly && bulk && selectedEntryIds.length) void commands.snap(selectedEntryIds, gridMinutes, ctx)
         break
       case 'delete-all':
-        if (!readOnly && multi.entries.length) {
+        if (!readOnly && bulk && selectedEntryIds.length) {
           onSelection({ type: 'clear' })
-          void commands.remove(multi.entries)
+          void commands.remove(selectedEntryIds)
         }
         break
       case 'accept-all':
-        if (!readOnly && multi.proposals.length) void commands.accept(multi.proposals)
+        if (!readOnly && bulk && selectedProposalIds.length) void commands.accept(selectedProposalIds)
         break
       case 'dismiss-all':
-        if (!readOnly && multi.proposals.length) void commands.dismiss(multi.proposals)
+        if (!readOnly && bulk && selectedProposalIds.length) void commands.dismiss(selectedProposalIds)
         break
       case 'split':
         splitBlock(b, m.at)
@@ -1291,6 +1283,9 @@ export function Timeline(props: TimelineProps) {
         break
       case 'create':
         void createFrom(b)
+        break
+      case 'unmark':
+        if (!readOnly && b.kind === 'gapmark') void commands.unmarkGap((b.ref as GapMark).gap_id)
         break
       case 'snap':
         if (!readOnly) void commands.snap(selectedEntryIds.length ? selectedEntryIds : [entryIdOf(b.id)!], gridMinutes, ctx)
@@ -1358,11 +1353,12 @@ export function Timeline(props: TimelineProps) {
 
   const nowPct = pct(now, view)
   const menuBlock = menu ? findBlock(lanes, menu.blockId) : undefined
-  const menuSel = menuBlock ? menuMulti(menuBlock) : undefined
+  const menuBulk = menuBlock && usesBulkActions(menuBlock)
 
   return (
     // Fits any width: the timeline's own scroller is its only horizontal scroller, at either zoom.
     <div ref={rootRef} className="flex min-w-0 flex-col select-none" data-testid="timeline">
+      <span id="tl-selected" className="hidden">Selected.</span>
       <p id="tl-instructions" className="sr-only">
         Arrow keys move between blocks and lanes. Enter or Space opens a block's details; Escape closes them. Shift+Enter
         grabs an entry to move or resize it, Shift+Space adds a block to the selection. S splits, M merges with the next
@@ -1576,39 +1572,39 @@ export function Timeline(props: TimelineProps) {
         className="z-50 min-w-44 rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none"
       >
         <Menu
-          aria-label={menuBlock ? (menuSel?.on ? `Actions for ${selection.selected.length} selected` : `Actions for ${menuBlock.title}`) : 'Actions'}
+          aria-label={menuBlock ? (menuBulk ? `Actions for ${selection.selected.length} selected` : `Actions for ${menuBlock.title}`) : 'Actions'}
           onAction={onMenuAction}
           autoFocus="first"
           className="outline-none"
         >
-          {menuSel?.on && (
+          {menuBulk && (
             <MenuSection>
               <Header className="px-1.5 py-1 text-xs font-medium text-muted-foreground" data-testid="menu-selection-header">
                 {selection.selected.length} selected
               </Header>
-              {menuSel.entries.length > 0 && (
+              {selectedEntryIds.length > 0 && (
                 <>
                   <ContextMenuItem id="snap-all" isDisabled={readOnly}>
-                    Snap {count(menuSel.entries.length, 'entry', 'entries')} to grid
+                    Snap {count(selectedEntryIds.length, 'entry', 'entries')} to grid
                   </ContextMenuItem>
                   <ContextMenuItem id="delete-all" variant="destructive" isDisabled={readOnly}>
-                    Delete {count(menuSel.entries.length, 'entry', 'entries')}
+                    Delete {count(selectedEntryIds.length, 'entry', 'entries')}
                   </ContextMenuItem>
                 </>
               )}
-              {menuSel.proposals.length > 0 && (
+              {selectedProposalIds.length > 0 && (
                 <>
                   <ContextMenuItem id="accept-all" isDisabled={readOnly}>
-                    Accept {count(menuSel.proposals.length, 'suggestion', 'suggestions')}
+                    Accept {count(selectedProposalIds.length, 'suggestion', 'suggestions')}
                   </ContextMenuItem>
                   <ContextMenuItem id="dismiss-all" isDisabled={readOnly}>
-                    Dismiss {count(menuSel.proposals.length, 'suggestion', 'suggestions')}
+                    Dismiss {count(selectedProposalIds.length, 'suggestion', 'suggestions')}
                   </ContextMenuItem>
                 </>
               )}
             </MenuSection>
           )}
-          {menuBlock?.kind === 'entry' && !menuSel?.on && (
+          {menuBlock?.kind === 'entry' && !menuBulk && (
             <>
               <ContextMenuItem id="split" isDisabled={readOnly}>
                 {menu?.at !== undefined ? `Split at ${formatClock(splitPoint({ start: menuBlock.start, end: menuBlock.end }, ctx, menu.at) ?? menu.at, tz)}` : 'Split'}
@@ -1628,7 +1624,7 @@ export function Timeline(props: TimelineProps) {
               </ContextMenuItem>
             </>
           )}
-          {menuBlock?.kind === 'proposal' && !menuSel?.on && (
+          {menuBlock?.kind === 'proposal' && !menuBulk && (
             <>
               <ContextMenuItem id="accept" isDisabled={readOnly}>
                 Accept suggestion
@@ -1638,8 +1634,11 @@ export function Timeline(props: TimelineProps) {
               </ContextMenuItem>
             </>
           )}
-          {(menuBlock?.kind === 'meeting' || menuBlock?.kind === 'span') && !menuSel?.on && (
+          {(menuBlock?.kind === 'meeting' || menuBlock?.kind === 'span') && !menuBulk && (
             <ContextMenuItem id="create" isDisabled={readOnly}>Create entry from this</ContextMenuItem>
+          )}
+          {menuBlock?.kind === 'gapmark' && !menuBulk && (
+            <ContextMenuItem id="unmark" isDisabled={readOnly}>Remove mark</ContextMenuItem>
           )}
         </Menu>
       </Popover>
@@ -1929,12 +1928,11 @@ function BlockView(p: BlockViewProps) {
     tabIndex: p.tabbable ? 0 : -1,
     'aria-roledescription': b.roleDescription,
     'aria-label': p.grabbed ? `${b.label}, grabbed` : b.label,
-    'aria-pressed': p.selected,
     'aria-haspopup': p.popup ? 'dialog' : undefined,
     'aria-expanded': p.popup ? p.expanded : undefined,
     'aria-keyshortcuts':
       b.kind === 'entry' ? KEYS.entry : b.kind === 'proposal' ? KEYS.proposal : b.kind === 'gap' ? KEYS.gap : KEYS.evidence,
-    'aria-describedby': 'tl-instructions',
+    'aria-describedby': p.selected ? 'tl-selected tl-instructions' : 'tl-instructions',
     'data-block-id': b.id,
     'data-lane-id': b.laneId,
     'data-kind': b.kind,

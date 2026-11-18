@@ -64,7 +64,7 @@ A conflict is drawn with a red outline, a hatch pattern and a warning icon, neve
 | Drag a meeting, a bar of Claude activity or a suggestion onto the timesheet lane | Create an entry from it, with its mapped project. A bar gives an entry over its whole range, pauses included; where a run is split by project, you get the piece you dragged; a piece that projects shared asks for a project |
 | Shift-click | Add or remove a block from the selection |
 | Shift-drag on empty space | Marquee selection |
-| Right-click | Open the block’s actions. For several selected blocks, the menu shows counts and bulk actions |
+| Right-click | Open the block’s actions. When several selected blocks include entries or suggestions, the menu shows counts and bulk actions |
 | Click a gap | Open the gap popover (below) |
 
 Clicking outside the popover closes it. The same press can start a drag. Scrolling the timeline also closes the popover. With several entries selected, the arrow keys shift all of them by one grid step.
@@ -81,7 +81,7 @@ Every action works from the keyboard. Each lane is one tab stop. The Suggested l
 | Left, Right | Previous or next block in the lane |
 | Up, Down | Lane above or below |
 | Home, End | First or last block |
-| Enter, Space | Open block details. On one of several selected blocks, open the selection’s counts and actions |
+| Enter, Space | Open block details. When several selected blocks include entries or suggestions, open the selection’s counts and actions |
 | Shift+Space | Add the block to the selection or remove it |
 | Esc | Close details and return focus to the block. Press again to clear the selection. While grabbed, cancel the grab |
 | Shift+Enter | Grab an entry. While grabbed, Left/Right move it one grid step, Shift+Left/Right resize the end, Alt+Left/Right resize the start, and Enter saves |
@@ -106,9 +106,9 @@ Click a block or press **Enter** or **Space** to open its popover. When you add 
 
 - **Entries** offer project and task, description, billable status, start and end times, evidence, and **Remember this**. The popover also offers split, merge, duplicate and delete.
 - **Suggestions** show their mapping and confidence, the evidence that contributed to the suggestion, **Accept**, **Dismiss**, and **Remember this**.
-- **Activity and meetings** show the source and time range. Activity also shows active minutes, branches, mapping and recent commits. Use the project picker with **Create entry** or **Remember this**.
+- **Activity and meetings** show the source and time range. Activity also shows active minutes, branches, mapping and up to three of its most recent commits. Use the project picker with **Create entry** or **Remember this**.
 - **Gap marks** show their kind and range and offer **Remove mark**.
-- **Several selected blocks** show counts and totals, with actions to snap or delete entries, or accept or dismiss suggestions.
+- **Several selected blocks** that include entries or suggestions show counts and totals, with actions to snap or delete entries, or accept or dismiss suggestions.
 
 An entry created from a suggestion keeps its origin and evidence snapshot.
 

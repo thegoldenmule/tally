@@ -150,6 +150,15 @@ describe('conflicts drawer', () => {
     expect(Array.from(other.querySelectorAll('button'), (b) => b.textContent)).toEqual(['Ignore'])
   })
 
+  it('tells users to open the suggestion when a conflict needs a project', async () => {
+    await loaded()
+    const model = day()
+    const conflict = model.conflicts.find((c) => c.id === 'c-2')!
+    worker.use(http.get('/api/days/:date', () => HttpResponse.json({ ...model, conflicts: [{ ...conflict, kind: 'needs_project' }] })))
+    await act(() => qc.invalidateQueries())
+    await expect.element(drawer().getByText('Open the suggestion and choose a project, or add a rule with “Remember this”.')).toBeVisible()
+  })
+
   for (const [name, party] of [
     ['Team standup', 0],
     ['acme-api', 1],
@@ -726,6 +735,40 @@ describe('block popovers', () => {
     expect(lane.contains(document.activeElement)).toBe(false)
   })
 
+  it('keeps focus on the duplicated entry’s heading when the server confirms its id', async () => {
+    let confirm!: () => void
+    const pending = new Promise<void>((resolve) => (confirm = resolve))
+    const mockDb = db
+    onTestFinished(() => confirm())
+    worker.use(http.post<never, Parameters<MockDb['createEntry']>[0]>('/api/entries', async ({ request }) => {
+      const body = await request.json()
+      await pending
+      const reply = mockDb.createEntry(body)
+      return HttpResponse.json(reply.body as never, { status: reply.status })
+    }))
+
+    await openBlock(`entry:${ENTRY}`)
+    await userEvent.click(popover().getByRole('button', { name: 'Duplicate' }))
+    await userEvent.keyboard('{Escape}')
+    await expect.element(popover()).not.toBeInTheDocument()
+    const temporary = () => page.getByTestId('timeline').element().querySelector<HTMLElement>('[data-block-id^="entry:tmp-"]')
+    await vi.waitFor(() => expect(temporary()).not.toBeNull())
+    await openBlock(temporary()!.dataset.blockId!)
+    const heading = popover().getByRole('heading', { level: 2 })
+    const picker = popover().getByTestId('project-picker')
+    await expect.element(heading).toHaveFocus()
+    await expect.element(picker).toBeDisabled()
+    const focusedHeading = heading.element()
+
+    confirm()
+    await expect.element(picker).toBeEnabled()
+    expect(temporary()).toBeNull()
+    const duplicate = day().entries.find((e) => e.id !== ENTRY)!
+    expect(block(`entry:${duplicate.id}`)?.getAttribute('aria-expanded')).toBe('true')
+    expect(heading.element()).toBe(focusedHeading)
+    expect(document.activeElement).toBe(focusedHeading)
+  })
+
   it('a suggestion’s popover accepts it; focus moves to its neighbour, not <body>', async () => {
     await openBlock('proposal:p-4')
     await userEvent.click(popover().getByRole('button', { name: 'Accept', exact: true }))
@@ -841,7 +884,10 @@ describe('layout: the day summary under a full-width timeline', () => {
       db.latencyMs = 400
       await userEvent.click(popover().getByText('Billable', { exact: true }))
       at('saving')
-      await expect.element(drawer().getByText('Updating…', { exact: true })).toBeVisible()
+      const updating = drawer().getByText('Updating…', { exact: true })
+      await expect.element(updating).toBeVisible()
+      expect(updating.element().closest('[aria-hidden="true"]')).not.toBeNull()
+      expect(updating.element().closest('[role="status"], [aria-live]')).toBeNull()
       expect(panelState()).toBe(before)
       await vi.waitFor(() => expect(day().entries[0].version).toBeGreaterThan(1))
       db.latencyMs = 0
