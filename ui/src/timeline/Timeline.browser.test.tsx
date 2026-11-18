@@ -432,9 +432,12 @@ describe('agent glyphs (Claude and Codex)', () => {
   })
 
   it('discloses two aligned rows only on a mixed lane and adds height only while expanded', async () => {
+    // Measure the timeline's full footprint, including any margins outside its root.
+    host.style.display = 'flow-root'
+    const timelineHeight = () => host.getBoundingClientRect().height
     render(overlap)
     expect(host.querySelectorAll('button[aria-controls]')).toHaveLength(0)
-    const collapsedHeight = tracks().getBoundingClientRect().height
+    const collapsedHeight = timelineHeight()
 
     render(mixed)
     const web = laneOf('acme-web')
@@ -445,7 +448,7 @@ describe('agent glyphs (Claude and Codex)', () => {
     const labels = document.getElementById(show.element().getAttribute('aria-controls')!)!
     expect(header.contains(labels)).toBe(true)
     expect(labels.hidden).toBe(true)
-    expect(tracks().getBoundingClientRect().height).toBe(collapsedHeight)
+    expect(timelineHeight()).toBe(collapsedHeight)
     const span = web.querySelector('[data-kind="span"]')!
     const spanHeight = span.getBoundingClientRect().height
 
@@ -457,16 +460,16 @@ describe('agent glyphs (Claude and Codex)', () => {
     expect(Array.from(labels.children, (el) => el.textContent)).toEqual(['Claude', 'Codex'])
     const extraHeight = labels.getBoundingClientRect().height
     expect(extraHeight).toBeGreaterThan(0)
-    expect(tracks().getBoundingClientRect().height).toBe(collapsedHeight + extraHeight)
+    expect(timelineHeight()).toBe(collapsedHeight + extraHeight)
     expect(web.getBoundingClientRect().bottom).toBe(header.getBoundingClientRect().bottom)
     expect(span.getBoundingClientRect().height).toBe(spanHeight)
 
     render({ ...mixed })
-    expect(tracks().getBoundingClientRect().height).toBe(collapsedHeight + extraHeight)
+    expect(timelineHeight()).toBe(collapsedHeight + extraHeight)
     await userEvent.click(hide)
     await expect.element(show).toHaveAttribute('aria-expanded', 'false')
     expect(labels.hidden).toBe(true)
-    expect(tracks().getBoundingClientRect().height).toBe(collapsedHeight)
+    expect(timelineHeight()).toBe(collapsedHeight)
   })
 
   it('keeps expanded bars hidden from assistive technology and out of focus and pointer navigation', async () => {
