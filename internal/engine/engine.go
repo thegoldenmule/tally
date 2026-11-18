@@ -85,7 +85,7 @@ type run struct {
 	contested []intervals.Interval // meeting_precedence = conflict overlap
 	cells     []cellInfo
 
-	precedenceEdges []time.Time // exact boundaries of settled meeting and attention time
+	precedenceEdges map[time.Time]time.Time // exact settlement edge → boundary for whole-second totals
 
 	props           []*prop
 	dismissedRanges []intervals.Interval
@@ -286,8 +286,14 @@ func (r *run) totals(dm model.DayModel) model.Totals {
 			pt.BillableSeconds += sec
 		}
 	}
+	accountingEdge := func(t time.Time) time.Time {
+		if edge, ok := r.precedenceEdges[t]; ok {
+			return edge
+		}
+		return t
+	}
 	for _, p := range dm.Proposals {
-		sec := int64(p.End.Sub(p.Start) / time.Second)
+		sec := int64(accountingEdge(p.End).Sub(accountingEdge(p.Start)) / time.Second)
 		t.ProposedSeconds += sec
 		get(p.Key.ProjectID).ProposedSeconds += sec
 	}

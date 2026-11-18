@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"fmt"
 	"path/filepath"
 	"reflect"
@@ -74,28 +75,72 @@ func TestClientPrecedenceSubtractsPinnedTimeFirst(t *testing.T) {
 	}
 }
 
-// Reviewing one suggestion at a time must converge on the original split.
-func TestClientPrecedenceAfterAccept(t *testing.T) {
-	for _, mode := range []model.ParallelAttribution{model.AttributionLastPrompt, model.AttributionSplitEven} {
-		t.Run(string(mode), func(t *testing.T) {
+func checkOrdinaryContest(t *testing.T, in model.Inputs, s model.Settings) {
+	t.Helper()
+	day := model.MustParseLocalDate("2026-11-03")
+	s.Conflicts.PreferClient = false
+	base := Propose(day, time.UTC, in, s)
+	if !slices.ContainsFunc(base.Conflicts, func(c model.Conflict) bool { return c.Kind == model.ConflictMultitasking }) {
+		t.Fatal("fixture has no ordinary meeting conflict")
+	}
+	s.Conflicts.PreferClient = true
+	got, want := marshal(t, Propose(day, time.UTC, in, s)), marshal(t, base)
+	if !bytes.Equal(got, want) {
+		t.Fatal(firstDiff(got, want))
+	}
+}
+
+func TestClientPrecedenceInternalMeetingClaims(t *testing.T) {
+	for _, test := range []struct {
+		name                 string
+		booked, otherProject bool
+	}{
+		{"accepted client suggestion", true, false},
+		{"booked client and competing internal project", true, true},
+		{"free client and competing internal project", false, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			in, s := clientDay(t)
-			day := model.MustParseLocalDate("2026-11-03")
-			s.ParallelAttribution = mode
-			before := Propose(day, time.UTC, in, s)
-			accepted := before.Proposals[1]
-			if accepted.Key.ProjectID != "prj-mc" {
-				t.Fatalf("expected client coding block: %+v", accepted)
+			in.Meetings = in.Meetings[:1]
+			in.Interactions = nil
+			in.Turns = in.Turns[:2]
+			s.MeetingPrecedence = model.ClaudeOverMeeting
+			internal, client := &in.Turns[0], &in.Turns[1]
+			internal.PromptAt, internal.Segments[0].At, internal.EndedAt = at("15:15:00"), at("15:15:00"), &in.Meetings[0].End
+			end := at("15:05:00")
+			client.PromptAt, client.Segments[0].At, client.EndedAt = at("15:00:00"), at("15:00:00"), &end
+			if test.booked {
+				in.Entries = []model.Entry{{ID: "accepted", Date: model.MustParseLocalDate("2026-11-03"), Start: client.PromptAt, End: end, ProjectID: "prj-mc", Billable: true}}
 			}
-			in.Entries = []model.Entry{{ID: "accepted", Start: accepted.Start, End: accepted.End, ProjectID: accepted.Key.ProjectID, Billable: true}}
-			after := Propose(day, time.UTC, in, s)
-			if len(after.Conflicts) != 0 || len(after.Proposals) != len(before.Proposals)-1 {
-				t.Fatalf("after accepting: %+v %+v", after.Conflicts, after.Proposals)
-			}
-			for _, p := range after.Proposals {
-				if !slices.ContainsFunc(before.Proposals, func(prev model.Proposal) bool { return prev.ID == p.ID }) {
-					t.Errorf("unexpected proposal after accepting %s: %+v", accepted.ID, p)
+			if test.otherProject {
+				in.Catalog.Projects = append(in.Catalog.Projects, model.Project{ID: "other"})
+				for i := range in.Rules {
+					if in.Rules[i].Match.Value == internal.Segments[0].RepoID {
+						in.Rules[i].Then.ProjectID = "other"
+					}
 				}
 			}
+			checkOrdinaryContest(t, in, s)
+		})
+	}
+}
+
+func TestClientMeetingRequiresOneInternalCodingKey(t *testing.T) {
+	for _, competing := range []string{"another internal task", "client coding"} {
+		t.Run(competing, func(t *testing.T) {
+			in, s := clientDay(t)
+			in.Meetings = in.Meetings[1:]
+			for i := range in.Rules {
+				rule := &in.Rules[i]
+				if rule.Match.Value == in.Turns[3].Segments[0].RepoID {
+					if competing == "client coding" {
+						rule.Then.ProjectID = "prj-mc"
+					} else {
+						rule.Then.TaskID = "other"
+					}
+				}
+			}
+			checkOrdinaryContest(t, in, s)
 		})
 	}
 }
@@ -158,7 +203,7 @@ func TestClientPrecedenceConcurrentMeetings(t *testing.T) {
 	in.Meetings = in.Meetings[:1]
 	for _, title := range []string{"Sync", "Planning"} {
 		in.Meetings = append(in.Meetings, meeting(title, title, "2026-11-03T15:01:00Z", "2026-11-03T15:20:00Z", nil))
-		in.Rules = append(in.Rules, rule("client/"+title, 100, model.MatchCalendarTitleRegex, title, "prj-oci", title))
+		in.Rules = append(in.Rules, rule("client/"+title, 100, model.MatchCalendarTitleRegex, title, "prj-oci", ""))
 	}
 	in.Turns = in.Turns[:2]
 	dm := Propose(day, time.UTC, in, s)
@@ -166,6 +211,13 @@ func TestClientPrecedenceConcurrentMeetings(t *testing.T) {
 	if len(dm.Conflicts) != 0 {
 		t.Fatalf("settled concurrent meetings: %+v", dm.Conflicts)
 	}
+
+	// A distinct internal task on a concurrent occurrence also keeps the
+	// ordinary card, even when both occurrences map to the same project.
+	last := &in.Rules[len(in.Rules)-1]
+	last.Then.TaskID = "planning"
+	checkOrdinaryContest(t, in, s)
+	last.Then.TaskID = ""
 
 	// An unmapped meeting joins the contest after the client turn has ended.
 	in.Meetings = append(in.Meetings, meeting("unmapped", "Unmapped", "2026-11-03T15:18:00Z", "2026-11-03T15:20:00Z", nil))
@@ -315,5 +367,78 @@ func TestClientPrecedenceKeepsNeighbouringMeetingCard(t *testing.T) {
 	s.Conflicts.PreferClient = true
 	if got := card(Propose(day, time.UTC, in, s)); !reflect.DeepEqual(got, base) {
 		t.Fatalf("neighbouring meeting card changed: %+v, want %+v", got, base)
+	}
+}
+
+func TestClientPrecedenceKeepsFragmentedCard(t *testing.T) {
+	in, s := clientDay(t)
+	day := model.MustParseLocalDate("2026-11-03")
+	s.GridMinutes = 15
+	in.Meetings = in.Meetings[:1]
+	in.Meetings[0].End = at("15:05:00")
+	in.Interactions = nil
+	in.Turns = in.Turns[1:2]
+	turn := &in.Turns[0]
+	turn.PromptAt, turn.Segments[0].At, turn.EndedAt = at("15:00:00"), at("15:00:00"), &in.Meetings[0].End
+	for _, title := range []string{"Sync", "Planning", "Review"} {
+		in.Meetings = append(in.Meetings, meeting(title, title, "2026-11-03T15:05:00Z", "2026-11-03T15:15:00Z", nil))
+		in.Rules = append(in.Rules, rule(title, 100, model.MatchCalendarTitleRegex, title, "prj-oci", title))
+	}
+	card := func(dm model.DayModel) model.Conflict {
+		t.Helper()
+		for _, c := range dm.Conflicts {
+			if c.Kind == model.ConflictFragmented {
+				c.ProposalIDs = nil // settlement changes the suggestions linked to this card
+				return c
+			}
+		}
+		t.Fatal("missing fragmented conflict")
+		return model.Conflict{}
+	}
+	s.Conflicts.PreferClient = false
+	base := card(Propose(day, time.UTC, in, s))
+	s.Conflicts.PreferClient = true
+	dm := Propose(day, time.UTC, in, s)
+	if !base.Start.Equal(at("15:00:00")) || !base.End.Equal(at("15:15:00")) || !reflect.DeepEqual(base, card(dm)) {
+		t.Fatalf("fragmented conflict changed: got %+v, want %+v", card(dm), base)
+	}
+	in.IgnoredConflictIDs = []string{base.ID}
+	if got := Propose(day, time.UTC, in, s); len(got.Conflicts) != 0 {
+		t.Fatalf("ignored fragmented conflict resurfaced: %+v", got.Conflicts)
+	}
+}
+
+func TestClientPrecedenceFractionalSplitTotals(t *testing.T) {
+	in, s := clientDay(t)
+	in.Meetings = in.Meetings[:1]
+	in.Turns = in.Turns[1:2]
+	in.Interactions = nil
+	turn := &in.Turns[0]
+	start, end := at("15:07:00.500"), at("15:09:00.500")
+	turn.PromptAt, turn.Segments[0].At, turn.EndedAt = start, start, &end
+	// An ordinary meeting on the same day still truncates its 1798.5 seconds.
+	ordinary := meeting("other", "Other", "2026-11-03T18:00:00Z", "2026-11-03T18:30:00Z", nil)
+	in.Meetings = append(in.Meetings, ordinary)
+	in.Catalog.Projects = append(in.Catalog.Projects, model.Project{ID: "other"})
+	in.Rules = append(in.Rules, rule("other", 100, model.MatchCalendarTitleRegex, "Other", "other", ""))
+	in.GapMarks = []model.GapMark{
+		{Start: ordinary.Start, End: at("18:00:00.750")},
+		{Start: at("18:29:59.250"), End: ordinary.End},
+	}
+	day := model.MustParseLocalDate("2026-11-03")
+	dm := Propose(day, time.UTC, in, s)
+	checkBlocks(t, dm,
+		wantBlock{"prj-oci", "15:00:00", "15:07:00.500"},
+		wantBlock{"prj-mc", "15:07:00.500", "15:09:00.500"},
+		wantBlock{"prj-oci", "15:09:00.500", "15:30:00"},
+		wantBlock{"other", "18:00:00.750", "18:29:59.250"},
+	)
+	want := []model.ProjectTotal{
+		{ProjectID: "other", ProposedSeconds: 1798},
+		{ProjectID: "prj-mc", ProposedSeconds: 120},
+		{ProjectID: "prj-oci", ProposedSeconds: 1680},
+	}
+	if dm.Totals.ProposedSeconds != 3598 || !reflect.DeepEqual(dm.Totals.ByProject, want) {
+		t.Fatalf("fractional split totals: %+v", dm.Totals)
 	}
 }
