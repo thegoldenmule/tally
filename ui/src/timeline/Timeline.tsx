@@ -14,6 +14,7 @@ import { formatClock, formatDuration, formatRange } from '@/lib/time'
 import { agentName, type Agent } from '@/lib/agents'
 import { BlockPopover, type ClientBox } from './BlockPopover'
 import { canAcceptAll, type BaseVersions, type DayCommands } from './commands'
+import { disclosureFocusTarget } from './disclosureFocus'
 import { GAP_MARK_ICONS } from './gapMarkIcons'
 import { entryInterval, snapRange, splitPoint, stepMove, stepResize, nextEntry, type SnapContext } from './entryOps'
 import { axisLines, openingScroll, packRows, pct, scrollFor, timeAt, trackWidth, viewWindow, workdayWindow, type Zoom } from './geometry'
@@ -613,43 +614,34 @@ export function Timeline(props: TimelineProps) {
     // A ref can also detach during a re-render while its button stays in the DOM.
     if (!detached || detached.button.isConnected || document.activeElement !== document.body) return
     followFocus.current = null
-    const index = lanes.findIndex((lane) => lane.id === detached.laneId)
-    const lane = lanes[index]
-    const oldIndex = detached.laneIds.indexOf(detached.laneId)
-    const candidates = lane
-      ? lanes.slice(index, index + 2).flatMap((candidate) => candidate.blocks)
-      : [...detached.laneIds.slice(oldIndex + 1), ...detached.laneIds.slice(0, oldIndex).reverse()]
-          .flatMap((id) => lanes.find((candidate) => candidate.id === id)?.blocks ?? [])
 
     const visible = visibleX()
     const sc = scrollerRef.current
-    let next: TLBlock | undefined
-    if (sc && visible && visible.left < visible.right) {
+    let top = 0
+    let bottom = 0
+    if (sc) {
       const scTop = sc.getBoundingClientRect().top + sc.clientTop
-      let top = Math.max(0, scTop)
-      let bottom = Math.min(scTop + sc.clientHeight, document.documentElement.clientHeight)
+      top = Math.max(0, scTop)
+      bottom = Math.min(scTop + sc.clientHeight, document.documentElement.clientHeight)
       for (let el = sc.parentElement; el && el !== document.body; el = el.parentElement) {
         if (getComputedStyle(el).overflowY === 'visible') continue
         const edge = el.getBoundingClientRect().top + el.clientTop
         top = Math.max(top, edge)
         bottom = Math.min(bottom, edge + el.clientHeight)
       }
-      for (const block of candidates) {
-        const rect = blockRefs.current.get(block.id)?.getBoundingClientRect()
-        if (!rect || rect.right <= visible.left || rect.left >= visible.right) continue
-        // Keep the first horizontal match if every candidate is vertically clipped.
-        next ??= block
-        if (top < bottom && rect.bottom > top && rect.top < bottom) {
-          next = block
-          break
-        }
-      }
     }
-    if (next) {
-      focusBlock(next.id, next.laneId, { quiet: true })
+    const target = disclosureFocusTarget(detached.laneId, detached.laneIds, lanes, (block) => {
+      if (!visible || visible.left >= visible.right) return
+      const rect = blockRefs.current.get(block.id)?.getBoundingClientRect()
+      if (!rect || rect.right <= visible.left || rect.left >= visible.right) return
+      return top < bottom && rect.bottom > top && rect.top < bottom ? 'both' : 'horizontal'
+    })
+    if (target.kind === 'block') {
+      focusBlock(target.block.id, target.block.laneId, { quiet: true })
     } else {
-      const fallback = lane?.blocks.length === 0 ? laneRefs.current.get(lane.id) : rootRef.current
-      fallback?.focus({ preventScroll: true })
+      pendingFocus.current = null
+      const fallback = target.kind === 'lane' ? laneRefs.current.get(target.laneId) : rootRef.current
+      focusWithoutReveal(fallback ?? undefined)
     }
   })
 
@@ -1863,7 +1855,7 @@ function LaneTrack(p: LaneTrackProps) {
       aria-describedby="tl-instructions"
       aria-roledescription="lane"
       data-lane-id={lane.id}
-      tabIndex={empty ? 0 : undefined}
+      tabIndex={empty ? 0 : -1}
       className={cn(
         'relative outline-none focus-visible:ring-2 focus-visible:ring-ring',
         !expanded && 'border-b',
