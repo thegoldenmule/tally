@@ -252,12 +252,14 @@ type RuleTestInput struct {
 
 // RuleTestMatch is one piece of evidence a rule matched.
 type RuleTestMatch struct {
-	Kind    model.EvidenceKind `json:"kind" enum:"turn,meeting,commit"`
-	Ref     string             `json:"ref"`
-	Start   time.Time          `json:"start"`
-	End     time.Time          `json:"end"`
-	Label   string             `json:"label"`
-	Seconds int64              `json:"seconds"`
+	Kind      model.EvidenceKind `json:"kind" enum:"turn,meeting,commit"`
+	Ref       string             `json:"ref"`
+	Start     time.Time          `json:"start"`
+	End       time.Time          `json:"end"`
+	Label     string             `json:"label"`
+	Seconds   int64              `json:"seconds"`
+	RuleID    string             `json:"rule_id,omitempty" doc:"Winning rule for this segment with the tested rule enabled"`
+	ProjectID string             `json:"project_id,omitempty" doc:"Project assigned by the winning rule"`
 }
 
 // RuleTestResult lists what the rule would map on the day.
@@ -265,7 +267,7 @@ type RuleTestResult struct {
 	Date    model.LocalDate `json:"date"`
 	Matches []RuleTestMatch `json:"matches"`
 	Seconds int64           `json:"seconds"`
-	// ShadowedBy lists higher-priority rules that win for some of the matches.
+	// ShadowedBy lists other rules that win for some of the matches.
 	ShadowedBy []string `json:"shadowed_by"`
 	// Ties lists rules with this rule's priority that also match some of the
 	// same evidence: a configuration error that leaves the evidence unmapped.
@@ -685,7 +687,8 @@ func (h *handlers) testRule(ctx context.Context, in *RuleTestInput) (*Out[RuleTe
 	}
 	res := RuleTestResult{Date: t.Date, Matches: make([]RuleTestMatch, len(t.Matches)), Seconds: t.Seconds, ShadowedBy: t.ShadowedBy, Ties: t.Ties}
 	for i, m := range t.Matches {
-		res.Matches[i] = RuleTestMatch{Kind: m.Kind, Ref: m.Ref, Start: m.Start, End: m.End, Label: m.Label, Seconds: m.Seconds}
+		res.Matches[i] = RuleTestMatch{Kind: m.Kind, Ref: m.Ref, Start: m.Start, End: m.End,
+			Label: m.Label, Seconds: m.Seconds, RuleID: m.RuleID, ProjectID: m.ProjectID}
 	}
 	return &Out[RuleTestResult]{Body: res}, nil
 }

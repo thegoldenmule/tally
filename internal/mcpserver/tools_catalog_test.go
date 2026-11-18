@@ -180,8 +180,7 @@ func TestSuggestRule(t *testing.T) {
 	})
 }
 
-// Stage only the agent checkout's turn. A real parent row makes the shared
-// lane a valid repo rule target. Before discovery the checkout itself is valid.
+// Stage only the checkout turn. Its rule target survives parent discovery.
 func TestSuggestWorktreeRuleCanBeCreated(t *testing.T) {
 	for _, known := range []bool{false, true} {
 		t.Run("known_parent_"+strconv.FormatBool(known), func(t *testing.T) {
@@ -192,7 +191,6 @@ func TestSuggestWorktreeRuleCanBeCreated(t *testing.T) {
 			want := sc.Inputs.Turns[0].Segments[0].RepoID
 			if known {
 				sc.Inputs.Repos[0].LastSeen = sc.Inputs.Repos[0].FirstSeen
-				want = sc.Inputs.Repos[0].ID
 			} else {
 				sc.Inputs.Repos = sc.Inputs.Repos[1:]
 			}

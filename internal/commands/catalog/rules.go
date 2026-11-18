@@ -251,6 +251,10 @@ type RuleMatch struct {
 	End     time.Time
 	Label   string
 	Seconds int64
+
+	// The winner with the tested rule enabled in the full rule set.
+	RuleID    string
+	ProjectID string
 }
 
 // RuleTest is the outcome of [Service.TestRule].
@@ -259,7 +263,7 @@ type RuleTest struct {
 	Matches []RuleMatch
 	Seconds int64
 	// ShadowedBy are the rules that win some of the matches in the day's real
-	// rule set (a higher priority matched the same evidence).
+	// rule set, including checkout rules that take precedence over parent rules.
 	ShadowedBy []string
 	// Ties are the other rules sharing this rule's priority that also match
 	// some of its evidence: the configuration error of PLAN.md section 6.4.
@@ -281,34 +285,41 @@ func (s *Service) TestRule(ctx context.Context, id string, date model.LocalDate)
 	alone := snap.Inputs
 	rule.Enabled = true
 	alone.Rules = []model.Rule{rule}
-	only := engine.Propose(date, snap.Zone, alone, snap.Settings)
+	only, _ := engine.RuleTestEvidence(date, snap.Zone, alone, snap.Settings)
 	real := snap.Inputs
 	real.Rules = slices.Clone(real.Rules)
 	if i := slices.IndexFunc(real.Rules, func(r model.Rule) bool { return r.ID == id }); i >= 0 {
 		real.Rules[i].Enabled = true
 	}
-	full := engine.Propose(date, snap.Zone, real, snap.Settings)
+	full, conflicts := engine.RuleTestEvidence(date, snap.Zone, real, snap.Settings)
 
 	out := RuleTest{Date: date, Matches: []RuleMatch{}, ShadowedBy: []string{}, Ties: []string{}}
 	shadow, ties := map[string]bool{}, map[string]bool{}
-	type blockKey struct{ session, prompt, ref string }
-	fullRule := map[blockKey]string{}
-	for _, l := range full.Lanes.Agents {
+	type segmentKey struct {
+		session, prompt string
+		start           time.Time
+	}
+	type winner struct{ rule, project string }
+	segments := map[segmentKey]winner{}
+	for _, l := range full.Agents {
 		for _, b := range l.Blocks {
 			if b.Kind == model.ActivityTurn {
-				fullRule[blockKey{b.SessionID, b.PromptID, ""}] = b.RuleID
+				segments[segmentKey{b.SessionID, b.PromptID, b.Start}] = winner{b.RuleID, b.Key.ProjectID}
 			}
 		}
 	}
-	for _, m := range full.Lanes.Calendar {
-		fullRule[blockKey{"", "", m.OccurrenceKey}] = m.RuleID
+	meetings := map[string]winner{}
+	for _, m := range full.Calendar {
+		meetings[m.OccurrenceKey] = winner{m.RuleID, m.Key.ProjectID}
 	}
-	note := func(k blockKey) {
-		if w := fullRule[k]; w != "" && w != id {
-			shadow[w] = true
+	addMatch := func(m RuleMatch, w winner) {
+		m.RuleID, m.ProjectID = w.rule, w.project
+		out.Matches = append(out.Matches, m)
+		if w.rule != "" && w.rule != id {
+			shadow[w.rule] = true
 		}
 	}
-	for _, l := range only.Lanes.Agents {
+	for _, l := range only.Agents {
 		for _, b := range l.Blocks {
 			if b.Kind != model.ActivityTurn || b.RuleID != id {
 				continue
@@ -318,27 +329,25 @@ func (s *Service) TestRule(ctx context.Context, id string, date model.LocalDate)
 			if b.Branch != "" {
 				label += " · " + b.Branch
 			}
-			out.Matches = append(out.Matches, RuleMatch{Kind: model.EvidenceTurn, Ref: b.SessionID + "/" + b.PromptID,
-				Start: b.Start, End: b.End, Label: label, Seconds: sec})
+			addMatch(RuleMatch{Kind: model.EvidenceTurn, Ref: b.SessionID + "/" + b.PromptID,
+				Start: b.Start, End: b.End, Label: label, Seconds: sec}, segments[segmentKey{b.SessionID, b.PromptID, b.Start}])
 			out.Seconds += sec
-			note(blockKey{b.SessionID, b.PromptID, ""})
 		}
 	}
-	for _, m := range only.Lanes.Calendar {
+	for _, m := range only.Calendar {
 		if m.RuleID != id {
 			continue
 		}
 		sec := int64(m.End.Sub(m.Start) / time.Second)
-		out.Matches = append(out.Matches, RuleMatch{Kind: model.EvidenceMeeting, Ref: m.OccurrenceKey, Start: m.Start, End: m.End,
-			Label: m.Title, Seconds: sec})
+		addMatch(RuleMatch{Kind: model.EvidenceMeeting, Ref: m.OccurrenceKey, Start: m.Start, End: m.End,
+			Label: m.Title, Seconds: sec}, meetings[m.OccurrenceKey])
 		if m.Counted {
 			out.Seconds += sec
 		}
-		note(blockKey{"", "", m.OccurrenceKey})
 	}
 	// A tie leaves the evidence unmapped; its conflict (needs_project or
 	// meeting_unmapped) names every tied rule in its detail.
-	for _, c := range full.Conflicts {
+	for _, c := range conflicts {
 		if !strings.HasPrefix(c.Detail, "rule_tie:") {
 			continue
 		}

@@ -194,7 +194,8 @@ func TestReadTools(t *testing.T) {
 		if res.Timezone != "America/Chicago" {
 			t.Fatalf("test_rule zone %q, want the day's", res.Timezone)
 		}
-		if m := res.Matches[0]; m.Kind != "turn" || !strings.HasSuffix(m.Start, "-06:00") || m.Label == "" {
+		if m := res.Matches[0]; m.Kind != "turn" || !strings.HasSuffix(m.Start, "-06:00") || m.Label == "" ||
+			m.RuleID != rules.Rules[i].ID || m.ProjectID != rules.Rules[i].Then.Project.ID {
 			t.Fatalf("match %+v", m)
 		}
 	})

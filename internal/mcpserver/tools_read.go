@@ -42,7 +42,7 @@ func (s *Server) registerReadTools(srv *mcp.Server) {
 		s.listRules)
 	addTool(s, srv, toolSpec{name: "test_rule", title: "Test a rule", tier: tierR,
 		description: "What one rule would map on a day, as if it were enabled: the matching evidence, the minutes, " +
-			"and the rules that shadow it (higher priority) or tie with it."},
+			"each segment's winning rule and project, and the rules that shadow or tie with the tested rule."},
 		s.testRule)
 }
 
@@ -670,11 +670,13 @@ type testRuleIn struct {
 }
 
 type ruleTestMatchOut struct {
-	Kind    string `json:"kind"`
-	Label   string `json:"label"`
-	Start   string `json:"start"`
-	End     string `json:"end"`
-	Minutes int64  `json:"minutes"`
+	Kind      string `json:"kind"`
+	Label     string `json:"label"`
+	Start     string `json:"start"`
+	End       string `json:"end"`
+	Minutes   int64  `json:"minutes"`
+	RuleID    string `json:"rule_id,omitempty"`
+	ProjectID string `json:"project_id,omitempty"`
 }
 
 type ruleTestOut struct {
@@ -692,11 +694,13 @@ type ruleTestDoc struct {
 	Date    model.LocalDate `json:"date"`
 	Seconds int64           `json:"seconds"`
 	Matches []struct {
-		Kind    string    `json:"kind"`
-		Label   string    `json:"label"`
-		Start   time.Time `json:"start"`
-		End     time.Time `json:"end"`
-		Seconds int64     `json:"seconds"`
+		Kind      string    `json:"kind"`
+		Label     string    `json:"label"`
+		Start     time.Time `json:"start"`
+		End       time.Time `json:"end"`
+		Seconds   int64     `json:"seconds"`
+		RuleID    string    `json:"rule_id"`
+		ProjectID string    `json:"project_id"`
 	} `json:"matches"`
 	ShadowedBy []string `json:"shadowed_by"`
 	Ties       []string `json:"ties"`
@@ -728,7 +732,7 @@ func (s *Server) testRule(ctx context.Context, in testRuleIn) (any, error) {
 	out.Timezone = loc.String()
 	for _, m := range doc.Matches {
 		out.Matches = append(out.Matches, ruleTestMatchOut{Kind: m.Kind, Label: m.Label, Start: fmtTime(m.Start, loc), End: fmtTime(m.End, loc),
-			Minutes: minutesOf(m.Seconds)})
+			Minutes: minutesOf(m.Seconds), RuleID: m.RuleID, ProjectID: m.ProjectID})
 	}
 	return out, nil
 }

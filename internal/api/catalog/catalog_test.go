@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -342,6 +343,55 @@ func TestRuleTestShadowAndTies(t *testing.T) {
 	}
 	e.must(404, "POST", "/api/rules/nope/test?date="+monday, nil, nil)
 	e.must(422, "POST", "/api/rules/"+other.ID+"/test", nil, nil) // date is required
+}
+
+func TestRuleTestShowsWinnersAcrossCheckoutAndParent(t *testing.T) {
+	e := newEnv(t)
+	parent, checkout := "/work/app", "/work/app/.claude/worktrees/feature"
+	for _, root := range []string{parent, checkout} {
+		e.append(events.RepoStream(model.RepoIDForRoot(root)), events.TypeRepoDiscovered,
+			events.RepoDiscoveredV1{Root: root, Name: filepath.Base(root)})
+	}
+	addRule := func(match model.RuleMatch, priority int, project string) model.Rule {
+		var r model.Rule
+		e.must(201, "POST", "/api/rules", catalog.RuleBody{Enabled: true, Priority: priority, Match: match,
+			Then: model.RuleThen{ProjectID: project}}, &r)
+		return r
+	}
+	p, q := e.project("PARENT"), e.project("CHECKOUT")
+	tested := addRule(model.RuleMatch{Kind: model.MatchRepo, Value: model.RepoIDForRoot(parent)}, 100, p.ID)
+	branch := addRule(model.RuleMatch{Kind: model.MatchBranchRegex, RepoID: model.RepoIDForRoot(checkout), Value: "^feature$"}, 50, q.ID)
+	// The parent subdirectory shares the last segment's branch and lane.
+	// With the tested rule alone the engine coalesces those two segments.
+	subdir := addRule(model.RuleMatch{Kind: model.MatchDir, Value: parent + "/src"}, 150, q.ID)
+	clock := e.now
+	hook := func(minute int, kind, root, cwd string) {
+		e.now = time.Date(2026, 11, 2, 12, minute, 0, 0, time.UTC)
+		e.append(events.SessionStream("session"), events.TypeClaudeHook, events.ClaudeHookV1{
+			HookEvent: kind, SessionID: "session", PromptID: "prompt", RepoRoot: root,
+			RepoID: model.RepoIDForRoot(root), Cwd: cwd, Branch: "feature", ReceivedAt: e.now})
+	}
+	hook(0, "UserPromptSubmit", checkout, checkout)
+	hook(5, "PostToolUse", parent, parent+"/src")
+	hook(10, "PostToolUse", parent, parent)
+	hook(15, "Stop", parent, parent)
+	e.now = clock
+
+	var res catalog.RuleTestResult
+	e.must(200, "POST", "/api/rules/"+tested.ID+"/test?date="+monday, nil, &res)
+	if !slices.Contains(res.ShadowedBy, branch.ID) || !slices.Contains(res.ShadowedBy, subdir.ID) || len(res.ShadowedBy) != 2 {
+		t.Fatalf("shadowed by %v, want checkout %s and subdirectory %s", res.ShadowedBy, branch.ID, subdir.ID)
+	}
+	if len(res.Matches) != 3 || res.Seconds != 20*60 {
+		t.Fatalf("want three segments totaling 20 minutes, got %+v", res)
+	}
+	for i, want := range []model.Rule{branch, subdir, tested} {
+		m := res.Matches[i]
+		if m.RuleID != want.ID || m.ProjectID != want.Then.ProjectID ||
+			(i > 0 && (!m.Start.Equal(res.Matches[i-1].End) || m.Start.Minute() != i*5)) {
+			t.Errorf("segment %d: %+v, want rule %s and project %s", i, m, want.ID, want.Then.ProjectID)
+		}
+	}
 }
 
 func TestApproveReopen(t *testing.T) {
