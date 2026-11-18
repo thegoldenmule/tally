@@ -102,6 +102,15 @@ async function loaded() {
   await document.fonts.ready
 }
 
+/** A gate a mock handler waits on until the test opens it. */
+function gate(held: boolean) {
+  let open = () => {}
+  const wait = held ? new Promise<void>((r) => (open = r)) : Promise.resolve()
+  // A failing test must not leave a request hanging into the next one.
+  onTestFinished(() => open())
+  return { wait, open: () => open() }
+}
+
 async function openGap(start: string) {
   await loaded()
   const el = block(`gap:${start}`)!
@@ -344,49 +353,49 @@ describe('conflicts drawer', () => {
     await expect.element(give).toHaveFocus()
   })
 
-  it('keeps only the acted-on card busy until the refreshed day removes it', async () => {
-    await loaded()
-    const card = conflictItem('c-1')!
-    const height = drawer().element().getBoundingClientRect().height
-    let release!: () => void
-    const gate = new Promise<void>((resolve) => { release = resolve })
-    worker.use(http.get('/api/days/:date', async () => {
-      await gate
-      return HttpResponse.json(day())
-    }, { once: true }))
-    try {
-      await userEvent.click(drawer().getByRole('button', { name: 'Give 9:30–10:00 am to Team standup' }))
-      await vi.waitFor(() => expect(qc.isFetching()).toBe(1))
-      expect(conflictItem('c-1')).toBe(card)
-      expect(card.getAttribute('aria-busy')).toBe('true')
-      expect(card.querySelector('button:enabled')).toBeNull()
-      await expect.element(drawer().getByRole('button', { name: 'Ignore the conflict at 3:00–3:30 pm' })).toBeEnabled()
-      await expect.element(drawer().getByText('Updating…')).toBeVisible()
-      expect(drawer().element().getBoundingClientRect().height).toBe(height)
-    } finally {
-      release()
-    }
-    await vi.waitFor(() => expect(conflictItem('c-1')).toBeNull())
-  })
-
-  it.each(['write', 'refetch'] as const)('re-enables the cached card with an inline note after a %s failure', async (failure) => {
+  it('shows a failure on its card and disables only that card while retrying', async () => {
     host.style.width = '390px'
     await loaded()
-    const card = conflictItem('c-1')
+    const card = conflictItem('c-1')!
     const panel = page.getByTestId('day-summary-panel').element()
     const height = panel.getBoundingClientRect().height
     const ignore = drawer().getByRole('button', { name: 'Ignore the conflict at 9:30–10:00 am' })
-    const error = () => HttpResponse.json({ title: 'Unavailable' }, { status: 503 })
-    worker.use(failure === 'write'
-      ? http.post('/api/days/:date/conflicts/:id/ignore', error, { once: true })
-      : http.get('/api/days/:date', error, { once: true }))
+    const note = card.querySelector('[role="status"]')!
+    worker.use(http.post('/api/days/:date/conflicts/:id/ignore', () => HttpResponse.json({}, { status: 503 }), { once: true }))
     await userEvent.click(ignore)
-    await vi.waitFor(() => expect(card?.querySelector('[role="status"]')?.textContent).toBe('Could not confirm the conflict change.'))
+    await vi.waitFor(() => expect(note.textContent).toBe('Could not confirm the conflict change.'))
     expect(conflictItem('c-2')?.querySelector('[role="status"]')?.textContent).toBe('')
-    if (failure === 'refetch') await expect.element(drawer().getByText('Refresh failed. Showing the last loaded day.')).toBeVisible()
     await expect.element(ignore).toBeEnabled()
+    expect(panel.getBoundingClientRect().height).toBe(height)
+    await vi.waitFor(() => expect(qc.isFetching()).toBe(0))
+
+    const write = gate(true)
+    const refresh = gate(true)
+    worker.use(
+      http.post('/api/days/:date/conflicts/:id/ignore', async () => {
+        await write.wait
+        return HttpResponse.json(db.ignoreConflict(D, 'c-1').body as never)
+      }, { once: true }),
+      http.get('/api/days/:date', async () => {
+        await refresh.wait
+        return HttpResponse.json(day())
+      }, { once: true }),
+    )
+    await userEvent.click(ignore)
+    await expect.element(ignore).toBeDisabled()
+    expect(card.querySelector('button:enabled')).toBeNull()
+    expect(note.textContent).toBe('')
+    await expect.element(drawer().getByRole('button', { name: 'Ignore the conflict at 3:00–3:30 pm' })).toBeEnabled()
+    expect(panel.getBoundingClientRect().height).toBe(height)
+
+    write.open()
+    await vi.waitFor(() => expect(qc.isFetching()).toBe(1))
+    await expect.element(ignore).toBeEnabled()
+    expect(card.querySelector('button:disabled')).toBeNull()
     expect(conflictItem('c-1')).toBe(card)
     expect(panel.getBoundingClientRect().height).toBe(height)
+    refresh.open()
+    await vi.waitFor(() => expect(conflictItem('c-1')).toBeNull())
   })
 
   it('a conflict another window already resolved says so and shows the latest day', async () => {
@@ -422,38 +431,26 @@ describe('conflicts drawer', () => {
     await vi.waitFor(() => expect(conflictItem('c-2')).not.toBeNull())
   })
 
-  it('locks every card during Redo when Undo returned a shorter conflict with a new id', async () => {
+  it('keeps cards enabled during stalled Undo and Redo requests', async () => {
     await loaded()
-    await userEvent.click(drawer().getByRole('button', { name: 'Give 9:30–10:00 am to Team standup' }))
-    await vi.waitFor(() => expect(conflictItem('c-1')).toBeNull())
-
-    // Supply the recomputed conflict an engine returns after an edit in another tab.
-    worker.use(http.get('/api/days/:date', () => {
-      const model = day()
-      const restored = model.conflicts.find((card) => card.id === 'c-1')
-      if (restored) Object.assign(restored, { id: 'shorter', end: '2026-11-02T15:45:00Z' })
-      return HttpResponse.json(model)
-    }))
-    await userEvent.click(page.getByRole('button', { name: 'Undo' }))
-    const ignore = drawer().getByRole('button', { name: 'Ignore the conflict at 9:30–9:45 am' })
-    await expect.element(ignore).toBeEnabled()
-
-    let release!: () => void
-    const gate = new Promise<void>((resolve) => { release = resolve })
-    worker.use(http.get('/api/days/:date', async () => {
-      await gate
-      return HttpResponse.json(day())
-    }, { once: true }))
-    try {
-      await userEvent.click(page.getByRole('button', { name: 'Redo' }))
-      await vi.waitFor(() => expect(qc.isFetching()).toBe(1))
-      await expect.element(ignore).toBeDisabled()
-      expect(drawer().element().querySelector('button:enabled')).toBeNull()
-    } finally {
-      release()
+    await userEvent.click(drawer().getByRole('button', { name: 'Ignore the conflict at 3:00–3:30 pm' }))
+    await vi.waitFor(() => expect(conflictItem('c-2')).toBeNull())
+    const card = conflictItem('c-1')
+    for (const dir of ['undo', 'redo'] as const) {
+      const write = gate(true)
+      const handle = vi.fn(async ({ request }: { request: Request }) => {
+        const { correlation_id } = await request.json()
+        await write.wait
+        return HttpResponse.json(db[dir](correlation_id).body as never)
+      })
+      worker.use(http.post(`/api/${dir}`, handle, { once: true }))
+      await userEvent.click(page.getByRole('button', { name: dir === 'undo' ? 'Undo' : 'Redo' }))
+      await vi.waitFor(() => expect(handle).toHaveBeenCalledOnce())
+      expect(drawer().element().querySelector('button:disabled')).toBeNull()
+      expect(conflictItem('c-1')).toBe(card)
+      write.open()
+      await vi.waitFor(() => expect(conflictItem('c-2') !== null).toBe(dir === 'undo'))
     }
-    await vi.waitFor(() => expect(conflictItem('shorter')).toBeNull())
-    await expect.element(drawer().getByRole('button', { name: 'Ignore the conflict at 3:00–3:30 pm' })).toBeEnabled()
   })
 
   it('on an approved day only Ignore is enabled', async () => {
@@ -557,15 +554,6 @@ describe('Accept all in the Suggested lane header', () => {
   const laneAcceptAll = () => page.getByTestId('lane-header-suggested').getByRole('button', { name: 'Accept all suggestions' })
   const localEntries = () => page.getByTestId('timeline').element().querySelectorAll('[data-kind="entry"]').length
   const accepted = (n: number) => (n === 1 ? 'Suggestion accepted.' : `${n} suggestions accepted.`)
-
-  /** A gate a mock handler waits on until the test opens it. */
-  function gate(held: boolean) {
-    let open = () => {}
-    const wait = held ? new Promise<void>((r) => (open = r)) : Promise.resolve()
-    // A failing test must not leave a request hanging into the next one.
-    onTestFinished(() => open())
-    return { wait, open: () => open() }
-  }
 
   /** Records each accept request's body, then lets the mock daemon answer it (once released, if held). */
   function recordAccepts(held = false) {

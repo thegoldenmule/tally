@@ -8,8 +8,6 @@ import { useSyncExternalStore } from 'react'
 /** The correlation ids of one user action, in the order they were applied. */
 export interface UndoStep {
   ids: readonly string[]
-  /** Refetch this day even when replay from another day fails before returning affected dates. */
-  conflictDate?: string
 }
 
 /** Undoable steps (last = most recent) and redoable ones. */

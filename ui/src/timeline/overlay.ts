@@ -13,8 +13,6 @@ export interface PendingOp {
   apply: (entries: Entry[], resolve: IdResolver) => Entry[]
   /** Proposals the op consumes (accept, dismiss). */
   hideProposals?: string[]
-  /** Guards a queued write even if the drawer unmounts or its feedback expires. */
-  conflictId?: string
 }
 
 /** Applies pending ops in order to the server entries. Pure. */
