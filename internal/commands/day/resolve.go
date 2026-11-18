@@ -96,13 +96,10 @@ func (s *Service) ResolveConflict(ctx context.Context, date model.LocalDate, id 
 		if err != nil {
 			return err
 		}
-		dm := engine.Propose(date, snap.Zone, snap.Inputs, snap.Settings)
-		i := slices.IndexFunc(dm.Conflicts, func(x model.Conflict) bool { return x.ID == id })
-		if i < 0 {
-			return &ConflictError{Reason: ConflictGone,
-				Message: "conflict " + id + " is no longer a conflict of " + date.String() + "; refetch the day"}
+		cf, err := currentConflict(snap, id)
+		if err != nil {
+			return err
 		}
-		cf := dm.Conflicts[i]
 		if r.Kind == ResolveSplitEven && r.CandidateIDs != nil {
 			if err := validateSplitCandidates(cf.Candidates, r.CandidateIDs); err != nil {
 				return err
@@ -118,6 +115,18 @@ func (s *Service) ResolveConflict(ctx context.Context, date model.LocalDate, id 
 		}
 		return invalid("id", "a %s conflict has nothing to give its time to; ignore it or edit the blocks", cf.Kind)
 	})
+}
+
+// currentConflict finds the conflict in the day as recomputed inside the write transaction.
+func currentConflict(snap daymodel.Snapshot, id string) (model.Conflict, error) {
+	dm := engine.Propose(snap.Date, snap.Zone, snap.Inputs, snap.Settings)
+	for _, cf := range dm.Conflicts {
+		if cf.ID == id {
+			return cf, nil
+		}
+	}
+	return model.Conflict{}, &ConflictError{Reason: ConflictGone,
+		Message: "conflict " + id + " is no longer a conflict of " + snap.Date.String() + "; refetch the day"}
 }
 
 func partyGone(what string) error {

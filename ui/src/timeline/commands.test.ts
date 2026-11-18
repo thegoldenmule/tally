@@ -598,6 +598,19 @@ describe('gaps and conflicts (WP L)', () => {
     await vi.waitFor(() => expect(h.toasts.at(-1)?.message).toMatch(/approved/))
   })
 
+  it('refetches the day when another tab resolves a conflict before Ignore', async () => {
+    const c = createDayCommands(qc, D)
+    const seen = multitasking()
+    const observer = new QueryObserver(qc, { queryKey: dayQueryKey(D), queryFn: async () => h.db.getDay(D), refetchOnMount: false })
+    onTestFinished(observer.subscribe(() => {}))
+    expect(h.db.resolveConflict(D, seen.id, { resolution: 'give', candidate_id: seen.candidates[0].candidate_id }).status).toBe(200)
+    expect(await c.ignoreConflict(seen.id)).toBe(false)
+    expect(h.toasts.at(-1)?.message).toBe('This conflict changed; here is the latest')
+    await vi.waitFor(() => expect(observer.getCurrentResult().data?.conflicts).not.toContainEqual(seen))
+    expect(h.db.getDay(D).ignored_conflict_ids).not.toContain(seen.id)
+    expect(undoStore.get().undo).toEqual([])
+  })
+
   it('a conflict already resolved (409 conflict_gone) refetches without dropping the queue', async () => {
     const c = createDayCommands(qc, D)
     const candidate_id = multitasking().candidates[0].candidate_id

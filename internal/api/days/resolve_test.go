@@ -198,6 +198,23 @@ func TestResolveRefusals(t *testing.T) {
 	}
 }
 
+func TestStaleIgnoreAfterResolution(t *testing.T) {
+	h := newScenarioHarness(t, "meeting-overlap")
+	const date = "2026-11-02"
+	c := h.conflictOf(date, model.ConflictMultitasking)
+	for _, body := range []map[string]any{giveCand(c.Candidates[0]), splitCandidates(c)} {
+		resolved := h.resolve(date, c.ID, body)
+		p := decodeProblem(t, h.call(http.StatusConflict, http.MethodPost, "/api/days/"+date+"/conflicts/"+c.ID+"/ignore"))
+		if len(p.Errors) == 0 || p.Errors[0].Value != string(daycmd.ConflictGone) {
+			t.Fatalf("stale ignore: %+v", p)
+		}
+		h.undo(resolved.CorrelationID)
+		if h.conflictOf(date, model.ConflictMultitasking).ID != c.ID {
+			t.Fatal("undo should restore the visible conflict")
+		}
+	}
+}
+
 // The meeting-overlap scenario has a multitasking conflict (prompting
 // Claude in acme-api during the team standup, 09:30–10:00 CST on
 // 2026-11-02) with two candidates, and an unmapped meeting with none.
@@ -263,7 +280,7 @@ func TestResolveCandidatesWithUndo(t *testing.T) {
 	h.call(http.StatusUnprocessableEntity, http.MethodPost, "/api/days/"+date+"/conflicts/"+u.ID+"/resolve", giveCand(c.Candidates[0]))
 }
 
-func TestResolveGiveAfterTurnAddsFile(t *testing.T) {
+func TestResolveMergedCheckoutAfterFileAndDirectoryChanges(t *testing.T) {
 	h := newScenarioHarness(t, "meeting-overlap")
 	const date = "2026-11-02"
 	const root = "/Users/me/src/acme-api"
@@ -277,10 +294,10 @@ func TestResolveGiveAfterTurnAddsFile(t *testing.T) {
 		current.Candidates[1].CandidateID != chosen.CandidateID {
 		t.Fatalf("a new file changed the claim: %+v / %+v", seen, current)
 	}
-	// A second overlapping turn in the checkout has a different file list,
-	// but contributes to the same claim.
+	// A second turn in a subdirectory contributes to the same checkout claim.
 	ev.HookEvent = "UserPromptSubmit"
 	ev.PromptID = "another-prompt"
+	ev.Cwd = root + "/src"
 	ev.FilePaths = nil
 	appendClaudeHook(h, ev, at(date, 9, 55))
 	ev.HookEvent = "Stop"
@@ -289,6 +306,19 @@ func TestResolveGiveAfterTurnAddsFile(t *testing.T) {
 	if current.ID != seen.ID || len(current.Candidates) != 2 || len(current.Candidates[1].Refs) != 2 {
 		t.Fatalf("expected one claim for both turns in the checkout: %+v", current)
 	}
+	if current.Candidates[1].CandidateID != chosen.CandidateID || current.Candidates[1].Seconds != 21*60 {
+		t.Fatalf("expected the original candidate to gain coverage: %+v", current.Candidates[1])
+	}
+	halves := h.resolve(date, seen.ID, splitCandidates(seen))
+	if len(halves.Entries) != 2 {
+		t.Fatalf("want a meeting share and one coding share: %+v", halves.Entries)
+	}
+	for i, e := range halves.Entries {
+		if e.End.Sub(e.Start) != 15*time.Minute || e.ProjectID != seen.Candidates[i].Key.ProjectID {
+			t.Fatalf("unexpected split share: %+v", e)
+		}
+	}
+	h.undo(halves.CorrelationID)
 	result := h.resolve(date, seen.ID, map[string]any{"resolution": "give", "candidate_id": chosen.CandidateID})
 	if len(result.Entries) != 1 || result.Entries[0].ProjectID != chosen.Key.ProjectID {
 		t.Fatalf("give with the original candidate ID: %+v", result.Entries)

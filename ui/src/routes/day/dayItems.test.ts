@@ -53,6 +53,12 @@ describe('conflictParties', () => {
     expect(parties[0].description).toMatch(/^Team standup → .+, 30 min$/)
   })
 
+  it.each([1, 29, 59])('shows %i seconds of coverage as less than a minute', (seconds) => {
+    const c = day.conflicts.find((x) => x.kind === 'multitasking')!
+    const [party] = conflictParties({ ...c, candidates: [{ ...c.candidates[0], seconds }] }, [], catalog, tz)
+    expect(party.description).toMatch(/, <1 min$/)
+  })
+
   it('names the two entries of an overlap, with their times when the projects match', () => {
     const p = catalog.projects[0]
     const es = [entry('e1', '2026-11-02T15:00:00Z', '2026-11-02T16:00:00Z', p.id), entry('e2', '2026-11-02T15:30:00Z', '2026-11-02T17:00:00Z', p.id)]

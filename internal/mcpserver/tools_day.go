@@ -922,8 +922,7 @@ func (s *Server) resolveConflict(ctx context.Context, in resolveConflictIn) (any
 	}
 	switch action {
 	case "ignore", "unignore":
-		// The API records any id, so check it against the day first (a
-		// made-up id would otherwise "succeed" and hide nothing).
+		// Check the day first to report the current and already-ignored IDs.
 		dm, err := s.loadDay(ctx, date)
 		if err != nil {
 			return nil, err
@@ -988,7 +987,19 @@ func (s *Server) resolveConflict(ctx context.Context, in resolveConflictIn) (any
 	if err != nil {
 		return nil, err
 	}
-	return s.write(ctx, http.MethodPost, base+"/resolve", map[string]any{"resolution": "give", "candidate_id": k.CandidateID})
+	return s.write(ctx, http.MethodPost, base+"/resolve", giveCandidateBody(k))
+}
+
+func giveCandidateBody(k model.ConflictCandidate) map[string]any {
+	if k.CandidateID != "" {
+		return map[string]any{"resolution": "give", "candidate_id": k.CandidateID}
+	}
+	// Older daemons identify a candidate by its full key and matching rule.
+	body := map[string]any{"resolution": "give", "key": k.Key}
+	if k.RuleID != "" {
+		body["rule_id"] = k.RuleID
+	}
+	return body
 }
 
 // pickCandidate finds the one candidate of c that in names.

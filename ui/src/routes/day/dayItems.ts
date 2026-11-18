@@ -88,12 +88,13 @@ export function conflictParties(c: Conflict, entries: Entry[], catalog: Catalog,
   return c.candidates.map((cand) => {
     const project = keyLabel(cand.key, catalog)
     const name = cand.label || project
+    const coverage = cand.seconds > 0 && cand.seconds < 60 ? '<1 min' : formatDuration(cand.seconds * 1000)
     const target = cand.label && cand.key.project_id ? ` → ${project}` : ''
     return {
       id: cand.candidate_id,
       party: { candidate_id: cand.candidate_id },
       name,
-      description: `${name}${target}, ${formatDuration(cand.seconds * 1000)}`,
+      description: `${name}${target}, ${coverage}`,
     }
   })
 }

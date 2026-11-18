@@ -14,8 +14,8 @@ import (
 type mapping struct {
 	key    model.ProjectKey
 	ruleID string
-	// activityCheckout identifies the checkout independently of the files matched.
-	activityCheckout string
+	// root and branch group coding claims after cwd and file rules have matched.
+	root, branch string
 	// tpl is the matching rule's description_template, if any.
 	tpl string
 	// tie lists the enabled rules that share the highest matching priority
@@ -209,13 +209,16 @@ func (r *run) hasTask(id string) bool { _, ok := r.tasks[id]; return ok }
 
 // mapActivity returns the (cached) mapping of an activity piece.
 func (r *run) mapActivity(t *model.Turn, seg *model.TurnSegment) *mapping {
-	checkout := "a\x00" + seg.RepoID + "\x00" + seg.RepoRoot + "\x00" + seg.Cwd + "\x00" + seg.Branch
-	ck := checkout + "\x00" + strings.Join(t.FilePaths, "\x00")
+	ck := strings.Join(append([]string{seg.RepoID, seg.RepoRoot, seg.Cwd, seg.Branch}, t.FilePaths...), "\x00")
 	if m, ok := r.mapCache[ck]; ok {
 		return m
 	}
 	m := r.evaluate(&subject{repoID: seg.RepoID, repoRoot: seg.RepoRoot, cwd: seg.Cwd, branch: seg.Branch, paths: t.FilePaths})
-	m.activityCheckout = checkout
+	m.root = cleanSlash(seg.RepoRoot)
+	if m.root == "" {
+		m.root = laneOf(seg)
+	}
+	m.branch = seg.Branch
 	r.mapCache[ck] = m
 	return m
 }

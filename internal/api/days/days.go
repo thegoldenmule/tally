@@ -71,7 +71,9 @@ func Register(api huma.API, d Deps) {
 	huma.Register(api, huma.Operation{OperationID: "undismissProposals", Method: http.MethodPost, Path: "/api/days/{date}/undismiss", Tags: tag,
 		Summary: "Show dismissed proposals again (proposal.undismissed)", Errors: apitypes.ErrsCommand}, h.undismissProposals)
 	huma.Register(api, huma.Operation{OperationID: "ignoreConflict", Method: http.MethodPost, Path: "/api/days/{date}/conflicts/{id}/ignore", Tags: tag,
-		Summary: "Ignore a conflict (conflict.ignored)", Errors: apitypes.ErrsCommand}, h.ignoreConflict)
+		Summary:     "Ignore a conflict (conflict.ignored)",
+		Description: "Repeated Ignore succeeds without another event. If the conflict is gone, the server returns 409 conflict_gone. Refetch the day to see its current conflicts.",
+		Errors:      apitypes.ErrsCommand}, h.ignoreConflict)
 	huma.Register(api, huma.Operation{OperationID: "unignoreConflict", Method: http.MethodPost, Path: "/api/days/{date}/conflicts/{id}/unignore", Tags: tag,
 		Summary: "Show an ignored conflict again (conflict.unignored)", Errors: apitypes.ErrsCommand}, h.unignoreConflict)
 	huma.Register(api, huma.Operation{OperationID: "resolveConflict", Method: http.MethodPost, Path: "/api/days/{date}/conflicts/{id}/resolve", Tags: tag,

@@ -3356,6 +3356,7 @@ paths:
         - catalog
   /api/days/{date}/conflicts/{id}/ignore:
     post:
+      description: Repeated Ignore succeeds without another event. If the conflict is gone, the server returns 409 conflict_gone. Refetch the day to see its current conflicts.
       operationId: ignoreConflict
       parameters:
         - description: Local day, YYYY-MM-DD
