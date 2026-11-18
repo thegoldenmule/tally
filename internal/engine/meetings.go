@@ -95,7 +95,7 @@ func (r *run) keyIndex(k model.ProjectKey) int {
 }
 
 // overlapClaim is Claude attention that overlapped a counted meeting,
-// before precedence, per key: the material of multitasking conflicts.
+// before precedence, per key, rule and checkout.
 type overlapClaim struct {
 	key      int
 	m        *mapping
@@ -166,8 +166,9 @@ func (r *run) buildItems() {
 			}
 			var c *overlapClaim
 			for _, x := range r.claims[mt.meet] {
-				if x.key == tt.key && x.m == tt.m {
+				if x.key == tt.key && x.m.ruleID == tt.m.ruleID && x.m.activityCheckout == tt.m.activityCheckout {
 					c = x
+					break
 				}
 			}
 			if c == nil {

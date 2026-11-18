@@ -71,7 +71,7 @@ func (s *Server) registerDayTools(srv *mcp.Server) {
 		s.unmarkGap)
 	addTool(s, srv, toolSpec{name: "resolve_conflict", title: "Resolve a conflict", tier: tierU,
 		description: "Settle a conflict from get_day. give: its time goes to one party, entry_id for an overlap conflict, " +
-			"otherwise candidate (project_id, and task_id, billable or rule_id when needed to pick one, copied from the conflict's candidates). " +
+			"otherwise candidate_id from get_day (or the legacy candidate filters project_id, task_id, billable and rule_id). " +
 			"split_even: the time is divided evenly among the parties. ignore hides the conflict; unignore shows it again " +
 			"(get_day lists ignored_conflict_ids)."},
 		s.resolveConflict)
@@ -891,11 +891,12 @@ type candidateIn struct {
 }
 
 type resolveConflictIn struct {
-	Date       string       `json:"date" jsonschema:"Local day of the conflict, YYYY-MM-DD"`
-	ConflictID string       `json:"conflict_id" jsonschema:"Conflict id (from get_day)"`
-	Action     string       `json:"action" jsonschema:"give, split_even, ignore or unignore"`
-	EntryID    string       `json:"entry_id,omitempty" jsonschema:"give, overlap conflict: the entry that keeps the overlapping time"`
-	Candidate  *candidateIn `json:"candidate,omitempty" jsonschema:"give, other conflicts: the candidate that gets the time, copied from the conflict's candidates"`
+	Date        string       `json:"date" jsonschema:"Local day of the conflict, YYYY-MM-DD"`
+	ConflictID  string       `json:"conflict_id" jsonschema:"Conflict id (from get_day)"`
+	Action      string       `json:"action" jsonschema:"give, split_even, ignore or unignore"`
+	EntryID     string       `json:"entry_id,omitempty" jsonschema:"give, overlap conflict: the entry that keeps the overlapping time"`
+	CandidateID string       `json:"candidate_id,omitempty" jsonschema:"give, other conflicts: the candidate_id from get_day"`
+	Candidate   *candidateIn `json:"candidate,omitempty" jsonschema:"give, legacy selector: filters that match exactly one candidate when candidate_id is omitted"`
 }
 
 func (s *Server) resolveConflict(ctx context.Context, in resolveConflictIn) (any, error) {
@@ -909,9 +910,10 @@ func (s *Server) resolveConflict(ctx context.Context, in resolveConflictIn) (any
 	}
 	base := "/api/days/" + date.String() + "/conflicts/" + pathEscape(id)
 	entryID := strings.TrimSpace(in.EntryID)
+	candidateID := strings.TrimSpace(in.CandidateID)
 	action := strings.TrimSpace(in.Action)
-	if action != "give" && (entryID != "" || in.Candidate != nil) {
-		return nil, errorf("entry_id and candidate apply only to action give")
+	if action != "give" && (entryID != "" || candidateID != "" || in.Candidate != nil) {
+		return nil, errorf("entry_id, candidate_id and candidate apply only to action give")
 	}
 	switch action {
 	case "ignore", "unignore":
@@ -946,18 +948,33 @@ func (s *Server) resolveConflict(ctx context.Context, in resolveConflictIn) (any
 		}
 		return s.write(ctx, http.MethodPost, base+"/"+action, nil)
 	case "split_even":
-		return s.write(ctx, http.MethodPost, base+"/resolve", map[string]any{"resolution": "split_even"})
+		dm, err := s.loadDay(ctx, date)
+		if err != nil {
+			return nil, err
+		}
+		ids := []string{}
+		for _, c := range dm.Conflicts {
+			if c.ID == id {
+				for _, candidate := range c.Candidates {
+					ids = append(ids, candidate.CandidateID)
+				}
+				break
+			}
+		}
+		return s.write(ctx, http.MethodPost, base+"/resolve", map[string]any{"resolution": "split_even", "candidate_ids": ids})
 	case "give":
 	default:
 		return nil, errorf(fmt.Sprintf("action %q is not give, split_even, ignore or unignore", in.Action))
 	}
 	switch {
-	case entryID != "" && in.Candidate != nil:
-		return nil, errorf("give takes entry_id (an overlap conflict) or candidate (any other conflict), not both")
+	case entryID != "" && (candidateID != "" || in.Candidate != nil):
+		return nil, errorf("give takes entry_id for an overlap or a candidate selector for other conflicts")
 	case entryID != "":
 		return s.write(ctx, http.MethodPost, base+"/resolve", map[string]any{"resolution": "give", "entry_id": entryID})
+	case candidateID != "":
+		return s.write(ctx, http.MethodPost, base+"/resolve", map[string]any{"resolution": "give", "candidate_id": candidateID})
 	case in.Candidate == nil:
-		return nil, errorf("give needs entry_id (an overlap conflict) or candidate (copied from the conflict's candidates in get_day)")
+		return nil, errorf("give needs entry_id (an overlap conflict), candidate_id from get_day, or legacy candidate filters")
 	}
 	dm, err := s.loadDay(ctx, date)
 	if err != nil {
@@ -975,11 +992,7 @@ func (s *Server) resolveConflict(ctx context.Context, in resolveConflictIn) (any
 	if err != nil {
 		return nil, err
 	}
-	body := map[string]any{"resolution": "give", "key": k.Key}
-	if k.RuleID != "" {
-		body["rule_id"] = k.RuleID
-	}
-	return s.write(ctx, http.MethodPost, base+"/resolve", body)
+	return s.write(ctx, http.MethodPost, base+"/resolve", map[string]any{"resolution": "give", "candidate_id": k.CandidateID})
 }
 
 // pickCandidate finds the one candidate of c that in names.

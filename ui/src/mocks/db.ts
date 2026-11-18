@@ -531,6 +531,7 @@ export class MockDb {
 
   ignoreConflict(date: string, id: string, restore = false): MockReply {
     const s = this.state(date)
+    if (!restore && s.ignored.has(id)) return { status: 200, body: { entries: [], deleted_entry_ids: [], gap_marks: [], dates: [], days: [] } }
     const ch = this.begin(date)
     const before = [...s.ignored]
     if (restore) s.ignored.delete(id)
@@ -553,6 +554,16 @@ export class MockDb {
     if (lock) return lock
     const c = this.getDay(date).conflicts.find((x) => x.id === id)
     if (!c) return conflict('conflict_gone', `conflict ${id} is no longer a conflict of ${date}`)
+    if (body.resolution === 'split_even') {
+      const current = c.candidates.map((x) => x.candidate_id).sort()
+      if (current.length && !body.candidate_ids) {
+        return problem(422, 'Unprocessable Entity', 'splitting needs the candidate_ids shown for the conflict')
+      }
+      const seen = (body.candidate_ids ?? []).toSorted()
+      if (current.length !== seen.length || current.some((id, i) => id !== seen[i])) {
+        return conflict('party_gone', "the conflict's candidates changed; refetch the day")
+      }
+    }
     const ch = this.begin(date)
     const range = iv(c)
     const byId = body.resolution === 'give' && !!body.candidate_id

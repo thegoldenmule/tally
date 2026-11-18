@@ -495,7 +495,9 @@ describe('gaps and conflicts (WP L)', () => {
     const c = createDayCommands(qc, D)
     const conflict = multitasking()
     const mid = new Date((parseInstant(conflict.start) + parseInstant(conflict.end)) / 2).toISOString().replace('.000Z', 'Z')
-    await c.resolveConflict(conflict.id, 'split_even')
+    const candidate_ids = conflict.candidates.map((x) => x.candidate_id)
+    expect(await c.resolveConflict(conflict.id, 'split_even', { candidate_ids })).toBe(true)
+    expect(calls('/api/days/{date}/conflicts/{id}/resolve')[0].init).toMatchObject({ body: { resolution: 'split_even', candidate_ids } })
     const made = h.db.getDay(D).entries.filter((e) => parseInstant(e.start) >= parseInstant(conflict.start) && parseInstant(e.end) <= parseInstant(conflict.end))
     expect(made.map((e) => [e.start, e.end, e.project_id])).toEqual([
       [conflict.start, mid, conflict.candidates[0].key.project_id],
@@ -504,6 +506,64 @@ describe('gaps and conflicts (WP L)', () => {
     expect(undoStore.get().undo).toHaveLength(1)
     await c.undo()
     expect(h.db.getDay(D).entries).toHaveLength(1)
+  })
+
+  it('refetches when an unseen candidate with the same key joins a split', async () => {
+    const c = createDayCommands(qc, D)
+    const seen = multitasking()
+    const candidate_ids = seen.candidates.map((x) => x.candidate_id)
+    const getDay = h.db.getDay.bind(h.db)
+    const spy = vi.spyOn(h.db, 'getDay').mockImplementation((date) => {
+      const day = getDay(date)
+      const conflict = day.conflicts.find((x) => x.id === seen.id)
+      if (conflict) conflict.candidates.push({ ...conflict.candidates[1], candidate_id: 'cc-third' })
+      return day
+    })
+    onTestFinished(() => spy.mockRestore())
+    const observer = new QueryObserver(qc, {
+      queryKey: dayQueryKey(D),
+      queryFn: async () => h.db.getDay(D),
+      refetchOnMount: false,
+    })
+    onTestFinished(observer.subscribe(() => {}))
+    const before = spans()
+    expect(await c.resolveConflict(seen.id, 'split_even', { candidate_ids })).toBe(false)
+    expect(h.toasts.at(-1)?.message).toBe('This conflict changed; here is the latest')
+    await vi.waitFor(() => expect(observer.getCurrentResult().data?.conflicts.find((x) => x.id === seen.id)?.candidates).toHaveLength(3))
+    expect(spans()).toEqual(before)
+    expect(undoStore.get().undo).toEqual([])
+  })
+
+  it.each(['ignore', 'give', 'split_even'] as const)('hides a successful %s while its refetch is still pending', async (action) => {
+    const c = createDayCommands(qc, D)
+    const seen = multitasking()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const observer = new QueryObserver(qc, {
+      queryKey: dayQueryKey(D),
+      queryFn: async () => {
+        await gate
+        return h.db.getDay(D)
+      },
+      refetchOnMount: false,
+    })
+    const unsubscribe = observer.subscribe(() => {})
+    onTestFinished(() => {
+      unsubscribe()
+      release()
+    })
+    const result = action === 'ignore'
+      ? await c.ignoreConflict(seen.id)
+      : await c.resolveConflict(seen.id, action, action === 'give'
+        ? { candidate_id: seen.candidates[0].candidate_id }
+        : { candidate_ids: seen.candidates.map((x) => x.candidate_id) })
+    expect(result).toBe(true)
+    expect(observer.getCurrentResult().isFetching).toBe(true)
+    expect(observer.getCurrentResult().data?.conflicts.map((x) => x.id)).not.toContain(seen.id)
+    expect(undoStore.get().undo).toHaveLength(1)
+    release()
+    await vi.waitFor(() => expect(observer.getCurrentResult().isFetching).toBe(false))
+    expect(observer.getCurrentResult().data?.conflicts.map((x) => x.id)).not.toContain(seen.id)
   })
 
   it('ignoring a conflict and marking a gap are undoable steps', async () => {

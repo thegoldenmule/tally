@@ -697,10 +697,9 @@ export interface DayCommands {
   /** Ignores a conflict (allowed on approved days too). */
   ignoreConflict(id: string): Promise<boolean>
   /**
-   * Resolves a conflict in one command (one undo step): `give` its time to `party`, or
-   * `split_even`.
+   * Resolves a conflict in one undo step. Give names a party and split supplies the displayed candidate IDs.
    */
-  resolveConflict(id: string, resolution: ConflictResolution, party?: ConflictParty, done?: string): Promise<boolean>
+  resolveConflict(id: string, resolution: ConflictResolution, selection?: ConflictParty | { candidate_ids: string[] }, done?: string): Promise<boolean>
   /** Reopens the (approved) day, then retries the edit it refused with 423, if any. */
   reopen(): Promise<boolean>
   canUndo: boolean
@@ -996,8 +995,8 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
 
   // Day-stream commands: nothing to apply optimistically to entries; the day is refetched when
   // the queue drains (gap marks and conflicts come from the DayModel).
-  const dayCommand = async (request: Request, done: string) =>
-    (await run({ op: { apply: (es) => es }, touches: [], requests: [request], done })) !== undefined
+  const dayCommand = async (request: Request, done: string, onSuccess?: Command['onSuccess']) =>
+    (await run({ op: { apply: (es) => es }, touches: [], requests: [request], done, onSuccess })) !== undefined
 
   const markGap: DayCommands['markGap'] = (range, kind, done = 'Gap marked.') =>
     dayCommand((ctx) => api.POST('/api/gaps', { signal: ctx.signal, body: { date, start: formatInstant(range.start), end: formatInstant(range.end), kind } }), done)
@@ -1005,13 +1004,22 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
   const unmarkGap: DayCommands['unmarkGap'] = (gapId) =>
     dayCommand((ctx) => api.DELETE('/api/gaps/{gap_id}', { signal: ctx.signal, params: { path: { gap_id: gapId } } }), 'Gap mark removed.')
 
-  const ignoreConflict: DayCommands['ignoreConflict'] = (id) =>
-    dayCommand((ctx) => api.POST('/api/days/{date}/conflicts/{id}/ignore', { signal: ctx.signal, params: { path: { date, id } } }), 'Conflict ignored.')
+  // Remove the card before the pending command clears. The next day fetch supplies the current conflicts.
+  const hideConflict = (id: string) =>
+    writeDay(qc, date, (day) => day && { ...day, conflicts: day.conflicts.filter((conflict) => conflict.id !== id) })
 
-  const resolveConflict: DayCommands['resolveConflict'] = (id, resolution, party, done = 'Conflict resolved.') =>
+  const ignoreConflict: DayCommands['ignoreConflict'] = (id) =>
     dayCommand(
-      (ctx) => api.POST('/api/days/{date}/conflicts/{id}/resolve', { signal: ctx.signal, params: { path: { date, id } }, body: { resolution, ...(resolution === 'give' ? party : {}) } }),
+      (ctx) => api.POST('/api/days/{date}/conflicts/{id}/ignore', { signal: ctx.signal, params: { path: { date, id } } }),
+      'Conflict ignored.',
+      () => hideConflict(id),
+    )
+
+  const resolveConflict: DayCommands['resolveConflict'] = (id, resolution, selection, done = 'Conflict resolved.') =>
+    dayCommand(
+      (ctx) => api.POST('/api/days/{date}/conflicts/{id}/resolve', { signal: ctx.signal, params: { path: { date, id } }, body: { resolution, ...selection } }),
       done,
+      () => hideConflict(id),
     )
 
   const reopen: DayCommands['reopen'] = async () => {

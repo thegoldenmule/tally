@@ -366,6 +366,22 @@ func TestDismissIgnoreAndGaps(t *testing.T) {
 	}
 }
 
+func TestIgnoreConflictTwiceCreatesOneUndoStep(t *testing.T) {
+	h := newScenarioHarness(t, "meeting-overlap")
+	const date = "2026-11-02"
+	id := h.conflictOf(date, model.ConflictMultitasking).ID
+	path := "/api/days/" + date + "/conflicts/" + id + "/ignore"
+	first := h.cmd(http.MethodPost, path)
+	second := h.cmd(http.MethodPost, path)
+	if first.CorrelationID == "" || second.CorrelationID != "" {
+		t.Fatalf("expected only the first ignore to be undoable: %q, %q", first.CorrelationID, second.CorrelationID)
+	}
+	h.undo(first.CorrelationID)
+	if h.conflictOf(date, model.ConflictMultitasking).ID != id {
+		t.Fatal("one undo should restore the conflict")
+	}
+}
+
 // TestApprovedDayIsLocked checks the 423 lock of every command that changes
 // an approved day's entries (or its gap marks and dismissals). The lock is
 // read inside the command's own store transaction, so nothing can slip in

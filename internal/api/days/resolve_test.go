@@ -233,7 +233,7 @@ func TestResolveCandidatesWithUndo(t *testing.T) {
 	}
 
 	// Split evenly: 15 minutes each, in candidate order, one undo step.
-	r := h.resolve(date, c.ID, split)
+	r := h.resolve(date, c.ID, splitCandidates(c))
 	mid := c.Start.Add(c.End.Sub(c.Start) / 2).In(chicago).Format("15:04")
 	want := append(slices.Clone(before),
 		at930+"-"+mid+" "+c.Candidates[0].Key.ProjectID, mid+"-"+at10+" "+c.Candidates[1].Key.ProjectID)
@@ -259,6 +259,94 @@ func TestResolveCandidatesWithUndo(t *testing.T) {
 	// The unmapped meeting has no candidates: 422.
 	u := h.conflictOf(date, model.ConflictMeetingUnmapped)
 	h.call(http.StatusUnprocessableEntity, http.MethodPost, "/api/days/"+date+"/conflicts/"+u.ID+"/resolve", giveCand(c.Candidates[0]))
+}
+
+func TestResolveGiveAfterTurnAddsFile(t *testing.T) {
+	h := newScenarioHarness(t, "meeting-overlap")
+	const date = "2026-11-02"
+	const root = "/Users/me/src/acme-api"
+	seen := h.conflictOf(date, model.ConflictMultitasking)
+	chosen := seen.Candidates[1]
+	ev := events.ClaudeHookV1{HookEvent: "PostToolUse", SessionID: seen.SessionIDs[0], PromptID: "3fa41206-b3aa-4227-9b96-b06dcbaed239",
+		Cwd: root, RepoRoot: root, RepoID: model.RepoIDForRoot(root), Branch: "feature/ABC-123", FilePaths: []string{root + "/new.go"}}
+	appendClaudeHook(h, ev, at(date, 9, 40))
+	current := h.conflictOf(date, model.ConflictMultitasking)
+	if current.ID != seen.ID || len(current.Candidates) != len(seen.Candidates) ||
+		current.Candidates[1].CandidateID != chosen.CandidateID {
+		t.Fatalf("a new file changed the claim: %+v / %+v", seen, current)
+	}
+	// A second overlapping turn in the checkout has a different file list,
+	// but contributes to the same claim.
+	ev.HookEvent = "UserPromptSubmit"
+	ev.PromptID = "another-prompt"
+	ev.FilePaths = nil
+	appendClaudeHook(h, ev, at(date, 9, 55))
+	ev.HookEvent = "Stop"
+	appendClaudeHook(h, ev, at(date, 9, 56))
+	current = h.conflictOf(date, model.ConflictMultitasking)
+	if current.ID != seen.ID || len(current.Candidates) != 2 || len(current.Candidates[1].Refs) != 2 {
+		t.Fatalf("expected one claim for both turns in the checkout: %+v", current)
+	}
+	result := h.resolve(date, seen.ID, map[string]any{"resolution": "give", "candidate_id": chosen.CandidateID})
+	if len(result.Entries) != 1 || result.Entries[0].ProjectID != chosen.Key.ProjectID {
+		t.Fatalf("give with the original candidate ID: %+v", result.Entries)
+	}
+}
+
+func TestResolveSplitRejectsChangedCandidateSet(t *testing.T) {
+	h := newScenarioHarness(t, "meeting-overlap")
+	const date = "2026-11-02"
+	const root = "/Users/me/src/acme-api"
+	seen := h.conflictOf(date, model.ConflictMultitasking)
+	// A new branch in the same session adds a claim with the same project and rule.
+	ev := events.ClaudeHookV1{HookEvent: "UserPromptSubmit", SessionID: seen.SessionIDs[0], PromptID: "other-prompt",
+		Cwd: root, RepoRoot: root, RepoID: model.RepoIDForRoot(root), Branch: "other"}
+	appendClaudeHook(h, ev, at(date, 9, 55))
+	ev.HookEvent = "Stop"
+	appendClaudeHook(h, ev, at(date, 9, 56))
+	current := h.conflictOf(date, model.ConflictMultitasking)
+	if current.ID != seen.ID || len(seen.Candidates) != 2 || len(current.Candidates) != 3 ||
+		current.Candidates[1].Key != current.Candidates[2].Key {
+		t.Fatalf("expected an added candidate for the same key and conflict: %+v / %+v", seen, current)
+	}
+	before := h.spans(date)
+	path := "/api/days/" + date + "/conflicts/" + seen.ID + "/resolve"
+	h.call(http.StatusUnprocessableEntity, http.MethodPost, path, split)
+	// A same-length list containing a duplicate also fails the set check.
+	duplicate := []string{current.Candidates[0].CandidateID, current.Candidates[1].CandidateID, current.Candidates[1].CandidateID}
+	for _, body := range []map[string]any{splitCandidates(seen), {"resolution": "split_even", "candidate_ids": duplicate}} {
+		stale := decodeProblem(t, h.call(http.StatusConflict, http.MethodPost, path, body))
+		if len(stale.Errors) == 0 || stale.Errors[0].Value != string(daycmd.ConflictPartyGone) {
+			t.Fatalf("changed parties: %+v", stale)
+		}
+	}
+	h.wantSpans(date, before...)
+
+	// The set is what matters, regardless of the order in which it was shown.
+	slices.Reverse(current.Candidates)
+	result := h.resolve(date, current.ID, splitCandidates(current))
+	if len(result.Entries) != 3 {
+		t.Fatalf("split after refetch: %+v", result.Entries)
+	}
+}
+
+func splitCandidates(c model.Conflict) map[string]any {
+	ids := make([]string, 0, len(c.Candidates))
+	for _, candidate := range c.Candidates {
+		ids = append(ids, candidate.CandidateID)
+	}
+	return map[string]any{"resolution": "split_even", "candidate_ids": ids}
+}
+
+func appendClaudeHook(h *harness, ev events.ClaudeHookV1, stamp time.Time) {
+	h.t.Helper()
+	d, err := events.NewDraft(events.SessionStream(ev.SessionID), ev, events.Meta{Source: events.SourceHook, OccurredAt: stamp})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if _, err := h.store.Append(context.Background(), []events.Draft{d}); err != nil {
+		h.t.Fatal(err)
+	}
 }
 
 func TestResolveGivesEitherSameKeyCandidateAfterReorder(t *testing.T) {
@@ -382,7 +470,7 @@ func TestResolveSplitAmongThreeCandidates(t *testing.T) {
 	if len(c.Candidates) != 3 {
 		t.Fatalf("candidates: %+v", c.Candidates)
 	}
-	r := h.resolve(date, c.ID, split)
+	r := h.resolve(date, c.ID, splitCandidates(c))
 	if len(r.Entries) != 3 {
 		t.Fatalf("entries: %+v", r.Entries)
 	}

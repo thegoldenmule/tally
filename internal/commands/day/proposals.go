@@ -109,7 +109,7 @@ func (s *Service) proposalIDs(ctx context.Context, date model.LocalDate, ids []s
 }
 
 // IgnoreConflict hides a conflict of date (conflict.ignored). Ignoring is
-// allowed on approved days: it changes no entry.
+// allowed on approved days. An already-ignored conflict needs no new event.
 func (s *Service) IgnoreConflict(ctx context.Context, date model.LocalDate, id string) (Result, error) {
 	return s.conflict(ctx, date, id, events.ConflictIgnoredV1{ConflictID: id})
 }
@@ -123,6 +123,15 @@ func (s *Service) conflict(ctx context.Context, date model.LocalDate, id string,
 	return s.run(ctx, func(c *tx) error {
 		if strings.TrimSpace(id) == "" {
 			return invalid("id", "conflict id is required")
+		}
+		if _, ignoring := payload.(events.ConflictIgnoredV1); ignoring {
+			ids, err := db.New(c.q).ListIgnoredConflicts(c.ctx, date.String())
+			if err != nil {
+				return err
+			}
+			if slices.Contains(ids, id) {
+				return nil
+			}
 		}
 		return c.emitDay(date, payload)
 	})
