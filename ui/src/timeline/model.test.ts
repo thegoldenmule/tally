@@ -565,7 +565,12 @@ describe('joining a lane’s spans across pauses', () => {
   it('counts the attention the engine gave the mapping inside a span, overlaps once', () => {
     // Turns 15:00–15:10 and 15:20–15:30 (a short pause, joined); attention runs on to 15:15.
     const lane = laneOf([turn(at('15:00'), at('15:10'), 's1', P1), turn(at('15:20'), at('15:30'), 's1', P1), att(at('15:00'), at('15:15'), 's1', P1)])
-    expect(lane.blocks[0].active).toBe(25 * 60_000)
+    const [span] = lane.blocks
+    expect(span.active).toBe(25 * 60_000)
+    expect(span.activeIntervals).toEqual([
+      { start: parseInstant(at('15:00')), end: parseInstant(at('15:15')) },
+      { start: parseInstant(at('15:20')), end: parseInstant(at('15:30')) },
+    ])
   })
 
   it('takes the union of its pieces’ conflicts, and Remember this the longest turn of any piece', () => {

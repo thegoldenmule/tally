@@ -10,7 +10,7 @@ import type { ActivityBlock, CommitMarker, DayModel, Entry, GapMark, GridMinutes
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { agentName } from '@/lib/agents'
-import { duration, intersect, parseInstant, SECOND, type Instant } from '@/lib/intervals'
+import { duration, intersect, MINUTE, parseInstant, SECOND, type Instant, type Interval } from '@/lib/intervals'
 import { formatClockAt, formatDuration, formatHours, formatRange } from '@/lib/time'
 import type { DayCommands } from './commands'
 import { entryFromBlock, entryInterval, nextEntry, splitPoint, type SnapContext } from './entryOps'
@@ -424,14 +424,19 @@ export function ActivityDetails(p: BlockDetailsProps) {
   const project = p.lanes.find((l) => l.id === b.laneId)?.label
   const branches = [...new Set((b.turns ?? []).map((t) => (t.ref as ActivityBlock).branch).filter((x): x is string => !!x))]
   const commits = b.commits ?? []
-  const agentTime = agentRowsFor(b.turns ?? [])?.map(({ agent, intervals }) => {
-    const ms = intersect(intervals, [b]).reduce((total, interval) => total + duration(interval), 0)
-    return `${agentName(agent)} ${formatHours(ms / SECOND)}`
-  })
+  const { activeIntervals } = b
+  const agentRows = activeIntervals && agentRowsFor(b.turns ?? [])?.map(({ agent, intervals }) => ({
+    agent,
+    intervals: intersect(intervals, activeIntervals),
+  }))
+  const elapsed = (intervals: Interval[]) => intervals.reduce((ms, interval) => ms + duration(interval), 0)
+  const agentTime = agentRows?.map(({ agent, intervals }) => `${agentName(agent)} ${formatHours(elapsed(intervals) / SECOND)}`)
+  const overlap = agentRows ? elapsed(intersect(agentRows[0].intervals, agentRows[1].intervals)) : 0
+  if (overlap > 0) agentTime?.push(`${overlap < MINUTE ? '<1 min' : formatHours(overlap / SECOND)} overlap`)
   return (
     <Body readOnly={p.readOnly} testId="activity-details">
       <Header id={headingId} kind="Activity" title={project} range={formatRange(b.start, b.end, tz)} extra={b.active !== undefined ? `${formatDuration(b.active)} active` : undefined} />
-      {agentTime && <p className="text-xs text-muted-foreground tabular-nums">{agentTime.join(' · ')}</p>}
+      {agentTime && <p className="text-xs text-muted-foreground tabular-nums" title="The active total counts overlap once and also includes counted time between agent turns.">{agentTime.join(' · ')}</p>}
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
         {branches.length > 0 && (
           <>

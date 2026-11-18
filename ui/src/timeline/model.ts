@@ -87,6 +87,8 @@ export interface TLBlock {
    * counted, not the pauses it bridges.
    */
   active?: number
+  /** The disjoint intervals that make up a span's active time. */
+  activeIntervals?: Interval[]
   /**
    * The span's own turns: those with the mapping it shows (all of them when none has it). "Remember
    * this" uses the longest.
@@ -699,6 +701,7 @@ function spanBlocks(
       commits: mine,
       maps: maps.map((m) => keys.get(m)!),
       active,
+      activeIntervals: counted,
       joined: { before, after: r + 1 < runs.length && pieces[runs[r + 1][0]].start === end },
     }
   })
