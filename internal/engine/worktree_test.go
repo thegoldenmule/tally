@@ -307,3 +307,49 @@ func TestRecordedWindowsRulePaths(t *testing.T) {
 		t.Errorf("recorded UNC directory mapped to %q", got)
 	}
 }
+
+func TestWindowsDirTraversal(t *testing.T) {
+	for _, volume := range []string{"C:", "//HOST/share"} {
+		rules := compileRules([]model.Rule{
+			rule("A", 100, model.MatchDir, volume+"/clients/A", "a", ""),
+			rule("B", 100, model.MatchDir, volume+"/unused/../clients/B", "b", ""),
+		})
+		s := subject{cwd: volume + `/clients/A\..\B/./src`}
+		if rules[0].matches(&s) || !rules[1].matches(&s) {
+			t.Errorf("%s should match only B's directory rule", s.cwd)
+		}
+	}
+}
+
+func TestNestedWorktreeLanesAndCommits(t *testing.T) {
+	inner := worktreeRoot + "/.claude/worktrees/inner"
+	sibling := worktreeRoot + "/.claude/worktrees/sibling"
+	in := model.Inputs{}
+	for _, root := range []string{apiRoot, worktreeRoot, inner, sibling} {
+		id := model.RepoIDForRoot(root)
+		in.Repos = append(in.Repos, model.Repo{ID: id, Root: root})
+		in.Turns = append(in.Turns, stopTurn(id, "p", root, "09:00:00", "09:15:00"))
+		in.Commits = append(in.Commits, model.Commit{RepoID: id, SHA: "shared", AuthorTime: at("09:10:00")})
+	}
+	lanes := Propose(reviewDay, time.UTC, in, reviewSettings()).Lanes
+	var roots, markers []string
+	for _, lane := range lanes.Agents {
+		roots = append(roots, lane.RepoRoot)
+		for _, b := range lane.Blocks {
+			if b.SessionID == model.RepoIDForRoot(inner) && b.CheckoutRoot != "" {
+				t.Errorf("inner %s block folded into %s", b.Kind, lane.RepoRoot)
+			}
+		}
+	}
+	for _, marker := range lanes.Commits {
+		markers = append(markers, marker.RepoID)
+	}
+	if len(roots) != 3 || len(markers) != 3 {
+		t.Errorf("want three lanes and shared SHA markers, got lanes %v and markers %v", roots, markers)
+	}
+	for _, root := range []string{apiRoot, inner, sibling} {
+		if !slices.Contains(roots, root) || !slices.Contains(markers, model.RepoIDForRoot(root)) {
+			t.Errorf("missing lane or shared SHA marker for %s", root)
+		}
+	}
+}
