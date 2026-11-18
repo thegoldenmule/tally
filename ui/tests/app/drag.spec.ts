@@ -54,7 +54,7 @@ test('click-drag on the empty timesheet creates an entry and focuses the project
   await expect(page.getByTestId('create-preview')).toHaveText('4:00–5:00 pm')
   await page.mouse.up()
   await expectServerEntry(page, '2026-11-02T22:00:00Z', '2026-11-02T23:00:00Z')
-  await expect(page.getByTestId('project-picker')).toBeFocused()
+  await expect(page.getByTestId('block-popover').getByTestId('project-picker')).toBeFocused()
   await page.keyboard.press('Enter')
   await page.getByRole('option', { name: 'Acme Web' }).click()
   await expect.poll(async () => (await serverEntries(page)).find((e) => e.start === '2026-11-02T22:00:00Z')?.project_id).toBe('prj-acme-web')
@@ -85,6 +85,28 @@ test('dropping a meeting on the timesheet creates an entry with its mapped proje
     targetPosition: { x: mbox.x + mbox.width / 2 - tbox.x, y: (await laneY(page, 'timesheet')) - tbox.y },
   })
   await expect.poll(async () => (await serverEntries(page)).find((e) => e.start === '2026-11-02T15:30:00Z')?.project_id).toBe('prj-internal')
+  await expect(page.getByTestId('block-popover').getByTestId('project-picker')).toBeFocused()
+})
+
+test('the same outside press closes the popover and drags another entry', async ({ page }) => {
+  await page.locator('[data-block-id="proposal:p-1"]').focus()
+  await page.keyboard.press('a')
+  await expectServerEntry(page, '2026-11-02T15:00:00Z', '2026-11-02T15:30:00Z')
+  const entry = fixtureEntry(page)
+  await entry.click()
+  const dialog = page.getByTestId('block-popover')
+  await expect(dialog).toBeVisible()
+  const earlier = entryBlocks(page).and(page.locator('[aria-label*="9:00–9:30 am"]'))
+  await expect(earlier).toBeVisible()
+  const box = (await earlier.boundingBox())!
+  const y = box.y + box.height / 2
+  await page.mouse.move(box.x + box.width / 2, y)
+  await page.mouse.down()
+  await expect(dialog).toHaveCount(0)
+  await page.mouse.move(await xAt(page, '2026-11-02T16:15:00Z'), y, { steps: 10 })
+  await page.mouse.up()
+  await expectServerEntry(page, '2026-11-02T16:00:00Z', '2026-11-02T16:30:00Z')
+  await expect(dialog).toHaveCount(0)
 })
 
 test('dropping a suggestion on the timesheet accepts it', async ({ page }) => {
@@ -108,7 +130,10 @@ test('shift-click selects several entries and arrow keys shift them all', async 
   await fixtureEntry(page).click()
   await entryBlocks(page).first().click({ modifiers: ['Shift'] })
   await expect(page.locator('[data-kind="entry"][data-selected]')).toHaveCount(2)
-  await expect(page.getByRole('complementary', { name: 'Selection' })).toContainText('2 selected')
+  await expect(page.getByTestId('block-popover')).toHaveCount(0)
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('dialog', { name: '2 selected' })).toBeVisible()
+  await page.keyboard.press('Escape')
   await page.keyboard.press('ArrowRight')
   await expectServerEntry(page, '2026-11-02T15:15:00Z', '2026-11-02T15:45:00Z')
   await expectServerEntry(page, '2026-11-02T19:15:00Z', '2026-11-02T20:15:00Z')

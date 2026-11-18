@@ -630,7 +630,9 @@ describe('Remember this', () => {
     await expect.element(popover().getByRole('heading', { level: 2 })).toHaveAccessibleName(/^Activity, acme-api, /)
     // How long it was active, and the commit made during it; no turn count, no turns list.
     await expect.element(popover().getByText(/^9:38–9:55\sam · 17 min active$/)).toBeVisible()
-    await expect.element(popover().getByRole('region', { name: 'Commits' })).toMatchTextContent(/^Commits25c21fd ABC-123: use a fake clock in TestCheckout/)
+    const commits = popover().getByRole('region', { name: 'Commits' })
+    await expect.element(commits.getByText('25c21fd', { exact: true })).toBeVisible()
+    await expect.element(commits.getByText('ABC-123: use a fake clock in TestCheckout', { exact: true })).toBeVisible()
     expect(popover().element().textContent).not.toMatch(/turn/i)
     await userEvent.click(popover().getByRole('button', { name: 'Remember this' }))
     await expect.element(page.getByTestId('remember-dialog')).toBeVisible()
