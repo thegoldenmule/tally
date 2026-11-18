@@ -636,7 +636,8 @@ describe('agent glyphs (Claude and Codex)', () => {
     const viewportBottom = document.documentElement.clientHeight
     act(() => {
       disclosure.focus({ preventScroll: true })
-      window.scrollTo(0, window.scrollY + below.getBoundingClientRect().top - viewportBottom + 2)
+      const fold = (visible.getBoundingClientRect().top + below.getBoundingClientRect().top) / 2
+      window.scrollTo(0, window.scrollY + fold - viewportBottom)
     })
     expect(below.getBoundingClientRect().top).toBeGreaterThan(viewportBottom)
     expect(visible.getBoundingClientRect().top).toBeLessThan(viewportBottom)
