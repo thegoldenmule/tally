@@ -1045,9 +1045,13 @@ describe('block popover', () => {
   })
 
   it('Shift+Space adds to the selection; Enter on one of several selected opens the selection’s popover', async () => {
+    const entry = page.getByRole('button', { name: entryEl().getAttribute('aria-label')!, exact: true })
+    await expect.element(entry).not.toHaveAccessibleDescription(/^Selected\./)
     act(() => entryEl().focus())
     await userEvent.keyboard('{Shift>} {/Shift}')
     expect(selection.selected).toEqual([ENTRY])
+    await expect.element(entry).toHaveAccessibleDescription(/^Selected\. Arrow keys/)
+    expect(entryEl().hasAttribute('aria-pressed')).toBe(false)
     act(() => host.querySelector<HTMLElement>('[data-block-id="proposal:p-1"]')!.focus())
     await userEvent.keyboard('{Shift>} {/Shift}')
     expect(selection.selected).toEqual([ENTRY, 'proposal:p-1'])
@@ -1060,6 +1064,34 @@ describe('block popover', () => {
       render()
     })
     await expect.element(page.getByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['meeting', 'Create entry from this', 'create'],
+    ['gapmark', 'Remove mark', 'unmarkGap'],
+  ] as const)('uses the %s details and menu when the selection has no entry or suggestion', async (kind, action, command) => {
+    const first = host.querySelector<HTMLElement>('[data-kind="meeting"]')!
+    const target = Array.from(host.querySelectorAll<HTMLElement>(`[data-kind="${kind}"]`)).find((el) => el !== first)!
+    act(() => first.focus())
+    await userEvent.keyboard('{Shift>} {/Shift}')
+    act(() => target.focus())
+    await userEvent.keyboard('{Shift>} {/Shift}')
+    const ids = [first.dataset.blockId, target.dataset.blockId]
+    expect(selection.selected).toEqual(ids)
+
+    await userEvent.keyboard('{Enter}')
+    await expect.element(page.getByRole('dialog')).toHaveAccessibleName(target.getAttribute('aria-label')!)
+    await userEvent.keyboard('{Escape}')
+    await expect.element(page.getByRole('dialog')).not.toBeInTheDocument()
+    expect(selection.selected).toEqual(ids)
+
+    const r = target.getBoundingClientRect()
+    act(() => void target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 10, clientY: midY(target) })))
+    const item = page.getByRole('menuitem', { name: action })
+    await expect.element(item).toBeVisible()
+    await expect.element(page.getByTestId('menu-selection-header')).not.toBeInTheDocument()
+    await userEvent.click(item)
+    expect(commands[command]).toHaveBeenCalledOnce()
   })
 
   it('a click without a pointer (a screen reader’s browse mode) opens it', async () => {

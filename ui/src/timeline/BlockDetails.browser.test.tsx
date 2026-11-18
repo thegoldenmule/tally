@@ -112,17 +112,19 @@ function heading() {
   return host.querySelector<HTMLElement>('[data-block-heading]')!
 }
 
-/** The body is a group named by its heading. */
-function expectNamedByHeading() {
-  const group = host.querySelector('[role="group"][aria-labelledby]')!
-  expect(group.getAttribute('aria-labelledby')).toBe(heading().id)
-  expect(heading().tabIndex).toBe(-1)
+/** The focusable heading names the dialog without labelling the body again. */
+function expectBodyHeading() {
+  const h = heading()
+  expect(h.id).toBeTruthy()
+  expect(h.tabIndex).toBe(-1)
+  expect(h.closest('[role="group"]')).toBeNull()
+  expect(host.querySelector(`[aria-labelledby="${h.id}"]`)).toBeNull()
 }
 
 describe('entry', () => {
   it('shows the editing controls and calls the right command for each', async () => {
     show(`entry:${ENTRY_ID}`)
-    expectNamedByHeading()
+    expectBodyHeading()
     expect(heading().textContent).toContain('Time entry')
     expect(heading().textContent).toContain('Acme API · Development')
     await expect.element(page.getByTestId('project-picker')).toBeEnabled()
@@ -241,7 +243,7 @@ describe('entry', () => {
 describe('suggestion', () => {
   it('says what it maps to, accepts, dismisses, explains, and remembers', async () => {
     show('proposal:p-1')
-    expectNamedByHeading()
+    expectBodyHeading()
     expect(heading().textContent).toContain('Suggestion')
     expect(host.textContent).toContain('Maps to Acme API · Development with medium confidence.')
     await expect.element(page.getByRole('heading', { name: 'Why this suggestion' })).toBeVisible()
@@ -268,7 +270,7 @@ describe('suggestion', () => {
 describe('activity', () => {
   it('shows project, branch, range, active time and mapping, with no turn count', async () => {
     const b = show(firstSpan())
-    expectNamedByHeading()
+    expectBodyHeading()
     await expect.element(page.getByRole('heading', { level: 2 })).toHaveAccessibleName(/^Activity, acme-api, 9:03–9:23\sam, 20 min active$/)
     expect(host.textContent).toContain('feature/ABC-123')
     expect(host.textContent).toContain('Maps to')
@@ -279,14 +281,19 @@ describe('activity', () => {
     expect(host.querySelector('ul[aria-label="Evidence"]')).toBeNull()
   })
 
-  it('lists at most three commits, then how many more', async () => {
+  it('lists the three most recent commits in time order, then how many more', async () => {
     const span = firstSpan()
     const c = span.commits?.[0] ?? { id: 'c', laneId: span.laneId, kind: 'commit' as const, start: span.start, end: span.start, title: '', label: '', hover: '', roleDescription: 'commit', conflictIds: [], ref: day.lanes.commits[0] }
-    const commits = [1, 2, 3, 4, 5].map((n) => ({ ...c, id: `c${n}`, ref: { ...day.lanes.commits[0], sha: `${n}`.repeat(40), subject: `Commit ${n}` } }))
+    const commits = [1, 2, 3, 4, 5].map((n) => ({
+      ...c,
+      id: `c${n}`,
+      start: span.start + n * 60_000,
+      ref: { ...day.lanes.commits[0], sha: `${n}`.repeat(40), subject: `Commit ${n}` },
+    }))
     show({ ...span, commits })
     await expect.element(page.getByRole('heading', { name: 'Commits' })).toBeVisible()
-    expect(host.textContent).toContain('Commit 3')
-    expect(host.textContent).not.toContain('Commit 4')
+    const rows = page.getByRole('region', { name: 'Commits' }).getByRole('listitem').elements()
+    expect(rows.map((row) => row.querySelector('span')?.textContent)).toEqual(['Commit 3', 'Commit 4', 'Commit 5'])
     await expect.element(page.getByText('2 more', { exact: true })).toBeVisible()
   })
 
@@ -349,7 +356,7 @@ describe('activity', () => {
 describe('meeting', () => {
   it('shows title and range, creates an entry titled after it, and remembers', async () => {
     const m = show(firstMeeting())
-    expectNamedByHeading()
+    expectBodyHeading()
     await expect.element(page.getByRole('heading', { level: 2 })).toHaveAccessibleName(/^Meeting, Team standup, 9:30–10:00\sam, 30 min$/)
     await userEvent.click(page.getByRole('button', { name: 'Create entry' }))
     expect(commands.create).toHaveBeenCalledWith(
@@ -371,7 +378,7 @@ describe('meeting', () => {
 describe('gap mark', () => {
   it('shows its kind and range and removes the mark', async () => {
     show(`gapmark:${MARK_ID}`)
-    expectNamedByHeading()
+    expectBodyHeading()
     await expect.element(page.getByRole('heading', { level: 2 })).toHaveAccessibleName(/^Marked gap, Break, 12:00–12:45\spm, 45 min$/)
     await userEvent.click(page.getByRole('button', { name: 'Remove mark' }))
     expect(commands.unmarkGap).toHaveBeenCalledWith(MARK_ID)
@@ -434,7 +441,7 @@ describe('selection', () => {
 
   it('counts what is selected and acts on the entries and the suggestions', async () => {
     render([`entry:${ENTRY_ID}`, 'entry:later', 'proposal:p-1', 'proposal:p-3', 'span:x'])
-    expectNamedByHeading()
+    expectBodyHeading()
     expect(heading().textContent).toBe('5 selected')
     await expect.element(page.getByTestId('selection-counts')).toHaveTextContent('2 entries, 1 h 30 min · 2 suggestions')
     await userEvent.click(page.getByRole('button', { name: 'Snap to grid' }))

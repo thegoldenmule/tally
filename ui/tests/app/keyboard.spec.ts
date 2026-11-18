@@ -181,10 +181,11 @@ test('N on the timesheet adds an entry and Shift+Space toggles selection', async
   await page.keyboard.press('Escape')
   await fixtureEntry(page).focus()
   await page.keyboard.press('Shift+Space')
-  await expect(fixtureEntry(page)).toHaveAttribute('aria-pressed', 'true')
+  await expect(fixtureEntry(page)).toHaveAccessibleDescription(/^Selected\. Arrow keys/)
+  await expect(fixtureEntry(page)).not.toHaveAttribute('aria-pressed')
   await expect(page.locator('[data-kind="entry"][data-selected]')).toHaveCount(2)
   await page.keyboard.press('Shift+Space')
-  await expect(fixtureEntry(page)).toHaveAttribute('aria-pressed', 'false')
+  await expect(fixtureEntry(page)).toHaveAccessibleDescription(/^Arrow keys/)
 })
 
 test('? opens the shortcuts dialog', async ({ page }) => {

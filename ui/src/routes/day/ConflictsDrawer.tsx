@@ -57,7 +57,7 @@ export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, bus
           <TriangleAlertIcon aria-hidden className="size-4 text-conflict" />
           {n === 0 ? 'No conflicts' : n === 1 ? '1 conflict' : `${n} conflicts`}
         </h3>
-        <span className="text-xs text-muted-foreground" role="status">
+        <span className="text-xs text-muted-foreground" aria-hidden>
           <span className={waiting && n > 0 ? undefined : 'invisible'}>Updating…</span>
         </span>
       </div>
@@ -93,7 +93,7 @@ export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, bus
                   </ul>
                 )}
                 {parties.length === 0 && c.kind === 'needs_project' && (
-                  <p className="text-xs text-muted-foreground">Select the suggestion and choose a project, or add a rule with “Remember this”.</p>
+                  <p className="text-xs text-muted-foreground">Open the suggestion and choose a project, or add a rule with “Remember this”.</p>
                 )}
                 <div className="flex flex-wrap gap-1 pt-1">
                   {parties.map((p) => (
