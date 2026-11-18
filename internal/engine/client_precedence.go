@@ -2,243 +2,146 @@ package engine
 
 import (
 	"slices"
-	"time"
 
 	"github.com/thegoldenmule/tally/internal/intervals"
 	"github.com/thegoldenmule/tally/internal/model"
 )
 
-// meetingClaims compares full project/task/billable keys. Two tasks for the
-// same client can still require a choice.
-type meetingClaims struct {
-	client              model.ProjectKey
-	internal, ambiguous bool
-}
-
-func (r *run) considerKey(claims *meetingClaims, k model.ProjectKey) {
-	if k.ProjectID == "" {
-		return
-	}
-	id := r.projects[k.ProjectID].ClientID
-	if !k.Billable || id == "" || !slices.ContainsFunc(r.in.Catalog.Clients, func(c model.Client) bool { return c.ID == id }) {
-		claims.internal = true
-		return
-	}
-	if claims.client.ProjectID != "" && claims.client != k {
-		claims.ambiguous = true
-	}
-	claims.client = k
-}
-
-func (c meetingClaims) mixed() bool { return !c.ambiguous && c.internal && c.client.ProjectID != "" }
-
-func (r *run) classifyMeeting(mt *meetingInfo, turns []item) meetingClaims {
-	var c meetingClaims
-	if mt.m.key.ProjectID == "" {
-		return c
-	}
-	r.considerKey(&c, mt.m.key)
-	for _, claim := range mt.original.claims {
-		if claim.units > 0 {
-			r.considerKey(&c, r.keys[claim.key])
-		}
-	}
-	// If the client suggestion has since been accepted, its original evidence
-	// still explains why there is no conflict on the remainder of the meeting.
-	if !c.mixed() && !c.ambiguous && slices.ContainsFunc(r.blocked, func(iv intervals.Interval) bool { return intervals.Overlaps(iv, mt.inDay) }) {
-		for _, turn := range turns {
-			if turn.w > 0 && intervals.Overlaps(turn.iv, mt.inDay) {
-				r.considerKey(&c, turn.m.key)
-			}
-		}
-	}
-	return c
-}
-
-type itemSweep struct{ pending, active []item }
-
-func (s *itemSweep) at(t time.Time) []item {
-	s.active = slices.DeleteFunc(s.active, func(it item) bool { return !it.iv.End.After(t) })
-	for len(s.pending) > 0 && !s.pending[0].iv.Start.After(t) {
-		s.active = append(s.active, s.pending[0])
-		s.pending = s.pending[1:]
-	}
-	return s.active
-}
-
-func byItemStart(a, b item) int { return a.iv.Start.Compare(b.iv.Start) }
-
-func during(it item, iv intervals.Interval) item {
-	it.iv = iv
-	return it
-}
-
-// applyClientPrecedence replaces only intervals settled by the client rule,
-// leaving all other items for the existing meeting policy and cell scorer.
+// A contest includes overlapping counted occurrences: a Give action on any
+// of them can book their shared time. Settle the whole contest or leave all
+// its items and conflict cards to ordinary meeting precedence.
 func (r *run) applyClientPrecedence(turns, meetings []item) ([]item, []item, []item) {
-	if len(turns) == 0 || len(meetings) == 0 || len(r.in.Catalog.Clients) == 0 {
+	if !r.s.Conflicts.PreferClient || len(r.att) == 0 || len(meetings) == 0 || len(r.in.Catalog.Clients) == 0 {
 		return turns, meetings, nil
 	}
-	claims := make([]meetingClaims, len(r.meetings))
-	for j := range r.meetings {
-		if r.meetings[j].counted && !r.fullyPinned(r.meetings[j].inDay) {
-			claims[j] = r.classifyMeeting(&r.meetings[j], turns)
+	var group []int
+	var span intervals.Interval
+	var settled []intervals.Interval
+	var preferred []item
+	settle := func() {
+		if len(group) == 0 {
+			return
 		}
-	}
-	if !slices.ContainsFunc(claims, meetingClaims.mixed) {
-		return turns, meetings, nil
-	}
-
-	// The attention sweep already emits turns in start order. Meeting pieces
-	// can be reordered by the subtraction of an earlier same-key meeting.
-	ms := itemSweep{pending: slices.Clone(meetings)}
-	slices.SortStableFunc(ms.pending, byItemStart)
-	ts := itemSweep{pending: turns}
-	var edges []time.Time
-	for _, items := range [][]item{turns, meetings} {
-		for _, it := range items {
-			edges = append(edges, it.iv.Start, it.iv.End)
-		}
-	}
-	slices.SortFunc(edges, time.Time.Compare)
-	edges = slices.CompactFunc(edges, time.Time.Equal)
-
-	var parts meetingPartition
-	for i, start := range edges[:len(edges)-1] {
-		mts, active := ms.at(start), ts.at(start)
-		client, ok := sharedClient(mts, claims)
+		client, ok := r.contestClient(group, turns, span)
 		if !ok {
+			return
+		}
+		for _, j := range group {
+			r.meetings[j].settled = true
+		}
+		preferred = append(preferred, settleMeetingTime(client, span, turns, meetings)...)
+		settled = append(settled, span)
+	}
+	// Canonical occurrences are sorted by start. An overlap covered entirely
+	// by entries or gap marks cannot connect two contests.
+	for j, mt := range r.meetings {
+		if !mt.counted || r.fullyPinned(mt.inDay) {
 			continue
 		}
-		parts.assign(mts, active, client, intervals.New(start, edges[i+1]))
-	}
-	if len(parts.preferred) == 0 {
-		return turns, meetings, nil
-	}
-	r.hasClientContest = true
-	if !r.s.Conflicts.PreferClient {
-		return turns, meetings, nil
-	}
-	cut := intervals.Union(parts.replaced)
-	turns = append(subtractItems(turns, cut), parts.remainingTurns...)
-	meetings = append(subtractItems(meetings, cut), parts.remainingMeetings...)
-	slices.SortStableFunc(turns, byItemStart)
-	// A duplicate same-key occurrence can expose a Give/Split action even
-	// when another occurrence owns all its scoring items.
-	settled := itemIntervals(parts.preferred)
-	disputed := intervals.Subtract(itemIntervals(turns), r.blocked)
-	for j := range r.meetings {
-		mi := &r.meetings[j]
-		occurrence := []intervals.Interval{mi.inDay}
-		if !mi.counted || len(intervals.Intersect(occurrence, settled)) == 0 {
-			continue
+		if len(group) == 0 || r.fullyPinned(intervals.Clip(span, mt.inDay)) {
+			settle()
+			group = group[:0]
+			span = mt.inDay
+		} else if mt.inDay.End.After(span.End) {
+			span.End = mt.inDay.End
 		}
-		mi.remaining = []meetingContest{}
-		for _, iv := range intervals.Intersect(occurrence, disputed) {
-			r.addRemainingContest(mi, iv, turns)
-		}
+		group = append(group, j)
 	}
-
-	return turns, meetings, parts.preferred
+	settle()
+	for _, it := range preferred {
+		r.precedenceEdges = append(r.precedenceEdges, it.iv.Start, it.iv.End)
+	}
+	cut := intervals.Union(settled)
+	return subtractItems(turns, cut), subtractItems(meetings, cut), preferred
 }
 
-// All active meetings must admit the same client key. An unmapped meeting
-// or a second client leaves their shared interval to ordinary precedence.
-func sharedClient(mts []item, claims []meetingClaims) (model.ProjectKey, bool) {
+// contestClient requires every claim to be mapped, exactly one client key,
+// and internal work. Distinct tasks for the same client still need a choice.
+func (r *run) contestClient(group []int, turns []item, span intervals.Interval) (model.ProjectKey, bool) {
 	var client model.ProjectKey
-	mixed := false
-	for _, mt := range mts {
-		c := claims[mt.meet]
-		if mt.m.key.ProjectID == "" || c.ambiguous {
-			return model.ProjectKey{}, false
+	var internal, attention bool
+	consider := func(k model.ProjectKey) bool {
+		if k.ProjectID == "" {
+			return false
 		}
-		if c.client.ProjectID != "" {
-			if client.ProjectID != "" && client != c.client {
-				return model.ProjectKey{}, false
-			}
-			client = c.client
+		id := r.projects[k.ProjectID].ClientID
+		if !k.Billable || id == "" || !slices.ContainsFunc(r.in.Catalog.Clients, func(c model.Client) bool { return c.ID == id }) {
+			internal = true
+			return true
 		}
-		mixed = mixed || c.mixed()
-	}
-	return client, mixed
-}
-
-type meetingPartition struct {
-	preferred, remainingTurns, remainingMeetings []item
-	replaced                                     []intervals.Interval
-}
-
-func (p *meetingPartition) prefer(it item, iv intervals.Interval) {
-	p.preferred = append(p.preferred, during(it, iv))
-	p.replaced = append(p.replaced, iv)
-}
-
-func (p *meetingPartition) assign(mts, turns []item, client model.ProjectKey, iv intervals.Interval) {
-	if len(turns) == 0 {
-		if len(mts) == 1 {
-			p.prefer(mts[0], iv)
+		if client.ProjectID != "" && k != client {
+			return false
 		}
-		return
+		client = k
+		return true
 	}
-	clientMeeting := slices.IndexFunc(mts, func(mt item) bool { return mt.m.key == client })
-	if clientMeeting >= 0 && !slices.ContainsFunc(turns, func(t item) bool { return t.m.key.ProjectID == "" }) {
-		p.prefer(mts[clientMeeting], iv)
-		return
-	}
-	// Partition only when this interval contains a mapped claim for the
-	// client rule. Otherwise leave competing turns at their ordinary weights.
-	hasClientClaim := func(t item) bool {
-		return t.m.key == client || (clientMeeting >= 0 && t.m.key.ProjectID != "")
-	}
-	if !slices.ContainsFunc(turns, hasClientClaim) {
-		if len(mts) == 1 && !slices.ContainsFunc(turns, func(t item) bool { return t.key != mts[0].key }) {
-			p.prefer(mts[0], iv)
+	for _, j := range group {
+		if !consider(r.meetings[j].m.key) {
+			return client, false
 		}
-		return
 	}
-
-	// split_even defines shares, not instants. Place them contiguously in
-	// canonical turn order inside the overlap. Allocate before subtracting
-	// entries so accepting one share cannot redistribute the remaining ones.
-	cursor := iv.Start
 	for _, t := range turns {
-		duration := time.Duration(int64(intervals.Len(iv)) * t.w / fullWeight)
-		share := intervals.New(cursor, cursor.Add(duration))
-		cursor = share.End
-		if intervals.Empty(share) {
-			continue
-		}
-		t.w = fullWeight
-		switch {
-		case clientMeeting >= 0 && t.m.key.ProjectID != "":
-			p.prefer(mts[clientMeeting], share)
-		case t.m.key == client:
-			p.prefer(t, share)
-		case len(mts) == 1 && t.key == mts[0].key:
-			p.prefer(mts[0], share)
-		default:
-			// Ordinary meeting precedence decides this share.
-			p.replaced = append(p.replaced, share)
-			p.remainingTurns = append(p.remainingTurns, during(t, share))
-			for _, mt := range mts {
-				p.remainingMeetings = append(p.remainingMeetings, during(mt, share))
+		if intervals.Overlaps(span, t.iv) {
+			attention = true
+			if !consider(t.m.key) {
+				return client, false
 			}
 		}
 	}
-	if cursor.Before(iv.End) && len(mts) == 1 {
-		p.prefer(mts[0], intervals.New(cursor, iv.End))
-	}
-}
-
-// A session prompted during the meeting can still contest both sides of a
-// settled slice even though its prompt belongs to only the first range.
-func (r *run) addRemainingContest(mi *meetingInfo, iv intervals.Interval, turns []item) {
-	claims := r.collectClaims(nil, turns, iv)
-	prompts := r.promptsDuring(iv)
-	for _, session := range mi.original.prompts {
-		if slices.ContainsFunc(claims, func(c *overlapClaim) bool { return c.sessions[session] }) {
-			prompts = append(prompts, session)
+	// Accepting the client suggestion removes its free attention. The entry
+	// and its matching evidence still explain the settled meeting remainder.
+	if client.ProjectID == "" && internal {
+		for _, e := range r.dayEntries {
+			key := model.ProjectKey{ProjectID: e.ProjectID, TaskID: e.TaskID, Billable: e.Billable}
+			iv := intervals.Clip(span, intervals.New(e.Start, e.End))
+			if key.Billable && !intervals.Empty(iv) && slices.ContainsFunc(r.att, func(a attSeg) bool {
+				return intervals.Overlaps(a.iv, iv) && r.pieces[a.piece].m.key == key
+			}) {
+				attention = true
+				if !consider(key) {
+					return client, false
+				}
+			}
 		}
 	}
-	mi.remaining = append(mi.remaining, meetingContest{iv: iv, prompts: sortedSet(prompts), claims: claims})
+	return client, attention && internal && client.ProjectID != ""
+}
+
+// Both item lists already exclude entries and gap marks. Client meetings own
+// their intervals. Client turns own the union of their attention outside those
+// meetings. The other meetings keep everything left.
+func settleMeetingTime(client model.ProjectKey, span intervals.Interval, turns, meetings []item) []item {
+	var preferred []item
+	var covered, free []intervals.Interval
+	assign := func(it item) {
+		it.iv = intervals.Clip(it.iv, span)
+		free = intervals.SubtractInto(free[:0], it.iv, covered)
+		if len(free) == 0 {
+			return
+		}
+		covered = intervals.Union(append(covered, it.iv))
+		it.w = fullWeight
+		for _, iv := range free {
+			it.iv = iv
+			preferred = append(preferred, it)
+		}
+	}
+	for _, mt := range meetings {
+		if mt.m.key == client {
+			assign(mt)
+		}
+	}
+	for _, t := range turns {
+		if t.m.key == client {
+			assign(t)
+		}
+	}
+	// Concurrent internal meetings keep the remainder once, in the same
+	// canonical occurrence order used for duplicate meetings.
+	for _, mt := range meetings {
+		if mt.m.key != client {
+			assign(mt)
+		}
+	}
+	return preferred
 }

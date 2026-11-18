@@ -21,7 +21,7 @@ import {
   type FieldDef,
 } from './settingsSchema'
 
-const base: Settings = scenarios['sample:meeting-overlap'].day.settings
+const base: Settings = scenarios['sample:meeting-overlap'].settings
 const field = (key: string): FieldDef => FIELDS.find((f) => f.key === key)!
 
 it('saves the client precedence toggle as a nested boolean and resets it to on', () => {

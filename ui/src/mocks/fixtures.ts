@@ -2,7 +2,7 @@
 // Every scenario serves WP C's golden expected.json (the engine's real output for inputs.json),
 // selected with `?scenario=<name>`. Sample variants cover illustrative ids and shapes used by
 // the timeline tests, including a repo lane shared by Claude and Codex.
-import type { Client, DayModel, Project, Rule, Task } from '@/api/types'
+import type { Client, DayModel, Project, Rule, Settings, Task } from '@/api/types'
 import codexOverlap from '../../../testdata/fixtures/days/claude-codex-overlap/expected.json'
 import meetingOverlapSample from '../../../testdata/fixtures/days/meeting-overlap/daymodel.sample.json'
 import singleRepoSample from '../../../testdata/fixtures/days/single-repo/daymodel.sample.json'
@@ -13,6 +13,7 @@ import { withMixedAgentLane } from './codex'
 export interface Scenario {
   name: string
   day: DayModel
+  settings: Settings
   catalog: { clients: Client[]; projects: Project[]; tasks: Task[] }
   rules: Rule[]
 }
@@ -23,6 +24,7 @@ interface Extra {
 }
 
 const goldens = import.meta.glob('../../../testdata/fixtures/days/*/expected.json', { eager: true, import: 'default' })
+const configs = import.meta.glob<{ settings: Partial<Settings> }>('../../../testdata/fixtures/days/*/scenario.json', { eager: true, import: 'default' })
 const extras = import.meta.glob('../../../testdata/fixtures/days/*/extra.json', { eager: true, import: 'default' })
 
 function dirName(p: string): string {
@@ -32,7 +34,10 @@ function dirName(p: string): string {
 
 function scenario(name: string, day: unknown, extra: unknown): Scenario {
   const x = extra as Extra
-  return { name, day: day as DayModel, catalog: x.catalog, rules: x.rules }
+  const model = day as DayModel
+  const config = configs[`../../../testdata/fixtures/days/${name.replace(/^sample:/, '')}/scenario.json`]
+  const settings = { ...model.settings, conflicts: config?.settings.conflicts ?? { prefer_client: true } }
+  return { name, day: model, settings, catalog: x.catalog, rules: x.rules }
 }
 
 function extraOf(name: string): unknown {

@@ -12,18 +12,20 @@ import (
 	"github.com/thegoldenmule/tally/internal/model"
 )
 
-// InputsHash returns the same review and cache key as Propose. A disabled
-// preference matters only when enabling it could settle part of a meeting.
+// InputsHash returns the same review and cache key as Propose.
 func InputsHash(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Settings) string {
 	if tz == nil {
 		tz = time.UTC
 	}
 	in = canonical(in)
-	var hasClientContest bool
-	if !s.Conflicts.PreferClient && len(in.Turns) != 0 && len(in.Meetings) != 0 && len(in.Catalog.Clients) != 0 {
-		hasClientContest = prepareItems(day, tz, in, s).hasClientContest
+	var changed bool
+	if s.Conflicts.PreferClient && len(in.Turns) > 0 && len(in.Meetings) > 0 && len(in.Catalog.Clients) > 0 {
+		r := prepareItems(day, tz, in, s)
+		if len(r.precedenceEdges) > 0 {
+			_, changed = r.review()
+		}
 	}
-	return inputsHash(day, tz.String(), in, s, hasClientContest)
+	return inputsHash(day, tz.String(), in, s, changed)
 }
 
 // hashedSettings is model.Settings as the inputs hash sees it: without
@@ -46,18 +48,23 @@ type hashedSettings struct {
 // version, day, zone, settings (as JSON) and every field of the canonical
 // inputs, as 32 lowercase hex characters. TestHasherCoversInputs fails when
 // a model type gains a field this encoder does not write.
-func inputsHash(day model.LocalDate, tz string, in model.Inputs, s model.Settings, hasClientContest bool) string {
-	// Use the existing default-on hash for both settings on unaffected days.
-	if !hasClientContest {
-		s.Conflicts.PreferClient = true
+func inputsHash(day model.LocalDate, tz string, in model.Inputs, s model.Settings, changed bool) string {
+	version := ordinaryVersion
+	var settings any = struct {
+		hashedSettings
+		Conflicts *model.ConflictSettings `json:"conflicts,omitempty"`
+	}{hashedSettings: hashedSettings{Settings: s}}
+	if changed {
+		version = Version
+		settings = hashedSettings{Settings: s}
 	}
 	w := &hasher{h: sha256.New(), buf: make([]byte, 0, 16<<10)}
 	w.str("tally/inputs/v1")
-	w.int(Version)
+	w.int(version)
 	w.str(day.String())
 	w.str(tz)
-	settings, _ := json.Marshal(hashedSettings{Settings: s}) // a few hundred bytes; cannot fail
-	w.str(string(settings))
+	encoded, _ := json.Marshal(settings) // a few hundred bytes; cannot fail
+	w.str(string(encoded))
 
 	w.int(len(in.Turns))
 	for _, t := range in.Turns {

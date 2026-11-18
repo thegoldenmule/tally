@@ -11,14 +11,14 @@ import (
 
 // meetingInfo is one calendar occurrence with its qualification and mapping.
 type meetingInfo struct {
-	occ *model.CalendarOccurrence
-	// counted: the occurrence is busy time (PLAN.md §6.1 step 4).
-	counted   bool
+	occ       *model.CalendarOccurrence
+	settled   bool // client precedence settled the whole occurrence
+	counted   bool // the occurrence is busy time (PLAN.md §6.1 step 4)
 	tentative bool
 	m         *mapping
 	inDay     intervals.Interval
-	original  meetingContest
-	remaining []meetingContest // nil until client precedence narrows the original contest
+	// prompts are the sessions that prompted a coding agent during the meeting.
+	prompts []string
 }
 
 // qualifies decides whether an occurrence counts as busy time. Excluded:
@@ -48,28 +48,22 @@ func (r *run) buildMeetings() {
 		mi.m = r.mapMeeting(occ)
 		mi.inDay = intervals.Clip(intervals.New(occ.Start, occ.End), r.bounds)
 		if mi.counted {
-			mi.original = meetingContest{iv: mi.inDay, prompts: r.promptsDuring(intervals.New(occ.Start, occ.End))}
+			seen := map[string]bool{}
+			for _, x := range r.in.Interactions {
+				if x.Kind == model.InteractionPrompt && !x.At.Before(occ.Start) && x.At.Before(occ.End) && !seen[x.SessionID] {
+					seen[x.SessionID] = true
+					mi.prompts = append(mi.prompts, x.SessionID)
+				}
+			}
+			for _, t := range r.in.Turns {
+				if !t.PromptAt.Before(occ.Start) && t.PromptAt.Before(occ.End) && !seen[t.SessionID] {
+					seen[t.SessionID] = true
+					mi.prompts = append(mi.prompts, t.SessionID)
+				}
+			}
+			slices.Sort(mi.prompts)
 		}
 	}
-}
-
-func (r *run) promptsDuring(iv intervals.Interval) []string {
-	var prompts []string
-	seen := map[string]bool{}
-	for _, x := range r.in.Interactions {
-		if x.Kind == model.InteractionPrompt && !x.At.Before(iv.Start) && x.At.Before(iv.End) && !seen[x.SessionID] {
-			seen[x.SessionID] = true
-			prompts = append(prompts, x.SessionID)
-		}
-	}
-	for _, t := range r.in.Turns {
-		if !t.PromptAt.Before(iv.Start) && t.PromptAt.Before(iv.End) && !seen[t.SessionID] {
-			seen[t.SessionID] = true
-			prompts = append(prompts, t.SessionID)
-		}
-	}
-	slices.Sort(prompts)
-	return prompts
 }
 
 // item is one piece of time-creating evidence inside the day, after entries
@@ -130,8 +124,11 @@ func (r *run) buildItems() {
 			continue
 		}
 		p := &r.pieces[a.piece]
-		turnItems = append(turnItems, item{iv: iv, kind: model.EvidenceTurn, ref: r.turns[p.turn].ref,
-			key: r.keyIndex(p.m.key), w: a.w, m: p.m, att: i, meet: -1, start: r.turns[p.turn].own.Start})
+		buf = intervals.SubtractInto(buf[:0], iv, r.blocked)
+		for _, f := range buf {
+			turnItems = append(turnItems, item{iv: f, kind: model.EvidenceTurn, ref: r.turns[p.turn].ref,
+				key: r.keyIndex(p.m.key), w: a.w, m: p.m, att: i, meet: -1, start: r.turns[p.turn].own.Start})
+		}
 	}
 	// Overlapping meetings with the same key count once: the earlier one (in
 	// canonical order) owns the overlap. Meetings with different keys compete
@@ -142,7 +139,7 @@ func (r *run) buildItems() {
 		if !mi.counted || intervals.Empty(mi.inDay) {
 			continue
 		}
-		cut := intervals.Union(sameKey[mi.m.key])
+		cut := intervals.Union(append(slices.Clone(r.blocked), sameKey[mi.m.key]...))
 		sameKey[mi.m.key] = append(sameKey[mi.m.key], mi.inDay)
 		buf = intervals.SubtractInto(buf[:0], mi.inDay, cut)
 		for _, f := range buf {
@@ -151,29 +148,40 @@ func (r *run) buildItems() {
 		}
 	}
 
-	// Claims expose only the time left available by entries and gap marks.
-	freeTurns := subtractItems(turnItems, r.blocked)
-	slices.SortStableFunc(freeTurns, byItemStart)
-	freeMeetings := subtractItems(meetItems, r.blocked)
-	for _, mt := range freeMeetings {
-		c := &r.meetings[mt.meet].original
-		c.claims = r.collectClaims(c.claims, freeTurns, mt.iv)
-	}
-	turnItems, meetItems, preferred := r.applyClientPrecedence(turnItems, meetItems)
+	// Subtracting blocked time can reorder pieces, and the claims loop below
+	// stops at the first item starting after the meeting: sort by start.
+	slices.SortStableFunc(turnItems, func(a, b item) int { return a.iv.Start.Compare(b.iv.Start) })
 
-	if len(preferred) == 0 {
-		turnItems, meetItems = freeTurns, freeMeetings
-	} else {
-		// Compute weighted shares over their original interval, then pin.
-		// Accepting one share must not redistribute the others on recompute.
-		turnItems = subtractItems(turnItems, r.blocked)
-		meetItems = subtractItems(meetItems, r.blocked)
-		preferred = subtractItems(preferred, r.blocked)
-		for _, it := range preferred {
-			r.precedenceEdges = append(r.precedenceEdges, it.iv.Start, it.iv.End)
+	// Overlap between Claude and each counted meeting, before precedence.
+	r.claims = make([][]*overlapClaim, len(r.meetings))
+	for _, mt := range meetItems {
+		for ti := range turnItems { // sorted by start
+			tt := &turnItems[ti]
+			if !tt.iv.Start.Before(mt.iv.End) {
+				break
+			}
+			ov := intervals.Clip(tt.iv, mt.iv)
+			if intervals.Empty(ov) {
+				continue
+			}
+			var c *overlapClaim
+			for _, x := range r.claims[mt.meet] {
+				if x.key == tt.key && x.m.ruleID == tt.m.ruleID && x.m.root == tt.m.root && x.m.branch == tt.m.branch {
+					c = x
+					break
+				}
+			}
+			if c == nil {
+				c = &overlapClaim{key: tt.key, m: tt.m, refs: map[string]bool{}, sessions: map[string]bool{}, label: r.itemLabel(tt)}
+				r.claims[mt.meet] = append(r.claims[mt.meet], c)
+			}
+			c.refs[tt.ref] = true
+			c.sessions[r.pieces[r.att[tt.att].piece].session] = true
+			c.units += int64(intervals.Len(ov)) * tt.w
 		}
 	}
 
+	turnItems, meetItems, preferred := r.applyClientPrecedence(turnItems, meetItems)
 	switch r.s.MeetingPrecedence {
 	case model.ClaudeOverMeeting:
 		meetItems = subtractItems(meetItems, itemIntervals(turnItems))
@@ -193,42 +201,6 @@ func (r *run) buildItems() {
 func secondsOf(units int64) int64 {
 	den := fullWeight * int64(time.Second)
 	return (units + den/2) / den
-}
-
-// meetingContest is the range and evidence one multitasking action can resolve.
-type meetingContest struct {
-	iv      intervals.Interval
-	prompts []string
-	claims  []*overlapClaim
-}
-
-// collectClaims accumulates the pre-precedence attention in one free meeting interval.
-func (r *run) collectClaims(claims []*overlapClaim, turnItems []item, iv intervals.Interval) []*overlapClaim {
-	for ti := range turnItems { // sorted by start
-		tt := &turnItems[ti]
-		if !tt.iv.Start.Before(iv.End) {
-			break
-		}
-		ov := intervals.Clip(tt.iv, iv)
-		if intervals.Empty(ov) {
-			continue
-		}
-		var c *overlapClaim
-		for _, x := range claims {
-			if x.key == tt.key && x.m.ruleID == tt.m.ruleID && x.m.root == tt.m.root && x.m.branch == tt.m.branch {
-				c = x
-				break
-			}
-		}
-		if c == nil {
-			c = &overlapClaim{key: tt.key, m: tt.m, refs: map[string]bool{}, sessions: map[string]bool{}, label: r.itemLabel(tt)}
-			claims = append(claims, c)
-		}
-		c.refs[tt.ref] = true
-		c.sessions[r.pieces[r.att[tt.att].piece].session] = true
-		c.units += int64(intervals.Len(ov)) * tt.w
-	}
-	return claims
 }
 
 func itemIntervals(items []item) []intervals.Interval {

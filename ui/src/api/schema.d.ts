@@ -1384,7 +1384,7 @@ export interface components {
             proposals: components["schemas"]["Proposal"][];
             ready_for_review: boolean;
             /** @description Settings snapshot the day was computed with */
-            settings: components["schemas"]["Settings"];
+            settings: components["schemas"]["DaySettings"];
             /** Format: date-time */
             start: string;
             /** @enum {string} */
@@ -1392,6 +1392,58 @@ export interface components {
             timezone: string;
             totals: components["schemas"]["Totals"];
             work_hours: components["schemas"]["Interval"][];
+        };
+        DaySettings: {
+            backups: components["schemas"]["BackupSettings"];
+            /** @description Calendar poll interval (5m–1h) */
+            calendar_poll: string;
+            codex: components["schemas"]["CodexSettings"];
+            conflicts?: components["schemas"]["ConflictSettings"];
+            /** @description Count tentative meetings (low confidence) */
+            count_tentative: boolean;
+            /** @description Template for proposal descriptions (PLAN.md §6.5) */
+            description_template: string;
+            /** @description Git scan interval (5m–1h) */
+            git_scan: string;
+            /**
+             * Format: int64
+             * @description Snap grid in minutes
+             * @enum {integer}
+             */
+            grid_minutes: 5 | 6 | 10 | 15 | 30 | 60;
+            identity: components["schemas"]["IdentitySettings"];
+            /** @description Bridge gaps shorter than this between turns (2–60m) */
+            idle_threshold: string;
+            /** @description Time before a prompt counted as engaged (0–10m) */
+            lead_in: string;
+            /** @description Cap on a single turn's length (5m–4h) */
+            max_unattended_turn: string;
+            mcp: components["schemas"]["MCPSettings"];
+            /** @enum {string} */
+            meeting_precedence: "meeting_over_claude" | "claude_over_meeting" | "conflict";
+            /**
+             * Format: double
+             * @description Fraction of a cell the winner must cover
+             */
+            min_cell_fill: number;
+            /** @enum {string} */
+            parallel_attribution: "last_prompt" | "split_even" | "longest";
+            /**
+             * Format: int64
+             * @description Days to keep prompt/command blobs; 0 = don't store, -1 = forever
+             */
+            prompt_retention_days: number;
+            /** @description Local time the day becomes ready for review, HH:MM */
+            review_time: string;
+            server: components["schemas"]["ServerSettings"];
+            /** @description Time after Stop counted as engaged (0–15m) */
+            tail_after_stop: string;
+            /** @description Regex that extracts ticket ids from branch names */
+            ticket_regex: string;
+            /** @description IANA zone name or "system" */
+            timezone: string;
+            update: components["schemas"]["UpdateSettings"];
+            work_hours: components["schemas"]["WorkHours"];
         };
         DayStatusBody: {
             /** Format: date-time */
@@ -1925,58 +1977,6 @@ export interface components {
         ServerSettings: {
             /** Format: int64 */
             preferred_port: number;
-        };
-        Settings: {
-            backups: components["schemas"]["BackupSettings"];
-            /** @description Calendar poll interval (5m–1h) */
-            calendar_poll: string;
-            codex: components["schemas"]["CodexSettings"];
-            conflicts: components["schemas"]["ConflictSettings"];
-            /** @description Count tentative meetings (low confidence) */
-            count_tentative: boolean;
-            /** @description Template for proposal descriptions (PLAN.md §6.5) */
-            description_template: string;
-            /** @description Git scan interval (5m–1h) */
-            git_scan: string;
-            /**
-             * Format: int64
-             * @description Snap grid in minutes
-             * @enum {integer}
-             */
-            grid_minutes: 5 | 6 | 10 | 15 | 30 | 60;
-            identity: components["schemas"]["IdentitySettings"];
-            /** @description Bridge gaps shorter than this between turns (2–60m) */
-            idle_threshold: string;
-            /** @description Time before a prompt counted as engaged (0–10m) */
-            lead_in: string;
-            /** @description Cap on a single turn's length (5m–4h) */
-            max_unattended_turn: string;
-            mcp: components["schemas"]["MCPSettings"];
-            /** @enum {string} */
-            meeting_precedence: "meeting_over_claude" | "claude_over_meeting" | "conflict";
-            /**
-             * Format: double
-             * @description Fraction of a cell the winner must cover
-             */
-            min_cell_fill: number;
-            /** @enum {string} */
-            parallel_attribution: "last_prompt" | "split_even" | "longest";
-            /**
-             * Format: int64
-             * @description Days to keep prompt/command blobs; 0 = don't store, -1 = forever
-             */
-            prompt_retention_days: number;
-            /** @description Local time the day becomes ready for review, HH:MM */
-            review_time: string;
-            server: components["schemas"]["ServerSettings"];
-            /** @description Time after Stop counted as engaged (0–15m) */
-            tail_after_stop: string;
-            /** @description Regex that extracts ticket ids from branch names */
-            ticket_regex: string;
-            /** @description IANA zone name or "system" */
-            timezone: string;
-            update: components["schemas"]["UpdateSettings"];
-            work_hours: components["schemas"]["WorkHours"];
         };
         SettingsBody: {
             backups: components["schemas"]["BackupSettings"];

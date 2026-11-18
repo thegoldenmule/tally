@@ -128,13 +128,11 @@ func checkProperties(l loaded, dm model.DayModel) error {
 		edges[g] = true
 	}
 	edges[day.End] = true
-	var weightedOverlaps []intervals.Interval
 	if l.settings.Conflicts.PreferClient {
 		for _, m := range dm.Lanes.Calendar {
 			if !m.Counted {
 				continue
 			}
-			// An overlapping unmapped meeting can interrupt client precedence.
 			edges[m.Start], edges[m.End] = true, true
 			for _, lane := range dm.Lanes.Agents {
 				for _, b := range lane.Blocks {
@@ -143,18 +141,11 @@ func checkProperties(l loaded, dm model.DayModel) error {
 					}
 					iv := intervals.Clip(intervals.New(b.Start, b.End), intervals.New(m.Start, m.End))
 					if !intervals.Empty(iv) {
-						if b.Weight < 1 {
-							weightedOverlaps = append(weightedOverlaps, iv)
-						}
 						edges[iv.Start], edges[iv.End] = true, true
 					}
 				}
 			}
 		}
-	}
-	validEdge := func(t time.Time) bool {
-		// With split_even an exact weighted share may end inside the overlap.
-		return edges[t] || slices.ContainsFunc(weightedOverlaps, func(iv intervals.Interval) bool { return t.After(iv.Start) && t.Before(iv.End) })
 	}
 	var props []intervals.Interval
 	for i, p := range dm.Proposals {
@@ -168,7 +159,7 @@ func checkProperties(l loaded, dm model.DayModel) error {
 		if ov := intervals.Intersect([]intervals.Interval{iv}, pinned); len(ov) > 0 {
 			return fmt.Errorf("proposal %s %v overlaps an entry or gap mark at %v", p.ID, iv, ov[0])
 		}
-		if !validEdge(p.Start) || !validEdge(p.End) {
+		if !edges[p.Start] || !edges[p.End] {
 			return fmt.Errorf("proposal %s boundary %v–%v is outside the grid, pinned edges and meeting/attention boundaries", p.ID, p.Start, p.End)
 		}
 		if i > 0 && p.Start.Before(dm.Proposals[i-1].End) {

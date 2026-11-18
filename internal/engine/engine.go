@@ -35,6 +35,7 @@ package engine
 
 import (
 	"cmp"
+	"reflect"
 	"regexp"
 	"slices"
 	"time"
@@ -46,6 +47,9 @@ import (
 // Version is the engine_version of the algorithm (PLAN.md §6.1). Bump it
 // whenever the output for the same inputs changes.
 const Version = 2
+
+// Ordinary days retain the original algorithm and review hashes.
+const ordinaryVersion = 1
 
 // defaultTicketRegex is used when settings.ticket_regex does not compile.
 const defaultTicketRegex = `[A-Z][A-Z0-9]+-\d+`
@@ -75,13 +79,13 @@ type run struct {
 	hasPieces []bool
 	att       []attSeg
 	meetings  []meetingInfo
+	claims    [][]*overlapClaim
 	items     []item
 	blocked   []intervals.Interval // entries ∪ gap marks, inside the day
 	contested []intervals.Interval // meeting_precedence = conflict overlap
 	cells     []cellInfo
 
-	hasClientContest bool        // client precedence could settle time in this run
-	precedenceEdges  []time.Time // exact boundaries of settled meeting and attention time
+	precedenceEdges []time.Time // exact boundaries of settled meeting and attention time
 
 	props           []*prop
 	dismissedRanges []intervals.Interval
@@ -110,11 +114,41 @@ func Propose(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Se
 	if tz == nil {
 		tz = time.UTC
 	}
-	r := prepareItems(day, tz, canonical(in), s)
-	r.buildCells()     // step 7
-	r.buildProposals() // step 8
-	r.buildConflicts() // step 10 (needs the surviving proposals)
-	return r.model(inputsHash(day, tz.String(), r.in, s, r.hasClientContest))
+	in = canonical(in)
+	r := prepareItems(day, tz, in, s)
+	proposals, changed := r.review()
+	dm := r.model(proposals)
+	if changed {
+		dm.EngineVersion = Version
+		dm.Settings.Conflicts = s.Conflicts
+	}
+	dm.InputsHash = inputsHash(day, tz.String(), in, s, changed)
+	return dm
+}
+
+// Compare the visible review after dismissals and ignores. On ordinary days
+// there is only one scoring pass.
+func (r *run) review() ([]model.Proposal, bool) {
+	if len(r.precedenceEdges) == 0 {
+		return r.score(r), false
+	}
+	s := r.s
+	s.Conflicts.PreferClient = false
+	ordinary := prepareItems(r.day, r.loc, r.in, s)
+	base := ordinary.score(ordinary)
+	proposals := r.score(ordinary)
+	return proposals, !reflect.DeepEqual(proposals, base) || !reflect.DeepEqual(r.conflicts, ordinary.conflicts)
+}
+
+func (r *run) score(ordinary *run) []model.Proposal {
+	r.buildCells()
+	r.buildProposals()
+	r.buildConflicts(ordinary)
+	proposals := make([]model.Proposal, 0, len(r.props))
+	for _, p := range r.props {
+		proposals = append(proposals, r.proposal(p))
+	}
+	return proposals
 }
 
 // prepareItems maps and attributes canonical inputs through meeting precedence.
@@ -169,29 +203,25 @@ func prepareItems(day model.LocalDate, tz *time.Location, in model.Inputs, s mod
 }
 
 // model assembles the DayModel.
-func (r *run) model(hash string) model.DayModel {
+func (r *run) model(proposals []model.Proposal) model.DayModel {
 	dm := model.DayModel{
 		Date:                 r.day,
 		Timezone:             r.loc.String(),
 		Start:                r.bounds.Start,
 		End:                  r.bounds.End,
-		EngineVersion:        Version,
-		InputsHash:           hash,
+		EngineVersion:        ordinaryVersion,
 		Status:               r.in.Status,
 		ApprovedAt:           r.in.ApprovedAt,
 		EntriesHash:          r.in.EntriesHash,
 		WorkHours:            r.workHours(),
 		Lanes:                r.lanes(),
-		Proposals:            make([]model.Proposal, 0, len(r.props)),
+		Proposals:            proposals,
 		Entries:              nonNil(r.dayEntries),
 		GapMarks:             nonNil(r.dayGapMarks),
 		Conflicts:            nonNil(r.conflicts),
 		DismissedProposalIDs: r.in.DismissedProposalIDs,
 		IgnoredConflictIDs:   r.in.IgnoredConflictIDs,
-		Settings:             r.s,
-	}
-	for _, p := range r.props {
-		dm.Proposals = append(dm.Proposals, r.proposal(p))
+		Settings:             model.DaySettings{Settings: r.s},
 	}
 	dm.Gaps = r.gaps(dm.WorkHours)
 	dm.Totals = r.totals(dm)
