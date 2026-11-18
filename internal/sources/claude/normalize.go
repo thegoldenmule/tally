@@ -79,8 +79,11 @@ func Normalize(r *spool.Record) events.ClaudeHookV1 {
 	}
 	if r.Git != nil {
 		h.RepoRoot, h.Branch, h.Detached = r.Git.RepoRoot, r.Git.Branch, r.Git.Detached
-		h.CommonRoot = r.Git.CommonRoot
-		h.RepoID = model.RepoIDForRoot(h.IdentityRoot())
+		h.RepoID, h.CommonRoot, h.CheckoutID = r.Git.RepoID, r.Git.CommonRoot, r.Git.CheckoutID
+		if h.RepoID == "" {
+			// Older spools did not carry a verified identity.
+			h.RepoID, h.CommonRoot, h.CheckoutID = model.RepoIDForRoot(h.RepoRoot), "", ""
+		}
 	}
 	return h
 }

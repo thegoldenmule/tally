@@ -99,6 +99,7 @@ func deriveInputs(t testing.TB, recs []*spool.Record) derived {
 			seg := model.TurnSegment{At: at, Cwd: p.Cwd}
 			if r.Git != nil {
 				seg.RepoID, seg.RepoRoot, seg.Branch = repoID, r.Git.RepoRoot, r.Git.Branch
+				seg.CommonRoot, seg.CheckoutID = r.Git.CommonRoot, r.Git.CheckoutID
 			}
 			return seg
 		}

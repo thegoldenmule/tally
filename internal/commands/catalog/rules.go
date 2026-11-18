@@ -165,13 +165,9 @@ func loadRuleContext(ctx context.Context, tx store.Tx) (model.Catalog, []model.R
 	if err != nil {
 		return cat, nil, nil, err
 	}
-	index, err := repos.Load(ctx, tx.DB())
+	known, err := repos.List(ctx, tx.DB())
 	if err != nil {
 		return cat, nil, nil, err
-	}
-	known := index.Repos
-	for id := range index.Aliases {
-		known = append(known, model.Repo{ID: id})
 	}
 	all, err := rules.List(ctx, tx.DB())
 	return cat, known, all, err

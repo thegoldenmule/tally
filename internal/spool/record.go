@@ -173,7 +173,9 @@ type Record struct {
 // walks up from cwd (at most 64 levels) to a .git directory or gitdir file
 // and reads HEAD without spawning git.
 type Git struct {
-	RepoRoot string `json:"repo_root"`
+	RepoRoot   string `json:"repo_root"`
+	RepoID     string `json:"repo_id,omitempty"`
+	CheckoutID string `json:"checkout_id,omitempty"`
 	// CommonRoot is the main checkout of a linked worktree.
 	CommonRoot string `json:"common_root,omitempty"`
 	// Branch is the short branch name from "ref: refs/heads/<branch>"; empty

@@ -60,11 +60,13 @@ const (
 // that reported a different cwd (C0: CwdChanged does not fire for plugins, so
 // the per-event cwd is the source of truth).
 type TurnSegment struct {
-	At       time.Time `json:"at"`
-	Cwd      string    `json:"cwd"`
-	RepoID   string    `json:"repo_id,omitempty" doc:"shared repository id; empty outside git"`
-	RepoRoot string    `json:"repo_root,omitempty"`
-	Branch   string    `json:"branch,omitempty"`
+	At         time.Time `json:"at"`
+	Cwd        string    `json:"cwd"`
+	RepoID     string    `json:"repo_id,omitempty" doc:"shared repository id; empty outside git"`
+	RepoRoot   string    `json:"repo_root,omitempty"`
+	CommonRoot string    `json:"common_root,omitempty"`
+	CheckoutID string    `json:"checkout_id,omitempty"`
+	Branch     string    `json:"branch,omitempty"`
 }
 
 // Turn is one human prompt and the work that followed, as built by the turns

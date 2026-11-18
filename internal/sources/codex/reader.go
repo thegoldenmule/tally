@@ -889,7 +889,10 @@ func (r *Reader) enrich(out *lineOut, st *fileState, memo map[string]*spool.Git,
 		return
 	}
 	out.Ev.RepoRoot, out.Ev.CommonRoot = g.RepoRoot, g.CommonRoot
-	out.Ev.RepoID = model.RepoIDForRoot(out.Ev.IdentityRoot())
+	out.Ev.RepoID, out.Ev.CheckoutID = g.RepoID, g.CheckoutID
+	if out.Ev.RepoID == "" {
+		out.Ev.RepoID = model.RepoIDForRoot(out.Ev.IdentityRoot())
+	}
 	out.Ev.Branch = g.Branch
 	if !live && st.SessionBranch != "" && filepath.Clean(cwd) == filepath.Clean(st.SessionCwd) {
 		out.Ev.Branch = st.SessionBranch

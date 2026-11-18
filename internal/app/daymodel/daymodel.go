@@ -164,22 +164,11 @@ func (b *Builder) Snapshot(ctx context.Context, date model.LocalDate) (Snapshot,
 	if in.Catalog, err = catalog.Load(ctx, b.DB); err != nil {
 		return Snapshot{}, fmt.Errorf("daymodel: catalog: %w", err)
 	}
-	index, err := repos.Load(ctx, b.DB)
-	if err != nil {
+	if in.Repos, err = repos.List(ctx, b.DB); err != nil {
 		return Snapshot{}, fmt.Errorf("daymodel: repos: %w", err)
 	}
-	in.Repos = index.Repos
-	for i := range in.Turns {
-		for j := range in.Turns[i].Segments {
-			seg := &in.Turns[i].Segments[j]
-			seg.RepoID = index.ID(seg.RepoID)
-		}
-	}
-	for i := range in.Interactions {
-		in.Interactions[i].RepoID = index.ID(in.Interactions[i].RepoID)
-	}
 	// Commits are points: those authored inside the padded day (WP K).
-	if in.Commits, err = commitsprojector.ListForRepos(ctx, b.DB, w.Start, w.End, index); err != nil {
+	if in.Commits, err = commitsprojector.List(ctx, b.DB, w.Start, w.End); err != nil {
 		return Snapshot{}, fmt.Errorf("daymodel: commits: %w", err)
 	}
 	nonNil(&in)

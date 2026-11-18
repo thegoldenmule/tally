@@ -28,18 +28,22 @@ var ErrTooLarge = errors.New("safefile: file too large")
 // where the OS has it (so a FIFO swapped in after the Lstat cannot block)
 // and checks the opened file once more.
 func open(path string) (*os.File, error) {
-	fi, err := os.Lstat(path)
+	return openRegular(path, os.Lstat, os.OpenFile)
+}
+
+func openRegular(path string, lstat func(string) (os.FileInfo, error), openFile func(string, int, os.FileMode) (*os.File, error)) (*os.File, error) {
+	fi, err := lstat(path)
 	if err != nil {
 		return nil, err
 	}
 	if !fi.Mode().IsRegular() {
 		return nil, fmt.Errorf("%w: %s", ErrNotRegular, path)
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|nonblock, 0)
+	f, err := openFile(path, os.O_RDONLY|nonblock, 0)
 	if err != nil {
 		return nil, err
 	}
-	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+	if opened, err := f.Stat(); err != nil || !opened.Mode().IsRegular() || !os.SameFile(fi, opened) {
 		_ = f.Close()
 		if err == nil {
 			err = fmt.Errorf("%w: %s", ErrNotRegular, path)
@@ -54,6 +58,16 @@ func open(path string) (*os.File, error) {
 // symlink and never opens a FIFO or a device ([ErrNotRegular]).
 func ReadFile(path string, max int64) ([]byte, error) {
 	f, err := open(path)
+	return readFile(f, err, path, max)
+}
+
+// ReadRootFile is ReadFile relative to an already opened directory.
+func ReadRootFile(root *os.Root, name string, max int64) ([]byte, error) {
+	f, err := openRegular(name, root.Lstat, root.OpenFile)
+	return readFile(f, err, name, max)
+}
+
+func readFile(f *os.File, err error, path string, max int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}

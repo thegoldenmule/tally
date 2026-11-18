@@ -52,7 +52,7 @@ SELECT DISTINCT transcript_path FROM sessions WHERE transcript_path <> '' ORDER 
 -- promptId is a global UUID, and a forked session's transcript repeats the
 -- parent's prompts.
 SELECT event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch, attended,
-       file_paths_json, agent
+       file_paths_json, agent, common_root, checkout_id
 FROM turn_facts
 WHERE prompt_id = sqlc.arg(prompt_id) AND hook_event IN ('UserPromptSubmit', 'transcript.prompt')
 ORDER BY at, session_id, event_id;

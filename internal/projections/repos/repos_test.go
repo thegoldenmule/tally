@@ -78,3 +78,60 @@ func TestCodexTouchesRepo(t *testing.T) {
 		t.Fatalf("repo %+v", r)
 	}
 }
+
+func TestWorktreeReplayUsesRecordedMainID(t *testing.T) {
+	h := projtest.New(t, New())
+	const id = "recorded-windows-id"
+	const main = `C:\dev\acme-api`
+	ctx := context.Background()
+	at := time.Date(2026, 11, 2, 15, 0, 0, 0, time.UTC)
+	discovery, err := events.NewDraft(events.RepoStream(id), events.RepoDiscoveredV1{Root: main}, events.Meta{OccurredAt: at, Source: events.SourceGit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, err := events.NewDraft(events.SessionStream("s"), events.ClaudeHookV1{HookEvent: "Stop", SessionID: "s",
+		RepoID: id, RepoRoot: `D:\trees\api`, CommonRoot: main, CheckoutID: "recorded-checkout-id"},
+		events.Meta{OccurredAt: at.Add(time.Minute), Source: events.SourceHook})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Append(discovery, line)
+	got, err := List(ctx, h.DB)
+	if err != nil || len(got) != 1 || got[0].ID != id || got[0].Root != main ||
+		got[0].Name != "acme-api" || !got[0].LastSeen.Equal(at.Add(time.Minute)) {
+		t.Fatalf("reprojected cross-platform log: %+v, %v", got, err)
+	}
+}
+
+func TestIgnoredWorktreePreferenceTransfersOnce(t *testing.T) {
+	h := projtest.New(t, New())
+	ctx := context.Background()
+	const legacy, main = "legacy-checkout-id", "main-repo-id"
+	at := time.Date(2026, 11, 2, 15, 0, 0, 0, time.UTC)
+	appendEvent := func(stream string, value any) {
+		t.Helper()
+		d, err := events.NewDraft(stream, value, events.Meta{OccurredAt: at, Source: events.SourceHook})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.Append(d)
+	}
+	mainIgnored := func(want bool) {
+		t.Helper()
+		got, err := List(ctx, h.DB)
+		if err != nil || len(got) != 2 || got[0].ID != main || got[0].Ignored != want || !got[1].Ignored {
+			t.Fatalf("main ignored want %v, repositories %+v: %v", want, got, err)
+		}
+	}
+	appendEvent(events.RepoStream(legacy), events.RepoDiscoveredV1{Root: "/work/wt"})
+	appendEvent(events.RepoStream(legacy), events.RepoUpdatedV1{Ignored: true})
+	observed := events.ClaudeHookV1{HookEvent: "Stop", SessionID: "s", RepoID: main,
+		RepoRoot: "/work/wt", CommonRoot: "/work/main", CheckoutID: legacy}
+	appendEvent(events.SessionStream("s"), observed)
+	mainIgnored(true)
+	appendEvent(events.RepoStream(main), events.RepoUpdatedV1{Ignored: false})
+	appendEvent(events.SessionStream("s"), observed)
+	mainIgnored(false)
+	h.Rebuild()
+	mainIgnored(false)
+}

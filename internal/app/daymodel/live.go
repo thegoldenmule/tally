@@ -38,12 +38,12 @@ func (b *Builder) Live(ctx context.Context, r store.Reader) (model.LiveModel, er
 	if err != nil {
 		return out, fmt.Errorf("daymodel: sessions: %w", err)
 	}
-	index, err := repos.Load(ctx, b.DB)
+	known, err := repos.List(ctx, b.DB)
 	if err != nil {
 		return out, fmt.Errorf("daymodel: repos: %w", err)
 	}
 	repoName := map[string]string{}
-	for _, x := range index.Repos {
+	for _, x := range known {
 		repoName[x.ID] = x.Name
 	}
 	capd := s.MaxUnattendedTurn.Std()
@@ -77,10 +77,7 @@ func (b *Builder) Live(ctx context.Context, r store.Reader) (model.LiveModel, er
 					ls.Cwd = c.cwd
 				}
 				if c.repoRoot != "" {
-					ls.RepoID = index.ID(c.repoID)
-					if ls.RepoID == "" {
-						ls.RepoID = index.ID(model.RepoIDForRoot(c.repoRoot))
-					}
+					ls.RepoID = c.repoID
 					ls.RepoName = repoName[ls.RepoID]
 				}
 			}
@@ -92,10 +89,7 @@ func (b *Builder) Live(ctx context.Context, r store.Reader) (model.LiveModel, er
 				ls.Cwd = h.Cwd
 			}
 			if h.RepoRoot != "" {
-				ls.RepoID = index.ID(h.RepoID)
-				if ls.RepoID == "" {
-					ls.RepoID = index.ID(model.RepoIDForRoot(h.RepoRoot))
-				}
+				ls.RepoID = h.RepoID
 				ls.RepoName = repoName[ls.RepoID]
 			}
 		}
@@ -148,7 +142,7 @@ func lastCodex(ctx context.Context, r store.Reader, sessionID string) (codexLive
 		}
 		root := !c.IsHelper()
 		if root && c.Cwd != "" {
-			out.cwd, out.repoRoot, out.repoID, out.branch = c.Cwd, c.RepoRoot, c.RepoID, c.Branch
+			out.cwd, out.repoRoot, out.repoID, out.branch = c.Cwd, c.RepoRoot, c.RecordedRepoID(), c.Branch
 			break
 		}
 	}

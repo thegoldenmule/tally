@@ -329,7 +329,7 @@ func (r *run) lanes() model.Lanes {
 				continue
 			}
 			m := ti.maps[j]
-			checkout := r.checkoutRoot(seg)
+			checkout := checkoutRoot(seg)
 			ln := lane(&piece{lane: laneOf(seg), seg: seg})
 			if n := len(ln.Blocks); n > 0 {
 				b := &ln.Blocks[n-1]
@@ -361,7 +361,7 @@ func (r *run) lanes() model.Lanes {
 		p := &r.pieces[a.piece]
 		ln := lane(p)
 		agent := r.turns[p.turn].t.Agent.OrClaude()
-		checkout := r.checkoutRoot(p.seg)
+		checkout := checkoutRoot(p.seg)
 		k := attKey{p.lane, p.session, p.seg.Branch, p.m.ruleID, checkout, agent, p.m.key, a.w}
 		if j, ok := last[k]; ok && ln.Blocks[j].End.Equal(iv.Start) {
 			ln.Blocks[j].End = iv.End

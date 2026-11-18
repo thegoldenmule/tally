@@ -265,8 +265,8 @@ func laneOf(seg *model.TurnSegment) string {
 }
 
 // checkoutRoot returns the distinct checkout path of linked activity.
-func (r *run) checkoutRoot(seg *model.TurnSegment) string {
-	if root := r.repos[seg.RepoID].Root; root != "" && cleanSlash(root) != cleanSlash(seg.RepoRoot) {
+func checkoutRoot(seg *model.TurnSegment) string {
+	if seg.CommonRoot != "" {
 		return seg.RepoRoot
 	}
 	return ""

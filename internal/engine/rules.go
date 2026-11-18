@@ -230,14 +230,11 @@ func (r *run) hasTask(id string) bool { _, ok := r.tasks[id]; return ok }
 
 // mapActivity returns the (cached) mapping of an activity piece.
 func (r *run) mapActivity(t *model.Turn, seg *model.TurnSegment) *mapping {
-	ck := "a\x00" + seg.RepoID + "\x00" + seg.RepoRoot + "\x00" + seg.Cwd + "\x00" + seg.Branch + "\x00" + strings.Join(t.FilePaths, "\x00")
+	ck := "a\x00" + seg.RepoID + "\x00" + seg.RepoRoot + "\x00" + seg.CheckoutID + "\x00" + seg.Cwd + "\x00" + seg.Branch + "\x00" + strings.Join(t.FilePaths, "\x00")
 	if m, ok := r.mapCache[ck]; ok {
 		return m
 	}
-	s := subject{repoID: seg.RepoID, repoRoot: seg.RepoRoot, cwd: seg.Cwd, branch: seg.Branch, paths: t.FilePaths}
-	if r.checkoutRoot(seg) != "" {
-		s.checkoutID = model.RepoIDForRoot(seg.RepoRoot)
-	}
+	s := subject{repoID: seg.RepoID, checkoutID: seg.CheckoutID, repoRoot: seg.RepoRoot, cwd: seg.Cwd, branch: seg.Branch, paths: t.FilePaths}
 	m := r.evaluate(&s)
 	r.mapCache[ck] = m
 	return m

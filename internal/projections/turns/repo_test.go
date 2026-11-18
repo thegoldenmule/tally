@@ -10,9 +10,8 @@ import (
 	"github.com/thegoldenmule/tally/internal/store/storetest"
 )
 
-// Backfilled lines are attributed to the known repo whose root is the
-// longest prefix of their cwd.
-func TestTranscriptRepoFromCwd(t *testing.T) {
+// Use captured identity even when the catalog has a different repo for the cwd.
+func TestTranscriptUsesRecordedRepo(t *testing.T) {
 	ctx := context.Background()
 	conn := storetest.OpenSQLite(t)
 	for _, r := range []struct{ id, root string }{{"outer", "/src/mono"}, {"inner", "/src/mono/svc"}, {"other", "/src/monolith"}} {
@@ -25,9 +24,9 @@ func TestTranscriptRepoFromCwd(t *testing.T) {
 		t.Fatal(err)
 	}
 	mem := storetest.NewMemory()
-	apply := func(uuid, cwd string, at time.Duration) {
+	apply := func(uuid, cwd, repoID string, at time.Duration) {
 		tr := events.ClaudeTranscriptSeenV1{SessionID: "s", UUID: uuid, Timestamp: tt0.Add(at), LineType: "user", PromptID: "p-" + uuid,
-			PromptSource: "typed", Cwd: cwd}
+			PromptSource: "typed", Cwd: cwd, RepoID: repoID}
 		d, err := events.NewDraft(events.SessionStream("s"), tr, events.Meta{Source: events.SourceBackfill, OccurredAt: tt0.Add(at)})
 		if err != nil {
 			t.Fatal(err)
@@ -47,14 +46,14 @@ func TestTranscriptRepoFromCwd(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	apply("u1", "/src/mono/svc/api", 0)
-	apply("u2", "/src/mono/docs", time.Minute)
-	apply("u3", "/src/monolith-x", 2*time.Minute)
+	apply("u1", "/src/mono/svc/api", "captured", 0)
+	apply("u2", "/src/mono/docs", "", time.Minute)
+	apply("u3", "/src/monolith-x", "", 2*time.Minute)
 	ts, err := List(ctx, conn, tt0.Add(-time.Hour), tt0.Add(time.Hour))
 	if err != nil || len(ts) != 3 {
 		t.Fatalf("turns %+v %v", ts, err)
 	}
-	if ts[0].Segments[0].RepoID != "inner" || ts[1].Segments[0].RepoID != "outer" || ts[2].Segments[0].RepoID != "" {
+	if ts[0].Segments[0].RepoID != "captured" || ts[1].Segments[0].RepoID != "" || ts[2].Segments[0].RepoID != "" {
 		t.Fatalf("repos %q %q %q", ts[0].Segments[0].RepoID, ts[1].Segments[0].RepoID, ts[2].Segments[0].RepoID)
 	}
 }

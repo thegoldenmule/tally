@@ -3,6 +3,7 @@ package git
 import (
 	"bufio"
 	"bytes"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -22,7 +23,14 @@ const ConfigLimit = 64 << 10
 // at most [ConfigLimit] bytes of it cut back to a whole line. Only regular
 // files are read.
 func ReadConfig(root string) ([]byte, error) {
-	cfg, cut, err := safefile.ReadHead(filepath.Join(GitDir(root), "config"), ConfigLimit)
+	dir := GitDir(root)
+	if !safefile.LocalAbs(dir) {
+		return nil, os.ErrNotExist
+	}
+	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+		return nil, os.ErrNotExist
+	}
+	cfg, cut, err := safefile.ReadHead(filepath.Join(dir, "config"), ConfigLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -36,20 +44,11 @@ func ReadConfig(root string) ([]byte, error) {
 	return cfg, nil
 }
 
-// GitDir resolves the directory holding the shared config of the
-// repository at root: <root>/.git, or what a ".git" file points at (then
-// that directory's commondir, for a linked worktree). It never runs git,
-// reads only small regular files and never follows a pointer to a UNC
-// path.
+// GitDir returns the shared config directory for a local checkout or bare
+// repository. An unsupported or missing Git directory yields an empty path.
 func GitDir(root string) string {
-	gd := gitmeta.CheckoutGitDir(root)
-	if gd == "" {
-		return filepath.Join(root, ".git")
-	}
-	if cd := gitmeta.CommonGitDir(gd); cd != "" {
-		return cd
-	}
-	return gd
+	_, meta := gitmeta.ReadRepository(root)
+	return meta.GitDir
 }
 
 // WalkConfig calls fn for every key = value line of git config text, with

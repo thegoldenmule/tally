@@ -3,8 +3,6 @@ package turns
 import (
 	"context"
 	"errors"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -61,13 +59,9 @@ func transcript(ctx context.Context, q *db.Queries, env events.Envelope, tr even
 	} else if key == "" {
 		return nil // belongs to no prompt (backfill stamps the key in file order)
 	}
-	repoID, repoRoot, err := repoForCwd(ctx, q, tr.Cwd)
-	if err != nil {
-		return err
-	}
 	if err := q.InsertTurnFact(ctx, db.InsertTurnFactParams{
 		EventID: env.ID, SessionID: tr.SessionID, PromptID: key, At: pjutil.Time(env.OccurredAt), HookEvent: kind,
-		Cwd: tr.Cwd, RepoID: repoID, RepoRoot: repoRoot, Branch: tr.GitBranch, Attended: pjutil.Int(attended), FilePathsJson: "[]",
+		Cwd: tr.Cwd, RepoID: tr.RepoID, RepoRoot: tr.RepoRoot, CommonRoot: tr.CommonRoot, CheckoutID: tr.CheckoutID, Branch: tr.GitBranch, Attended: pjutil.Int(attended), FilePathsJson: "[]",
 		Agent: agentClaude,
 	}); err != nil {
 		return err
@@ -79,53 +73,6 @@ func transcript(ctx context.Context, q *db.Queries, env events.Envelope, tr even
 		return recomputeOtherSessions(ctx, q, tr.SessionID, key)
 	}
 	return nil
-}
-
-// foldCase reports whether paths compare case-insensitively on this OS.
-var foldCase = runtime.GOOS == "windows" || runtime.GOOS == "darwin"
-
-func normPath(p string) string {
-	p = filepath.ToSlash(filepath.Clean(p))
-	if foldCase {
-		p = strings.ToLower(p)
-	}
-	return p
-}
-
-// repoForCwd maps a transcript line's cwd to the known repo whose root is
-// the longest path prefix of it (transcripts carry no repo root). Paths are
-// case-folded on Windows and macOS.
-func repoForCwd(ctx context.Context, q *db.Queries, cwd string) (string, string, error) {
-	if cwd == "" {
-		return "", "", nil
-	}
-	rs, err := q.ListRepos(ctx)
-	if err != nil {
-		return "", "", err
-	}
-	c := normPath(cwd)
-	var id, root string
-	best := -1
-	consider := func(repoID, repoRoot string) {
-		if repoRoot == "" {
-			return
-		}
-		rr := normPath(repoRoot)
-		if (c == rr || strings.HasPrefix(c, strings.TrimSuffix(rr, "/")+"/")) && len(rr) > best {
-			id, root, best = repoID, repoRoot, len(rr)
-		}
-	}
-	links, err := q.ListRepoWorktrees(ctx)
-	if err != nil {
-		return "", "", err
-	}
-	for _, link := range links {
-		consider(model.RepoIDForRoot(link.CommonRoot), link.CheckoutRoot)
-	}
-	for _, r := range rs {
-		consider(r.ID, r.Root)
-	}
-	return id, root, nil
 }
 
 // near returns the stored-time bounds at ± DedupeTolerance.

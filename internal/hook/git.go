@@ -1,10 +1,10 @@
 package hook
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
-	"strings"
+	"sync"
+	"time"
 
 	"github.com/thegoldenmule/tally/internal/runtime/gitmeta"
 	"github.com/thegoldenmule/tally/internal/runtime/safefile"
@@ -14,81 +14,87 @@ import (
 // MaxGitDepth is how many directories FindGit walks up from cwd.
 const MaxGitDepth = 64
 
-// headLimit bounds how much of a HEAD or gitdir file is read.
-const headLimit = 4096
+const (
+	worktreeTTL       = time.Second
+	worktreeCacheSize = 256
+)
 
-// FindGit is the hook's git enrichment (PLAN.md §4.3 step 4). It walks up
-// from cwd, at most [MaxGitDepth] levels, to the first directory containing
-// .git, which is either a directory or a file "gitdir: <path>" (worktrees
-// and submodules; a relative path is relative to that directory). It reads
-// HEAD from the git directory: "ref: refs/heads/<branch>" gives the branch,
-// anything else (a commit id, another ref) is detached. It never spawns git.
-//
-// It returns nil when cwd is not absolute, no .git is found, or the first
-// .git found is neither a directory nor a regular file (a FIFO, a device,
-// a symlink to one): such a directory is not a repository, and the daemon
-// must not go on to read its git files. When HEAD or a ".git" file cannot
-// be read (or is not a regular file), the repo root is still returned, with
-// no branch and detached false.
+type cachedWorktree struct {
+	dotGit  os.FileInfo
+	expires time.Time
+	meta    gitmeta.Metadata
+}
+
+var worktreeCache = struct {
+	sync.Mutex
+	entries map[string]cachedWorktree
+}{entries: make(map[string]cachedWorktree)}
+
+// FindGit walks to the nearest .git entry and records the physical checkout
+// identity. It returns nil for non-local paths or unsupported .git file types.
 func FindGit(cwd string) *spool.Git {
 	if !safefile.LocalAbs(cwd) {
 		return nil
 	}
-	dir := filepath.Clean(cwd)
+	dir := gitmeta.CanonicalRoot(cwd)
+	physical := dir != ""
+	if !physical {
+		dir = filepath.Clean(cwd)
+	}
 	for range MaxGitDepth {
-		dotgit := filepath.Join(dir, ".git")
-		if fi, err := os.Stat(dotgit); err == nil {
-			gitDir := ""
-			switch {
-			case fi.IsDir():
-				gitDir = dotgit
-			case fi.Mode().IsRegular():
-				gitDir = gitmeta.CheckoutGitDir(dir)
-			default:
+		if fi, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			root := dir
+			if !physical {
+				root = gitmeta.CanonicalRoot(dir)
+				if root == "" {
+					return nil
+				}
+			}
+			if root != dir {
+				fi, err = os.Lstat(filepath.Join(root, ".git"))
+				if err != nil {
+					return nil
+				}
+			}
+			if !fi.IsDir() && !fi.Mode().IsRegular() {
 				return nil
 			}
-			g := &spool.Git{RepoRoot: dir}
-			if fi.Mode().IsRegular() {
-				g.CommonRoot = gitmeta.MainRootFromGitDir(dir, gitDir)
-			}
-			if gitDir != "" {
-				g.Branch, g.Detached = readHead(filepath.Join(gitDir, "HEAD"))
+			meta := checkoutMetadata(root, fi, time.Now())
+			g := &spool.Git{RepoRoot: root, RepoID: gitmeta.RepoIDForRoot(root),
+				CommonRoot: meta.CommonRoot, Branch: meta.Branch, Detached: meta.Detached}
+			if meta.CommonRoot != "" {
+				g.CheckoutID, g.RepoID = g.RepoID, gitmeta.RepoIDForRoot(meta.CommonRoot)
 			}
 			return g
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return nil
+			break
 		}
 		dir = parent
 	}
 	return nil
 }
 
-// readHead returns the branch named by a HEAD file, or detached=true when
-// HEAD is not a refs/heads/ symref. Unreadable HEAD yields ("", false).
-func readHead(path string) (branch string, detached bool) {
-	b, err := readLimited(path)
-	if err != nil {
-		return "", false
+func checkoutMetadata(root string, fi os.FileInfo, now time.Time) gitmeta.Metadata {
+	if !fi.Mode().IsRegular() {
+		return gitmeta.ReadCheckout(root, fi)
 	}
-	line, _, _ := bytes.Cut(b, []byte("\n"))
-	s := strings.TrimSpace(string(line))
-	if s == "" {
-		return "", false
+	worktreeCache.Lock()
+	entry := worktreeCache.entries[root]
+	worktreeCache.Unlock()
+	if now.Before(entry.expires) && os.SameFile(fi, entry.dotGit) &&
+		fi.ModTime().Equal(entry.dotGit.ModTime()) && fi.Size() == entry.dotGit.Size() {
+		return entry.meta
 	}
-	if ref, ok := strings.CutPrefix(s, "ref:"); ok {
-		if br, ok := strings.CutPrefix(strings.TrimSpace(ref), "refs/heads/"); ok && br != "" {
-			return br, false
+	meta := gitmeta.ReadCheckout(root, fi)
+	if meta.CommonRoot != "" {
+		worktreeCache.Lock()
+		if len(worktreeCache.entries) >= worktreeCacheSize {
+			clear(worktreeCache.entries)
 		}
+		worktreeCache.entries[root] = cachedWorktree{fi, now.Add(worktreeTTL), meta}
+		worktreeCache.Unlock()
 	}
-	return "", true
-}
-
-// readLimited reads the start of a regular file ([safefile.ReadHead]).
-// Anything else (a FIFO, a device, a symlink) is refused before it is
-// opened, because opening or reading it could block the hook forever.
-func readLimited(path string) ([]byte, error) {
-	b, _, err := safefile.ReadHead(path, headLimit)
-	return b, err
+	return meta
 }

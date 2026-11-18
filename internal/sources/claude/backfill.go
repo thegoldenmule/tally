@@ -20,6 +20,8 @@ import (
 	"github.com/thegoldenmule/tally/internal/app"
 	"github.com/thegoldenmule/tally/internal/app/safego"
 	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/hook"
+	"github.com/thegoldenmule/tally/internal/spool"
 	"github.com/thegoldenmule/tally/internal/store"
 	"github.com/thegoldenmule/tally/internal/store/db"
 )
@@ -563,10 +565,22 @@ func TranscriptEventID(sessionID, uuid string) string {
 }
 
 func (b *Backfill) append(ctx context.Context, lines []events.ClaudeTranscriptSeenV1) error {
+	gitByCwd := make(map[string]*spool.Git)
 	for len(lines) > 0 {
 		n := min(len(lines), backfillBatch)
 		drafts := make([]events.Draft, 0, n)
 		for _, l := range lines[:n] {
+			g, ok := gitByCwd[l.Cwd]
+			if !ok {
+				g = hook.FindGit(l.Cwd)
+				gitByCwd[l.Cwd] = g
+			}
+			if g != nil {
+				l.RepoID, l.RepoRoot, l.CommonRoot, l.CheckoutID = g.RepoID, g.RepoRoot, g.CommonRoot, g.CheckoutID
+				if l.GitBranch == "" {
+					l.GitBranch = g.Branch
+				}
+			}
 			d, err := events.NewDraft(events.SessionStream(l.SessionID), l, events.Meta{
 				ID: TranscriptEventID(l.SessionID, l.UUID), OccurredAt: l.Timestamp, Source: events.SourceBackfill})
 			if err != nil {

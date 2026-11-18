@@ -44,7 +44,8 @@ type ClaudeHookV1 struct {
 	// These repository fields come from the hook's git enrichment.
 	RepoRoot   string `json:"repo_root,omitempty" doc:"spool git.repo_root"`
 	RepoID     string `json:"repo_id,omitempty" doc:"id of the main checkout when linked, otherwise the checkout id"`
-	CommonRoot string `json:"common_root,omitempty" doc:"main checkout root for a linked worktree"`
+	CommonRoot string `json:"common_root,omitempty" doc:"main repository root for a linked worktree"`
+	CheckoutID string `json:"checkout_id,omitempty" doc:"id of the linked checkout, recorded at capture"`
 	Branch     string `json:"branch,omitempty" doc:"spool git.branch"`
 	Detached   bool   `json:"detached,omitempty" doc:"spool git.detached"`
 	// PermissionMode appears only on prompt, tool, Stop and SubagentStop events.
@@ -115,7 +116,11 @@ type ClaudeTranscriptSeenV1 struct {
 	Timestamp      time.Time `json:"timestamp" doc:"line timestamp (UTC)"`
 	LineType       string    `json:"type" doc:"user|assistant"`
 	Cwd            string    `json:"cwd,omitempty"`
-	GitBranch      string    `json:"git_branch,omitempty" doc:"gitBranch"`
+	GitBranch      string    `json:"git_branch,omitempty" doc:"gitBranch from the transcript, or the branch observed at backfill"`
+	RepoID         string    `json:"repo_id,omitempty" doc:"repository id recorded at backfill"`
+	RepoRoot       string    `json:"repo_root,omitempty" doc:"checkout root recorded at backfill"`
+	CommonRoot     string    `json:"common_root,omitempty" doc:"main repository root for a linked worktree"`
+	CheckoutID     string    `json:"checkout_id,omitempty" doc:"id of the linked checkout, recorded at backfill"`
 	Entrypoint     string    `json:"entrypoint,omitempty" doc:"cli|sdk-cli"`
 	Version        string    `json:"version,omitempty" doc:"Claude Code version"`
 	PromptID       string    `json:"prompt_id,omitempty" doc:"promptId; joins the hook prompt_id"`
@@ -182,7 +187,8 @@ type CodexRolloutSeenV1 struct {
 	Cwd        string `json:"cwd,omitempty" doc:"session_meta, turn_context or CommandExecution cwd; the thread's current cwd on turn start/end/abort"`
 	RepoRoot   string `json:"repo_root,omitempty" doc:"git root of cwd (FindGit)"`
 	RepoID     string `json:"repo_id,omitempty" doc:"id of the main checkout when linked, otherwise the checkout id"`
-	CommonRoot string `json:"common_root,omitempty" doc:"main checkout root for a linked worktree"`
+	CommonRoot string `json:"common_root,omitempty" doc:"main repository root for a linked worktree"`
+	CheckoutID string `json:"checkout_id,omitempty" doc:"id of the linked checkout, recorded at capture"`
 	Branch     string `json:"branch,omitempty" doc:"session_meta.git.branch for history in the session's cwd, else FindGit(cwd)"`
 	// Provenance, from session_meta.
 	Originator   string `json:"originator,omitempty" doc:"session_meta.originator: codex-tui, codex_exec, …"`
@@ -205,6 +211,15 @@ func (p CodexRolloutSeenV1) IdentityRoot() string {
 	return p.RepoRoot
 }
 
+// RecordedRepoID reads the captured ID, with a portable fallback for older
+// rollout events that recorded only the root of a standalone checkout.
+func (p CodexRolloutSeenV1) RecordedRepoID() string {
+	if p.RepoID == "" && p.RepoRoot != "" && p.CommonRoot == "" {
+		return model.RepoIDForRecordedRoot(p.RepoRoot)
+	}
+	return p.RepoID
+}
+
 // IsHelper reports whether the line comes from a helper (subagent) thread
 // rather than the session's root thread.
 func (c CodexRolloutSeenV1) IsHelper() bool {
@@ -212,18 +227,22 @@ func (c CodexRolloutSeenV1) IsHelper() bool {
 		(c.ThreadID != "" && c.ThreadID != c.RootThreadID)
 }
 
-// RepoDiscoveredV1 records a newly seen repository or upgrades a legacy worktree discovery.
+// RepoDiscoveredV1 records a repository. The stream carries its repository ID.
 type RepoDiscoveredV1 struct {
-	Root       string `json:"root"`
-	CommonRoot string `json:"common_root,omitempty" doc:"main checkout root when upgrading a legacy worktree discovery"`
-	RemoteURL  string `json:"remote_url,omitempty" doc:"from .git/config"`
-	Name       string `json:"name" doc:"display name (last path element)"`
-	UserEmail  string `json:"user_email,omitempty" doc:"git -C <root> config user.email (includes global config)"`
+	Root         string `json:"root"`
+	CheckoutRoot string `json:"checkout_root,omitempty" doc:"checkout observed while discovering the repository"`
+	CheckoutID   string `json:"checkout_id,omitempty" doc:"id of the linked checkout, or its recorded legacy id when discovered by the scanner"`
+	Branch       string `json:"branch,omitempty" doc:"branch of the observed checkout"`
+	RemoteURL    string `json:"remote_url,omitempty" doc:"from .git/config"`
+	Name         string `json:"name" doc:"display name (last path element)"`
+	UserEmail    string `json:"user_email,omitempty" doc:"git -C <root> config user.email (includes global config)"`
 }
 
 // GitCommitSeenV1 is a commit by the user (PLAN.md §7.4), stream "repo:<id>".
 type GitCommitSeenV1 struct {
 	model.Commit
+	CheckoutRoot string `json:"checkout_root,omitempty" doc:"linked checkout that led to the scan"`
+	Branch       string `json:"branch,omitempty" doc:"branch of that checkout at scan time"`
 }
 
 // CalendarSourceAddedV1 registers a calendar source. The URL or password is
@@ -283,7 +302,7 @@ func init() {
 	Register[CodexRolloutSeenV1](TypeCodexRolloutSeen, 1, obs, WithStream("codex:<root_thread_id>"),
 		WithDoc("One relevant line of a Codex session file (session start, turn start/end/abort, cwd change, activity, prompt). Event id = hash of (thread_id, ordinal). Free text is stored in blobs."))
 	Register[RepoDiscoveredV1](TypeRepoDiscovered, 1, obs, WithStream("repo:<repo_id>"),
-		WithDoc("A newly seen Git repository, or a legacy worktree discovery linked to its main checkout."))
+		WithDoc("A Git repository with optional evidence from a linked checkout."))
 	Register[GitCommitSeenV1](TypeGitCommitSeen, 1, obs, WithStream("repo:<repo_id>"),
 		WithDoc("A commit authored by one of the user's identities. Point evidence for descriptions and confidence."))
 	Register[CalendarSourceAddedV1](TypeCalendarSourceAdded, 1, obs, WithStream("calendar:<source_id>"),

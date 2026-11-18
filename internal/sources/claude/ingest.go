@@ -15,8 +15,6 @@ import (
 
 	"github.com/thegoldenmule/tally/internal/app/safego"
 	"github.com/thegoldenmule/tally/internal/events"
-	"github.com/thegoldenmule/tally/internal/model"
-	"github.com/thegoldenmule/tally/internal/runtime/gitmeta"
 	"github.com/thegoldenmule/tally/internal/spool"
 	"github.com/thegoldenmule/tally/internal/store"
 	"github.com/thegoldenmule/tally/internal/store/db"
@@ -528,19 +526,8 @@ func (i *Ingester) commit(ctx context.Context, items []spool.Item) (Stats, error
 	// Look up git details outside the write transaction: it may exec git.
 	infos := map[string]repoInfo{}
 	normalized := make([]events.ClaudeHookV1, len(items))
-	legacyRoots := map[string]string{}
 	for n, it := range items {
 		h := Normalize(it.Record)
-		if h.RepoRoot != "" && h.CommonRoot == "" {
-			root, ok := legacyRoots[h.RepoRoot]
-			if !ok {
-				root = gitmeta.MainRoot(h.RepoRoot)
-				legacyRoots[h.RepoRoot] = root
-			}
-			if root != "" {
-				h.CommonRoot, h.RepoID = root, model.RepoIDForRoot(root)
-			}
-		}
 		normalized[n] = h
 		if h.RepoID != "" && !i.isKnown(h.RepoID) {
 			infos[h.IdentityRoot()] = repoInfo{}

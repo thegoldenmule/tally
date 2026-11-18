@@ -309,19 +309,19 @@ func TestLinkedWorktreeUsesMainRepoAndRecordedBranch(t *testing.T) {
 	r.opts.FindGit = func(cwd string) *spool.Git {
 		g := fakeGit(cwd)
 		if g != nil && g.RepoRoot == checkout {
-			g.CommonRoot = root
+			g.CommonRoot, g.RepoID, g.CheckoutID = root, model.RepoIDForRoot(root), model.RepoIDForRoot(checkout)
 		}
 		return g
 	}
 	pass(t, r)
 	s := ofThread(codexEvents(t, d), threadA)[0]
 	id := model.RepoIDForRoot(root)
-	if s.RepoID != id || s.RepoRoot != checkout || s.Branch != "feature/ACME-12" {
+	if s.RepoID != id || s.RepoRoot != checkout || s.CheckoutID != model.RepoIDForRoot(checkout) || s.Branch != "feature/ACME-12" {
 		t.Fatalf("worktree session %+v", s)
 	}
-	index, err := repos.Load(context.Background(), d.ReadDB())
-	if err != nil || len(index.Repos) != 1 || index.Repos[0].ID != id || index.ID(model.RepoIDForRoot(checkout)) != id || r.Totals().Repos != 1 {
-		t.Fatalf("repo index %+v, totals %+v: %v", index, r.Totals(), err)
+	known, err := repos.List(context.Background(), d.ReadDB())
+	if err != nil || len(known) != 1 || known[0].ID != id || r.Totals().Repos != 1 {
+		t.Fatalf("repo index %+v, totals %+v: %v", known, r.Totals(), err)
 	}
 }
 

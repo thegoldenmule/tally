@@ -10,6 +10,27 @@ import (
 	"database/sql"
 )
 
+const carryWorktreeIgnore = `-- name: CarryWorktreeIgnore :execrows
+INSERT INTO repo_worktree_ignores (checkout_id, repo_id)
+SELECT ?1, ?2
+WHERE EXISTS (SELECT 1 FROM repos WHERE id = ?1 AND ignored <> 0)
+ON CONFLICT DO NOTHING
+`
+
+type CarryWorktreeIgnoreParams struct {
+	CheckoutID string
+	RepoID     string
+}
+
+// Claim an ignored legacy checkout's preference once per verified pair.
+func (q *Queries) CarryWorktreeIgnore(ctx context.Context, arg CarryWorktreeIgnoreParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, carryWorktreeIgnore, arg.CheckoutID, arg.RepoID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const countBlobs = `-- name: CountBlobs :one
 SELECT CAST(COUNT(*) AS INTEGER) AS n FROM blobs
 `
@@ -299,6 +320,15 @@ func (q *Queries) GetTurn(ctx context.Context, arg GetTurnParams) (Turn, error) 
 	return i, err
 }
 
+const ignoreRepo = `-- name: IgnoreRepo :exec
+UPDATE repos SET ignored = 1 WHERE id = ?1
+`
+
+func (q *Queries) IgnoreRepo(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, ignoreRepo, id)
+	return err
+}
+
 const insertDismissedProposal = `-- name: InsertDismissedProposal :exec
 INSERT INTO dismissed_proposals (date, proposal_id) VALUES (?1, ?2)
 ON CONFLICT DO NOTHING
@@ -365,11 +395,11 @@ func (q *Queries) InsertInteraction(ctx context.Context, arg InsertInteractionPa
 
 const insertTurnFact = `-- name: InsertTurnFact :exec
 
-INSERT INTO turn_facts (event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch,
+INSERT INTO turn_facts (event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, common_root, checkout_id, branch,
                         attended, file_paths_json, agent)
 VALUES (?1, ?2, ?3, ?4, ?5,
-        ?6, ?7, ?8, ?9, ?10,
-        ?11, ?12)
+        ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+        ?13, ?14)
 ON CONFLICT (event_id) DO NOTHING
 `
 
@@ -382,6 +412,8 @@ type InsertTurnFactParams struct {
 	Cwd           string
 	RepoID        string
 	RepoRoot      string
+	CommonRoot    string
+	CheckoutID    string
 	Branch        string
 	Attended      int64
 	FilePathsJson string
@@ -399,6 +431,8 @@ func (q *Queries) InsertTurnFact(ctx context.Context, arg InsertTurnFactParams) 
 		arg.Cwd,
 		arg.RepoID,
 		arg.RepoRoot,
+		arg.CommonRoot,
+		arg.CheckoutID,
 		arg.Branch,
 		arg.Attended,
 		arg.FilePathsJson,
@@ -691,33 +725,6 @@ func (q *Queries) ListProjects(ctx context.Context) ([]Project, error) {
 	return items, nil
 }
 
-const listRepoWorktrees = `-- name: ListRepoWorktrees :many
-SELECT checkout_root, common_root FROM repo_worktrees ORDER BY checkout_root
-`
-
-func (q *Queries) ListRepoWorktrees(ctx context.Context) ([]RepoWorktree, error) {
-	rows, err := q.db.QueryContext(ctx, listRepoWorktrees)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []RepoWorktree
-	for rows.Next() {
-		var i RepoWorktree
-		if err := rows.Scan(&i.CheckoutRoot, &i.CommonRoot); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listRepos = `-- name: ListRepos :many
 SELECT id, root, remote_url, name, user_email, first_seen, last_seen, ignored
 FROM repos ORDER BY name, id
@@ -895,7 +902,7 @@ func (q *Queries) ListTasks(ctx context.Context) ([]Task, error) {
 
 const listTurnFacts = `-- name: ListTurnFacts :many
 SELECT event_id, session_id, prompt_id, at, hook_event, cwd, repo_id, repo_root, branch, attended,
-       file_paths_json, agent
+       file_paths_json, agent, common_root, checkout_id
 FROM turn_facts
 WHERE session_id = ?1 AND prompt_id = ?2
 ORDER BY at, event_id
@@ -928,6 +935,8 @@ func (q *Queries) ListTurnFacts(ctx context.Context, arg ListTurnFactsParams) ([
 			&i.Attended,
 			&i.FilePathsJson,
 			&i.Agent,
+			&i.CommonRoot,
+			&i.CheckoutID,
 		); err != nil {
 			return nil, err
 		}
@@ -1323,22 +1332,6 @@ func (q *Queries) UpsertRepo(ctx context.Context, arg UpsertRepoParams) error {
 		arg.LastSeen,
 		arg.Ignored,
 	)
-	return err
-}
-
-const upsertRepoWorktree = `-- name: UpsertRepoWorktree :exec
-INSERT INTO repo_worktrees (checkout_root, common_root)
-VALUES (?1, ?2)
-ON CONFLICT (checkout_root) DO UPDATE SET common_root = excluded.common_root
-`
-
-type UpsertRepoWorktreeParams struct {
-	CheckoutRoot string
-	CommonRoot   string
-}
-
-func (q *Queries) UpsertRepoWorktree(ctx context.Context, arg UpsertRepoWorktreeParams) error {
-	_, err := q.db.ExecContext(ctx, upsertRepoWorktree, arg.CheckoutRoot, arg.CommonRoot)
 	return err
 }
 

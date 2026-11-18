@@ -232,7 +232,8 @@ func gitFor(cwd string) *spool.Git {
 		{apiExternal, "release/1"},
 	} {
 		if cwd == checkout.root || strings.HasPrefix(cwd, checkout.root+"/") {
-			return &spool.Git{RepoRoot: checkout.root, CommonRoot: apiRoot, Branch: checkout.branch}
+			return &spool.Git{RepoRoot: checkout.root, CommonRoot: apiRoot, Branch: checkout.branch,
+				RepoID: model.RepoIDForRoot(apiRoot), CheckoutID: model.RepoIDForRoot(checkout.root)}
 		}
 	}
 	for root, branch := range genRepos {

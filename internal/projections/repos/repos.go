@@ -1,14 +1,14 @@
 // Package repos is the repos projector (PLAN.md §5.4): one row per git
 // repository, from repo.discovered (root, remote, name, user email),
-// repo.updated (the user's ignore toggle), and claude.hook and
-// codex.rollout_seen (first and last activity).
+// repo.updated (the user's ignore toggle), and Claude and Codex
+// observations (first and last activity).
 package repos
 
 import (
 	"context"
 	"database/sql"
 	"path"
-	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/thegoldenmule/tally/internal/events"
@@ -30,16 +30,16 @@ func New() Projector { return Projector{} }
 // Name implements projections.Projector.
 func (Projector) Name() string { return Name }
 
-// SchemaVersion implements projections.Projector. Version 3 records worktree links.
-func (Projector) SchemaVersion() int { return 3 }
+// SchemaVersion implements projections.Projector. Version 4 uses captured repository IDs.
+func (Projector) SchemaVersion() int { return 4 }
 
 // Handles implements projections.Projector.
 func (Projector) Handles() []string {
-	return []string{events.TypeRepoDiscovered, events.TypeRepoUpdated, events.TypeClaudeHook, events.TypeCodexRolloutSeen}
+	return []string{events.TypeRepoDiscovered, events.TypeRepoUpdated, events.TypeClaudeHook, events.TypeClaudeTranscriptSeen, events.TypeCodexRolloutSeen}
 }
 
 // Tables implements projections.Projector.
-func (Projector) Tables() []string { return []string{"repos", "repo_worktrees"} }
+func (Projector) Tables() []string { return []string{"repos", "repo_worktree_ignores"} }
 
 // Apply implements projections.Projector. Events may arrive in any order
 // (a hook event before its repo.discovered): each one upserts only the
@@ -52,28 +52,30 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 	q := projections.Queries(ctx, tx)
 	switch p := v.(type) {
 	case events.ClaudeHookV1:
-		return touch(ctx, q, p.RepoID, p.RepoRoot, p.CommonRoot, env.OccurredAt)
+		return touch(ctx, q, p.RepoID, p.RepoRoot, p.CommonRoot, p.CheckoutID, env.OccurredAt)
+	case events.ClaudeTranscriptSeenV1:
+		return touch(ctx, q, p.RepoID, p.RepoRoot, p.CommonRoot, p.CheckoutID, env.OccurredAt)
 	case events.CodexRolloutSeenV1:
 		at := p.At
 		if at.IsZero() {
 			at = env.OccurredAt
 		}
-		return touch(ctx, q, p.RepoID, p.RepoRoot, p.CommonRoot, at)
+		return touch(ctx, q, p.RecordedRepoID(), p.RepoRoot, p.CommonRoot, p.CheckoutID, at)
 	case events.RepoDiscoveredV1:
 		id, err := pjutil.StreamID(env, "repo")
 		if err != nil {
 			return err
 		}
-		if err := recordLink(ctx, q, p.Root, p.CommonRoot); err != nil {
-			return err
-		}
-		return upsert(ctx, q, id, env.OccurredAt, func(r *db.Repo) {
+		if err := upsert(ctx, q, id, env.OccurredAt, func(r *db.Repo) {
 			r.Root, r.RemoteUrl, r.UserEmail = p.Root, p.RemoteURL, p.UserEmail
 			r.Name = p.Name
 			if r.Name == "" {
 				r.Name = baseName(p.Root)
 			}
-		})
+		}); err != nil {
+			return err
+		}
+		return carryIgnore(ctx, q, id, p.CheckoutID)
 	case events.RepoUpdatedV1:
 		id, err := pjutil.StreamID(env, "repo")
 		if err != nil {
@@ -84,31 +86,36 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 	return nil
 }
 
-func touch(ctx context.Context, q *db.Queries, id, root, commonRoot string, at time.Time) error {
-	if root == "" {
+func touch(ctx context.Context, q *db.Queries, id, root, commonRoot, checkoutID string, at time.Time) error {
+	if id == "" || root == "" {
 		return nil
 	}
 	if commonRoot != "" {
-		if err := recordLink(ctx, q, root, commonRoot); err != nil {
-			return err
-		}
-		root, id = commonRoot, model.RepoIDForRoot(commonRoot)
-	} else if id == "" {
-		id = model.RepoIDForRoot(root)
+		root = commonRoot
 	}
-	return q.TouchRepo(ctx, db.TouchRepoParams{ID: id, Root: root, Name: baseName(root), Seen: pjutil.Time(at)})
+	if err := q.TouchRepo(ctx, db.TouchRepoParams{ID: id, Root: root, Name: baseName(root), Seen: pjutil.Time(at)}); err != nil {
+		return err
+	}
+	return carryIgnore(ctx, q, id, checkoutID)
 }
 
-func recordLink(ctx context.Context, q *db.Queries, checkout, common string) error {
-	if checkout == "" || common == "" || checkout == common {
+// A later explicit unignore of the shared repo takes effect immediately.
+func carryIgnore(ctx context.Context, q *db.Queries, id, checkoutID string) error {
+	if checkoutID == "" || checkoutID == id {
 		return nil
 	}
-	return q.UpsertRepoWorktree(ctx, db.UpsertRepoWorktreeParams{CheckoutRoot: checkout, CommonRoot: common})
+	n, err := q.CarryWorktreeIgnore(ctx, db.CarryWorktreeIgnoreParams{CheckoutID: checkoutID, RepoID: id})
+	if err != nil || n == 0 {
+		return err
+	}
+	return q.IgnoreRepo(ctx, id)
 }
 
-// baseName is the last element of a slash- or OS-separated root.
 func baseName(root string) string {
-	return path.Base(filepath.ToSlash(root))
+	if len(root) >= 2 && root[1] == ':' {
+		root = strings.ReplaceAll(root, "\\", "/")
+	}
+	return path.Base(root)
 }
 
 // upsert loads (or starts) the row, widens first/last seen to at (unless at
@@ -134,8 +141,8 @@ func upsert(ctx context.Context, q *db.Queries, id string, at time.Time, set fun
 	return q.UpsertRepo(ctx, db.UpsertRepoParams(r))
 }
 
-// listCheckouts returns the original repo rows, including legacy checkout IDs.
-func listCheckouts(ctx context.Context, q db.DBTX) ([]model.Repo, error) {
+// List returns repositories under the identities recorded in the event log.
+func List(ctx context.Context, q db.DBTX) ([]model.Repo, error) {
 	rows, err := db.New(q).ListRepos(ctx)
 	if err != nil {
 		return nil, err

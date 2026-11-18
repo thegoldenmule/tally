@@ -111,10 +111,8 @@ func New() Projector { return Projector{} }
 // Name implements projections.Projector.
 func (Projector) Name() string { return Name }
 
-// SchemaVersion implements projections.Projector. Version 2 (WP K) adds
-// claude.transcript_seen, version 3 (wp/codex-projections) adds
-// codex.rollout_seen, so existing databases rebuild.
-func (Projector) SchemaVersion() int { return 3 }
+// SchemaVersion implements projections.Projector. Version 4 reads repository identity from the event.
+func (Projector) SchemaVersion() int { return 4 }
 
 // Handles implements projections.Projector.
 func (Projector) Handles() []string {
@@ -199,7 +197,7 @@ func promptKey(env events.Envelope, h events.ClaudeHookV1) string {
 func (p Projector) fact(ctx context.Context, q *db.Queries, env events.Envelope, h events.ClaudeHookV1, key string) error {
 	f := db.InsertTurnFactParams{
 		EventID: env.ID, SessionID: h.SessionID, PromptID: key, At: pjutil.Time(env.OccurredAt),
-		HookEvent: h.HookEvent, Cwd: h.Cwd, RepoID: h.RepoID, RepoRoot: h.RepoRoot, Branch: h.Branch,
+		HookEvent: h.HookEvent, Cwd: h.Cwd, RepoID: h.RepoID, RepoRoot: h.RepoRoot, CommonRoot: h.CommonRoot, CheckoutID: h.CheckoutID, Branch: h.Branch,
 		Attended: pjutil.Int(h.Attended != nil && *h.Attended), FilePathsJson: pjutil.JSON(h.FilePaths, "[]"),
 		Agent: agentClaude,
 	}
@@ -305,7 +303,7 @@ func appended(ctx context.Context, q *db.Queries, f db.InsertTurnFactParams) (ne
 			return nil, false, nil // a row always has its first segment
 		}
 		if segs[len(segs)-1].Cwd != f.Cwd {
-			seg, err := segmentOf(db.TurnFact{At: f.At, Cwd: f.Cwd, RepoID: f.RepoID, RepoRoot: f.RepoRoot, Branch: f.Branch})
+			seg, err := segmentOf(db.TurnFact{At: f.At, Cwd: f.Cwd, RepoID: f.RepoID, RepoRoot: f.RepoRoot, CommonRoot: f.CommonRoot, CheckoutID: f.CheckoutID, Branch: f.Branch})
 			if err != nil {
 				return nil, false, err
 			}
@@ -317,7 +315,7 @@ func appended(ctx context.Context, q *db.Queries, f db.InsertTurnFactParams) (ne
 
 func segmentOf(f db.TurnFact) (model.TurnSegment, error) {
 	at, err := pjutil.ParseTime(f.At)
-	return model.TurnSegment{At: at, Cwd: f.Cwd, RepoID: f.RepoID, RepoRoot: f.RepoRoot, Branch: f.Branch}, err
+	return model.TurnSegment{At: at, Cwd: f.Cwd, RepoID: f.RepoID, RepoRoot: f.RepoRoot, CommonRoot: f.CommonRoot, CheckoutID: f.CheckoutID, Branch: f.Branch}, err
 }
 
 // recompute derives the turns row of (session, key) from its facts, sorted

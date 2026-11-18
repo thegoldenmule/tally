@@ -36,6 +36,8 @@
           "cwd": "/Users/me/src/acme-api/.claude/worktrees/agent-a",
           "repo_id": "d3bcb7a418f29e5d",
           "repo_root": "/Users/me/src/acme-api/.claude/worktrees/agent-a",
+          "common_root": "/Users/me/src/acme-api",
+          "checkout_id": "e06c74d988cd610f",
           "branch": "ui/block-popovers"
         }
       ],
@@ -58,6 +60,8 @@
           "cwd": "/Users/me/worktrees/api-release",
           "repo_id": "d3bcb7a418f29e5d",
           "repo_root": "/Users/me/worktrees/api-release",
+          "common_root": "/Users/me/src/acme-api",
+          "checkout_id": "97b73e87f5095fa4",
           "branch": "release/1"
         }
       ],

@@ -61,7 +61,6 @@ import (
 	"github.com/thegoldenmule/tally/internal/events"
 	"github.com/thegoldenmule/tally/internal/model"
 	"github.com/thegoldenmule/tally/internal/projections"
-	"github.com/thegoldenmule/tally/internal/projections/repos"
 	"github.com/thegoldenmule/tally/internal/runtime"
 	"github.com/thegoldenmule/tally/internal/runtime/sleep"
 	"github.com/thegoldenmule/tally/internal/sources/calendar"
@@ -224,10 +223,6 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 			return nil, err
 		}
 		return nil, fmt.Errorf("open store: %w", err)
-	}
-	if err := repos.RecordWorktrees(ctx, d.ReadDB(), d); err != nil {
-		_ = d.Close()
-		return nil, fmt.Errorf("record linked worktrees: %w", err)
 	}
 	bctx, stopBridge := context.WithCancel(context.Background())
 	bridgeDone := make(chan struct{})

@@ -6,12 +6,10 @@
 package projector
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -19,7 +17,6 @@ import (
 	"github.com/thegoldenmule/tally/internal/model"
 	"github.com/thegoldenmule/tally/internal/projections"
 	"github.com/thegoldenmule/tally/internal/projections/pjutil"
-	"github.com/thegoldenmule/tally/internal/projections/repos"
 	"github.com/thegoldenmule/tally/internal/store/db"
 )
 
@@ -78,45 +75,17 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 // List returns the commits authored in [from, to), ordered by author time,
 // as engine inputs. FilesChanged is never nil.
 func List(ctx context.Context, q db.DBTX, from, to time.Time) ([]model.Commit, error) {
-	index, err := repos.Load(ctx, q)
-	if err != nil {
-		return nil, err
-	}
-	return ListForRepos(ctx, q, from, to, index)
-}
-
-// ListForRepos is List with the repository index already loaded by the caller.
-func ListForRepos(ctx context.Context, q db.DBTX, from, to time.Time, index repos.Index) ([]model.Commit, error) {
 	rows, err := db.New(q).ListCommitsAuthoredBetween(ctx, db.ListCommitsAuthoredBetweenParams{FromAt: pjutil.Time(from), ToAt: pjutil.Time(to)})
 	if err != nil {
 		return nil, err
 	}
 	out := make([]model.Commit, 0, len(rows))
-	type key struct{ repoID, sha string }
-	seen := map[key]int{}
 	for _, r := range rows {
 		c, err := toModel(r)
 		if err != nil {
 			return nil, err
 		}
-		c.RepoID = index.ID(r.RepoID)
-		k := key{c.RepoID, c.SHA}
-		if pos, ok := seen[k]; ok {
-			// Preserve changed-file evidence from a copy with more detail.
-			// With equal detail prefer the canonical observation.
-			n, prev := len(c.FilesChanged), len(out[pos].FilesChanged)
-			if n > prev || (n == prev && r.RepoID == c.RepoID) {
-				out[pos] = c
-			}
-		} else {
-			seen[k] = len(out)
-			out = append(out, c)
-		}
-	}
-	if len(index.Aliases) != 0 {
-		slices.SortFunc(out, func(a, b model.Commit) int {
-			return cmp.Or(a.AuthorTime.Compare(b.AuthorTime), cmp.Compare(a.RepoID, b.RepoID), cmp.Compare(a.SHA, b.SHA))
-		})
+		out = append(out, c)
 	}
 	return out, nil
 }
