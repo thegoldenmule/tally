@@ -107,8 +107,7 @@ function count(n: number, one: string, many: string): string {
 
 // A project lane holds spans of agent activity (its commits are their evidence, not drawn).
 const LANE_HEIGHT: Record<TLLane['kind'], number> = { calendar: 44, project: 38, suggested: 44, timesheet: 60 }
-const AGENT_ROW_HEIGHT_REM = 0.75
-const AGENT_ROW_STYLE = { height: `${AGENT_ROW_HEIGHT_REM}rem` }
+const AGENT_ROW_STYLE = { height: '0.75rem' }
 const AGENT_ROW_CLASS = 'border-b border-gridline/50'
 
 type Rows = Map<string, { row: number; rows: number }>
@@ -1377,8 +1376,6 @@ export function Timeline(props: TimelineProps) {
   /** A lane is as tall as its layout needs, or as its header's content if that is taller (text zoom, text spacing). */
   const laneHeightOf = (lane: TLLane) => Math.max(layout.get(lane.id)!.height, headerMin[lane.id] ?? 0)
   const sectionGap = Math.max(SECTION_GAP_PX, headerMin[SECTION_LABEL] ?? 0)
-  // Leave room for collapsed rows below the scroller so the day summary keeps its position.
-  const collapsedRows = lanes.reduce((n, lane) => n + (expandedLanes.has(lane.id) ? 0 : lane.agentRows?.length ?? 0), 0)
 
   const nowPct = pct(now, view)
   const menuBlock = menu ? findBlock(lanes, menu.blockId) : undefined
@@ -1386,7 +1383,7 @@ export function Timeline(props: TimelineProps) {
 
   return (
     // Fits any width: the timeline's own scroller is its only horizontal scroller, at either zoom.
-    <div ref={rootRef} className="flex min-w-0 flex-col select-none" style={{ marginBottom: `${collapsedRows * AGENT_ROW_HEIGHT_REM}rem` }} data-testid="timeline">
+    <div ref={rootRef} className="flex min-w-0 flex-col select-none" data-testid="timeline">
       <span id="tl-selected" className="hidden">Selected.</span>
       <p id="tl-instructions" className="sr-only">
         Arrow keys move between blocks and lanes. Enter or Space opens a block's details; Escape closes them. Shift+Enter
@@ -1773,6 +1770,7 @@ interface LaneTrackProps {
 function LaneTrack(p: LaneTrackProps) {
   const { lane, view, height, rows } = p
   const empty = lane.blocks.length === 0
+  const expanded = p.agentRows !== undefined
   return (
     <div
       ref={p.setLaneEl}
@@ -1785,12 +1783,15 @@ function LaneTrack(p: LaneTrackProps) {
       tabIndex={empty ? 0 : undefined}
       className={cn(
         'relative outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        !expanded && 'border-b',
         isOutputLane(lane) && 'bg-lane',
-        lane.kind === 'suggested' && 'mt-(--tl-section-gap)',
+        lane.kind === 'suggested' && 'mt-(--tl-section-gap) border-t',
         lane.colour !== undefined ? `tl-repo-${lane.colour}` : '',
       )}
+      style={expanded ? undefined : { height }}
     >
-      <div className={cn('relative border-b', lane.kind === 'suggested' && 'border-t')} style={{ height }}>
+      {/* The main row fills the collapsed track's content box. When expanded, its border separates it from the agent rows. */}
+      <div className={cn('relative', expanded && 'border-b')} style={{ height: expanded ? height : '100%' }}>
         {/* Attention outside the spans (they take in the pauses it bridged): a lighter full-height
             band in the lane colour where the time still counted. */}
         {lane.underlays.map((u, i) => (
