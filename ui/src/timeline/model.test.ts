@@ -657,6 +657,47 @@ describe('evidence for an entry', () => {
 
 describe('buildLanes agents (Claude and Codex)', () => {
   const codex = (start: string, end: string, session: string): ActivityBlock => ({ ...turn(start, end, session), agent: 'codex' })
+  const at = (hm: string) => `2026-11-02T${hm}:00Z`
+  const interval = (start: string, end: string) => ({ start: parseInstant(at(start)), end: parseInstant(at(end)) })
+
+  it('builds Claude and Codex rows from turns in the same repo', () => {
+    const day = scenarios['sample:claude-codex-mixed-lane'].day
+    const lane = projectLanes(day).find((l) => l.label === 'acme-web')!
+    expect(lane.agentRows).toEqual([
+      { agent: 'claude', intervals: [{ start: parseInstant('2026-11-03T15:20:00Z'), end: parseInstant('2026-11-03T15:34:00Z') }] },
+      { agent: 'codex', intervals: [
+        { start: parseInstant('2026-11-03T15:13:00.3Z'), end: parseInstant('2026-11-03T15:39:00Z') },
+        { start: parseInstant('2026-11-03T15:43:00.25Z'), end: parseInstant('2026-11-03T16:05:00Z') },
+      ] },
+    ])
+  })
+
+  it('only adds agent rows to mixed lanes, ignoring attention from another agent', () => {
+    const [mixed, claudeOnly, codexOnly] = projectLanes(withLanes([
+      dirLane(TREX, [codex(at('15:00'), at('15:25'), 'c1'), turn(at('15:10'), at('15:30'), 's1')]),
+      dirLane('/src/claude-only', [turn(at('15:00'), at('15:30'), 's2')]),
+      dirLane('/src/codex-only', [codex(at('15:00'), at('15:30'), 'c2'), attention(at('15:30'), at('15:40'))]),
+    ], []))
+    expect(mixed.agentRows).toHaveLength(2)
+    expect(claudeOnly.agentRows).toBeUndefined()
+    expect(codexOnly.agentRows).toBeUndefined()
+  })
+
+  it('merges overlapping turns for the same agent and leaves gaps between turns', () => {
+    const [lane] = projectLanes(withLanes([
+      dirLane(TREX, [
+        turn(at('15:00'), at('15:20'), 's1'),
+        turn(at('15:28'), at('15:40'), 's2'),
+        attention(at('15:24'), at('15:28')),
+        codex(at('15:05'), at('15:33'), 'c1'),
+      ]),
+      dirLane(WT4, [turn(at('15:10'), at('15:24'), 's3')]),
+    ], []))
+    expect(lane.agentRows).toEqual([
+      { agent: 'claude', intervals: [interval('15:00', '15:24'), interval('15:28', '15:40')] },
+      { agent: 'codex', intervals: [interval('15:05', '15:33')] },
+    ])
+  })
 
   it('names a Codex-only lane and its turns after Codex; its spans name no agent', () => {
     const [lane] = projectLanes(withLanes([dirLane(TREX, [codex('2026-11-02T15:00:00Z', '2026-11-02T15:30:00Z', 'c1')])], []))
@@ -686,7 +727,6 @@ describe('buildLanes agents (Claude and Codex)', () => {
   it('badges a span by the agents that own its time, not every turn overlapping it', () => {
     const P1: ProjectKey = { project_id: 'p1', billable: true }
     const P2: ProjectKey = { project_id: 'p2', billable: true }
-    const at = (hm: string) => `2026-11-02T${hm}:00Z`
     const att = (start: string, end: string, session: string, key: ProjectKey, agent: 'claude' | 'codex'): ActivityBlock => ({
       ...turn(start, end, session, key),
       kind: 'attention',

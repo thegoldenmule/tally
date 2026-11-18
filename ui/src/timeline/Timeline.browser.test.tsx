@@ -399,6 +399,7 @@ describe('project lanes', () => {
 describe('agent glyphs (Claude and Codex)', () => {
   // The golden day with a Claude session in acme-api and a Codex session in acme-web at once.
   const overlap: DayModel = scenarios['claude-codex-overlap'].day
+  const mixed: DayModel = scenarios['sample:claude-codex-mixed-lane'].day
   const laneOf = (name: string) => host.querySelector<HTMLElement>(`[role=group][aria-label$=" activity in ${name}"]`)!
   const headerOf = (lane: HTMLElement) => host.querySelector<HTMLElement>(`[data-testid="lane-header-${lane.dataset.laneId}"]`)!
 
@@ -424,13 +425,74 @@ describe('agent glyphs (Claude and Codex)', () => {
 
   it('gives a lane holding both agents both glyphs and a name with both', () => {
     now = parseInstant('2026-11-03T18:00:00Z')
-    const agents = overlap.lanes.agents.map((l) =>
-      l.label === 'acme-web' ? { ...l, blocks: l.blocks.map((b, i) => (b.kind === 'turn' && i === l.blocks.length - 1 ? { ...b, agent: 'claude' as const } : b)) } : l,
-    )
-    render({ ...overlap, lanes: { ...overlap.lanes, agents } })
+    render(mixed)
     const web = laneOf('acme-web')
     expect(web.getAttribute('aria-label')).toBe('Claude and Codex activity in acme-web')
     expect(Array.from(headerOf(web).querySelectorAll('[data-badge]')).map((b) => b.getAttribute('data-badge'))).toEqual(['claude', 'codex'])
+  })
+
+  it('discloses two aligned rows only on a mixed lane and adds height only while expanded', async () => {
+    render(overlap)
+    expect(host.querySelectorAll('button[aria-controls]')).toHaveLength(0)
+    const collapsedHeight = tracks().getBoundingClientRect().height
+
+    render(mixed)
+    const web = laneOf('acme-web')
+    const header = headerOf(web)
+    const show = page.getByRole('button', { name: 'Show Claude and Codex rows for acme-web' })
+    await expect.element(show).toHaveAttribute('aria-expanded', 'false')
+    expect(host.querySelectorAll('button[aria-controls]')).toHaveLength(1)
+    const labels = document.getElementById(show.element().getAttribute('aria-controls')!)!
+    expect(header.contains(labels)).toBe(true)
+    expect(labels.hidden).toBe(true)
+    expect(tracks().getBoundingClientRect().height).toBe(collapsedHeight)
+    const span = web.querySelector('[data-kind="span"]')!
+    const spanHeight = span.getBoundingClientRect().height
+
+    await userEvent.click(show)
+    const hide = page.getByRole('button', { name: 'Hide Claude and Codex rows for acme-web' })
+    await expect.element(hide).toHaveAttribute('aria-expanded', 'true')
+    expect(hide.element().getAttribute('aria-controls')).toBe(labels.id)
+    expect(labels.hidden).toBe(false)
+    expect(Array.from(labels.children, (el) => el.textContent)).toEqual(['Claude', 'Codex'])
+    const extraHeight = labels.getBoundingClientRect().height
+    expect(extraHeight).toBeGreaterThan(0)
+    expect(tracks().getBoundingClientRect().height).toBe(collapsedHeight + extraHeight)
+    expect(web.getBoundingClientRect().bottom).toBe(header.getBoundingClientRect().bottom)
+    expect(span.getBoundingClientRect().height).toBe(spanHeight)
+
+    render({ ...mixed })
+    expect(tracks().getBoundingClientRect().height).toBe(collapsedHeight + extraHeight)
+    await userEvent.click(hide)
+    await expect.element(show).toHaveAttribute('aria-expanded', 'false')
+    expect(labels.hidden).toBe(true)
+    expect(tracks().getBoundingClientRect().height).toBe(collapsedHeight)
+  })
+
+  it('keeps expanded bars hidden from assistive technology and out of focus and pointer navigation', async () => {
+    render(mixed)
+    await userEvent.click(page.getByRole('button', { name: 'Show Claude and Codex rows for acme-web' }))
+    const web = laneOf('acme-web')
+    const bars = Array.from(web.querySelectorAll<HTMLElement>('[data-testid="agent-bar"]'))
+    expect(bars).toHaveLength(3)
+    for (const bar of bars) {
+      expect(bar.getAttribute('aria-hidden')).toBe('true')
+      expect(bar.tabIndex).toBe(-1)
+      expect(bar.innerText).toBe('')
+      expect(getComputedStyle(bar).pointerEvents).toBe('none')
+    }
+    const span = web.querySelector<HTMLElement>('[data-kind="span"]')!
+    act(() => span.focus())
+    await userEvent.keyboard('{ArrowDown}')
+    expect(laneOf('acme-api').contains(document.activeElement)).toBe(true)
+    await userEvent.keyboard('{ArrowUp}')
+    expect(document.activeElement).toBe(span)
+
+    const r = bars[0].getBoundingClientRect()
+    pointer('pointerdown', bars[0].parentElement!, r.x, r.y)
+    pointer('pointermove', tracks(), r.x + 30, r.y + 40)
+    expect(host.querySelector('[data-testid="marquee"]')).toBeNull()
+    pointer('pointerup', tracks(), r.x + 30, r.y + 40)
   })
 })
 
