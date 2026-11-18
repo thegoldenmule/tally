@@ -10,7 +10,8 @@ export interface RepoRef {
 }
 
 /** A Claude Code worktree below a project: `<project>/.claude/worktrees/<name>`, and anything under it. */
-const WORKTREE = /\/\.claude\/worktrees\/(?!~)[^/]+(?:\/.*)?$/
+const WORKTREE = /^(.*)\/\.claude\/worktrees\/(?!~)[^/]+(?:\/.*)?$/s
+const CHECKOUT = /\/\.claude\/worktrees\/(?!~)[^/]+$/
 
 /** A path with forward slashes, no trailing slash (the root `/` stays) and the recorded letter case. */
 export function normPath(p: string): string {
@@ -18,9 +19,11 @@ export function normPath(p: string): string {
   return s.length > 1 ? s.replace(/\/+$/, '') : s
 }
 
-/** The project folder of a path: the path with any Claude Code worktree suffix removed (normalised, for grouping). */
+/** Directory-only activity can share a project folder unless the checkout is nested. */
 export function projectRoot(p: string): string {
-  return normPath(p).replace(WORKTREE, '')
+  const root = normPath(p)
+  const parent = WORKTREE.exec(root)?.[1]
+  return parent === undefined || CHECKOUT.test(parent) ? root : parent || '/'
 }
 
 /** Whether a path lies in a Claude Code worktree. */
@@ -58,51 +61,42 @@ export function laneRoot(lane: Pick<ActivityLane, 'key' | 'repo_root'>): string 
   return p ? normPath(p) : undefined
 }
 
-/**
- * The group a Claude lane belongs to: its project folder (worktrees folded in), or its key when
- * the lane has no folder. Lanes with the same group share a timeline lane.
- */
+/** Repo lanes already have their engine-assigned root. Directory lanes group by project folder. */
 export function laneGroupKey(lane: Pick<ActivityLane, 'key' | 'repo_root'>): string {
-  const root = laneRoot(lane)
-  return root ? projectRoot(root) : lane.key
+  if (lane.repo_root) return normPath(lane.repo_root)
+  const dir = dirOfKey(lane.key)
+  return dir ? projectRoot(dir) : lane.key
 }
 
-/**
- * The display name of a Claude lane: the project, never the full path. A repo lane uses its
- * label (the repo name) or the basename of its root; a dir lane uses the basename of its
- * directory. Either way a Claude Code worktree counts as the project it belongs to.
- */
+/** Use the engine's repo label or the project folder's basename for directory lanes. */
 export function laneProjectName(lane: Pick<ActivityLane, 'key' | 'label' | 'repo_root'>): string {
   const dir = dirOfKey(lane.key)
   if (dir !== undefined && !lane.repo_root) return projectNameOfPath(dir)
-  if (lane.repo_root && (isWorktree(lane.repo_root) || !lane.label)) return projectNameOfPath(lane.repo_root)
-  return lane.label || lane.key
+  return lane.label || (lane.repo_root && baseName(lane.repo_root)) || lane.key
 }
 
 /** The display name of a repo, like {@link laneProjectName}. */
 export function repoProjectName(repo: RepoRef): string {
-  if (repo.root && (isWorktree(repo.root) || !repo.name)) return projectNameOfPath(repo.root)
-  return repo.name || repo.id
+  return repo.name || (repo.root && baseName(repo.root)) || repo.id
 }
 
 /** Where a commit goes: a group, with its name. */
 export type CommitPlace = { group: string; name: string; root?: string }
 
 /**
- * The group a commit belongs to: the group of the Claude lane keyed by its repo id; else its
- * repo's project folder (the root with any worktree suffix removed), which is the group of every
- * Claude lane in that folder or its worktrees. Undefined when the repo list does not have the
- * repo (or cannot be read, or is still loading).
+ * Place a commit by repo id or by a checkout the engine folded into a lane that day.
+ * A catalog-only repo keeps its own root.
  */
 export function commitPlace(
   c: Pick<CommitMarker, 'repo_id'>,
   lanes: readonly Pick<ActivityLane, 'key' | 'label' | 'repo_root'>[],
   repos: readonly RepoRef[] | undefined,
+  foldedCheckouts?: ReadonlyMap<string, ActivityLane>,
 ): CommitPlace | undefined {
-  const byKey = lanes.find((l) => l.key === c.repo_id)
-  if (byKey) return { group: laneGroupKey(byKey), name: laneProjectName(byKey), root: laneRoot(byKey) && laneGroupKey(byKey) }
   const repo = repos?.find((r) => r.id === c.repo_id)
-  if (repo?.root) return { group: projectRoot(repo.root), name: repoProjectName(repo), root: projectRoot(repo.root) }
+  const lane = lanes.find((l) => l.key === c.repo_id) ?? (repo?.root ? foldedCheckouts?.get(normPath(repo.root)) : undefined)
+  if (lane) return { group: laneGroupKey(lane), name: laneProjectName(lane), root: laneRoot(lane) && laneGroupKey(lane) }
+  if (repo?.root) return { group: normPath(repo.root), name: repoProjectName(repo), root: normPath(repo.root) }
   if (repo) return { group: repo.id, name: repoProjectName(repo) }
   return undefined
 }

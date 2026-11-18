@@ -2,6 +2,7 @@ package engine
 
 import (
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -104,19 +105,22 @@ func globRegexp(g string) string {
 	return b.String()
 }
 
+var windowsVolume = regexp.MustCompile(`^(?:[A-Za-z]:|//[^/]+/[^/]+)`)
+
 func cleanSlash(p string) string {
 	if p == "" {
 		return ""
 	}
-	if windowsRoot(p) {
-		// Keep the recorded UNC prefix, drive letter and component spelling.
-		p = strings.ReplaceAll(p, `\`, "/")
-		if len(p) > 3 {
-			return strings.TrimRight(p, "/")
-		}
+	if filepath.Separator == '\\' || !windowsRoot(p) {
+		return filepath.ToSlash(filepath.Clean(p))
+	}
+	// Replay Windows paths on other hosts without cleaning past the volume root.
+	p = strings.ReplaceAll(p, `\`, "/")
+	volume := windowsVolume.FindString(p)
+	if p == volume {
 		return p
 	}
-	return path.Clean(p)
+	return volume + path.Clean(p[len(volume):])
 }
 
 // atOrBelow reports whether p is dir or inside it (both cleaned, slash-separated).
@@ -148,8 +152,9 @@ func (c *compiledRule) matches(s *subject) bool {
 			return false
 		}
 		root := cleanSlash(s.repoRoot)
+		windowsPaths := windowsRoot(s.repoRoot) || windowsRoot(s.cwd)
 		for _, p := range s.paths {
-			if windowsRoot(root) {
+			if windowsPaths {
 				p = strings.ReplaceAll(p, `\`, "/") // file paths may be repo-relative
 			}
 			p = cleanSlash(p)

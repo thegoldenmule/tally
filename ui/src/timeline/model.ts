@@ -299,17 +299,21 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
   // commits as their evidence. Commits in a folder without Claude activity have no lane.
   type Group = { name: string; root?: string; agents: ActivityLane[]; commits: CommitMarker[]; repoRoots: string[] }
   const groups = new Map<string, Group>()
+  const foldedCheckouts = new Map<string, ActivityLane>()
   for (const lane of day.lanes.agents) {
     const key = laneGroupKey(lane)
     let g = groups.get(key)
     if (!g) groups.set(key, (g = { name: laneProjectName(lane), root: laneRoot(lane) ? key : undefined, agents: [], commits: [], repoRoots: [] }))
     g.agents.push(lane)
+    for (const b of lane.blocks) {
+      if (b.checkout_root) foldedCheckouts.set(normPath(b.checkout_root), lane)
+    }
   }
   const repos = cat.repos
   const rootOf = (c: CommitMarker) => commitRepoRoot(c, day.lanes.agents, repos)
   for (const c of day.lanes.commits) {
     // A commit whose repo is unknown (or still loading), or in a folder without Claude activity, is left out.
-    const place = commitPlace(c, day.lanes.agents, repos)
+    const place = commitPlace(c, day.lanes.agents, repos, foldedCheckouts)
     const g = place ? groups.get(place.group) : undefined
     if (!g) continue
     g.commits.push(c)

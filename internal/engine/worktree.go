@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"path"
 	"strings"
 
 	"github.com/thegoldenmule/tally/internal/model"
@@ -46,6 +47,19 @@ func rootKey(root string) string {
 	return p
 }
 
+// agentWorktreeParent takes a validated root key and strips one checkout suffix.
+func agentWorktreeParent(p string) string {
+	dir, name := path.Split(p)
+	base, ok := strings.CutSuffix(dir, "/.claude/worktrees/")
+	if !ok || name == "" || strings.HasPrefix(name, "~") {
+		return ""
+	}
+	if base == "" || (windowsRoot(p) && len(base) == 2 && base[1] == ':') {
+		return base + "/"
+	}
+	return base
+}
+
 // worktreeParents maps recorded checkout roots to their catalogued parents.
 // The catalog supplies the actual repo id, including on cross-platform replay.
 func worktreeParents(in model.Inputs) map[string]model.Repo {
@@ -57,17 +71,8 @@ func worktreeParents(in model.Inputs) map[string]model.Repo {
 	}
 	parents := map[string]model.Repo{}
 	add := func(root string) {
-		p := rootKey(root)
-		i := strings.LastIndexByte(p, '/')
-		const marker = "/.claude/worktrees"
-		if i < 0 || i+1 == len(p) || strings.HasPrefix(p[i+1:], "~") || !strings.HasSuffix(p[:i], marker) {
-			return
-		}
-		base := strings.TrimSuffix(p[:i], marker)
-		if base == "" || (windowsRoot(p) && len(base) == 2 && base[1] == ':') {
-			base += "/"
-		}
-		if parent, ok := rows[base]; ok {
+		base := agentWorktreeParent(rootKey(root))
+		if parent, ok := rows[base]; ok && agentWorktreeParent(base) == "" {
 			parents[root] = parent
 		}
 	}

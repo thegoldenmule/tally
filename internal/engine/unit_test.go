@@ -116,6 +116,7 @@ func TestRuleEvaluation(t *testing.T) {
 		want string // rule id, "tie" or "" (unmapped)
 	}{
 		{"dir at or below", subject{cwd: "/src/app/x"}, "low"},
+		{"outside git, Windows relative glob", subject{cwd: `C:\clients\A`, paths: []string{`docs\invoice.md`}}, "glob"},
 		{"dir prefix is not a parent", subject{cwd: "/srcfoo"}, ""},
 		{"repo-relative glob", subject{repoRoot: "/src/app", cwd: "/src/app", paths: []string{"/src/app/docs/a/b.md"}}, "glob"},
 		{"glob ** matches zero dirs", subject{repoRoot: "/src/app", cwd: "/src/app", paths: []string{"/src/app/docs/b.md"}}, "glob"},
