@@ -39,7 +39,7 @@ import type { CommandResult, CreateEntryBody, DayModel, Entry, ErrorModel, GapMa
 import { formatInstant, parseInstant, type Instant, type Interval } from '@/lib/intervals'
 import { toast } from '@/lib/toast'
 import { duplicateRange, entryInterval, mergeEntries, shiftEntries, snapEntries, splitEntry, withRange, type SnapContext } from './entryOps'
-import { conflictPending, finishConflictRefresh, startConflictAction } from './conflictActions'
+import { clearConflictActions, conflictPending, finishConflictRefresh, startConflictAction, startHistoryAction } from './conflictActions'
 import { applyOps, bindTempId, hiddenProposals, newTempId, overlayStore, resolveId, type PendingOp } from './overlay'
 import { recordStep, settleStep, takeRedo, takeUndo, undoStore, useUndoState } from './undoStack'
 
@@ -240,13 +240,13 @@ export function guardRefetches(qc: QueryClient): void {
   if (guarded.has(qc)) return
   guarded.add(qc)
   qc.getQueryCache().subscribe((event) => {
-    if (event.type !== 'updated' || !isPathQuery('/api/days/{date}')(event.query)) return
-    const date = (event.query.state.data as DayModel | undefined)?.date
-    if (!date) return
-    const { action } = event
-    if (action.type === 'error' || (action.type === 'success' && !action.manual && !holdsBack(date))) {
-      finishConflictRefresh(qc, date)
-    }
+    if (!isPathQuery('/api/days/{date}')(event.query)) return
+    const day = event.query.state.data as DayModel | undefined
+    if (!day) return
+    if (event.type === 'observerRemoved' && event.query.getObserversCount() === 0) clearConflictActions(qc, day.date)
+    if (event.type !== 'updated') return
+    if (event.action.type === 'error' || event.query.state.fetchStatus === 'paused') finishConflictRefresh(qc, day, false)
+    else if (event.action.type === 'success' && !event.action.manual && !holdsBack(day.date)) finishConflictRefresh(qc, day, true)
   })
   qc.setQueryDefaults(['get', '/api/days/{date}'], {
     structuralSharing: (old: unknown, next: unknown) => {
@@ -318,7 +318,7 @@ function settled(failure: Reply | 'network' | 'timeout'): boolean {
 }
 
 /** Runs `fn` after every earlier task of the day; refetches dirty days when the queue drains. */
-function schedule<T>(qc: QueryClient, date: string, fn: (q: DayQueue) => Promise<T>): Promise<T> {
+function schedule<T>(qc: QueryClient, date: string, fn: (q: DayQueue) => Promise<T>, beforeDrain?: (dates: Set<string>) => void): Promise<T> {
   const q = queueOf(date)
   if (q.active++ === 0) {
     // The queue starts: a refetch already in flight would land with the server ahead of the
@@ -332,6 +332,7 @@ function schedule<T>(qc: QueryClient, date: string, fn: (q: DayQueue) => Promise
     try {
       return await fn(q)
     } finally {
+      beforeDrain?.(q.dirty)
       q.active--
       // Drained: no precondition can be waiting on the failure log, so it starts over.
       if (q.active === 0) q.failed = []
@@ -488,7 +489,7 @@ function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<Comman
   const q = queueOf(date)
   const mySeq = ++seq
   const conflict = cmd.conflictId ? { date, id: cmd.conflictId } : undefined
-  if (conflict && conflictPending(qc, conflict)) return Promise.resolve(undefined)
+  if (conflict && (conflictPending(qc, conflict) || overlayStore.get(date).some((op) => op.conflictId === conflict.id))) return Promise.resolve(undefined)
   const finishConflict = conflict && startConflictAction(qc, conflict)
   const gen = q.generation
   // Capture versions now unless a queued predecessor touches the entry (then chain on it). An
@@ -505,7 +506,7 @@ function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<Comman
     }
     q.touching.set(id, (q.touching.get(id) ?? 0) + 1)
   }
-  overlayStore.add(date, { ...cmd.op, seq: mySeq })
+  overlayStore.add(date, { ...cmd.op, seq: mySeq, conflictId: cmd.conflictId })
   const release = () => {
     for (const id of cmd.touches) {
       const n = (q.touching.get(id) ?? 1) - 1
@@ -575,7 +576,7 @@ function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<Comman
       if (results.length && !failure && consumed?.length) writeDay(qc, date, (x) => (x ? withoutProposals(x, consumed) : x))
       if (results.length) {
         const ids = results.map((r) => r.correlation_id).filter(Boolean)
-        undoStore.set(recordStep(undoStore.get(), { ids, conflict }))
+        undoStore.set(recordStep(undoStore.get(), { ids, conflictDate: conflict?.date }))
       }
       if (failure && typeof failure !== 'string' && failure.response.status === 423 && results.length === 0) {
         refused.set(lockedDate(failure.error, date), { queue: date, cmd })
@@ -614,16 +615,16 @@ function runCommand(qc: QueryClient, date: string, cmd: Command): Promise<Comman
 
 /** Undo or redo the most recent step, after every queued command has recorded its own. */
 function runUndoRedo(qc: QueryClient, date: string, dir: 'undo' | 'redo'): Promise<boolean> {
+  const confirm = startHistoryAction(qc, date)
   return schedule(qc, date, async (q) => {
     const { step, next } = dir === 'undo' ? takeUndo(undoStore.get()) : takeRedo(undoStore.get())
     if (!step) {
       announce(dir === 'undo' ? 'Nothing to undo.' : 'Nothing to redo.', 'polite')
       return false
     }
+    if (step.conflictDate) q.dirty.add(step.conflictDate)
     undoStore.set(next) // moved optimistically; settled below if the server refuses
     const order = dir === 'undo' ? [...step.ids].reverse() : step.ids
-    const finishConflict = step.conflict && startConflictAction(qc, step.conflict)
-    if (step.conflict) q.dirty.add(step.conflict.date)
     const done: string[] = []
     let failure: Reply | 'network' | 'timeout' | undefined
     for (const cid of order) {
@@ -644,7 +645,6 @@ function runUndoRedo(qc: QueryClient, date: string, dir: 'undo' | 'redo'): Promi
         break
       }
     }
-    finishConflict?.(!failure)
     // A refusal is permanent (404 unknown, 409 already undone / not undone / superseded, 422), so
     // the rest of the step is dropped and the stack never jams. Only a locked day (423, which
     // reopening fixes) or a network error keeps it.
@@ -661,7 +661,7 @@ function runUndoRedo(qc: QueryClient, date: string, dir: 'undo' | 'redo'): Promi
     }
     announce(dir === 'undo' ? 'Undone.' : 'Redone.', 'polite')
     return true
-  })
+  }, confirm)
 }
 
 // ---------------------------------------------------------------------------------------------

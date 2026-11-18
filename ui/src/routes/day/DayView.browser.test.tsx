@@ -330,7 +330,7 @@ describe('conflicts drawer', () => {
     act(() => (give.element() as HTMLButtonElement).focus())
     worker.use(http.get('/api/days/:date', () => HttpResponse.json({ title: 'Refresh failed' }, { status: 500 }), { once: true }))
     await act(() => qc.invalidateQueries())
-    const note = drawer().getByRole('status')
+    const note = drawer().getByRole('status').first()
     await expect.element(note).toHaveTextContent('Refresh failed. Showing the last loaded day.')
     expect(conflictItem('c-1')).toBe(card)
     expect(panel.getBoundingClientRect().height).toBe(height)
@@ -381,9 +381,9 @@ describe('conflicts drawer', () => {
       ? http.post('/api/days/:date/conflicts/:id/ignore', error, { once: true })
       : http.get('/api/days/:date', error, { once: true }))
     await userEvent.click(ignore)
-    await expect.element(drawer().getByRole('status')).toHaveTextContent(
-      failure === 'write' ? 'Could not confirm the conflict change.' : 'Refresh failed. Showing the last loaded day.',
-    )
+    await vi.waitFor(() => expect(card?.querySelector('[role="status"]')?.textContent).toBe('Could not confirm the conflict change.'))
+    expect(conflictItem('c-2')?.querySelector('[role="status"]')?.textContent).toBe('')
+    if (failure === 'refetch') await expect.element(drawer().getByText('Refresh failed. Showing the last loaded day.')).toBeVisible()
     await expect.element(ignore).toBeEnabled()
     expect(conflictItem('c-1')).toBe(card)
     expect(panel.getBoundingClientRect().height).toBe(height)
@@ -395,6 +395,7 @@ describe('conflicts drawer', () => {
     await userEvent.click(page.getByRole('button', { name: 'Split 9:30–10:00 am evenly' }))
     await expect.element(page.getByText('This conflict changed; here is the latest')).toBeVisible()
     await vi.waitFor(() => expect(conflictItem('c-1')).toBeNull())
+    expect(drawer().element().textContent).not.toContain('Could not confirm')
   })
 
   it('splits the time evenly as one undo step', async () => {
@@ -419,6 +420,40 @@ describe('conflicts drawer', () => {
     expect(day().ignored_conflict_ids).toEqual(['c-2'])
     await userEvent.click(page.getByRole('button', { name: 'Undo' }))
     await vi.waitFor(() => expect(conflictItem('c-2')).not.toBeNull())
+  })
+
+  it('locks every card during Redo when Undo returned a shorter conflict with a new id', async () => {
+    await loaded()
+    await userEvent.click(drawer().getByRole('button', { name: 'Give 9:30–10:00 am to Team standup' }))
+    await vi.waitFor(() => expect(conflictItem('c-1')).toBeNull())
+
+    // Supply the recomputed conflict an engine returns after an edit in another tab.
+    worker.use(http.get('/api/days/:date', () => {
+      const model = day()
+      const restored = model.conflicts.find((card) => card.id === 'c-1')
+      if (restored) Object.assign(restored, { id: 'shorter', end: '2026-11-02T15:45:00Z' })
+      return HttpResponse.json(model)
+    }))
+    await userEvent.click(page.getByRole('button', { name: 'Undo' }))
+    const ignore = drawer().getByRole('button', { name: 'Ignore the conflict at 9:30–9:45 am' })
+    await expect.element(ignore).toBeEnabled()
+
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    worker.use(http.get('/api/days/:date', async () => {
+      await gate
+      return HttpResponse.json(day())
+    }, { once: true }))
+    try {
+      await userEvent.click(page.getByRole('button', { name: 'Redo' }))
+      await vi.waitFor(() => expect(qc.isFetching()).toBe(1))
+      await expect.element(ignore).toBeDisabled()
+      expect(drawer().element().querySelector('button:enabled')).toBeNull()
+    } finally {
+      release()
+    }
+    await vi.waitFor(() => expect(conflictItem('shorter')).toBeNull())
+    await expect.element(drawer().getByRole('button', { name: 'Ignore the conflict at 3:00–3:30 pm' })).toBeEnabled()
   })
 
   it('on an approved day only Ignore is enabled', async () => {

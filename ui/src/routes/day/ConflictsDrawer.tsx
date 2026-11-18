@@ -37,9 +37,9 @@ export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, bus
   const headingRef = useRef<HTMLHeadingElement>(null)
   const tz = day.timezone
   const n = day.conflicts.length
-  const actions = useConflictActions(day.date)
+  const { historyBusy, historyFailed, cards: actions } = useConflictActions(day.date)
   const pending = new Set(actions.filter((action) => action.status !== 'failed').map((action) => action.id))
-  const writeFailed = actions.some((action) => action.status === 'failed')
+  const failed = new Set(actions.filter((action) => action.status === 'failed').map((action) => action.id))
   // Keep focus in the drawer when the acted-on card disappears.
   const actOnCard = (command: () => Promise<boolean>) => () => {
     headingRef.current?.focus({ preventScroll: true })
@@ -54,16 +54,16 @@ export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, bus
           {n === 0 ? 'No conflicts' : n === 1 ? '1 conflict' : `${n} conflicts`}
         </h3>
         <span className="shrink-0 text-xs text-muted-foreground" aria-hidden>
-          <span className={(busy && n > 0) || day.conflicts.some((c) => pending.has(c.id)) ? undefined : 'invisible'}>Updating…</span>
+          <span className={((busy || historyBusy) && n > 0) || day.conflicts.some((c) => pending.has(c.id)) ? undefined : 'invisible'}>Updating…</span>
         </span>
         <span role="status" className="min-w-0 truncate text-xs text-muted-foreground">
-          {refreshFailed ? 'Refresh failed. Showing the last loaded day.' : writeFailed && 'Could not confirm the conflict change.'}
+          {refreshFailed ? 'Refresh failed. Showing the last loaded day.' : historyFailed && 'Could not confirm the conflict change.'}
         </span>
       </div>
       {readOnly && n > 0 && <p className="text-xs text-muted-foreground">The day is approved: reopen it to give time away. Ignoring still works.</p>}
       <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-2">
         {day.conflicts.map((c) => {
-          const waiting = pending.has(c.id)
+          const waiting = historyBusy || pending.has(c.id)
           const Icon = waiting ? LoaderCircleIcon : TriangleAlertIcon
           const when = formatRange(parseInstant(c.start), parseInstant(c.end), tz)
           const parties = conflictParties(c, entries, catalog, tz)
@@ -126,6 +126,9 @@ export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, bus
                     Ignore
                   </Button>
                 </div>
+                <span role="status" className="h-4 truncate text-xs text-muted-foreground">
+                  {failed.has(c.id) && 'Could not confirm the conflict change.'}
+                </span>
               </div>
             </li>
           )
