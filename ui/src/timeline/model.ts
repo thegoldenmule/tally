@@ -197,34 +197,17 @@ function idleThreshold(day: DayModel): number {
   }
 }
 
-/**
- * One copy of each commit: the same commit reaches the day once per repo that has it (a worktree
- * logs its main repo's history too), and a copy from outside a worktree wins.
- */
-function onePerSha(cs: readonly CommitMarker[], day: DayModel, repos: readonly RepoRef[] | undefined): CommitMarker[] {
-  const inWorktree = (c: CommitMarker) => isWorktree(commitRepoRoot(c, day.lanes.agents, repos) ?? '')
-  const bySha = new Map<string, CommitMarker>()
-  for (const c of cs) {
-    const prev = bySha.get(c.sha)
-    if (!prev || (inWorktree(prev) && !inWorktree(c))) bySha.set(c.sha, c)
-  }
-  return [...bySha.values()]
-}
-
-/**
- * The day's commits as evidence blocks, one per sha ({@link onePerSha}), in time order. Read from
- * the day, not the lanes, so a commit in a repo with no Claude activity is evidence too.
- */
+/** The day's commits, including repositories with no activity lane. */
 export function dayCommits(day: DayModel, cat: Catalog): TLBlock[] {
   const tz = day.timezone
-  return onePerSha(day.lanes.commits, day, cat.repos)
+  return day.lanes.commits
     .map((c) => {
       const at = t(c.at)
       const lane = day.lanes.agents.find((l) => l.key === c.repo_id)
       const repo = cat.repos?.find((r) => r.id === c.repo_id)
       const name = lane ? laneProjectName(lane) : repo ? repoProjectName(repo) : undefined
       return {
-        id: `commit:${c.sha}`,
+        id: `commit:${c.repo_id}:${c.sha}`,
         laneId: '',
         sourceKey: c.repo_id,
         kind: 'commit' as const,
@@ -292,9 +275,8 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
       .sort(byStart),
   })
 
-  // 2. One lane per repo or folder with Claude activity, Claude Code worktrees folded in: its
-  // activity (merged across the attribution keys in that folder) as spans, with the folder's
-  // commits as their evidence. Commits in a folder without Claude activity have no lane.
+  // 2. One lane per repo or folder with agent activity, with the folder's
+  // commits as evidence for its spans.
   type Group = { name: string; root?: string; agents: ActivityLane[]; commits: CommitMarker[]; repoRoots: string[] }
   const groups = new Map<string, Group>()
   for (const lane of day.lanes.agents) {
@@ -320,14 +302,16 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
     const name = labels.get(key) ?? g.name
     const colour = i % 6
     const turns: TLBlock[] = g.agents.flatMap((lane) => {
-      const worktree = lane.repo_root ?? dirOfKey(lane.key)
-      const where = worktree && isWorktree(worktree) ? `${name} (worktree ${baseName(worktree)})` : name
+      const dir = dirOfKey(lane.key)
+      const worktree = dir && isWorktree(dir) ? dir : undefined
       // A turn cut at a cwd change can leave two blocks of one prompt in a lane: the later ones
       // take their start into the id.
       const seen = new Set<string>()
       return lane.blocks
         .filter((b) => b.kind === 'turn')
         .map((b, n) => {
+          const checkout = b.checkout_root ?? worktree
+          const where = checkout ? `${name} (worktree ${baseName(checkout)})` : name
           const start = t(b.start)
           const end = t(b.end)
           const conflictIds = conflictsFor((c) => c.session_ids.includes(b.session_id) && overlaps(iv(c), { start, end }))
@@ -365,11 +349,9 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
         })
     })
     const attention = g.agents.flatMap((lane) => lane.blocks.filter((b) => b.kind === 'attention'))
-    const commits: TLBlock[] = onePerSha(g.commits, day, repos).map((c) => {
+    const commits: TLBlock[] = g.commits.map((c) => {
       const at = t(c.at)
       return {
-        // Lane and sha only: which repo's copy survives the dedupe can change when the repo
-        // list arrives, and the id must not.
         id: `commit:${id}:${c.sha}`,
         laneId: id,
         sourceKey: c.repo_id,
@@ -386,7 +368,10 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
     })
     commits.sort(byStart)
     const spans = spanBlocks(turns, attention, commits, { name, laneId: id, colour, idle }, day.conflicts, cat, tz)
-    const paths = [...new Set([...g.agents.map((l) => laneRoot(l) ?? l.label), ...g.repoRoots])]
+    const paths = [...new Set([
+      ...g.agents.flatMap((l) => [laneRoot(l) ?? l.label, ...l.blocks.flatMap((b) => b.checkout_root ? [b.checkout_root] : [])]),
+      ...g.repoRoots,
+    ])]
     const laneAgents = agentsOf(turns.flatMap((b) => b.agents ?? []))
     lanes.push({
       id,

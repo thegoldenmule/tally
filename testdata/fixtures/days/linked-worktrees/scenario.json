@@ -1,0 +1,15 @@
+{
+  "name": "linked-worktrees",
+  "description": "The main checkout and two linked checkouts share an acme-api lane with one commit. Branches and checkout paths distinguish the turns. A directory rule and an old checkout-ID rule still map their own turns.",
+  "date": "2026-11-18",
+  "timezone": "America/Chicago",
+  "settings": {
+    "identity": {
+      "emails": [
+        "me@example.com"
+      ]
+    },
+    "timezone": "America/Chicago"
+  },
+  "expected": "golden"
+}

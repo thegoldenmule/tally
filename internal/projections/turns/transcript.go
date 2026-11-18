@@ -106,14 +106,24 @@ func repoForCwd(ctx context.Context, q *db.Queries, cwd string) (string, string,
 	c := normPath(cwd)
 	var id, root string
 	best := -1
-	for _, r := range rs {
-		if r.Root == "" {
-			continue
+	consider := func(repoID, repoRoot string) {
+		if repoRoot == "" {
+			return
 		}
-		rr := normPath(r.Root)
+		rr := normPath(repoRoot)
 		if (c == rr || strings.HasPrefix(c, strings.TrimSuffix(rr, "/")+"/")) && len(rr) > best {
-			id, root, best = r.ID, r.Root, len(rr)
+			id, root, best = repoID, repoRoot, len(rr)
 		}
+	}
+	links, err := q.ListRepoWorktrees(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	for _, link := range links {
+		consider(model.RepoIDForRoot(link.CommonRoot), link.CheckoutRoot)
+	}
+	for _, r := range rs {
+		consider(r.ID, r.Root)
 	}
 	return id, root, nil
 }

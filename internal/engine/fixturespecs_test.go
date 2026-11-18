@@ -73,6 +73,29 @@ func fixtureSpecs() []genSpec {
 	ct := "America/Chicago"
 	return []genSpec{
 		{
+			name: "linked-worktrees", date: "2026-11-18", tz: ct,
+			desc: "The main checkout and two linked checkouts share an acme-api lane with one commit. Branches and checkout paths distinguish the turns. A directory rule and an old checkout-ID rule still map their own turns.",
+			events: func(b *builder) {
+				main := b.session("main", apiRoot, false)
+				nested := b.session("nested", apiNested, false)
+				external := b.session("external", apiExternal, false)
+				b.at("15:00:00").prompt(main)
+				b.at("15:12:00").stop(main)
+				b.at("15:15:00").prompt(nested)
+				b.at("15:28:00").stop(nested)
+				b.at("15:30:00").prompt(external)
+				b.at("15:43:00").stop(external)
+			},
+			extra: extraFile{
+				Rules: []model.Rule{
+					apiRule("linked-worktrees"),
+					rule("linked-worktrees/dir", 100, model.MatchDir, apiNested, "prj-internal", "tsk-internal-notes"),
+					rule("linked-worktrees/old", 100, model.MatchRepo, model.RepoIDForRoot(apiExternal), "prj-acme-docs", ""),
+				},
+				Commits: []model.Commit{commit(apiRoot, "2026-11-18T15:21:00Z", "Popovers on the linked checkout", "popover.tsx")},
+			},
+		},
+		{
 			name: "dst-spring-forward", date: "2026-03-08", tz: ct,
 			desc:     "Sunday 2026-03-08 in America/Chicago, a 23-hour day: 02:00 CST jumps to 03:00 CDT. A night session works across the jump with 30-minute cells; the cell from 01:30 CST to 03:00 CDT is 30 real minutes because 02:00 and 02:30 do not exist. Sunday work hours 00:00–04:00.",
 			settings: map[string]any{"grid_minutes": 30, "work_hours": map[string]any{"sun": []any{map[string]any{"start": "00:00", "end": "04:00"}}}},

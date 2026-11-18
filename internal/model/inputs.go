@@ -62,7 +62,7 @@ const (
 type TurnSegment struct {
 	At       time.Time `json:"at"`
 	Cwd      string    `json:"cwd"`
-	RepoID   string    `json:"repo_id,omitempty" doc:"RepoIDForRoot(repo_root); empty outside git"`
+	RepoID   string    `json:"repo_id,omitempty" doc:"shared repository id; empty outside git"`
 	RepoRoot string    `json:"repo_root,omitempty"`
 	Branch   string    `json:"branch,omitempty"`
 }

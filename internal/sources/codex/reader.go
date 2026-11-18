@@ -888,7 +888,8 @@ func (r *Reader) enrich(out *lineOut, st *fileState, memo map[string]*spool.Git,
 	if g == nil {
 		return
 	}
-	out.Ev.RepoRoot, out.Ev.RepoID = g.RepoRoot, model.RepoIDForRoot(g.RepoRoot)
+	out.Ev.RepoRoot, out.Ev.CommonRoot = g.RepoRoot, g.CommonRoot
+	out.Ev.RepoID = model.RepoIDForRoot(out.Ev.IdentityRoot())
 	out.Ev.Branch = g.Branch
 	if !live && st.SessionBranch != "" && filepath.Clean(cwd) == filepath.Clean(st.SessionCwd) {
 		out.Ev.Branch = st.SessionBranch
@@ -905,7 +906,7 @@ func (r *Reader) commit(ctx context.Context, lines []lineOut, source events.Sour
 	infos := map[string]repoInfo{}
 	for _, l := range lines {
 		if l.Ev.RepoID != "" && !r.known[l.Ev.RepoID] {
-			infos[l.Ev.RepoRoot] = repoInfo{}
+			infos[l.Ev.IdentityRoot()] = repoInfo{}
 		}
 	}
 	for root := range infos {
@@ -939,9 +940,10 @@ func (r *Reader) commit(ctx context.Context, lines []lineOut, source events.Sour
 					return nil, err
 				}
 				if !found {
-					info := infos[ev.RepoRoot]
+					root := ev.IdentityRoot()
+					info := infos[root]
 					d, err := events.NewDraft(events.RepoStream(id), events.RepoDiscoveredV1{
-						Root: ev.RepoRoot, RemoteURL: info.remote, Name: path.Base(filepath.ToSlash(ev.RepoRoot)), UserEmail: info.email,
+						Root: root, RemoteURL: info.remote, Name: path.Base(filepath.ToSlash(root)), UserEmail: info.email,
 					}, events.Meta{OccurredAt: ev.At, Source: source})
 					if err != nil {
 						return nil, err

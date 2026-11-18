@@ -26,8 +26,8 @@ type mapping struct {
 type subject struct {
 	meeting bool
 	// activity
-	repoID, repoRoot, cwd, branch string
-	paths                         []string
+	repoID, checkoutID, repoRoot, cwd, branch string
+	paths                                     []string
 	// meetings
 	title, organizer string
 }
@@ -122,6 +122,21 @@ func atOrBelow(p, dir string) bool {
 	return strings.HasPrefix(p, dir+"/")
 }
 
+func (s *subject) matchesRepo(id string) bool {
+	return id != "" && (id == s.repoID || id == s.checkoutID)
+}
+
+// sharedMatch is a rule whose repo scope only became applicable when
+// this checkout joined the main repo. At equal priority a rule that
+// already applied to the checkout takes precedence.
+func (c *compiledRule) sharedMatch(s *subject) bool {
+	id := c.r.Match.RepoID
+	if c.r.Match.Kind == model.MatchRepo {
+		id = c.r.Match.Value
+	}
+	return s.checkoutID != "" && id == s.repoID
+}
+
 func (c *compiledRule) matches(s *subject) bool {
 	if c.bad {
 		return false
@@ -129,11 +144,11 @@ func (c *compiledRule) matches(s *subject) bool {
 	m := c.r.Match
 	switch m.Kind {
 	case model.MatchRepo:
-		return !s.meeting && s.repoID != "" && s.repoID == m.Value
+		return !s.meeting && s.matchesRepo(m.Value)
 	case model.MatchBranchRegex:
-		return !s.meeting && (m.RepoID == "" || m.RepoID == s.repoID) && s.branch != "" && c.re.MatchString(s.branch)
+		return !s.meeting && (m.RepoID == "" || s.matchesRepo(m.RepoID)) && s.branch != "" && c.re.MatchString(s.branch)
 	case model.MatchPathGlob:
-		if s.meeting || (m.RepoID != "" && m.RepoID != s.repoID) {
+		if s.meeting || (m.RepoID != "" && !s.matchesRepo(m.RepoID)) {
 			return false
 		}
 		root := cleanSlash(s.repoRoot)
@@ -173,10 +188,18 @@ func (r *run) evaluate(s *subject) *mapping {
 		if !c.matches(s) {
 			continue
 		}
+		shared := c.sharedMatch(s)
 		var tied []*model.Rule
 		for j := i + 1; j < len(r.rules) && r.rules[j].r.Priority == c.r.Priority; j++ {
-			if r.rules[j].matches(s) {
-				tied = append(tied, r.rules[j].r)
+			next := &r.rules[j]
+			if !next.matches(s) {
+				continue
+			}
+			switch nextShared := next.sharedMatch(s); {
+			case shared && !nextShared:
+				c, shared, tied = next, false, nil
+			case shared == nextShared:
+				tied = append(tied, next.r)
 			}
 		}
 		if len(tied) > 0 {
@@ -211,7 +234,11 @@ func (r *run) mapActivity(t *model.Turn, seg *model.TurnSegment) *mapping {
 	if m, ok := r.mapCache[ck]; ok {
 		return m
 	}
-	m := r.evaluate(&subject{repoID: seg.RepoID, repoRoot: seg.RepoRoot, cwd: seg.Cwd, branch: seg.Branch, paths: t.FilePaths})
+	s := subject{repoID: seg.RepoID, repoRoot: seg.RepoRoot, cwd: seg.Cwd, branch: seg.Branch, paths: t.FilePaths}
+	if r.checkoutRoot(seg) != "" {
+		s.checkoutID = model.RepoIDForRoot(seg.RepoRoot)
+	}
+	m := r.evaluate(&s)
 	r.mapCache[ck] = m
 	return m
 }

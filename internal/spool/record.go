@@ -174,6 +174,8 @@ type Record struct {
 // and reads HEAD without spawning git.
 type Git struct {
 	RepoRoot string `json:"repo_root"`
+	// CommonRoot is the main checkout of a linked worktree.
+	CommonRoot string `json:"common_root,omitempty"`
 	// Branch is the short branch name from "ref: refs/heads/<branch>"; empty
 	// when Detached.
 	Branch   string `json:"branch,omitempty"`
@@ -340,6 +342,9 @@ func (r *Record) Validate() error {
 		bad("git.repo_root is empty (omit git outside a repo)")
 	} else if r.Git != nil && !absPath(r.Git.RepoRoot) {
 		bad("git.repo_root is not an absolute path")
+	}
+	if r.Git != nil && r.Git.CommonRoot != "" && !absPath(r.Git.CommonRoot) {
+		bad("git.common_root is not an absolute path")
 	}
 	if r.Git != nil && r.Git.Detached && r.Git.Branch != "" {
 		bad("git.branch must be empty when detached")

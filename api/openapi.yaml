@@ -26,6 +26,8 @@ components:
           type: string
         capped:
           type: boolean
+        checkout_root:
+          type: string
         end:
           format: date-time
           type: string

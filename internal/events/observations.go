@@ -41,11 +41,12 @@ type ClaudeHookV1 struct {
 	PromptID       string `json:"prompt_id,omitempty" doc:"payload.prompt_id; new for every input"`
 	Cwd            string `json:"cwd" doc:"payload.cwd: the shell cwd, follows cd"`
 	TranscriptPath string `json:"transcript_path" doc:"payload.transcript_path; reveals the real transcript root"`
-	// RepoRoot, RepoID, Branch and Detached come from the hook's git enrichment.
-	RepoRoot string `json:"repo_root,omitempty" doc:"spool git.repo_root"`
-	RepoID   string `json:"repo_id,omitempty" doc:"model.RepoIDForRoot(repo_root)"`
-	Branch   string `json:"branch,omitempty" doc:"spool git.branch"`
-	Detached bool   `json:"detached,omitempty" doc:"spool git.detached"`
+	// These repository fields come from the hook's git enrichment.
+	RepoRoot   string `json:"repo_root,omitempty" doc:"spool git.repo_root"`
+	RepoID     string `json:"repo_id,omitempty" doc:"id of the main checkout when linked, otherwise the checkout id"`
+	CommonRoot string `json:"common_root,omitempty" doc:"main checkout root for a linked worktree"`
+	Branch     string `json:"branch,omitempty" doc:"spool git.branch"`
+	Detached   bool   `json:"detached,omitempty" doc:"spool git.detached"`
 	// PermissionMode appears only on prompt, tool, Stop and SubagentStop events.
 	PermissionMode string `json:"permission_mode,omitempty" doc:"payload.permission_mode"`
 	Effort         string `json:"effort,omitempty" doc:"payload.effort.level"`
@@ -95,6 +96,14 @@ type ClaudeHookV1 struct {
 	// so it is a text kind (hook_payload): purged with text retention
 	// (prompt_retention_days) and by `tally purge`, leaving a dangling id.
 	RawBlob string `json:"raw_blob" doc:"blob id of the redacted spool payload; purged with text retention"`
+}
+
+// IdentityRoot is the checkout that owns this observation's repository.
+func (p ClaudeHookV1) IdentityRoot() string {
+	if p.CommonRoot != "" {
+		return p.CommonRoot
+	}
+	return p.RepoRoot
 }
 
 // ClaudeTranscriptSeenV1 is one transcript line seen by backfill (PLAN.md
@@ -170,10 +179,11 @@ type CodexRolloutSeenV1 struct {
 	At time.Time `json:"at" doc:"started_at / completed_at / item ms timestamps, else the line timestamp (UTC)"`
 	// Cwd is the line's own cwd; a turn start, end or abort carries the
 	// thread's current one.
-	Cwd      string `json:"cwd,omitempty" doc:"session_meta, turn_context or CommandExecution cwd; the thread's current cwd on turn start/end/abort"`
-	RepoRoot string `json:"repo_root,omitempty" doc:"git root of cwd (FindGit)"`
-	RepoID   string `json:"repo_id,omitempty" doc:"model.RepoIDForRoot(repo_root)"`
-	Branch   string `json:"branch,omitempty" doc:"session_meta.git.branch for history in the session's cwd, else FindGit(cwd)"`
+	Cwd        string `json:"cwd,omitempty" doc:"session_meta, turn_context or CommandExecution cwd; the thread's current cwd on turn start/end/abort"`
+	RepoRoot   string `json:"repo_root,omitempty" doc:"git root of cwd (FindGit)"`
+	RepoID     string `json:"repo_id,omitempty" doc:"id of the main checkout when linked, otherwise the checkout id"`
+	CommonRoot string `json:"common_root,omitempty" doc:"main checkout root for a linked worktree"`
+	Branch     string `json:"branch,omitempty" doc:"session_meta.git.branch for history in the session's cwd, else FindGit(cwd)"`
 	// Provenance, from session_meta.
 	Originator   string `json:"originator,omitempty" doc:"session_meta.originator: codex-tui, codex_exec, …"`
 	ThreadSource string `json:"thread_source,omitempty" doc:"session_meta.thread_source: user|subagent"`
@@ -187,6 +197,14 @@ type CodexRolloutSeenV1 struct {
 	RolloutPath   string `json:"rollout_path" doc:"session file the line came from"`
 }
 
+// IdentityRoot is the checkout that owns this observation's repository.
+func (p CodexRolloutSeenV1) IdentityRoot() string {
+	if p.CommonRoot != "" {
+		return p.CommonRoot
+	}
+	return p.RepoRoot
+}
+
 // IsHelper reports whether the line comes from a helper (subagent) thread
 // rather than the session's root thread.
 func (c CodexRolloutSeenV1) IsHelper() bool {
@@ -194,12 +212,13 @@ func (c CodexRolloutSeenV1) IsHelper() bool {
 		(c.ThreadID != "" && c.ThreadID != c.RootThreadID)
 }
 
-// RepoDiscoveredV1 is emitted when ingest first sees a repo_root.
+// RepoDiscoveredV1 records a newly seen repository or upgrades a legacy worktree discovery.
 type RepoDiscoveredV1 struct {
-	Root      string `json:"root"`
-	RemoteURL string `json:"remote_url,omitempty" doc:"from .git/config"`
-	Name      string `json:"name" doc:"display name (last path element)"`
-	UserEmail string `json:"user_email,omitempty" doc:"git -C <root> config user.email (includes global config)"`
+	Root       string `json:"root"`
+	CommonRoot string `json:"common_root,omitempty" doc:"main checkout root when upgrading a legacy worktree discovery"`
+	RemoteURL  string `json:"remote_url,omitempty" doc:"from .git/config"`
+	Name       string `json:"name" doc:"display name (last path element)"`
+	UserEmail  string `json:"user_email,omitempty" doc:"git -C <root> config user.email (includes global config)"`
 }
 
 // GitCommitSeenV1 is a commit by the user (PLAN.md §7.4), stream "repo:<id>".
@@ -264,7 +283,7 @@ func init() {
 	Register[CodexRolloutSeenV1](TypeCodexRolloutSeen, 1, obs, WithStream("codex:<root_thread_id>"),
 		WithDoc("One relevant line of a Codex session file (session start, turn start/end/abort, cwd change, activity, prompt). Event id = hash of (thread_id, ordinal). Free text is stored in blobs."))
 	Register[RepoDiscoveredV1](TypeRepoDiscovered, 1, obs, WithStream("repo:<repo_id>"),
-		WithDoc("A git repository seen for the first time in a hook event."))
+		WithDoc("A newly seen Git repository, or a legacy worktree discovery linked to its main checkout."))
 	Register[GitCommitSeenV1](TypeGitCommitSeen, 1, obs, WithStream("repo:<repo_id>"),
 		WithDoc("A commit authored by one of the user's identities. Point evidence for descriptions and confidence."))
 	Register[CalendarSourceAddedV1](TypeCalendarSourceAdded, 1, obs, WithStream("calendar:<source_id>"),

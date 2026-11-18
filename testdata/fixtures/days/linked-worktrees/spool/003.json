@@ -1,0 +1,37 @@
+{
+  "spool_v": 1,
+  "id": "01M7QKKE90G607HQ2WKKSK3J6J",
+  "received_at": "2026-11-18T15:15:00Z",
+  "hook_version": "0.3.0",
+  "plugin_version": "0.3.0",
+  "os": "darwin",
+  "pid": 40002,
+  "ppid": 38600,
+  "env": {
+    "AI_AGENT": "claude-code_2-1-317_harness",
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "CLAUDE_CODE_SESSION_ATTENDED": "1",
+    "CLAUDE_CODE_SESSION_ID": "0726566b-b21c-4ffd-ad6d-c567845dfa37",
+    "CLAUDE_PID": "38600",
+    "CLAUDE_PLUGIN_ROOT": "/Users/me/tally-capture/plugin",
+    "CLAUDE_PROJECT_DIR": "/Users/me/src/acme-api/.claude/worktrees/agent-a"
+  },
+  "git": {
+    "repo_root": "/Users/me/src/acme-api/.claude/worktrees/agent-a",
+    "common_root": "/Users/me/src/acme-api",
+    "branch": "ui/block-popovers",
+    "detached": false
+  },
+  "payload": {
+    "cwd": "/Users/me/src/acme-api/.claude/worktrees/agent-a",
+    "hook_event_name": "UserPromptSubmit",
+    "permission_mode": "default",
+    "prompt_id": "f9f23b74-e157-42de-a440-0e8436b153f3",
+    "scratchpad_dir": "/private/tmp/claude-501/-Users-me-src-acme-api-.claude-worktrees-agent-a/0726566b-b21c-4ffd-ad6d-c567845dfa37/scratchpad",
+    "session_id": "0726566b-b21c-4ffd-ad6d-c567845dfa37",
+    "transcript_path": "/Users/me/.claude/projects/-Users-me-src-acme-api-.claude-worktrees-agent-a/0726566b-b21c-4ffd-ad6d-c567845dfa37.jsonl"
+  },
+  "text": {
+    "prompt": "linked-worktrees: prompt 1 of session nested"
+  }
+}

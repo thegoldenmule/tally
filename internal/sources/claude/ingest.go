@@ -15,6 +15,8 @@ import (
 
 	"github.com/thegoldenmule/tally/internal/app/safego"
 	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/runtime/gitmeta"
 	"github.com/thegoldenmule/tally/internal/spool"
 	"github.com/thegoldenmule/tally/internal/store"
 	"github.com/thegoldenmule/tally/internal/store/db"
@@ -525,14 +527,23 @@ func (i *Ingester) lookupAll(ctx context.Context, infos map[string]repoInfo) map
 func (i *Ingester) commit(ctx context.Context, items []spool.Item) (Stats, error) {
 	// Look up git details outside the write transaction: it may exec git.
 	infos := map[string]repoInfo{}
-	for _, it := range items {
-		if g := it.Record.Git; g != nil {
-			// Normalize runs outside i.mu: a panic in it (recovered by the
-			// pass) must not leave the mutex locked.
-			id := Normalize(it.Record).RepoID
-			if _, ok := infos[g.RepoRoot]; !ok && !i.isKnown(id) {
-				infos[g.RepoRoot] = repoInfo{}
+	normalized := make([]events.ClaudeHookV1, len(items))
+	legacyRoots := map[string]string{}
+	for n, it := range items {
+		h := Normalize(it.Record)
+		if h.RepoRoot != "" && h.CommonRoot == "" {
+			root, ok := legacyRoots[h.RepoRoot]
+			if !ok {
+				root = gitmeta.MainRoot(h.RepoRoot)
+				legacyRoots[h.RepoRoot] = root
 			}
+			if root != "" {
+				h.CommonRoot, h.RepoID = root, model.RepoIDForRoot(root)
+			}
+		}
+		normalized[n] = h
+		if h.RepoID != "" && !i.isKnown(h.RepoID) {
+			infos[h.IdentityRoot()] = repoInfo{}
 		}
 	}
 	deferred := i.lookupAll(ctx, infos)
@@ -545,7 +556,7 @@ func (i *Ingester) commit(ctx context.Context, items []spool.Item) (Stats, error
 		var drafts []events.Draft
 		inBatch := map[string]bool{}
 		checked := map[string]bool{}
-		for _, it := range items {
+		for n, it := range items {
 			rec := it.Record
 			if inBatch[rec.ID] {
 				st.Duplicates++
@@ -558,7 +569,8 @@ func (i *Ingester) commit(ctx context.Context, items []spool.Item) (Stats, error
 			} else if !errors.Is(err, store.ErrNotFound) {
 				return nil, err
 			}
-			h := Normalize(rec)
+			h := normalized[n]
+			root := h.IdentityRoot()
 			if h.RepoID != "" && !checked[h.RepoID] {
 				checked[h.RepoID] = true
 				if !i.isKnown(h.RepoID) {
@@ -567,14 +579,14 @@ func (i *Ingester) commit(ctx context.Context, items []spool.Item) (Stats, error
 						return nil, err
 					}
 					switch {
-					case !found && deferred[h.RepoRoot]:
+					case !found && deferred[root]:
 						// The pass's lookup budget ran out before this repo:
 						// it is discovered with a later record (not marked
 						// known); its events still ingest now.
 					case !found:
-						info := infos[h.RepoRoot]
+						info := infos[root]
 						d, err := events.NewDraft(events.RepoStream(h.RepoID), events.RepoDiscoveredV1{
-							Root: h.RepoRoot, RemoteURL: info.remote, Name: repoName(h.RepoRoot), UserEmail: info.email,
+							Root: root, RemoteURL: info.remote, Name: repoName(root), UserEmail: info.email,
 						}, events.Meta{OccurredAt: rec.ReceivedAt, Source: events.SourceHook})
 						if err != nil {
 							return nil, err

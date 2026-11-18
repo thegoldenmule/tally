@@ -64,7 +64,8 @@ godoc): the matching Stop/StopFailure if there is one, otherwise the **earliest*
   - `attended` = the record's `env.CLAUDE_CODE_SESSION_ATTENDED == "1"`.
   - `segments`: the first segment is the prompt's `payload.cwd` and `git` at `prompt_at`. Each later
     heartbeat whose `payload.cwd` differs from the current segment's `cwd` starts a new segment at its time.
-    `repo_id = model.RepoIDForRoot(git.repo_root)`; `repo_id`, `repo_root` and `branch` are omitted outside git.
+    `repo_id` hashes `git.common_root` for a linked worktree, or `git.repo_root` otherwise. The segment keeps
+    the checkout as `repo_root` and its own `branch`. All three fields are omitted outside git.
   - `file_paths` = sorted, de-duplicated `tool_input.file_path`, `tool_input.path` and
     `tool_input.notebook_path` of the turn's tool events.
   - `tool_count` = number of `PostToolUse` + `PostToolUseFailure`; `subagent_count` = number of `SubagentStart`.
@@ -75,7 +76,7 @@ godoc): the matching Stop/StopFailure if there is one, otherwise the **earliest*
   (when in git) and `prompt_id` (when the hook payload has one).
 - `dismissed_proposal_ids` and `ignored_conflict_ids` are `[]` (no `proposal.dismissed` / `conflict.ignored`
   events in these scenarios).
-- **Repos:** one per distinct `git.repo_root`: `id = RepoIDForRoot(root)`, `name` = last path element,
+- **Repos:** one per distinct repo ID, with `git.common_root` as the root when set: `id = RepoIDForRoot(root)`, `name` = last path element,
   `remote_url` = `https://example.com/acme/<name>.git`, `user_email` = `me@example.com` (what
   `repo.discovered` would carry), `first_seen`/`last_seen` = first/last record in that repo, `ignored: false`.
 - `status` is `"open"`; no day is approved in these scenarios.
@@ -157,6 +158,7 @@ WP C scenarios (`America/Chicago`; settings beyond `timezone` and `identity.emai
 |---|---|
 | `dst-spring-forward` | Sunday 2026-03-08, a 23-hour day [`grid_minutes` 30, Sunday work hours 00:00–04:00]: a session works across 02:00 CST → 03:00 CDT; the 01:30 CST–03:00 CDT cell is 30 real minutes. |
 | `dst-fall-back` | Sunday 2026-11-01, a 25-hour day [Sunday work hours 00:00–04:00]: work across the repeated 01:00–02:00 hour; the 01:45 CDT line is followed by 01:00 CST. |
+| `linked-worktrees` | A main checkout, a nested worktree and an external worktree share one lane and its commit evidence. Two checkout-specific rules keep matching, and the checkout paths and branches appear on the lane's activity. |
 | `midnight-spanning` | Tuesday 2026-11-03: work from 23:42 the evening before runs past midnight, work from 23:20 runs past the end of the day (its proposal ends exactly at midnight), and an entry of the previous day is in the inputs but not in the model. |
 | `missing-stop-fallbacks` | Four interrupted turns, one per turn-close fallback, each the earliest candidate: next prompt, SessionEnd, `idle_prompt` − 60 s, last heartbeat + 1 min. |
 | `unattended-cap` | Two turns capped by `max_unattended_turn` (one with a `Stop` 55 minutes after its prompt and a subagent, one interrupted with 35 minutes of heartbeats) and a `StopFailure` turn after a `PostToolUseFailure`: `unattended_cap` conflicts, low confidence. |

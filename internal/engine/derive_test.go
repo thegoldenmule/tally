@@ -83,10 +83,14 @@ func deriveInputs(t testing.TB, recs []*spool.Record) derived {
 		at := r.ReceivedAt.UTC()
 		var repoID string
 		if r.Git != nil {
-			repoID = model.RepoIDForRoot(r.Git.RepoRoot)
-			if s := repos[r.Git.RepoRoot]; s == nil {
-				repos[r.Git.RepoRoot] = &seen{at, at}
-				repoOrder = append(repoOrder, r.Git.RepoRoot)
+			root := r.Git.RepoRoot
+			if r.Git.CommonRoot != "" {
+				root = r.Git.CommonRoot
+			}
+			repoID = model.RepoIDForRoot(root)
+			if s := repos[root]; s == nil {
+				repos[root] = &seen{at, at}
+				repoOrder = append(repoOrder, root)
 			} else {
 				s.last = at
 			}

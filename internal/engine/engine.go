@@ -299,7 +299,11 @@ func (r *run) lanes() model.Lanes {
 	}
 	lane := func(p *piece) *model.ActivityLane {
 		if lanes[p.lane] == nil {
-			lanes[p.lane] = &model.ActivityLane{Key: p.lane, Label: r.laneLabel(p.lane, p.seg), RepoRoot: p.seg.RepoRoot,
+			root := r.repos[p.seg.RepoID].Root
+			if root == "" {
+				root = p.seg.RepoRoot
+			}
+			lanes[p.lane] = &model.ActivityLane{Key: p.lane, Label: r.laneLabel(p.lane, p.seg), RepoRoot: root,
 				Blocks: make([]model.ActivityBlock, 0, sizes[p.lane])}
 		}
 		return lanes[p.lane]
@@ -325,27 +329,28 @@ func (r *run) lanes() model.Lanes {
 				continue
 			}
 			m := ti.maps[j]
+			checkout := r.checkoutRoot(seg)
 			ln := lane(&piece{lane: laneOf(seg), seg: seg})
 			if n := len(ln.Blocks); n > 0 {
 				b := &ln.Blocks[n-1]
 				if b.Kind == model.ActivityTurn && b.PromptID == ti.t.PromptID && b.SessionID == ti.t.SessionID &&
-					b.End.Equal(iv.Start) && b.Branch == seg.Branch && b.Key == m.key && b.RuleID == m.ruleID {
+					b.End.Equal(iv.Start) && b.Branch == seg.Branch && b.CheckoutRoot == checkout && b.Key == m.key && b.RuleID == m.ruleID {
 					b.End = iv.End
 					continue
 				}
 			}
 			ln.Blocks = append(ln.Blocks, model.ActivityBlock{
 				Kind: model.ActivityTurn, SessionID: ti.t.SessionID, Agent: ti.t.Agent.OrClaude(), PromptID: ti.t.PromptID,
-				Start: iv.Start, End: iv.End, Branch: seg.Branch, Capped: ti.capped, Weight: 1, Key: m.key, RuleID: m.ruleID,
+				Start: iv.Start, End: iv.End, Branch: seg.Branch, CheckoutRoot: checkout, Capped: ti.capped, Weight: 1, Key: m.key, RuleID: m.ruleID,
 			})
 		}
 	}
 	// Attention blocks: the post-sweep, post-suspend attention per key.
 	type attKey struct {
-		lane, session, branch, ruleID string
-		agent                         model.Agent
-		key                           model.ProjectKey
-		w                             int64
+		lane, session, branch, ruleID, checkout string
+		agent                                   model.Agent
+		key                                     model.ProjectKey
+		w                                       int64
 	}
 	last := map[attKey]int{}
 	for _, a := range r.att {
@@ -356,14 +361,15 @@ func (r *run) lanes() model.Lanes {
 		p := &r.pieces[a.piece]
 		ln := lane(p)
 		agent := r.turns[p.turn].t.Agent.OrClaude()
-		k := attKey{p.lane, p.session, p.seg.Branch, p.m.ruleID, agent, p.m.key, a.w}
+		checkout := r.checkoutRoot(p.seg)
+		k := attKey{p.lane, p.session, p.seg.Branch, p.m.ruleID, checkout, agent, p.m.key, a.w}
 		if j, ok := last[k]; ok && ln.Blocks[j].End.Equal(iv.Start) {
 			ln.Blocks[j].End = iv.End
 			continue
 		}
 		last[k] = len(ln.Blocks)
 		ln.Blocks = append(ln.Blocks, model.ActivityBlock{
-			Kind: model.ActivityAttention, SessionID: p.session, Agent: agent, Start: iv.Start, End: iv.End, Branch: p.seg.Branch,
+			Kind: model.ActivityAttention, SessionID: p.session, Agent: agent, Start: iv.Start, End: iv.End, Branch: p.seg.Branch, CheckoutRoot: checkout,
 			Capped: r.turns[p.turn].capped, Weight: float64(a.w) / float64(fullWeight), Key: p.m.key, RuleID: p.m.ruleID,
 		})
 	}

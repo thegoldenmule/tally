@@ -221,6 +221,11 @@ type Repo struct {
 	Ignored   int64
 }
 
+type RepoWorktree struct {
+	CheckoutRoot string
+	CommonRoot   string
+}
+
 type Rule struct {
 	ID       string
 	Version  int64

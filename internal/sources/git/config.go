@@ -3,22 +3,19 @@ package git
 import (
 	"bufio"
 	"bytes"
-	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/thegoldenmule/tally/internal/runtime/gitmeta"
 	"github.com/thegoldenmule/tally/internal/runtime/safefile"
 )
 
 // Size caps for the git files read without running git (all through
 // [safefile], which also refuses FIFOs, devices and symlinks, so a crafted
 // repository cannot block or exhaust the daemon).
-const (
-	// ConfigLimit caps how much of a repository's config is read; a longer
-	// config is read up to its last complete line within the limit.
-	ConfigLimit  = 64 << 10
-	pointerLimit = 4 << 10 // a ".git" file or commondir: one path
-)
+// ConfigLimit caps how much of a repository's config is read; a longer
+// config is read up to its last complete line within the limit.
+const ConfigLimit = 64 << 10
 
 // ReadConfig returns the shared config file of the repository at root
 // (following a ".git" file, "gitdir: <path>", and a worktree's commondir),
@@ -45,35 +42,12 @@ func ReadConfig(root string) ([]byte, error) {
 // reads only small regular files and never follows a pointer to a UNC
 // path.
 func GitDir(root string) string {
-	dot := filepath.Join(root, ".git")
-	fi, err := os.Lstat(dot)
-	if err != nil || !fi.Mode().IsRegular() {
-		return dot
+	gd := gitmeta.CheckoutGitDir(root)
+	if gd == "" {
+		return filepath.Join(root, ".git")
 	}
-	b, err := safefile.ReadFile(dot, pointerLimit)
-	if err != nil {
-		return dot
-	}
-	gd, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir:")
-	if !ok {
-		return dot
-	}
-	gd = filepath.FromSlash(strings.TrimSpace(gd))
-	if safefile.IsUNC(gd) {
-		return dot // a network gitdir is never followed
-	}
-	if !filepath.IsAbs(gd) {
-		gd = filepath.Join(root, gd)
-	}
-	if c, err := safefile.ReadFile(filepath.Join(gd, "commondir"), pointerLimit); err == nil {
-		cd := filepath.FromSlash(strings.TrimSpace(string(c)))
-		if safefile.IsUNC(cd) {
-			return gd
-		}
-		if !filepath.IsAbs(cd) {
-			cd = filepath.Join(gd, cd)
-		}
-		return filepath.Clean(cd)
+	if cd := gitmeta.CommonGitDir(gd); cd != "" {
+		return cd
 	}
 	return gd
 }

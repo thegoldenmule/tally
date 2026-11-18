@@ -12,7 +12,9 @@ import (
 
 	"github.com/thegoldenmule/tally/internal/app/projectors"
 	"github.com/thegoldenmule/tally/internal/events"
+	"github.com/thegoldenmule/tally/internal/hook"
 	"github.com/thegoldenmule/tally/internal/model"
+	"github.com/thegoldenmule/tally/internal/projections/repos"
 	"github.com/thegoldenmule/tally/internal/sources/git"
 	"github.com/thegoldenmule/tally/internal/sources/git/projector"
 	"github.com/thegoldenmule/tally/internal/store"
@@ -225,6 +227,80 @@ func TestScannerFindsOnlyTheUsersCommits(t *testing.T) {
 	}
 	if got := subjects(commits(t, d)); !slices.Contains(got, "anyone") {
 		t.Fatalf("commits %v", got)
+	}
+}
+
+func TestScannerFoldsLinkedCheckouts(t *testing.T) {
+	isolateGit(t)
+	d := openStore(t)
+	now := time.Now().Truncate(time.Second)
+	main := newRepo(t, "me@example.com")
+	// Git writes its physical path into .git pointers.
+	main.root = main.git(nil, "rev-parse", "--show-toplevel")
+	main.git(nil, "remote", "add", "origin", "https://example.com/tally.git")
+	shared := main.commit("me@example.com", "main.go", "shared", now.Add(-time.Hour))
+	nested := filepath.Join(main.root, ".claude", "worktrees", "agent")
+	external := filepath.Join(t.TempDir(), "feature")
+	clone := filepath.Join(main.root, ".claude", "worktrees", "clone")
+	main.git(nil, "worktree", "add", "-q", "-b", "ui/worktree", nested)
+	main.git(nil, "worktree", "add", "-q", "--detach", external)
+	main.git(nil, "clone", "-q", main.root, clone)
+	(&repo{t: t, root: clone}).git(nil, "remote", "set-url", "origin", "https://example.com/tally.git")
+	detached := (&repo{t: t, root: external}).commit("me@example.com", "detached.go", "detached", now.Add(-time.Minute))
+
+	if g := hook.FindGit(nested); g == nil || g.RepoRoot != nested || g.CommonRoot != main.root || g.Branch != "ui/worktree" {
+		t.Fatalf("nested worktree evidence %+v", g)
+	}
+	extPhysical := (&repo{t: t, root: external}).git(nil, "rev-parse", "--show-toplevel")
+	if g := hook.FindGit(extPhysical); g == nil || g.RepoRoot != extPhysical || g.CommonRoot != main.root || !g.Detached {
+		t.Fatalf("external worktree evidence %+v", g)
+	}
+	if g := hook.FindGit(clone); g == nil || g.RepoRoot != clone || g.CommonRoot != "" {
+		t.Fatalf("separate clone %+v", g)
+	}
+
+	// These are the checkout IDs an older daemon would have stored.
+	id := discover(t, d, main.root, "me@example.com", false)
+	nestedID := discover(t, d, nested, "me@example.com", false)
+	extID := discover(t, d, extPhysical, "me@example.com", false)
+	cloneID := discover(t, d, clone, "me@example.com", false)
+	if err := repos.RecordWorktrees(ctx, d.ReadDB(), d); err != nil {
+		t.Fatal(err)
+	}
+	index, err := repos.Load(ctx, d.ReadDB())
+	if err != nil || len(index.Repos) != 2 || index.ID(nestedID) != id || index.ID(extID) != id || index.ID(cloneID) != cloneID {
+		t.Fatalf("repo index %+v: %v", index, err)
+	}
+
+	s := git.New(git.Options{Appender: d, Read: d.ReadDB()})
+	// A scan requested for either old ID scans the main repo just once.
+	if err := s.ScanRepos(ctx, nestedID, extID); err != nil {
+		t.Fatal(err)
+	}
+	r := s.Report()
+	if len(r.Repos) != 1 || r.Repos[0].RepoID != id || r.Repos[0].Commits != 2 {
+		t.Fatalf("worktree scan %+v", r)
+	}
+	if err := s.ScanAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cs := commits(t, d)
+	if len(cs) != 3 {
+		t.Fatalf("commits %+v", cs)
+	}
+	got := map[[2]string]bool{}
+	for _, c := range cs {
+		got[[2]string{c.RepoID, c.SHA}] = true
+	}
+	for _, want := range [][2]string{{id, shared}, {id, detached}, {cloneID, shared}} {
+		if !got[want] {
+			t.Errorf("missing %v in %v", want, got)
+		}
+	}
+	var count int
+	err = d.ReadDB().QueryRow(`SELECT COUNT(*) FROM events WHERE type = 'git.commit_seen'`).Scan(&count)
+	if err != nil || count != 3 {
+		t.Fatalf("commit event count %d: %v", count, err)
 	}
 }
 

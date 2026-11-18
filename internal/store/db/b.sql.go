@@ -691,6 +691,33 @@ func (q *Queries) ListProjects(ctx context.Context) ([]Project, error) {
 	return items, nil
 }
 
+const listRepoWorktrees = `-- name: ListRepoWorktrees :many
+SELECT checkout_root, common_root FROM repo_worktrees ORDER BY checkout_root
+`
+
+func (q *Queries) ListRepoWorktrees(ctx context.Context) ([]RepoWorktree, error) {
+	rows, err := q.db.QueryContext(ctx, listRepoWorktrees)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RepoWorktree
+	for rows.Next() {
+		var i RepoWorktree
+		if err := rows.Scan(&i.CheckoutRoot, &i.CommonRoot); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRepos = `-- name: ListRepos :many
 SELECT id, root, remote_url, name, user_email, first_seen, last_seen, ignored
 FROM repos ORDER BY name, id
@@ -1296,6 +1323,22 @@ func (q *Queries) UpsertRepo(ctx context.Context, arg UpsertRepoParams) error {
 		arg.LastSeen,
 		arg.Ignored,
 	)
+	return err
+}
+
+const upsertRepoWorktree = `-- name: UpsertRepoWorktree :exec
+INSERT INTO repo_worktrees (checkout_root, common_root)
+VALUES (?1, ?2)
+ON CONFLICT (checkout_root) DO UPDATE SET common_root = excluded.common_root
+`
+
+type UpsertRepoWorktreeParams struct {
+	CheckoutRoot string
+	CommonRoot   string
+}
+
+func (q *Queries) UpsertRepoWorktree(ctx context.Context, arg UpsertRepoWorktreeParams) error {
+	_, err := q.db.ExecContext(ctx, upsertRepoWorktree, arg.CheckoutRoot, arg.CommonRoot)
 	return err
 }
 

@@ -31,6 +31,7 @@ func TestFindGit(t *testing.T) {
 	// Worktree: .git is a file with an absolute gitdir; HEAD there is detached.
 	wt := filepath.Join(root, "wt")
 	wtGit := filepath.Join(repo, ".git", "worktrees", "wt")
+	write(t, filepath.Join(wtGit, "commondir"), "../..\n")
 	write(t, filepath.Join(wtGit, "HEAD"), "4b825dc642cb6eb9a060e54bf8d69288fbee4904\n")
 	write(t, filepath.Join(wt, ".git"), "gitdir: "+wtGit+"\n")
 
@@ -57,7 +58,7 @@ func TestFindGit(t *testing.T) {
 	}{
 		{repo, &spool.Git{RepoRoot: repo, Branch: "feature/ABC-123"}},
 		{deep, &spool.Git{RepoRoot: repo, Branch: "feature/ABC-123"}},
-		{wt, &spool.Git{RepoRoot: wt, Detached: true}},
+		{wt, &spool.Git{RepoRoot: wt, CommonRoot: repo, Detached: true}},
 		{sub, &spool.Git{RepoRoot: sub, Branch: "main"}},
 		{tag, &spool.Git{RepoRoot: tag, Detached: true}},
 		{broken, &spool.Git{RepoRoot: broken}},

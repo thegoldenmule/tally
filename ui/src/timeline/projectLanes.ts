@@ -1,9 +1,5 @@
-// Project lanes: the day timeline shows one lane per repo or folder, with Claude Code worktrees
-// folded into the folder they belong to, instead of one lane per attribution key. The daemon's
-// Claude lanes are keyed by repo id or `dir:<path>` (engine laneOf), so a folder and its worktrees
-// arrive as separate lanes, and commits arrive in a list of their own. These pure helpers say
-// which folder (the group key) a lane or a commit belongs to and what to call it; model.ts merges
-// by the group key. Presentation only: the engine's keys are untouched.
+// Git lanes use the main checkout reported by the daemon. Directory lanes
+// still group Claude Code's non-Git worktree folders by their parent project.
 import type { ActivityLane, CommitMarker } from '@/api/types'
 
 /** The repo fields the timeline needs (GET /api/repos). */
@@ -78,24 +74,24 @@ export function laneRoot(lane: Pick<ActivityLane, 'key' | 'repo_root'>): string 
  */
 export function laneGroupKey(lane: Pick<ActivityLane, 'key' | 'repo_root'>): string {
   const root = laneRoot(lane)
-  return root ? projectRoot(root) : lane.key
+  return root ? (lane.repo_root ? root : projectRoot(root)) : lane.key
 }
 
 /**
  * The display name of a Claude lane: the project, never the full path. A repo lane uses its
  * label (the repo name) or the basename of its root; a dir lane uses the basename of its
- * directory. Either way a Claude Code worktree counts as the project it belongs to.
+ * directory, with the Claude Code folder convention applied to directory lanes.
  */
 export function laneProjectName(lane: Pick<ActivityLane, 'key' | 'label' | 'repo_root'>): string {
   const dir = dirOfKey(lane.key)
   if (dir !== undefined && !lane.repo_root) return projectNameOfPath(dir)
-  if (lane.repo_root && (isWorktree(lane.repo_root) || !lane.label)) return projectNameOfPath(lane.repo_root)
+  if (lane.repo_root && !lane.label) return baseName(lane.repo_root)
   return lane.label || lane.key
 }
 
 /** The display name of a repo, like {@link laneProjectName}. */
 export function repoProjectName(repo: RepoRef): string {
-  if (repo.root && (isWorktree(repo.root) || !repo.name)) return projectNameOfPath(repo.root)
+  if (repo.root && !repo.name) return baseName(repo.root)
   return repo.name || repo.id
 }
 
@@ -104,8 +100,7 @@ export type CommitPlace = { group: string; name: string; root?: string }
 
 /**
  * The group a commit belongs to: the group of the Claude lane keyed by its repo id; else its
- * repo's project folder (the root with any worktree suffix removed), which is the group of every
- * Claude lane in that folder or its worktrees. Undefined when the repo list does not have the
+ * repo's main checkout folder. Undefined when the repo list does not have the
  * repo (or cannot be read, or is still loading).
  */
 export function commitPlace(
@@ -116,7 +111,7 @@ export function commitPlace(
   const byKey = lanes.find((l) => l.key === c.repo_id)
   if (byKey) return { group: laneGroupKey(byKey), name: laneProjectName(byKey), root: laneRoot(byKey) && laneGroupKey(byKey) }
   const repo = repos?.find((r) => r.id === c.repo_id)
-  if (repo?.root) return { group: projectRoot(repo.root), name: repoProjectName(repo), root: projectRoot(repo.root) }
+  if (repo?.root) return { group: normPath(repo.root), name: repoProjectName(repo), root: normPath(repo.root) }
   if (repo) return { group: repo.id, name: repoProjectName(repo) }
   return undefined
 }

@@ -1,0 +1,48 @@
+{
+  "spool_v": 1,
+  "id": "01M7QN6PX09BXSFF61NN25C5FS",
+  "received_at": "2026-11-18T15:43:00Z",
+  "hook_version": "0.3.0",
+  "plugin_version": "0.3.0",
+  "os": "darwin",
+  "pid": 40005,
+  "ppid": 54400,
+  "env": {
+    "AI_AGENT": "claude-code_2-1-317_harness",
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "CLAUDE_CODE_SESSION_ATTENDED": "1",
+    "CLAUDE_CODE_SESSION_ID": "1381adab-152f-4143-a8c2-00103ea15a15",
+    "CLAUDE_EFFORT": "medium",
+    "CLAUDE_PID": "54400",
+    "CLAUDE_PLUGIN_ROOT": "/Users/me/tally-capture/plugin",
+    "CLAUDE_PROJECT_DIR": "/Users/me/worktrees/api-release"
+  },
+  "git": {
+    "repo_root": "/Users/me/worktrees/api-release",
+    "common_root": "/Users/me/src/acme-api",
+    "branch": "release/1",
+    "detached": false
+  },
+  "payload": {
+    "background_tasks": {
+      "_count": 0
+    },
+    "cwd": "/Users/me/worktrees/api-release",
+    "effort": {
+      "level": "medium"
+    },
+    "hook_event_name": "Stop",
+    "permission_mode": "default",
+    "prompt_id": "219eb63c-35c5-4789-ac0e-18751b81c0cd",
+    "scratchpad_dir": "/private/tmp/claude-501/-Users-me-worktrees-api-release/1381adab-152f-4143-a8c2-00103ea15a15/scratchpad",
+    "session_crons": {
+      "_count": 0
+    },
+    "session_id": "1381adab-152f-4143-a8c2-00103ea15a15",
+    "stop_hook_active": false,
+    "transcript_path": "/Users/me/.claude/projects/-Users-me-worktrees-api-release/1381adab-152f-4143-a8c2-00103ea15a15.jsonl"
+  },
+  "text": {
+    "last_assistant_message": "Added /healthz and a test; all tests pass."
+  }
+}

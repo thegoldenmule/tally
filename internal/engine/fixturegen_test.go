@@ -44,10 +44,12 @@ var genRepos = map[string]string{
 }
 
 const (
-	apiRoot  = "/Users/me/src/acme-api"
-	webRoot  = "/Users/me/src/acme-web"
-	docsRoot = "/Users/me/src/acme-docs"
-	notesDir = "/Users/me/notes"
+	apiRoot     = "/Users/me/src/acme-api"
+	apiNested   = apiRoot + "/.claude/worktrees/agent-a"
+	apiExternal = "/Users/me/worktrees/api-release"
+	webRoot     = "/Users/me/src/acme-web"
+	docsRoot    = "/Users/me/src/acme-docs"
+	notesDir    = "/Users/me/notes"
 )
 
 // genSession is one Claude Code session of a generated scenario.
@@ -225,6 +227,14 @@ func templatePath(e genEvent) string {
 func encodeDir(dir string) string { return strings.ReplaceAll(dir, "/", "-") }
 
 func gitFor(cwd string) *spool.Git {
+	for _, checkout := range []struct{ root, branch string }{
+		{apiNested, "ui/block-popovers"},
+		{apiExternal, "release/1"},
+	} {
+		if cwd == checkout.root || strings.HasPrefix(cwd, checkout.root+"/") {
+			return &spool.Git{RepoRoot: checkout.root, CommonRoot: apiRoot, Branch: checkout.branch}
+		}
+	}
 	for root, branch := range genRepos {
 		if cwd == root || strings.HasPrefix(cwd, root+"/") {
 			return &spool.Git{RepoRoot: root, Branch: branch}

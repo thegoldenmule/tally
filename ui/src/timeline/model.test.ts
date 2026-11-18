@@ -95,36 +95,21 @@ describe('buildLanes project lanes', () => {
   })
 })
 
-describe('commits the main repo and its worktrees both log', () => {
+describe('linked checkout evidence', () => {
+  const external = '/worktrees/feature'
   const day = withLanes(
-    [{ key: 'r-wt', label: 'lmt-4', repo_root: WT4, blocks: [turn('2026-11-02T15:00:00Z', '2026-11-02T15:30:00Z', 's1')] }],
-    [commit('dddddddd', 'r-wt', '2026-11-02T15:10:00Z'), commit('dddddddd', 'r-trex', '2026-11-02T15:10:00Z'), commit('eeeeeeee', 'r-wt', '2026-11-02T15:20:00Z')],
+    [{ key: 'r-trex', label: 'trex-pilot', repo_root: TREX, blocks: [
+      { ...turn('2026-11-02T15:00:00Z', '2026-11-02T15:30:00Z', 's1', NONE, 'feature/one'), checkout_root: external },
+    ] }],
+    [commit('dddddddd', 'r-trex', '2026-11-02T15:10:00Z')],
   )
-  const repos: RepoRef[] = [
-    { id: 'r-trex', name: 'trex-pilot', root: TREX },
-    { id: 'r-wt', name: 'lmt-4', root: WT4 },
-  ]
 
-  it('shows each sha once per lane, preferring the copy from outside the worktree, with unique ids', () => {
-    const [lane] = projectLanes(day, { ...catalog, repos })
-    const commits = lane.blocks[0].commits!
-    expect(commits.map((b) => b.id)).toEqual([`commit:project:${TREX}:dddddddd`, `commit:project:${TREX}:eeeeeeee`])
-    expect(commits.find((b) => b.id.endsWith(':dddddddd'))!.sourceKey).toBe('r-trex')
-    expect(lane.blocks[0].hover).toMatch(/ · 2 commits\n/)
-  })
-})
-
-describe('commit ids', () => {
-  it('stay the same when the repo list arrives and another copy wins the dedupe', () => {
-    const day = withLanes(
-      [{ key: 'r-wt', label: 'lmt-4', repo_root: WT4, blocks: [turn('2026-11-02T15:00:00Z', '2026-11-02T15:30:00Z', 's1')] }],
-      [commit('dddddddd', 'r-wt', '2026-11-02T15:10:00Z'), commit('dddddddd', 'r-trex', '2026-11-02T15:10:00Z')],
-    )
-    const commitsOf = (cat: Catalog) => projectLanes(day, cat).flatMap((l) => l.blocks.flatMap((b) => b.commits!.map((c) => [c.id, c.sourceKey])))
-    const loading = commitsOf(catalog)
-    const loaded = commitsOf({ ...catalog, repos: [{ id: 'r-trex', name: 'trex-pilot', root: TREX }, { id: 'r-wt', name: 'lmt-4', root: WT4 }] })
-    expect(loading).toEqual([[`commit:project:${TREX}:dddddddd`, 'r-wt']])
-    expect(loaded).toEqual([[`commit:project:${TREX}:dddddddd`, 'r-trex']])
+  it('includes the checkout path and branch in the shared lane even before the repo list arrives', () => {
+    const [lane] = projectLanes(day)
+    const [span] = lane.blocks
+    expect(lane.detail).toBe(`${TREX}\n${external}`)
+    expect(span.turns![0].label).toContain('trex-pilot (worktree feature) on feature/one')
+    expect(span.commits!.map((b) => [b.id, b.sourceKey])).toEqual([[`commit:project:${TREX}:dddddddd`, 'r-trex']])
   })
 })
 
@@ -173,7 +158,6 @@ describe('ruleFrom', () => {
     { id: 'r-api', name: 'acme-api', root: '/Users/me/src/acme-api' },
     { id: 'r-trex', name: 'trex-pilot', root: TREX },
     { id: 'r-wt', name: 'lmt-4', root: WT4 },
-    { id: 'r-lone-wt', name: 'feat', root: '/Users/me/src/lone/.claude/worktrees/feat' },
   ]
 
   it('makes a repo rule from the longest turn’s repo key', () => {
@@ -193,12 +177,12 @@ describe('ruleFrom', () => {
     }
   })
 
-  it('targets the project behind a worktree turn, not the worktree', () => {
+  it('uses backend repo identity for git and the project folder for directory turns', () => {
     expect(ruleFrom([block(`dir:${WT4}/src`, 0, 30)], 'prj', undefined, repos)?.match).toEqual({ kind: 'dir', value: TREX })
-    expect(ruleFrom([block('r-wt', 0, 30)], 'prj', undefined, repos)?.match).toEqual({ kind: 'repo', value: 'r-trex' })
+    expect(ruleFrom([block('r-wt', 0, 30)], 'prj', undefined, repos)?.match).toEqual({ kind: 'repo', value: 'r-wt' })
     expect(ruleFrom([block('dir:C:/Users/me/proj/.claude/worktrees/w1', 0, 30)], 'prj', undefined, repos)?.match).toEqual({ kind: 'dir', value: 'C:/Users/me/proj' })
-    // No known repo at the project folder: keep the worktree's own key.
-    expect(ruleFrom([block('r-lone-wt', 0, 30)], 'prj', undefined, repos)?.match).toEqual({ kind: 'repo', value: 'r-lone-wt' })
+    // A linked checkout already carries its main repo key.
+    expect(ruleFrom([block('r-trex', 0, 30)], 'prj', undefined, repos)?.match).toEqual({ kind: 'repo', value: 'r-trex' })
   })
 
   it('falls back to the longest meeting, and to nothing', () => {
@@ -632,30 +616,31 @@ describe('evidence for an entry', () => {
   const at = (hm: string) => `2026-11-02T${hm}:00Z`
   const day = withLanes(
     [{ key: 'r-api', label: 'acme-api', repo_root: '/src/acme-api', blocks: [turn(at('15:00'), at('15:30'), 's1')] }],
-    // Out of time order, and the worktree's copy of ccccccc3 first: the copy outside it must still win.
-    [commit('ddddddd4', 'r-web', at('16:40')), commit('ccccccc3', 'r-web-wt', at('16:10')), commit('ccccccc3', 'r-web', at('16:10')), commit('aaaaaaa1', 'r-api', at('15:10'))],
+    // Out of time order, with the same commit in two separate clones.
+    [commit('ddddddd4', 'r-web', at('16:40')), commit('ccccccc3', 'r-web-clone', at('16:11')), commit('ccccccc3', 'r-web', at('16:10')), commit('aaaaaaa1', 'r-api', at('15:10'))],
   )
   const repos: RepoRef[] = [
     { id: 'r-web', name: 'acme-web', root: '/src/acme-web' },
-    { id: 'r-web-wt', name: 'w1', root: '/src/acme-web/.claude/worktrees/w1' },
+    { id: 'r-web-clone', name: 'acme-web-clone', root: '/src/acme-web/.claude/worktrees/clone' },
   ]
   const cat = { ...catalog, repos }
   const lanes = buildLanes(day, day.entries, cat, new Set())
 
-  it('lists the day’s commits in its range once per sha, in time order, also from a repo with no Claude activity', () => {
+  it('lists the day’s commits in its range once per repo and SHA, in time order, also from a repo with no Claude activity', () => {
     const ev = evidenceFor({ start: parseInstant(at('15:00')), end: parseInstant(at('17:00')) }, lanes, day, cat)
     const commits = ev.filter((b) => b.kind === 'commit')
     expect(commits.map((b) => [b.id, b.sourceKey])).toEqual([
-      ['commit:aaaaaaa1', 'r-api'],
-      ['commit:ccccccc3', 'r-web'],
-      ['commit:ddddddd4', 'r-web'],
+      ['commit:r-api:aaaaaaa1', 'r-api'],
+      ['commit:r-web:ccccccc3', 'r-web'],
+      ['commit:r-web-clone:ccccccc3', 'r-web-clone'],
+      ['commit:r-web:ddddddd4', 'r-web'],
     ])
     expect(commits[1].label).toMatch(/^Commit ccccccc in acme-web: subject ccccccc3, /)
     expect(ev.some((b) => b.kind === 'turn')).toBe(true)
   })
 
   it('names an unknown repo’s commit without a repo', () => {
-    const ev = evidenceFor({ start: parseInstant(at('16:00')), end: parseInstant(at('16:30')) }, lanes, day, catalog)
+    const ev = evidenceFor({ start: parseInstant(at('16:11')), end: parseInstant(at('16:30')) }, lanes, day, catalog)
     expect(ev.map((b) => b.label)).toEqual([expect.stringMatching(/^Commit ccccccc: subject ccccccc3, /)])
   })
 })

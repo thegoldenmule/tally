@@ -264,6 +264,14 @@ func laneOf(seg *model.TurnSegment) string {
 	return model.DirKey(seg.Cwd)
 }
 
+// checkoutRoot returns the distinct checkout path of linked activity.
+func (r *run) checkoutRoot(seg *model.TurnSegment) string {
+	if root := r.repos[seg.RepoID].Root; root != "" && cleanSlash(root) != cleanSlash(seg.RepoRoot) {
+		return seg.RepoRoot
+	}
+	return ""
+}
+
 // cutPieces splits turn i's engaged interval at its cwd changes. Pieces in
 // ignored repos are dropped.
 func (r *run) cutPieces(i int) {

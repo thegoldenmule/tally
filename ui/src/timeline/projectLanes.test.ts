@@ -47,15 +47,15 @@ describe('project names', () => {
     expect(laneProjectName(dirLane(`${TREX}/packages/api`))).toBe('api')
   })
 
-  it('names a repo lane by its label, or by its root when the root is a worktree or the label is empty', () => {
+  it('names a repo lane by its label, or by its root when the label is empty', () => {
     expect(laneProjectName({ key: 'r1', label: 'acme-api', repo_root: '/src/acme-api' })).toBe('acme-api')
-    expect(laneProjectName({ key: 'r1', label: 'lmt-4', repo_root: `${TREX}/.claude/worktrees/lmt-4` })).toBe('trex-pilot')
+    expect(laneProjectName({ key: 'r1', label: 'lmt-4', repo_root: `${TREX}/.claude/worktrees/lmt-4` })).toBe('lmt-4')
     expect(laneProjectName({ key: 'r1', label: '', repo_root: '/src/acme-web/' })).toBe('acme-web')
   })
 
-  it('groups a lane by its folder with worktrees folded in, or by its key without a folder', () => {
+  it('groups a repo by its reported root, even under a Claude Code worktree path', () => {
     expect(laneGroupKey(dirLane(`${TREX}/.claude/worktrees/lmt-4`))).toBe(TREX)
-    expect(laneGroupKey({ key: 'r1', repo_root: `${TREX}/.claude/worktrees/lmt-5` })).toBe(TREX)
+    expect(laneGroupKey({ key: 'r1', repo_root: `${TREX}/.claude/worktrees/lmt-5` })).toBe(`${TREX}/.claude/worktrees/lmt-5`)
     expect(laneGroupKey(dirLane('/work/acme/api'))).not.toBe(laneGroupKey(dirLane('/work/globex/api')))
     expect(laneGroupKey({ key: 'r1' })).toBe('r1')
   })
@@ -77,9 +77,9 @@ describe('commitPlace', () => {
   it('uses the lane keyed by the repo id', () => {
     expect(commitPlace({ repo_id: 'r-api' }, lanes, [])).toEqual({ group: '/src/acme-api', name: 'acme-api', root: '/src/acme-api' })
   })
-  it("uses the repo's project folder, which is the group of the lanes in it and its worktrees", () => {
+  it("uses the repo root reported by the daemon", () => {
     expect(commitPlace({ repo_id: 'r-trex' }, lanes, repos)).toMatchObject({ group: TREX, name: 'trex-pilot' })
-    expect(commitPlace({ repo_id: 'r-trex-wt' }, lanes, repos)).toMatchObject({ group: TREX, name: 'trex-pilot' })
+    expect(commitPlace({ repo_id: 'r-trex-wt' }, lanes, repos)).toMatchObject({ group: `${TREX}/.claude/worktrees/lmt-9`, name: 'lmt-9' })
   })
   it("does not put an outer repo's commits in a nested folder's lane", () => {
     expect(commitPlace({ repo_id: 'r-outer' }, lanes, repos)).toMatchObject({ group: '/src/outer', name: 'outer' })

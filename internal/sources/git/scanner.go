@@ -277,7 +277,7 @@ func (s *Scanner) Observe(envs []events.Envelope) {
 			}
 			repoID = c.RepoID
 			if repoID == "" && c.RepoRoot != "" {
-				repoID = model.RepoIDForRoot(c.RepoRoot)
+				repoID = model.RepoIDForRoot(c.IdentityRoot())
 			}
 		default:
 			continue
@@ -329,13 +329,17 @@ func (s *Scanner) ScanRepos(ctx context.Context, ids ...string) error {
 func (s *Scanner) scan(ctx context.Context, only []string) error {
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
-	all, err := repos.List(ctx, s.opts.Read)
+	index, err := repos.Load(ctx, s.opts.Read)
 	if err != nil {
 		return err
 	}
+	selected := make(map[string]bool, len(only))
+	for _, id := range only {
+		selected[index.ID(id)] = true
+	}
 	var errs []error
-	for _, r := range all {
-		if only != nil && !slices.Contains(only, r.ID) {
+	for _, r := range index.Repos {
+		if only != nil && !selected[r.ID] {
 			continue
 		}
 		if ctx.Err() != nil {

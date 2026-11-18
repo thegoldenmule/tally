@@ -104,6 +104,14 @@ ON CONFLICT (id) DO UPDATE SET
 SELECT id, root, remote_url, name, user_email, first_seen, last_seen, ignored
 FROM repos ORDER BY name, id;
 
+-- name: UpsertRepoWorktree :exec
+INSERT INTO repo_worktrees (checkout_root, common_root)
+VALUES (sqlc.arg(checkout_root), sqlc.arg(common_root))
+ON CONFLICT (checkout_root) DO UPDATE SET common_root = excluded.common_root;
+
+-- name: ListRepoWorktrees :many
+SELECT checkout_root, common_root FROM repo_worktrees ORDER BY checkout_root;
+
 -- ---------------------------------------------------------------- entries
 
 -- name: GetEntry :one

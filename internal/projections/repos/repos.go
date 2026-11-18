@@ -30,9 +30,8 @@ func New() Projector { return Projector{} }
 // Name implements projections.Projector.
 func (Projector) Name() string { return Name }
 
-// SchemaVersion implements projections.Projector. Version 2
-// (wp/codex-projections) adds codex.rollout_seen.
-func (Projector) SchemaVersion() int { return 2 }
+// SchemaVersion implements projections.Projector. Version 3 records worktree links.
+func (Projector) SchemaVersion() int { return 3 }
 
 // Handles implements projections.Projector.
 func (Projector) Handles() []string {
@@ -40,7 +39,7 @@ func (Projector) Handles() []string {
 }
 
 // Tables implements projections.Projector.
-func (Projector) Tables() []string { return []string{"repos"} }
+func (Projector) Tables() []string { return []string{"repos", "repo_worktrees"} }
 
 // Apply implements projections.Projector. Events may arrive in any order
 // (a hook event before its repo.discovered): each one upserts only the
@@ -53,33 +52,19 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 	q := projections.Queries(ctx, tx)
 	switch p := v.(type) {
 	case events.ClaudeHookV1:
-		if p.RepoRoot == "" {
-			return nil
-		}
-		id := p.RepoID
-		if id == "" {
-			id = model.RepoIDForRoot(p.RepoRoot)
-		}
-		// upsert's rules for a hook event in one statement (WP P5-perf).
-		return q.TouchRepo(ctx, db.TouchRepoParams{ID: id, Root: p.RepoRoot, Name: baseName(p.RepoRoot), Seen: pjutil.Time(env.OccurredAt)})
+		return touch(ctx, q, p.RepoID, p.RepoRoot, p.CommonRoot, env.OccurredAt)
 	case events.CodexRolloutSeenV1:
-		// A Codex line in a repo widens its first/last seen like a hook
-		// event, at the line's exact time.
-		if p.RepoRoot == "" {
-			return nil
-		}
-		id := p.RepoID
-		if id == "" {
-			id = model.RepoIDForRoot(p.RepoRoot)
-		}
 		at := p.At
 		if at.IsZero() {
 			at = env.OccurredAt
 		}
-		return q.TouchRepo(ctx, db.TouchRepoParams{ID: id, Root: p.RepoRoot, Name: baseName(p.RepoRoot), Seen: pjutil.Time(at)})
+		return touch(ctx, q, p.RepoID, p.RepoRoot, p.CommonRoot, at)
 	case events.RepoDiscoveredV1:
 		id, err := pjutil.StreamID(env, "repo")
 		if err != nil {
+			return err
+		}
+		if err := recordLink(ctx, q, p.Root, p.CommonRoot); err != nil {
 			return err
 		}
 		return upsert(ctx, q, id, env.OccurredAt, func(r *db.Repo) {
@@ -97,6 +82,28 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 		return upsert(ctx, q, id, time.Time{}, func(r *db.Repo) { r.Ignored = pjutil.Int(p.Ignored) })
 	}
 	return nil
+}
+
+func touch(ctx context.Context, q *db.Queries, id, root, commonRoot string, at time.Time) error {
+	if root == "" {
+		return nil
+	}
+	if commonRoot != "" {
+		if err := recordLink(ctx, q, root, commonRoot); err != nil {
+			return err
+		}
+		root, id = commonRoot, model.RepoIDForRoot(commonRoot)
+	} else if id == "" {
+		id = model.RepoIDForRoot(root)
+	}
+	return q.TouchRepo(ctx, db.TouchRepoParams{ID: id, Root: root, Name: baseName(root), Seen: pjutil.Time(at)})
+}
+
+func recordLink(ctx context.Context, q *db.Queries, checkout, common string) error {
+	if checkout == "" || common == "" || checkout == common {
+		return nil
+	}
+	return q.UpsertRepoWorktree(ctx, db.UpsertRepoWorktreeParams{CheckoutRoot: checkout, CommonRoot: common})
 }
 
 // baseName is the last element of a slash- or OS-separated root.
@@ -127,8 +134,8 @@ func upsert(ctx context.Context, q *db.Queries, id string, at time.Time, set fun
 	return q.UpsertRepo(ctx, db.UpsertRepoParams(r))
 }
 
-// List returns every repo as model.Repo.
-func List(ctx context.Context, q db.DBTX) ([]model.Repo, error) {
+// listCheckouts returns the original repo rows, including legacy checkout IDs.
+func listCheckouts(ctx context.Context, q db.DBTX) ([]model.Repo, error) {
 	rows, err := db.New(q).ListRepos(ctx)
 	if err != nil {
 		return nil, err

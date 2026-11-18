@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/thegoldenmule/tally/internal/runtime/gitmeta"
 	"github.com/thegoldenmule/tally/internal/runtime/safefile"
 	"github.com/thegoldenmule/tally/internal/spool"
 )
@@ -30,7 +31,7 @@ const headLimit = 4096
 // be read (or is not a regular file), the repo root is still returned, with
 // no branch and detached false.
 func FindGit(cwd string) *spool.Git {
-	if cwd == "" || !filepath.IsAbs(cwd) {
+	if !safefile.LocalAbs(cwd) {
 		return nil
 	}
 	dir := filepath.Clean(cwd)
@@ -42,11 +43,14 @@ func FindGit(cwd string) *spool.Git {
 			case fi.IsDir():
 				gitDir = dotgit
 			case fi.Mode().IsRegular():
-				gitDir = readGitdirFile(dotgit, dir)
+				gitDir = gitmeta.CheckoutGitDir(dir)
 			default:
 				return nil
 			}
 			g := &spool.Git{RepoRoot: dir}
+			if fi.Mode().IsRegular() {
+				g.CommonRoot = gitmeta.MainRootFromGitDir(dir, gitDir)
+			}
 			if gitDir != "" {
 				g.Branch, g.Detached = readHead(filepath.Join(gitDir, "HEAD"))
 			}
@@ -59,31 +63,6 @@ func FindGit(cwd string) *spool.Git {
 		dir = parent
 	}
 	return nil
-}
-
-// readGitdirFile parses a ".git" file ("gitdir: <path>") and returns the
-// absolute git directory, or "" when the file is malformed or points at a
-// UNC path.
-func readGitdirFile(path, base string) string {
-	b, err := readLimited(path)
-	if err != nil {
-		return ""
-	}
-	line, _, _ := bytes.Cut(b, []byte("\n"))
-	rest, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte("gitdir:"))
-	if !ok {
-		return ""
-	}
-	p := strings.TrimSpace(string(rest))
-	if p == "" || safefile.IsUNC(p) {
-		// A network gitdir is never followed: reading it can block on the
-		// network or send the user's credentials to the server.
-		return ""
-	}
-	if !filepath.IsAbs(p) {
-		p = filepath.Join(base, p)
-	}
-	return filepath.Clean(p)
 }
 
 // readHead returns the branch named by a HEAD file, or detached=true when

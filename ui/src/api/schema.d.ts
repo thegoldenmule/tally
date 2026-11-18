@@ -1046,6 +1046,7 @@ export interface components {
             agent: "claude" | "codex";
             branch?: string;
             capped: boolean;
+            checkout_root?: string;
             /** Format: date-time */
             end: string;
             key: components["schemas"]["ProjectKey"];
