@@ -196,7 +196,7 @@ func (b *Builder) Day(ctx context.Context, date model.LocalDate) (model.DayModel
 		b.store(snap.Hash, dm)
 	}
 	// The review hash can stay valid across a settings change.
-	dm.Settings = snap.Settings
+	dm.Settings.Settings = snap.Settings
 	b.markServed(date)
 	// The hash covers every entry dated date, as approve computes it, from
 	// the snapshot: dm.Entries holds only those overlapping the day's bounds,

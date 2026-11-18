@@ -444,8 +444,8 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
    The result is a non-overlapping Claude attention timeline, or weighted coverage for `split_even`.
 3. **Subtract** `system.suspended` intervals.
 4. **Meetings.** Qualifying occurrences are busy and accepted (tentative only if `count_tentative`). Excluded: all-day, declined, transparent/free. After mapping and subtracting entries and gap marks, apply `conflicts.prefer_client` (default on) to the meeting and its attributed coding attention. A client key is a billable (project, task, billable) key whose project belongs to a catalog client. A mapped key is internal if it is non-billable or has no catalog client.
-   - When one client key competes with internal work, a client meeting keeps the overlap. An internal meeting yields only the client attention time. With `split_even`, each weighted share occupies its duration in canonical turn order within the overlap.
-   - Keep the meeting on the remaining time unless a different key still contests it. Unmapped overlaps and occurrences with several client keys use ordinary meeting precedence. Concurrent meetings must agree on the client key for a shared interval to be settled. Conflict cards cover only unresolved ranges. Turning the preference off uses ordinary meeting precedence throughout.
+   - A contest includes counted occurrences that overlap in available time. If any claim is unmapped or two distinct client keys compete, the whole contest follows ordinary meeting precedence, with its original conflict range, candidates and ID. Persisted Ignores still apply.
+   - With one client key and mapped internal work, a client meeting keeps its available time. An internal meeting yields the union of the client's attention intervals and keeps the rest. Concurrent client turns count each instant once, including under `split_even`. Where several internal meetings cover the same remaining instant, the first occurrence in canonical order supplies its evidence. A settled contest produces no multitasking card. Turning the preference off uses ordinary meeting precedence throughout.
 
    For ordinary overlaps with coding attention, `meeting_precedence` applies:
    - `meeting_over_claude` (default): the meeting wins the overlap. If a `UserPromptSubmit` happened **during** the meeting, raise a `multitasking` conflict.
@@ -1479,7 +1479,7 @@ type Exporter interface {
 | `idle_threshold` | 10m | 2–60m |
 | `max_unattended_turn` | 30m | 5m–4h |
 | `parallel_attribution` | `last_prompt` | `last_prompt`, `split_even`, `longest` |
-| `conflicts.prefer_client` | true | Give a single billable client key its actual overlap with internal work before applying meeting precedence (§6.1). Changing it affects the inputs hash only on days with an eligible contest. |
+| `conflicts.prefer_client` | true | Give a single billable client key its actual overlap with internal work before applying meeting precedence (§6.1). The day uses the version 2 settings snapshot and inputs hash only when enabling the preference changes its proposals or conflicts. Other days retain their version 1 snapshot and hash. |
 | `meeting_precedence` | `meeting_over_claude` | `meeting_over_claude`, `claude_over_meeting`, `conflict`. Applies to every coding agent; the UI labels them "Meeting over agent" and "Agent over meeting" (stored names unchanged, CODEX-PLAN.md §3.5) |
 | `count_tentative` | true | bool |
 | `work_hours` | Mon–Fri 08:00–18:00 | per weekday ranges |

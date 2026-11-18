@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"fmt"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -57,37 +59,22 @@ func TestClientPrecedenceBeforeMeetingPolicy(t *testing.T) {
 	}
 }
 
-func TestClientPrecedencePinnedAndWeighted(t *testing.T) {
+func TestClientPrecedenceSubtractsPinnedTimeFirst(t *testing.T) {
 	in, s := clientDay(t)
 	day := model.MustParseLocalDate("2026-11-03")
 	in.Meetings = in.Meetings[:1]
 	in.Turns = in.Turns[:2]
+	s.ParallelAttribution = model.AttributionSplitEven
 	in.Entries = []model.Entry{{ID: "pinned", Start: at("15:07:15"), End: at("15:07:45")}}
 	in.GapMarks = []model.GapMark{{GapID: "break", Start: at("15:08:10"), End: at("15:08:50")}}
 	dm := Propose(day, time.UTC, in, s)
 	checkBlocks(t, dm, wantBlock{"prj-oci", "15:00:00", "15:07:00"}, wantBlock{"prj-mc", "15:07:00", "15:07:15"}, wantBlock{"prj-mc", "15:07:45", "15:08:10"}, wantBlock{"prj-mc", "15:08:50", "15:09:00"}, wantBlock{"prj-oci", "15:09:00", "15:30:00"})
-	if len(dm.Conflicts) != 0 || dm.Totals.EntrySeconds != 30 || dm.Totals.MarkedSeconds != 40 {
+	if len(dm.Conflicts) != 0 || dm.Totals.EntrySeconds != 30 || dm.Totals.MarkedSeconds != 40 || dm.Totals.ProposedSeconds != 1730 {
 		t.Fatalf("pinned time: %+v %+v", dm.Totals, dm.Conflicts)
-	}
-	in.Entries, in.GapMarks = nil, nil
-	s.ParallelAttribution = model.AttributionSplitEven
-	dm = Propose(day, time.UTC, in, s)
-	var clientSeconds int64
-	for _, p := range dm.Proposals {
-		if p.Key.ProjectID == "prj-mc" {
-			if p.Start.Before(at("15:07:00")) || p.End.After(at("15:09:00")) {
-				t.Fatalf("client outside attention: %+v", p)
-			}
-			clientSeconds += int64(p.End.Sub(p.Start) / time.Second)
-		}
-	}
-	if clientSeconds != 60 || dm.Totals.ProposedSeconds != 1800 || len(dm.Conflicts) != 0 {
-		t.Fatalf("weighted coverage: client %d, total %+v, conflicts %+v", clientSeconds, dm.Totals, dm.Conflicts)
 	}
 }
 
 // Reviewing one suggestion at a time must converge on the original split.
-// In particular, accepting a weighted client share cannot create another one.
 func TestClientPrecedenceAfterAccept(t *testing.T) {
 	for _, mode := range []model.ParallelAttribution{model.AttributionLastPrompt, model.AttributionSplitEven} {
 		t.Run(string(mode), func(t *testing.T) {
@@ -132,17 +119,10 @@ func TestClientPrecedenceAmbiguousClaims(t *testing.T) {
 		t.Fatal("ambiguous contest should follow meeting precedence")
 	}
 
-	in, s = clientDay(t)
-	in.Rules = slices.DeleteFunc(in.Rules, func(r model.Rule) bool { return r.Match.Kind == model.MatchRepo && r.Then.ProjectID == "prj-oci" })
-	dm = Propose(day, time.UTC, in, s)
-	if len(dm.Conflicts) != 3 {
-		t.Fatalf("want two residual unmapped ranges and the DSU conflict: %+v", dm.Conflicts)
-	}
-	for i, w := range [][2]string{{"15:02:00", "15:07:00"}, {"15:09:00", "15:14:00"}, {"16:30:00", "17:00:00"}} {
-		c := dm.Conflicts[i]
-		if c.Kind != model.ConflictMultitasking || !c.Start.Equal(at(w[0])) || !c.End.Equal(at(w[1])) || !slices.ContainsFunc(c.Candidates, func(cc model.ConflictCandidate) bool { return cc.Key.ProjectID == "" }) {
-			t.Errorf("unmapped range %d: %+v", i, c)
-		}
+	s.Conflicts.PreferClient = false
+	off := Propose(day, time.UTC, in, s)
+	if !reflect.DeepEqual(dm.Conflicts, off.Conflicts) || !reflect.DeepEqual(dm.Proposals, off.Proposals) || dm.InputsHash != off.InputsHash {
+		t.Fatal("ambiguous contest changed with the preference")
 	}
 }
 
@@ -174,55 +154,55 @@ func TestClientPrecedenceRequiresClientAndBillableKey(t *testing.T) {
 
 func TestClientPrecedenceConcurrentMeetings(t *testing.T) {
 	in, s := clientDay(t)
-	second := meeting("internal-sync", "Internal sync", "2026-11-03T15:07:00Z", "2026-11-03T15:09:00Z", nil)
-	in.Meetings = append(in.Meetings, second)
-	in.Rules = append(in.Rules, rule("client/concurrent", 100, model.MatchCalendarTitleRegex, "Internal sync", "prj-oci", "different-task"))
-	dm := Propose(model.MustParseLocalDate("2026-11-03"), time.UTC, in, s)
-	if len(dm.Conflicts) != 0 || len(dm.Proposals) != 4 || dm.Proposals[1].Key.ProjectID != "prj-mc" || dm.Proposals[1].End.Sub(dm.Proposals[1].Start) != 2*time.Minute {
-		t.Fatalf("single client across concurrent internal meetings: %+v, %+v", dm.Conflicts, dm.Proposals)
+	day := model.MustParseLocalDate("2026-11-03")
+	in.Meetings = in.Meetings[:1]
+	for _, title := range []string{"Sync", "Planning"} {
+		in.Meetings = append(in.Meetings, meeting(title, title, "2026-11-03T15:01:00Z", "2026-11-03T15:20:00Z", nil))
+		in.Rules = append(in.Rules, rule("client/"+title, 100, model.MatchCalendarTitleRegex, title, "prj-oci", title))
+	}
+	in.Turns = in.Turns[:2]
+	dm := Propose(day, time.UTC, in, s)
+	checkBlocks(t, dm, wantBlock{"prj-oci", "15:00:00", "15:07:00"}, wantBlock{"prj-mc", "15:07:00", "15:09:00"}, wantBlock{"prj-oci", "15:09:00", "15:30:00"})
+	if len(dm.Conflicts) != 0 {
+		t.Fatalf("settled concurrent meetings: %+v", dm.Conflicts)
+	}
+
+	// An unmapped meeting joins the contest after the client turn has ended.
+	in.Meetings = append(in.Meetings, meeting("unmapped", "Unmapped", "2026-11-03T15:18:00Z", "2026-11-03T15:20:00Z", nil))
+	on := Propose(day, time.UTC, in, s)
+	s.Conflicts.PreferClient = false
+	off := Propose(day, time.UTC, in, s)
+	if !reflect.DeepEqual(on.Conflicts, off.Conflicts) || !reflect.DeepEqual(on.Proposals, off.Proposals) || on.InputsHash != off.InputsHash {
+		t.Fatal("unmapped meeting changed an overlapping contest")
 	}
 }
 
-func TestClientPrecedenceUnmappedShare(t *testing.T) {
+func TestClientPrecedenceUnmappedClaimKeepsWholeContest(t *testing.T) {
 	in, s := clientDay(t)
+	day := model.MustParseLocalDate("2026-11-03")
 	in.Meetings = in.Meetings[:1]
 	in.Turns = in.Turns[:2]
-	in.Interactions = nil
 	in.Rules = slices.DeleteFunc(in.Rules, func(r model.Rule) bool {
 		return r.Match.Kind == model.MatchRepo && r.Then.ProjectID == "prj-oci"
 	})
-	mt := in.Meetings[0]
-	for i := range in.Turns {
-		turn := &in.Turns[i]
-		turn.PromptAt, turn.LastHeartbeatAt, turn.Segments[0].At = mt.Start, mt.Start, mt.Start
-		turn.EndedAt = &mt.End
-	}
-	s.ParallelAttribution = model.AttributionSplitEven
 	for _, policy := range []model.MeetingPrecedence{model.MeetingOverClaude, model.ClaudeOverMeeting, model.MeetingConflict} {
 		t.Run(string(policy), func(t *testing.T) {
 			s.MeetingPrecedence = policy
-			dm := Propose(model.MustParseLocalDate("2026-11-03"), time.UTC, in, s)
-			want := []wantBlock{{"prj-mc", "15:00:00", "15:15:00"}}
-			if policy != model.MeetingConflict {
-				project := ""
-				if policy == model.MeetingOverClaude {
-					project = "prj-oci"
-				}
-				want = append(want, wantBlock{project, "15:15:00", "15:30:00"})
+			s.Conflicts.PreferClient = false
+			in.IgnoredConflictIDs = nil
+			base := Propose(day, time.UTC, in, s)
+			i := slices.IndexFunc(base.Conflicts, func(c model.Conflict) bool { return c.Kind == model.ConflictMultitasking })
+			if i < 0 || !base.Conflicts[i].Start.Equal(in.Meetings[0].Start) || !base.Conflicts[i].End.Equal(in.Meetings[0].End) {
+				t.Fatalf("missing whole meeting conflict: %+v", base.Conflicts)
 			}
-			checkBlocks(t, dm, want...)
-			found := false
-			for _, c := range dm.Conflicts {
-				if c.Kind == model.ConflictMultitasking {
-					found = true
-					if !c.Start.Equal(at("15:15:00")) || !c.End.Equal(mt.End) || len(c.Candidates) != 2 ||
-						c.Candidates[1].Key.ProjectID != "" || c.Candidates[1].Seconds != 900 {
-						t.Errorf("unmapped dispute: %+v", c)
-					}
-				}
+			s.Conflicts.PreferClient = true
+			got := Propose(day, time.UTC, in, s)
+			if !reflect.DeepEqual(got.Proposals, base.Proposals) || !reflect.DeepEqual(got.Conflicts, base.Conflicts) || got.InputsHash != base.InputsHash {
+				t.Fatal("unmapped contest changed with the preference")
 			}
-			if !found {
-				t.Error("missing unmapped dispute")
+			in.IgnoredConflictIDs = []string{base.Conflicts[i].ID}
+			if slices.ContainsFunc(Propose(day, time.UTC, in, s).Conflicts, func(c model.Conflict) bool { return c.Kind == model.ConflictMultitasking }) {
+				t.Fatal("persisted Ignore did not hide the whole contest")
 			}
 		})
 	}
@@ -230,7 +210,6 @@ func TestClientPrecedenceUnmappedShare(t *testing.T) {
 
 func TestClientPrecedenceDuplicateOccurrences(t *testing.T) {
 	in, s := clientDay(t)
-	unmapped := in.Turns[0]
 	in.Turns = in.Turns[1:2]
 	duplicate := in.Meetings[0]
 	duplicate.OccurrenceKey += "-duplicate"
@@ -239,67 +218,6 @@ func TestClientPrecedenceDuplicateOccurrences(t *testing.T) {
 	checkBlocks(t, dm, wantBlock{"prj-oci", "15:00:00", "15:07:00"}, wantBlock{"prj-mc", "15:07:00", "15:09:00"}, wantBlock{"prj-oci", "15:09:00", "15:30:00"})
 	if len(dm.Conflicts) != 0 {
 		t.Fatalf("duplicate occurrence can reclaim settled time: %+v", dm.Conflicts)
-	}
-
-	// A partially overlapping duplicate still offers its own unresolved
-	// time. Its action must stop at the client block on both sides.
-	s.MeetingPrecedence = model.MeetingConflict
-	in.Meetings[1].Start, in.Meetings[1].End = at("15:06:00"), at("15:12:00")
-	in.Turns = append(in.Turns, unmapped)
-	in.Rules = slices.DeleteFunc(in.Rules, func(r model.Rule) bool {
-		return r.Match.Kind == model.MatchRepo && r.Then.ProjectID == "prj-oci"
-	})
-	dm = Propose(model.MustParseLocalDate("2026-11-03"), time.UTC, in, s)
-	var duplicateRanges []model.Interval
-	for _, c := range dm.Conflicts {
-		if slices.Contains(c.OccurrenceKeys, duplicate.OccurrenceKey) {
-			duplicateRanges = append(duplicateRanges, model.Interval{Start: c.Start, End: c.End})
-		}
-	}
-	want := []model.Interval{{Start: at("15:06:00"), End: at("15:07:00")}, {Start: at("15:09:00"), End: at("15:12:00")}}
-	if !slices.Equal(duplicateRanges, want) {
-		t.Fatalf("duplicate disputes: got %v, want %v", duplicateRanges, want)
-	}
-}
-
-func TestClientPrecedencePreservesIgnoredContest(t *testing.T) {
-	in, s := clientDay(t)
-	day := model.MustParseLocalDate("2026-11-03")
-	in.Meetings = in.Meetings[:1]
-	in.Turns = in.Turns[:2]
-	in.Rules = slices.DeleteFunc(in.Rules, func(r model.Rule) bool {
-		return r.Match.Kind == model.MatchRepo && r.Then.ProjectID == "prj-oci"
-	})
-	for i, stop := range []time.Time{at("15:07:00"), at("15:14:00")} {
-		// Ending before the client prompt leaves one disputed range. A turn
-		// that continues past the client prompt leaves a range on each side.
-		wantRanges := i + 1
-		in.Turns[0].EndedAt = &stop
-		in.IgnoredConflictIDs = nil
-		s.Conflicts.PreferClient = false
-		old := Propose(day, time.UTC, in, s).Conflicts
-		if len(old) != 1 {
-			t.Fatalf("original contest: %+v", old)
-		}
-		s.Conflicts.PreferClient = true
-		narrow := Propose(day, time.UTC, in, s).Conflicts
-		if len(narrow) != wantRanges || narrow[0].ID != old[0].ID || narrow[0].End != at("15:07:00") || len(narrow[0].Candidates) != 2 {
-			t.Fatalf("want %d ranges and original id %s, got %+v", wantRanges, old[0].ID, narrow)
-		}
-		// Reviews opened with range-based IDs could ignore just the first card.
-		first := narrow[0]
-		refs := slices.Concat(first.SessionIDs, first.OccurrenceKeys)
-		for _, candidate := range first.Candidates {
-			refs = append(refs, "key:"+keyString(candidate.Key))
-		}
-		in.IgnoredConflictIDs = []string{ConflictID(first.Kind, first.Start, first.End, refs)}
-		if got := Propose(day, time.UTC, in, s).Conflicts; len(got) != wantRanges-1 {
-			t.Errorf("range-specific Ignore hid the wrong cards: %+v", got)
-		}
-		in.IgnoredConflictIDs = []string{old[0].ID}
-		if got := Propose(day, time.UTC, in, s).Conflicts; len(got) != 0 {
-			t.Errorf("ignored contest reappeared at %s: %+v", stop, got)
-		}
 	}
 }
 
@@ -316,5 +234,86 @@ func TestClientPrecedenceHashWithoutContest(t *testing.T) {
 		if before.InputsHash != after.InputsHash || InputsHash(day, time.UTC, in, s) != before.InputsHash {
 			t.Errorf("unchanged review with %d meetings has a stale hash", len(meetings))
 		}
+	}
+}
+
+func TestClientPrecedenceConcurrentTurnUnion(t *testing.T) {
+	in, s := clientDay(t)
+	day := model.MustParseLocalDate("2026-11-03")
+	s.ParallelAttribution = model.AttributionSplitEven
+	in.Meetings = in.Meetings[:1]
+	in.Turns = in.Turns[1:2]
+	mt := in.Meetings[0]
+	turn := in.Turns[0]
+	turn.PromptAt, turn.EndedAt = mt.Start, &mt.End
+	turn.Segments[0].At = mt.Start
+	in.Turns = nil
+	for i := range 11 { // 11 does not divide fullWeight
+		turn.SessionID = fmt.Sprintf("client-%d", i)
+		in.Turns = append(in.Turns, turn)
+	}
+	dm := Propose(day, time.UTC, in, s)
+	checkBlocks(t, dm, wantBlock{"prj-mc", "15:00:00", "15:30:00"})
+	var seconds int64
+	for _, ev := range dm.Proposals[0].Evidence {
+		seconds += ev.Seconds
+	}
+	if seconds != 1800 || dm.Totals.ProposedSeconds != 1800 || len(dm.Conflicts) != 0 {
+		t.Fatalf("union produced %d evidence seconds, totals %+v, conflicts %+v", seconds, dm.Totals, dm.Conflicts)
+	}
+}
+
+func TestClientPrecedenceHashFollowsVisibleResult(t *testing.T) {
+	in, s := clientDay(t)
+	day := model.MustParseLocalDate("2026-11-03")
+	in.Meetings = in.Meetings[1:] // Mastercard DSU already wins under ordinary precedence.
+	s.Conflicts.PreferClient = false
+	base := Propose(day, time.UTC, in, s)
+	if len(base.Conflicts) != 1 {
+		t.Fatalf("expected the DSU conflict: %+v", base.Conflicts)
+	}
+	for _, ignored := range [][]string{nil, {base.Conflicts[0].ID}} {
+		in.IgnoredConflictIDs = ignored
+		s.Conflicts.PreferClient = false
+		off := Propose(day, time.UTC, in, s)
+		s.Conflicts.PreferClient = true
+		on := Propose(day, time.UTC, in, s)
+		different := !reflect.DeepEqual(on.Proposals, off.Proposals) || !reflect.DeepEqual(on.Conflicts, off.Conflicts)
+		if different != (len(ignored) == 0) || different != (on.InputsHash != off.InputsHash) || InputsHash(day, time.UTC, in, s) != on.InputsHash {
+			t.Errorf("ignore %v: result changed %v, hash on %s off %s", ignored, different, on.InputsHash, off.InputsHash)
+		}
+	}
+}
+
+func TestClientPrecedenceKeepsNeighbouringMeetingCard(t *testing.T) {
+	in, s := clientDay(t)
+	day := model.MustParseLocalDate("2026-11-03")
+	s.MeetingPrecedence = model.MeetingConflict
+	first := &in.Meetings[0]
+	first.End = at("15:08:00")
+	second := meeting("unmapped", "Unmapped", "2026-11-03T15:08:00Z", "2026-11-03T15:12:00Z", nil)
+	in.Meetings = []model.CalendarOccurrence{*first, second}
+	in.Interactions = nil
+	in.Turns = in.Turns[1:2]
+	turn := &in.Turns[0]
+	end := at("15:08:30")
+	turn.PromptAt, turn.Segments[0].At, turn.EndedAt = first.Start, first.Start, &end
+
+	card := func(dm model.DayModel) model.Conflict {
+		t.Helper()
+		for _, c := range dm.Conflicts {
+			if c.Kind == model.ConflictMultitasking && slices.Contains(c.OccurrenceKeys, second.OccurrenceKey) {
+				c.ProposalIDs = nil // links reflect the visible suggestions
+				return c
+			}
+		}
+		t.Fatal("missing neighbouring meeting's ordinary conflict")
+		return model.Conflict{}
+	}
+	s.Conflicts.PreferClient = false
+	base := card(Propose(day, time.UTC, in, s))
+	s.Conflicts.PreferClient = true
+	if got := card(Propose(day, time.UTC, in, s)); !reflect.DeepEqual(got, base) {
+		t.Fatalf("neighbouring meeting card changed: %+v, want %+v", got, base)
 	}
 }

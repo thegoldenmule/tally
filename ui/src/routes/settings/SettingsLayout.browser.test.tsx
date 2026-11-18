@@ -20,7 +20,7 @@ const today: DayModel = { ...scenarios['sample:meeting-overlap'].day, date: toda
 
 const worker = setupWorker(
   http.get('/api/days/:date', () => HttpResponse.json(today)),
-  http.get('/api/settings', () => HttpResponse.json({ ...today.settings, timezone: 'system' })),
+  http.get('/api/settings', () => HttpResponse.json({ ...scenarios['sample:meeting-overlap'].settings, timezone: 'system' })),
   // The shell's event stream: open, and silent.
   http.get('/api/stream', () => new HttpResponse(new ReadableStream(), { headers: { 'Content-Type': 'text/event-stream' } })),
   // Every section's own data: not needed here (each page's heading shows without it).

@@ -114,7 +114,7 @@ export class MockDb {
   constructor(scenarioName: string = DEFAULT_SCENARIO) {
     this.scenario = scenarios[scenarioName] ?? scenarios[DEFAULT_SCENARIO]
     const day = clone(this.scenario.day)
-    this.settings = clone(day.settings)
+    this.settings = clone(this.scenario.settings)
     this.tz = day.timezone
     this.projects = clone(this.scenario.catalog.projects)
     this.tasks = clone(this.scenario.catalog.tasks)

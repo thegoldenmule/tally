@@ -247,7 +247,7 @@ func TestIDs(t *testing.T) {
 func TestEmptyDay(t *testing.T) {
 	loc := mustLoc(t, "America/Chicago")
 	dm := Propose(model.MustParseLocalDate("2026-11-03"), loc, model.Inputs{}, model.DefaultSettings(model.UpdateSourceOff))
-	if dm.EngineVersion != Version || dm.Status != model.DayOpen || dm.Totals.GapSeconds != 10*3600 || len(dm.Gaps) != 1 {
+	if dm.EngineVersion != 1 || dm.Status != model.DayOpen || dm.Totals.GapSeconds != 10*3600 || len(dm.Gaps) != 1 {
 		t.Fatalf("empty day: %+v", dm.Totals)
 	}
 	out := string(marshal(t, dm))
