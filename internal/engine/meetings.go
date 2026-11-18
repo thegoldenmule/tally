@@ -166,7 +166,7 @@ func (r *run) buildItems() {
 			}
 			var c *overlapClaim
 			for _, x := range r.claims[mt.meet] {
-				if x.key == tt.key && x.m.ruleID == tt.m.ruleID && x.m.activityCheckout == tt.m.activityCheckout {
+				if x.key == tt.key && x.m.ruleID == tt.m.ruleID && x.m.root == tt.m.root && x.m.branch == tt.m.branch {
 					c = x
 					break
 				}

@@ -191,7 +191,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Ignore a conflict (conflict.ignored) */
+        /**
+         * Ignore a conflict (conflict.ignored)
+         * @description Repeated Ignore succeeds without another event. If the conflict is gone, the server returns 409 conflict_gone. Refetch the day to see its current conflicts.
+         */
         post: operations["ignoreConflict"];
         delete?: never;
         options?: never;

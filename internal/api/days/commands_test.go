@@ -320,17 +320,19 @@ func TestDismissIgnoreAndGaps(t *testing.T) {
 		t.Fatal("undismiss")
 	}
 
-	r = h.cmd(http.MethodPost, base+"/conflicts/c-123/ignore")
-	if dm := h.day(tue); !slices.Contains(dm.IgnoredConflictIDs, "c-123") {
+	id := h.conflictOf(tue, model.ConflictMeetingUnmapped).ID
+	conflictPath := base + "/conflicts/" + id
+	r = h.cmd(http.MethodPost, conflictPath+"/ignore")
+	if dm := h.day(tue); !slices.Contains(dm.IgnoredConflictIDs, id) {
 		t.Fatalf("ignore: %+v", dm.IgnoredConflictIDs)
 	}
 	h.undo(r.CorrelationID)
-	if slices.Contains(h.day(tue).IgnoredConflictIDs, "c-123") {
+	if slices.Contains(h.day(tue).IgnoredConflictIDs, id) {
 		t.Fatal("undo ignore")
 	}
-	h.cmd(http.MethodPost, base+"/conflicts/c-123/ignore")
-	h.cmd(http.MethodPost, base+"/conflicts/c-123/unignore")
-	if slices.Contains(h.day(tue).IgnoredConflictIDs, "c-123") {
+	h.cmd(http.MethodPost, conflictPath+"/ignore")
+	h.cmd(http.MethodPost, conflictPath+"/unignore")
+	if slices.Contains(h.day(tue).IgnoredConflictIDs, id) {
 		t.Fatal("unignore")
 	}
 
@@ -432,7 +434,8 @@ func TestApprovedDayIsLocked(t *testing.T) {
 	locked(http.MethodPost, "/api/entries/shift", map[string]any{"entry_ids": []string{other.ID}, "delta_seconds": 86400, "expected_versions": map[string]int64{other.ID: 1}})
 	locked(http.MethodPatch, "/api/entries/"+other.ID, map[string]any{"expected_version": 1, "start": at(tue, 9, 0), "end": at(tue, 9, 30)})
 	// Ignoring a conflict changes no entry and stays allowed.
-	h.cmd(http.MethodPost, "/api/days/"+tue+"/conflicts/c-1/ignore")
+	id := h.conflictOf(tue, model.ConflictMeetingUnmapped).ID
+	h.cmd(http.MethodPost, "/api/days/"+tue+"/conflicts/"+id+"/ignore")
 }
 
 func TestUndoRefusals(t *testing.T) {

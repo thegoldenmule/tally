@@ -125,12 +125,16 @@ func (s *Service) conflict(ctx context.Context, date model.LocalDate, id string,
 			return invalid("id", "conflict id is required")
 		}
 		if _, ignoring := payload.(events.ConflictIgnoredV1); ignoring {
-			ids, err := db.New(c.q).ListIgnoredConflicts(c.ctx, date.String())
+			b := &daymodel.Builder{DB: c.q, UpdateSource: s.UpdateSource}
+			snap, err := b.Snapshot(c.ctx, date)
 			if err != nil {
 				return err
 			}
-			if slices.Contains(ids, id) {
+			if slices.Contains(snap.Inputs.IgnoredConflictIDs, id) {
 				return nil
+			}
+			if _, err := currentConflict(snap, id); err != nil {
+				return err
 			}
 		}
 		return c.emitDay(date, payload)

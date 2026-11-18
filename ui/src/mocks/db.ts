@@ -532,6 +532,9 @@ export class MockDb {
   ignoreConflict(date: string, id: string, restore = false): MockReply {
     const s = this.state(date)
     if (!restore && s.ignored.has(id)) return { status: 200, body: { entries: [], deleted_entry_ids: [], gap_marks: [], dates: [], days: [] } }
+    if (!restore && !this.getDay(date).conflicts.some((c) => c.id === id)) {
+      return conflict('conflict_gone', `conflict ${id} is no longer a conflict of ${date}`)
+    }
     const ch = this.begin(date)
     const before = [...s.ignored]
     if (restore) s.ignored.delete(id)

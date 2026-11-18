@@ -259,7 +259,7 @@
           "label": "Client sync"
         },
         {
-          "candidate_id": "cc-4b9432aa2400597c747124b5dbf5ea8c",
+          "candidate_id": "cc-804832a66c2ee64a7a8f4f8265a931e6",
           "key": {
             "project_id": "prj-acme-api",
             "task_id": "tsk-acme-api-dev",

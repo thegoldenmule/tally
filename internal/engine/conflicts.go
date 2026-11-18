@@ -27,6 +27,8 @@ func (r *run) addConflict(d conflictDraft) {
 	c.EntryIDs = sortedSet(c.EntryIDs)
 	c.SessionIDs = sortedSet(c.SessionIDs)
 	c.OccurrenceKeys = sortedSet(c.OccurrenceKeys)
+	// Filter after aggregation so fractional claims from the same party add up.
+	c.Candidates = slices.DeleteFunc(c.Candidates, func(p model.ConflictCandidate) bool { return p.Seconds == 0 })
 	if c.Candidates == nil {
 		c.Candidates = []model.ConflictCandidate{}
 	}
@@ -244,7 +246,7 @@ func (r *run) multitasking() {
 			refs := sortedKeys(cl.refs)
 			sessions = append(sessions, sortedKeys(cl.sessions)...)
 			key := r.keys[cl.key]
-			id := candidateID(model.ConflictMultitasking, key, string(model.EvidenceTurn), cl.m.ruleID, mi.occ.OccurrenceKey, cl.m.activityCheckout)
+			id := candidateID(model.ConflictMultitasking, key, string(model.EvidenceTurn), cl.m.ruleID, cl.m.root, cl.m.branch)
 			cands = append(cands, model.ConflictCandidate{CandidateID: id, Key: key, RuleID: cl.m.ruleID, Source: model.EvidenceTurn,
 				Refs: refs, Seconds: secondsOf(cl.units), Label: cl.label})
 		}

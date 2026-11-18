@@ -766,6 +766,22 @@ func TestWriteResultNamesNewProjects(t *testing.T) {
 	}
 }
 
+func TestGiveCandidateBodyFromOlderDaemon(t *testing.T) {
+	const dayJSON = `{"conflicts":[{"id":"c","candidates":[{"key":{"project_id":"p","task_id":"t","billable":true},"rule_id":"r"}]}]}`
+	var dm model.DayModel
+	if err := json.Unmarshal([]byte(dayJSON), &dm); err != nil {
+		t.Fatal(err)
+	}
+	k, err := pickCandidate(newCatalog(model.Catalog{}), dm.Conflicts[0], candidateIn{ProjectID: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"resolution": "give", "key": model.ProjectKey{ProjectID: "p", TaskID: "t", Billable: true}, "rule_id": "r"}
+	if got := giveCandidateBody(k); !reflect.DeepEqual(got, want) {
+		t.Fatalf("give request = %+v, want %+v", got, want)
+	}
+}
+
 // TestWriteErr: a 409 that names a reason gets the refetch hint; a 409
 // without one (the system zone has no IANA name) and other statuses do not.
 func TestWriteErr(t *testing.T) {
