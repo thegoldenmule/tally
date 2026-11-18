@@ -19,6 +19,7 @@ import (
 	"github.com/thegoldenmule/tally/internal/app/projectors"
 	"github.com/thegoldenmule/tally/internal/app/scenario"
 	daycmd "github.com/thegoldenmule/tally/internal/commands/day"
+	"github.com/thegoldenmule/tally/internal/events"
 	"github.com/thegoldenmule/tally/internal/model"
 	"github.com/thegoldenmule/tally/internal/sources/claude"
 	"github.com/thegoldenmule/tally/internal/store"
@@ -260,20 +261,67 @@ func TestResolveCandidatesWithUndo(t *testing.T) {
 	h.call(http.StatusUnprocessableEntity, http.MethodPost, "/api/days/"+date+"/conflicts/"+u.ID+"/resolve", giveCand(c.Candidates[0]))
 }
 
-// Naming the party by value books the named candidate wherever it is
-// listed: the engine orders candidates by their seconds, which live capture
-// changes while the conflict id stays the same.
-func TestResolveGivesTheNamedCandidateNotAPosition(t *testing.T) {
+func TestResolveGivesEitherSameKeyCandidateAfterReorder(t *testing.T) {
 	h := newScenarioHarness(t, "meeting-overlap")
 	const date = "2026-11-02"
-	c := h.conflictOf(date, model.ConflictMultitasking)
-	// What a client that loaded the day earlier saw: the same id, the
-	// candidates in the other order. It asks for the one it saw first.
-	seen := slices.Clone(c.Candidates)
-	slices.Reverse(seen)
-	r := h.resolve(date, c.ID, giveCand(seen[0]))
-	if got := r.Entries[0]; got.ProjectID != seen[0].Key.ProjectID || got.TaskID != seen[0].Key.TaskID {
-		t.Fatalf("booked %s/%s, asked for %+v", got.ProjectID, got.TaskID, seen[0].Key)
+	const root = "/Users/me/src/acme-api"
+	ctx := context.Background()
+	// A second branch maps through the same repo rule. Its late prompt
+	// gives it a smaller share than the activity already in the fixture.
+	for _, hook := range []struct {
+		name string
+		min  int
+	}{{"UserPromptSubmit", 55}, {"Stop", 56}} {
+		ev := events.ClaudeHookV1{HookEvent: hook.name, SessionID: "second-session", PromptID: "second-prompt",
+			Cwd: root, RepoRoot: root, RepoID: model.RepoIDForRoot(root), Branch: "other"}
+		d, err := events.NewDraft(events.SessionStream(ev.SessionID), ev, events.Meta{Source: events.SourceHook, OccurredAt: at(date, 9, hook.min)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.store.Append(ctx, []events.Draft{d}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seen := h.conflictOf(date, model.ConflictMultitasking)
+	if len(seen.Candidates) != 3 {
+		t.Fatalf("want two activity candidates: %+v", seen.Candidates)
+	}
+	a, b := seen.Candidates[1], seen.Candidates[2]
+	if a.Key != b.Key || a.RuleID != b.RuleID || a.Label == b.Label || a.CandidateID == "" || b.CandidateID == "" || a.CandidateID == b.CandidateID {
+		t.Fatalf("want distinct claims for the same key and rule: %+v / %+v", a, b)
+	}
+
+	// Blocking part of the longer claim reverses their order while both
+	// claims and the conflict remain current.
+	h.cmd(http.MethodPost, "/api/gaps", map[string]any{"date": date, "start": at(date, 9, 35), "end": at(date, 9, 52), "kind": "personal"})
+	current := h.conflictOf(date, model.ConflictMultitasking)
+	if current.ID != seen.ID || len(current.Candidates) != 3 || current.Candidates[1].CandidateID != b.CandidateID || current.Candidates[2].CandidateID != a.CandidateID {
+		t.Fatalf("want reordered candidates with the same identities: %+v / %+v", seen, current)
+	}
+
+	path := "/api/days/" + date + "/conflicts/" + seen.ID + "/resolve"
+	before := h.spans(date)
+	h.call(http.StatusUnprocessableEntity, http.MethodPost, path, giveCand(a))
+	stale := giveCand(seen.Candidates[0]) // valid legacy selector must not override a stale ID
+	stale["candidate_id"] = "cc-obsolete"
+	pp := decodeProblem(t, h.call(http.StatusConflict, http.MethodPost, path, stale))
+	if len(pp.Errors) == 0 || pp.Errors[0].Value != string(daycmd.ConflictPartyGone) {
+		t.Fatalf("stale candidate: %+v", pp)
+	}
+	h.wantSpans(date, before...)
+
+	for _, want := range []model.ConflictCandidate{a, b} {
+		r := h.resolve(date, seen.ID, map[string]any{"resolution": "give", "candidate_id": want.CandidateID})
+		if len(r.Entries) != 2 {
+			t.Fatalf("want an entry on either side of the gap: %+v", r.Entries)
+		}
+		for _, e := range r.Entries {
+			if e.ProjectID != want.Key.ProjectID || e.TaskID != want.Key.TaskID || e.Billable != want.Key.Billable || e.Description != want.Label {
+				t.Fatalf("booked %+v, wanted %+v", e, want)
+			}
+		}
+		h.undo(r.CorrelationID)
+		h.wantSpans(date, before...)
 	}
 }
 

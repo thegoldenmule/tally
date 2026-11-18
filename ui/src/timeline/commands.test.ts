@@ -460,8 +460,8 @@ describe('gaps and conflicts (WP L)', () => {
     const c = createDayCommands(qc, D)
     const conflict = multitasking()
     const before = spans()
-    expect(await c.resolveConflict(conflict.id, 'give', { key: conflict.candidates[0].key })).toBe(true)
-    expect(calls('/api/days/{date}/conflicts/{id}/resolve')[0].init).toMatchObject({ body: { resolution: 'give', key: conflict.candidates[0].key } })
+    expect(await c.resolveConflict(conflict.id, 'give', { candidate_id: conflict.candidates[0].candidate_id })).toBe(true)
+    expect(calls('/api/days/{date}/conflicts/{id}/resolve')[0].init).toMatchObject({ body: { resolution: 'give', candidate_id: conflict.candidates[0].candidate_id } })
     expect(calls('/api/days/{date}/conflicts/{id}/resolve')).toHaveLength(1)
     expect(undoStore.get().undo).toHaveLength(1)
     const made = h.db.getDay(D).entries.find((e) => e.start === conflict.start)!
@@ -470,6 +470,25 @@ describe('gaps and conflicts (WP L)', () => {
     await c.undo()
     expect(spans()).toEqual(before)
     expect(h.db.getDay(D).conflicts.map((x) => x.id)).toContain(conflict.id)
+  })
+
+  it('requires a unique legacy selector and gives candidate ID precedence in the mock daemon', () => {
+    const getDay = h.db.getDay.bind(h.db)
+    const spy = vi.spyOn(h.db, 'getDay').mockImplementation((date) => {
+      const day = getDay(date)
+      const conflict = day.conflicts.find((c) => c.kind === 'multitasking')
+      if (conflict) conflict.candidates.push({ ...conflict.candidates[1], candidate_id: 'cc-other', label: 'Other branch' })
+      return day
+    })
+    onTestFinished(() => spy.mockRestore())
+    const { id, candidates: [meeting, activity] } = multitasking()
+    const legacy = { resolution: 'give', key: activity.key, rule_id: activity.rule_id } as const
+    expect(h.db.resolveConflict(D, id, legacy)).toMatchObject({ status: 422, body: { detail: expect.stringContaining('candidate_id') } })
+    const unique = { resolution: 'give', key: meeting.key } as const
+    expect(h.db.resolveConflict(D, id, { ...unique, candidate_id: 'cc-obsolete' })).toMatchObject({
+      status: 409, body: { errors: [{ location: 'reason', message: 'party_gone', value: 'party_gone' }] },
+    })
+    expect(h.db.resolveConflict(D, id, unique)).toMatchObject({ status: 200, body: { entries: [{ description: meeting.label }] } })
   })
 
   it('splitting evenly gives each candidate half, as one undo step', async () => {
@@ -505,28 +524,28 @@ describe('gaps and conflicts (WP L)', () => {
   it('a resolution on an approved day is refused with 423 and records no step', async () => {
     const c = createDayCommands(qc, D)
     h.db.approve(D, h.db.getDay(D).entries_hash!)
-    expect(await c.resolveConflict(multitasking().id, 'give', { key: multitasking().candidates[1].key })).toBe(false)
+    expect(await c.resolveConflict(multitasking().id, 'give', { candidate_id: multitasking().candidates[1].candidate_id })).toBe(false)
     expect(undoStore.get().undo).toEqual([])
     expect(h.toasts.at(-1)?.message).toMatch(/approved/)
   })
 
   it('a conflict already resolved (409 conflict_gone) refetches without dropping the queue', async () => {
     const c = createDayCommands(qc, D)
-    const key = multitasking().candidates[0].key
+    const candidate_id = multitasking().candidates[0].candidate_id
     h.hold = true
-    const gone = c.resolveConflict('c-gone', 'give', { key })
+    const gone = c.resolveConflict('c-gone', 'give', { candidate_id })
     const move = c.move([E], HOUR, 'moved') // queued behind it, unrelated
     await drain(Promise.all([gone, move]))
     expect(await gone).toBe(false)
-    expect(h.toasts.map((t) => t.message)).toContain('That conflict was already resolved. Showing the latest version.')
+    expect(h.toasts.map((t) => t.message)).toContain('This conflict changed; here is the latest')
     expect(h.toasts.some((t) => /another window/.test(t.message))).toBe(false)
     expect(server()).toMatchObject({ start: '2026-11-02T20:00:00Z' }) // the move still ran
   })
 
   it('a party that is gone (409 party_gone) is treated the same way', async () => {
     const c = createDayCommands(qc, D)
-    expect(await c.resolveConflict(multitasking().id, 'give', { key: { project_id: 'prj-nope', billable: false } })).toBe(false)
-    expect(h.toasts.at(-1)?.message).toBe('That conflict was already resolved. Showing the latest version.')
+    expect(await c.resolveConflict(multitasking().id, 'give', { candidate_id: 'cc-stale' })).toBe(false)
+    expect(h.toasts.at(-1)?.message).toBe('This conflict changed; here is the latest')
     expect(undoStore.get().undo).toEqual([])
   })
 
@@ -950,12 +969,12 @@ describe('timeouts and failures, second review of #36', () => {
   })
 
   it('DUPLICATE_STALE only for a failure of an edit on the copied entry (not another entry, not a settled conflict)', async () => {
-    const key = h.db.getDay(D).conflicts.find((x) => x.kind === 'multitasking')!.candidates[0].key
+    const candidate_id = h.db.getDay(D).conflicts.find((x) => x.kind === 'multitasking')!.candidates[0].candidate_id
     const other = (h.db.createEntry({ start: '2026-11-02T15:00:00Z', end: '2026-11-02T16:00:00Z' }).body as CommandResult).entries[0]
     qc.setQueryData(dayQueryKey(D), h.db.getDay(D))
     const c = createDayCommands(qc, D)
     h.hold = true
-    const gone = c.resolveConflict('c-gone', 'give', { key }) // 409 conflict_gone: info, not a failure of E
+    const gone = c.resolveConflict('c-gone', 'give', { candidate_id }) // 409 conflict_gone: info, not a failure of E
     const bad = c.move([other.id], 14.5 * HOUR, 'moved') // another entry, 23:30–00:30 CST: crosses midnight, 422
     const mv = c.move([E], HOUR, 'moved') // E, succeeds
     const d = c.duplicate(E) // copies E as shown: 14:00–15:00 CST

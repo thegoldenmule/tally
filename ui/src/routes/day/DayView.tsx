@@ -142,7 +142,7 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
     keyRef.current = onGlobalKey
   })
 
-  if (dayQ.isError) {
+  if (dayQ.isError && !day) {
     const problem = problemOf(dayQ.error)
     return (
       <div role="alert" className="p-6">
@@ -166,10 +166,9 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
   }
   const readOnly = day.status === 'approved'
   const grid = gridOverride ?? day.settings.grid_minutes
-  // What the day shows may be about to change (edits in flight, a refetch running): approving
-  // would send an entries_hash that may already be stale, and a conflict action could act on a
-  // conflict that is gone. Both wait.
-  const settling = ops.length > 0 || dayQ.isFetching
+  const writing = ops.length > 0
+  // Approving also waits for a fresh entries_hash.
+  const settling = writing || dayQ.isFetching
   const setReview = (on: boolean) => {
     onReview?.(on)
     announce(on ? 'Review mode on: only unresolved items are shown.' : 'Review mode off.', 'polite')
@@ -258,7 +257,11 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
         <DaySummaryPanel
           day={day}
           catalog={catalog}
-          conflicts={slots?.conflictsDrawer ?? <ConflictsDrawer day={day} entries={entries} catalog={catalog} commands={commands} readOnly={readOnly} busy={settling} />}
+          conflicts={
+            slots?.conflictsDrawer ?? (
+              <ConflictsDrawer day={day} entries={entries} catalog={catalog} commands={commands} readOnly={readOnly} busy={writing} refreshFailed={dayQ.isRefetchError} />
+            )
+          }
         />
       </div>
       {remembering && (
