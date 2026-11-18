@@ -86,6 +86,10 @@ const conflictItem = (id: string) => drawer().element().querySelector(`[data-con
 
 async function loaded() {
   await expect.element(page.getByTestId('timeline')).toBeVisible()
+  // The catalog loads after the day: until it does, the summary names projects by id
+  // (prj-…), and the longer names that replace them can change its height. Layout
+  // snapshots must start from the loaded page.
+  await vi.waitFor(() => expect(page.getByTestId('day-summary-panel').element().textContent).not.toMatch(/\bprj-/))
 }
 
 async function openGap(start: string) {
