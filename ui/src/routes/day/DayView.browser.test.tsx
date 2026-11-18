@@ -583,6 +583,36 @@ describe('Remember this', () => {
     await vi.waitFor(() => expect((document.activeElement as HTMLElement).dataset.laneId).toBe('timesheet'))
   })
 
+  it('keeps the same activity popover and project choice through a refetch and page scrolling', async () => {
+    const viewport = { width: window.innerWidth, height: window.innerHeight }
+    onTestFinished(async () => {
+      await page.viewport(viewport.width, viewport.height)
+      window.scrollTo(0, 0)
+    })
+    await page.viewport(1400, 550)
+    host.style.minHeight = '1000px'
+    await loaded()
+    window.scrollTo(0, 0)
+    const activity = page.getByTestId('timeline').element().querySelector<HTMLElement>('[data-kind="span"]')!
+    await openBlock(activity.dataset.blockId!)
+    const dialog = popover().element()
+    await userEvent.click(popover().getByTestId('project-picker'))
+    await userEvent.click(page.getByRole('option', { name: 'Acme Web', exact: true }))
+
+    const entry = day().entries.find((e) => e.id === ENTRY)!
+    expect(db.patchEntry(ENTRY, { expected_version: entry.version, description: 'Updated elsewhere' }).status).toBe(200)
+    await act(() => qc.invalidateQueries())
+    act(() => {
+      window.scrollTo(0, 60)
+      window.dispatchEvent(new Event('scroll'))
+    })
+    expect(window.scrollY).toBeGreaterThan(0)
+    await expect.element(popover()).toBeVisible()
+    expect(popover().element()).toBe(dialog)
+    await userEvent.click(popover().getByRole('button', { name: 'Remember this' }))
+    await expect.element(page.getByTestId('remember-target')).toHaveTextContent('Acme Web')
+  })
+
   it('creates a broad directory rule disabled and says why; a leaf folder stays enabled', async () => {
     const bodies: { enabled: boolean; match: { kind: string; value: string } }[] = []
     worker.use(
@@ -689,7 +719,7 @@ describe('block popovers', () => {
     const made = day().entries.find((e) => e.start === '2026-11-02T20:00:00Z')!
     expect(made.project_id).toBeUndefined()
     await userEvent.keyboard('{Enter}')
-    await userEvent.click(page.getByRole('option', { name: 'Internal' }))
+    await userEvent.click(page.getByRole('option', { name: 'Internal meetings', exact: true }))
     await vi.waitFor(() => expect(day().entries.find((e) => e.id === made.id)?.project_id).toBe('prj-internal'))
     // The popover stays, focus in it, until dismissed.
     await expect.element(popover()).toBeVisible()
@@ -807,9 +837,13 @@ describe('layout: the day summary under a full-width timeline', () => {
       await openBlock(`entry:${ENTRY}`)
       at('popover open')
       expect(panelState()).toBe(before)
+      db.latencyMs = 400
       await userEvent.click(popover().getByText('Billable', { exact: true }))
       at('saving')
+      await expect.element(drawer().getByText('Updating…', { exact: true })).toBeVisible()
+      expect(panelState()).toBe(before)
       await vi.waitFor(() => expect(day().entries[0].version).toBeGreaterThan(1))
+      db.latencyMs = 0
       at('saved')
       await userEvent.keyboard('{Escape}')
       await expect.element(popover()).not.toBeInTheDocument()
@@ -844,10 +878,15 @@ describe('layout: the day summary under a full-width timeline', () => {
   })
 
   it('a click on a block opens its details in a popover on the timeline; the panel below stays the day summary, and the page does not scroll', async () => {
+    const viewport = { width: window.innerWidth, height: window.innerHeight }
+    onTestFinished(() => page.viewport(viewport.width, viewport.height))
+    await page.viewport(1400, 900)
     await loaded()
+    window.scrollTo(0, 0)
     const y = window.scrollY
     const before = panelState()
-    await openBlock(`entry:${ENTRY}`)
+    await userEvent.click(page.getByRole('button', { name: /^Acme API · Development, 1:00–2:00\spm/ }))
+    await expect.element(popover()).toBeVisible()
     await expect.element(popover().getByRole('list', { name: 'Evidence' })).toBeInTheDocument()
     expect(popover().element().closest('[data-testid="day-summary-panel"]')).toBeNull()
     expect(panelState()).toBe(before)

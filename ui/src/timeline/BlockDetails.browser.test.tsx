@@ -269,8 +269,7 @@ describe('activity', () => {
   it('shows project, branch, range, active time and mapping, with no turn count', async () => {
     const b = show(firstSpan())
     expectNamedByHeading()
-    expect(heading().textContent).toMatch(/^Activity, acme-api, /)
-    expect(heading().textContent).toMatch(/active$/)
+    await expect.element(page.getByRole('heading', { level: 2 })).toHaveAccessibleName(/^Activity, acme-api, 9:03–9:23\sam, 20 min active$/)
     expect(host.textContent).toContain('feature/ABC-123')
     expect(host.textContent).toContain('Maps to')
     expect(host.textContent).toContain('Acme API · Development')
@@ -351,7 +350,7 @@ describe('meeting', () => {
   it('shows title and range, creates an entry titled after it, and remembers', async () => {
     const m = show(firstMeeting())
     expectNamedByHeading()
-    expect(heading().textContent).toMatch(/^Meeting, Team standup, /)
+    await expect.element(page.getByRole('heading', { level: 2 })).toHaveAccessibleName(/^Meeting, Team standup, 9:30–10:00\sam, 30 min$/)
     await userEvent.click(page.getByRole('button', { name: 'Create entry' }))
     expect(commands.create).toHaveBeenCalledWith(
       { start: m.start, end: m.end },
@@ -373,7 +372,7 @@ describe('gap mark', () => {
   it('shows its kind and range and removes the mark', async () => {
     show(`gapmark:${MARK_ID}`)
     expectNamedByHeading()
-    expect(heading().textContent).toMatch(/^Marked gap, Break, 12:00–12:45 pm/)
+    await expect.element(page.getByRole('heading', { level: 2 })).toHaveAccessibleName(/^Marked gap, Break, 12:00–12:45\spm, 45 min$/)
     await userEvent.click(page.getByRole('button', { name: 'Remove mark' }))
     expect(commands.unmarkGap).toHaveBeenCalledWith(MARK_ID)
     expect(close).toHaveBeenCalled()

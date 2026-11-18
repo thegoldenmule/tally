@@ -1,8 +1,8 @@
-// Use RAC's non-modal positioning so an outside press reaches the timeline. The Dialog contains
-// keyboard focus, and the timeline owns dismissal for presses on its tracks.
+// The overlay contains keyboard focus while outside presses can still reach the timeline.
 import { XIcon } from 'lucide-react'
-import { useEffect, useRef, type ReactNode, type RefObject } from 'react'
-import { Dialog as AriaDialog, Popover } from 'react-aria-components'
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { DismissButton, Overlay, useOverlay, useOverlayPosition } from 'react-aria'
+import { Dialog as AriaDialog } from 'react-aria-components'
 import { Button } from '@/components/ui/button'
 
 /** A box in client (viewport) coordinates. */
@@ -19,7 +19,7 @@ export interface BlockPopoverProps {
   at: ClientBox
   /** The id of the body's heading, which names the dialog and takes focus when it opens. */
   headingId: string
-  /** The popover asks to close: Escape, the close button, a scroll of the page, or a press elsewhere. */
+  /** The popover asks to close on Escape, the close button, or a press elsewhere. */
   onClose: (how: 'dismiss' | 'outside') => void
   /**
    * Whether a pointer press on `el`, outside the popover, closes it. Elements of other
@@ -43,8 +43,22 @@ export function BlockPopover(p: BlockPopoverProps) {
   const anchorRef = useRef<HTMLDivElement>(null)
   const popoverRef = useRef<HTMLDivElement>(null)
   const dialogRef = useRef<HTMLElement>(null)
+  // Position the anchor in the page so it moves with the timeline when the page scrolls.
+  const [anchor] = useState(() => ({ ...p.at, left: p.at.left + window.scrollX, top: p.at.top + window.scrollY }))
+  const dismiss = () => onClose('dismiss')
+  const { overlayProps: dismissalProps } = useOverlay({ isOpen: true, onClose: dismiss }, popoverRef)
+  // Only the timeline scroller dismisses on scroll. Page scrolling can happen when the browser
+  // reveals a focused control or the nested project list changes the page's scroll lock.
+  const { overlayProps: positionProps, placement } = useOverlayPosition({
+    targetRef: anchorRef,
+    overlayRef: popoverRef,
+    isOpen: true,
+    placement: 'bottom',
+    offset: 8,
+    onClose: null,
+  })
 
-  // A press elsewhere on the page closes it (non-modal popovers do not do this themselves).
+  // Dismiss on pointerdown so the same press can interact with the underlying page.
   useEffect(() => {
     const onDown = (e: PointerEvent) => {
       const t = e.target
@@ -68,29 +82,27 @@ export function BlockPopover(p: BlockPopoverProps) {
       headingDone.current = true
       picker.focus({ preventScroll: true })
     } else if (!headingDone.current) {
+      const heading = dlg.querySelector<HTMLElement>(`[id="${CSS.escape(p.headingId)}"]`)
+      if (!heading) return
       headingDone.current = true
-      dlg.querySelector<HTMLElement>(`[id="${CSS.escape(p.headingId)}"]`)?.focus({ preventScroll: true })
+      heading.focus({ preventScroll: true })
     }
   })
 
   return (
-    <>
+    <Overlay>
       <div
         ref={anchorRef}
         aria-hidden
         data-testid="block-popover-anchor"
-        className="pointer-events-none fixed"
-        style={{ left: p.at.left, top: p.at.top, width: p.at.width, height: p.at.height }}
+        className="pointer-events-none absolute"
+        style={anchor}
       />
-      <Popover
+      <div
+        {...dismissalProps}
+        {...positionProps}
         ref={popoverRef}
-        triggerRef={anchorRef}
-        isOpen
-        isNonModal
-        onOpenChange={(open) => !open && p.onClose('dismiss')}
-        // Focus moving to another overlay (the project list, the Remember this dialog) keeps it open.
-        shouldCloseOnInteractOutside={(el) => p.closesOn(el)}
-        placement="bottom"
+        data-placement={placement}
         className="z-50 w-80 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-lg bg-popover p-3 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none"
         data-block-popover
       >
@@ -101,12 +113,13 @@ export function BlockPopover(p: BlockPopoverProps) {
             size="icon-xs"
             aria-label="Close"
             className="absolute -top-1 -right-1"
-            onPress={() => p.onClose('dismiss')}
+            onPress={dismiss}
           >
             <XIcon aria-hidden />
           </Button>
         </AriaDialog>
-      </Popover>
-    </>
+        <DismissButton onDismiss={dismiss} />
+      </div>
+    </Overlay>
   )
 }

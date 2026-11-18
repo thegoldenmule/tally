@@ -354,13 +354,14 @@ export function Timeline(props: TimelineProps) {
   const hoverX = useRef<number | null>(null)
   const onScroll = () => {
     const sc = scrollerRef.current
-    if (!sc || !scrolls || trackPx <= 0) return
-    leftAt.current = timeOfPx(sc.scrollLeft)
-    updateCues(sc.scrollLeft)
-    if (hoverX.current !== null) cursorRef.current = tAt(hoverX.current)
+    if (!sc) return
     // The popover's anchor was the block's place in sight: scrolled away, it closes.
     const open = popRef.current
     if (open?.seen && sc.scrollLeft !== open.scrollLeft) closePopover(true)
+    if (!scrolls || trackPx <= 0) return
+    leftAt.current = timeOfPx(sc.scrollLeft)
+    updateCues(sc.scrollLeft)
+    if (hoverX.current !== null) cursorRef.current = tAt(hoverX.current)
   }
 
   /**
@@ -517,6 +518,9 @@ export function Timeline(props: TimelineProps) {
   const openPopover = useCallback(
     (b: TLBlock, multi: boolean) => {
       if (!props.renderBlockPopover) return
+      // The trigger is already focused. The popover owns focus from this point.
+      pendingFocus.current = null
+      quietFocus.current = null
       setGapPopover(null)
       setMenu(null)
       const next: PopState = {
@@ -548,7 +552,7 @@ export function Timeline(props: TimelineProps) {
   const popBlock = pop ? findBlock(lanes, resolveBlockId(pop.blockId)) ?? findBlock(lanes, pop.blockId) : undefined
 
   /**
-   * Pointer presses and focus moves that close the popover: those on the page, apart from the
+   * Pointer presses that close the popover: those on the page, apart from the
    * tracks (whose own press handler closes it), not those in another overlay's portal (the
    * project list, the Remember this dialog, a toast).
    */
@@ -594,6 +598,7 @@ export function Timeline(props: TimelineProps) {
         return
       }
       focusBlock(popBlock.id, popBlock.laneId)
+      pendingFocus.current = null
       announce('Entry created. Choose its project.', 'polite')
       const next = { ...pop, seen: true, at: anchorBox(popBlock.id), scrollLeft: scrollerRef.current?.scrollLeft ?? 0 }
       popRef.current = next
@@ -1287,9 +1292,6 @@ export function Timeline(props: TimelineProps) {
       case 'create':
         void createFrom(b)
         break
-      case 'details':
-        openPopover(b, false)
-        return
       case 'snap':
         if (!readOnly) void commands.snap(selectedEntryIds.length ? selectedEntryIds : [entryIdOf(b.id)!], gridMinutes, ctx)
         break
@@ -1636,12 +1638,9 @@ export function Timeline(props: TimelineProps) {
               </ContextMenuItem>
             </>
           )}
-          {(menuBlock?.kind === 'meeting' || menuBlock?.kind === 'span') && !menuSel?.on &&
-            (props.renderBlockPopover ? (
-              <ContextMenuItem id="details">Open details</ContextMenuItem>
-            ) : (
-              <ContextMenuItem id="create" isDisabled={readOnly}>Create entry from this</ContextMenuItem>
-            ))}
+          {(menuBlock?.kind === 'meeting' || menuBlock?.kind === 'span') && !menuSel?.on && (
+            <ContextMenuItem id="create" isDisabled={readOnly}>Create entry from this</ContextMenuItem>
+          )}
         </Menu>
       </Popover>
       {gapPopover && !readOnly && props.renderGapPopover && (

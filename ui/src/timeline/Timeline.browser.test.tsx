@@ -1085,7 +1085,7 @@ describe('block popover', () => {
     const at: [number, number] = [(left + right) / 2, midY(entryEl())]
     drag(entryEl(), at, at)
     await expect.element(page.getByRole('dialog')).toBeVisible()
-    const anchor = host.querySelector<HTMLElement>('[data-testid="block-popover-anchor"]')!.getBoundingClientRect()
+    const anchor = document.querySelector<HTMLElement>('[data-testid="block-popover-anchor"]')!.getBoundingClientRect()
     expect(anchor.left).toBeCloseTo(left, 0)
     expect(anchor.right).toBeCloseTo(right, 0)
     expect(anchor.top).toBeCloseTo(r.top, 0)
