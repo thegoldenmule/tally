@@ -21,7 +21,8 @@ func InputsHash(day model.LocalDate, tz *time.Location, in model.Inputs, s model
 	if tz == nil {
 		tz = time.UTC
 	}
-	return inputsHash(day, tz.String(), canonical(in), s)
+	in = canonical(in)
+	return inputsHash(day, tz.String(), in, s, worktreeParents(in))
 }
 
 // hashedSettings is model.Settings as the inputs hash sees it: without
@@ -44,7 +45,7 @@ type hashedSettings struct {
 // version, day, zone, settings (as JSON) and every field of the canonical
 // inputs, as 32 lowercase hex characters. TestHasherCoversInputs fails when
 // a model type gains a field this encoder does not write.
-func inputsHash(day model.LocalDate, tz string, in model.Inputs, s model.Settings) string {
+func inputsHash(day model.LocalDate, tz string, in model.Inputs, s model.Settings, parents map[string]model.Repo) string {
 	w := &hasher{h: sha256.New(), buf: make([]byte, 0, 16<<10)}
 	w.str("tally/inputs/v1")
 	w.int(Version)
@@ -65,8 +66,8 @@ func inputsHash(day model.LocalDate, tz string, in model.Inputs, s model.Setting
 		for _, sg := range t.Segments {
 			w.time(sg.At)
 			w.str(sg.Cwd, sg.RepoID, sg.RepoRoot, sg.Branch)
-			if id, root := model.OwningRepo(sg.RepoID, sg.RepoRoot, sg.Cwd); id != sg.RepoID || root != sg.RepoRoot {
-				w.str("worktree-owner", id, root)
+			if parent, ok := parents[sg.RepoRoot]; ok {
+				w.str("worktree-lane", parent.ID)
 			}
 		}
 		w.strs(t.FilePaths)

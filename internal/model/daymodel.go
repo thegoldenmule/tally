@@ -167,6 +167,8 @@ type ActivityBlock struct {
 	Start    time.Time `json:"start"`
 	End      time.Time `json:"end"`
 	Branch   string    `json:"branch,omitempty"`
+	// CheckoutRoot preserves the recorded path when the block shares its parent repo’s lane.
+	CheckoutRoot string `json:"checkout_root,omitempty"`
 	// Capped is true when max_unattended_turn cut the turn short.
 	Capped bool `json:"capped"`
 	// Weight is the split_even coverage share (1 otherwise).

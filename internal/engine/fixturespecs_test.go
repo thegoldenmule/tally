@@ -74,7 +74,7 @@ func fixtureSpecs() []genSpec {
 	return []genSpec{
 		{
 			name: "agent-worktree", date: "2026-11-03", tz: ct,
-			desc: "A Claude turn in acme-api and a Codex turn in its agent worktree share the parent lane and repo rule. Each keeps its branch, and the parent scan supplies the commit during the Codex turn.",
+			desc: "A Claude turn in acme-api and a Codex turn in its agent worktree share the parent lane and repo rule. The Codex blocks retain their checkout path. The parent’s commit appears as a day marker while the Codex proposal cites its own checkout’s evidence.",
 			events: func(b *builder) {
 				a := b.session("main", apiRoot, false)
 				b.at("15:00:00").start(a, "startup")

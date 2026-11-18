@@ -1,6 +1,5 @@
-// Group engine lanes and commit markers by project folder for the day timeline.
-// The daemon attributes agent worktrees to their parent. These helpers also
-// recognize recorded checkout paths when grouping directory lanes and repo references.
+// Group day evidence by project folder for display. Folded agent turns already carry their
+// parent lane key. Directory lanes and commits can still arrive under separate keys.
 import type { ActivityLane, CommitMarker } from '@/api/types'
 
 /** The repo fields the timeline needs (GET /api/repos). */

@@ -438,6 +438,12 @@ export function ActivityDetails(p: BlockDetailsProps) {
       <Header id={headingId} kind="Activity" title={project} range={formatRange(b.start, b.end, tz)} extra={b.active !== undefined ? `${formatDuration(b.active)} active` : undefined} />
       {agentTime && <p className="text-xs text-muted-foreground tabular-nums" title="The active total counts overlap once and also includes counted time between agent turns.">{agentTime.join(' · ')}</p>}
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+        {!!b.checkoutRoots?.length && (
+          <>
+            <dt className="text-muted-foreground">{b.checkoutRoots.length === 1 ? 'Checkout' : 'Checkouts'}</dt>
+            <dd className="break-all">{b.checkoutRoots.map((root) => <div key={root}>{root}</div>)}</dd>
+          </>
+        )}
         {branches.length > 0 && (
           <>
             <dt className="text-muted-foreground">{branches.length === 1 ? 'Branch' : 'Branches'}</dt>

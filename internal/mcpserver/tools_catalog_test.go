@@ -180,6 +180,39 @@ func TestSuggestRule(t *testing.T) {
 	})
 }
 
+// Stage only the agent checkout's turn. A real parent row makes the shared
+// lane a valid repo rule target. Before discovery the checkout itself is valid.
+func TestSuggestWorktreeRuleCanBeCreated(t *testing.T) {
+	for _, known := range []bool{false, true} {
+		t.Run("known_parent_"+strconv.FormatBool(known), func(t *testing.T) {
+			sc := loadScenario(t, "agent-worktree")
+			sc.Inputs.Rules, sc.Inputs.Commits = nil, nil
+			sc.Inputs.Turns = sc.Inputs.Turns[1:]
+			sc.Inputs.Interactions = sc.Inputs.Interactions[2:]
+			want := sc.Inputs.Turns[0].Segments[0].RepoID
+			if known {
+				sc.Inputs.Repos[0].LastSeen = sc.Inputs.Repos[0].FirstSeen
+				want = sc.Inputs.Repos[0].ID
+			} else {
+				sc.Inputs.Repos = sc.Inputs.Repos[1:]
+			}
+			f := serveScenario(t, sc, func(runtime.Paths) error { return nil }) // no parent hooks
+			cs := session(t, f.server(composetest.Version))
+			dm, err := sc.Want(f.now)
+			if err != nil || len(dm.Proposals) == 0 {
+				t.Fatalf("proposals %v, err %v", dm.Proposals, err)
+			}
+			out := ok[suggestRuleOut](t, cs, "suggest_rule", map[string]any{
+				"date": sc.Date.String(), "suggestion_id": dm.Proposals[0].ID, "project": "ACME-API",
+			})
+			created := ok[ruleWriteOut](t, cs, "create_rule", out.CreateRuleArgs)
+			if created.Rule.Match.Kind != "repo" || created.Rule.Match.Value != want {
+				t.Fatalf("created match %+v, want repo %s", created.Rule.Match, want)
+			}
+		})
+	}
+}
+
 // TestSuggestRuleDir drives suggest_rule on the rules-config day, whose
 // notes session runs outside git (lane dir:/Users/me/notes).
 func TestSuggestRuleDir(t *testing.T) {

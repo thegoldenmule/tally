@@ -5,12 +5,10 @@
 package repos
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"path"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"github.com/thegoldenmule/tally/internal/events"
@@ -129,50 +127,8 @@ func upsert(ctx context.Context, q *db.Queries, id string, at time.Time, set fun
 	return q.UpsertRepo(ctx, db.UpsertRepoParams(r))
 }
 
-// List returns the owning repos for Settings, rule targets and commit scans.
+// List returns every repo as model.Repo.
 func List(ctx context.Context, q db.DBTX) ([]model.Repo, error) {
-	recorded, err := Recorded(ctx, q)
-	if err != nil {
-		return nil, err
-	}
-	owners := make(map[string]model.Repo, len(recorded))
-	for _, r := range recorded {
-		owners[r.ID] = r
-	}
-	for _, checkout := range recorded {
-		id, root := model.OwningRepo(checkout.ID, checkout.Root, "")
-		if id == checkout.ID {
-			continue
-		}
-		delete(owners, checkout.ID)
-		r := owners[id]
-		if r.Root == "" {
-			// A worktree can be discovered before anyone uses the parent.
-			// Only the parent's own ignore toggle applies.
-			r.ID, r.Root, r.Name = id, root, path.Base(root)
-			r.RemoteURL, r.UserEmail = checkout.RemoteURL, checkout.UserEmail
-		}
-		if r.FirstSeen.IsZero() || (!checkout.FirstSeen.IsZero() && checkout.FirstSeen.Before(r.FirstSeen)) {
-			r.FirstSeen = checkout.FirstSeen
-		}
-		if checkout.LastSeen.After(r.LastSeen) {
-			r.LastSeen = checkout.LastSeen
-		}
-		owners[id] = r
-	}
-	out := make([]model.Repo, 0, len(owners))
-	for _, r := range owners {
-		out = append(out, r)
-	}
-	slices.SortFunc(out, func(a, b model.Repo) int {
-		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
-	})
-	return out, nil
-}
-
-// Recorded returns the original checkout rows. Day snapshots retain them for
-// stable inputs hashes and to identify historical commits by checkout id.
-func Recorded(ctx context.Context, q db.DBTX) ([]model.Repo, error) {
 	rows, err := db.New(q).ListRepos(ctx)
 	if err != nil {
 		return nil, err

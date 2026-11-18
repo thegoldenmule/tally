@@ -4,7 +4,7 @@
   "start": "2026-11-03T06:00:00Z",
   "end": "2026-11-04T06:00:00Z",
   "engine_version": 1,
-  "inputs_hash": "e47aaa4a0956b24242a8c713840fe678",
+  "inputs_hash": "6d6619b8a344a62db810c107dd5fb305",
   "status": "open",
   "ready_for_review": false,
   "work_hours": [
@@ -44,6 +44,7 @@
             "start": "2026-11-03T15:29:01Z",
             "end": "2026-11-03T15:51:00Z",
             "branch": "ui/popovers",
+            "checkout_root": "/Users/me/src/acme-api/.claude/worktrees/agent-x",
             "capped": false,
             "weight": 1,
             "key": {
@@ -78,6 +79,7 @@
             "start": "2026-11-03T15:29:01Z",
             "end": "2026-11-03T15:51:00Z",
             "branch": "ui/popovers",
+            "checkout_root": "/Users/me/src/acme-api/.claude/worktrees/agent-x",
             "capped": false,
             "weight": 1,
             "key": {
@@ -131,20 +133,14 @@
         "task_id": "tsk-acme-api-dev",
         "billable": true
       },
-      "description": "acme-api · ui/popovers — Show the branch in popovers",
+      "description": "agent-x · ui/popovers",
       "confidence": "medium",
       "evidence": [
         {
           "kind": "turn",
           "ref": "019ae49b-224e-7bd4-8b2a-103db6a12b60/019a1728-a712-714c-86eb-a578e0ab2490",
           "seconds": 1260,
-          "label": "acme-api · ui/popovers"
-        },
-        {
-          "kind": "commit",
-          "ref": "155bf1679e353a6a0facb26273aad0d700000000",
-          "seconds": 0,
-          "label": "Show the branch in popovers"
+          "label": "agent-x · ui/popovers"
         }
       ],
       "rule_id": "01M3VNBWG0JDRRHVJCEC5C9ZRD",
