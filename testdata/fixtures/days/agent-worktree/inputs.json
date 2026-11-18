@@ -1,0 +1,229 @@
+{
+  "turns": [
+    {
+      "session_id": "b4b3634a-bec6-4b64-a4b9-19d8f00e4db7",
+      "prompt_id": "50082e85-dff7-4fa4-a908-67d0a398790c",
+      "prompt_at": "2026-11-03T15:02:00Z",
+      "ended_at": "2026-11-03T15:15:00Z",
+      "end_kind": "stop",
+      "last_heartbeat_at": "2026-11-03T15:02:00Z",
+      "attended": true,
+      "segments": [
+        {
+          "at": "2026-11-03T15:02:00Z",
+          "cwd": "/Users/me/src/acme-api",
+          "repo_id": "d3bcb7a418f29e5d",
+          "repo_root": "/Users/me/src/acme-api",
+          "branch": "feature/ABC-123"
+        }
+      ],
+      "file_paths": [],
+      "tool_count": 0,
+      "subagent_count": 0,
+      "source": "hook"
+    },
+    {
+      "session_id": "019ae49b-224e-7bd4-8b2a-103db6a12b60",
+      "prompt_id": "019a1728-a712-714c-86eb-a578e0ab2490",
+      "prompt_at": "2026-11-03T15:31:01Z",
+      "ended_at": "2026-11-03T15:48:00Z",
+      "end_kind": "stop",
+      "last_heartbeat_at": "2026-11-03T15:31:01Z",
+      "attended": true,
+      "segments": [
+        {
+          "at": "2026-11-03T15:31:01Z",
+          "cwd": "/Users/me/src/acme-api/.claude/worktrees/agent-x/ui",
+          "repo_id": "587294f70901e13a",
+          "repo_root": "/Users/me/src/acme-api/.claude/worktrees/agent-x",
+          "branch": "ui/popovers"
+        }
+      ],
+      "file_paths": [],
+      "tool_count": 0,
+      "subagent_count": 0,
+      "source": "rollout",
+      "agent": "codex"
+    }
+  ],
+  "interactions": [
+    {
+      "session_id": "b4b3634a-bec6-4b64-a4b9-19d8f00e4db7",
+      "at": "2026-11-03T15:00:00Z",
+      "kind": "session_start",
+      "detail": "startup",
+      "cwd": "/Users/me/src/acme-api",
+      "repo_id": "d3bcb7a418f29e5d"
+    },
+    {
+      "session_id": "b4b3634a-bec6-4b64-a4b9-19d8f00e4db7",
+      "at": "2026-11-03T15:02:00Z",
+      "kind": "prompt",
+      "prompt_id": "50082e85-dff7-4fa4-a908-67d0a398790c",
+      "cwd": "/Users/me/src/acme-api",
+      "repo_id": "d3bcb7a418f29e5d"
+    },
+    {
+      "session_id": "019ae49b-224e-7bd4-8b2a-103db6a12b60",
+      "at": "2026-11-03T15:30:00Z",
+      "kind": "session_start",
+      "detail": "startup",
+      "cwd": "/Users/me/src/acme-api/.claude/worktrees/agent-x/ui",
+      "repo_id": "587294f70901e13a",
+      "agent": "codex"
+    },
+    {
+      "session_id": "019ae49b-224e-7bd4-8b2a-103db6a12b60",
+      "at": "2026-11-03T15:31:01Z",
+      "kind": "prompt",
+      "prompt_id": "019a1728-a712-714c-86eb-a578e0ab2490",
+      "cwd": "/Users/me/src/acme-api/.claude/worktrees/agent-x/ui",
+      "repo_id": "587294f70901e13a",
+      "agent": "codex"
+    }
+  ],
+  "meetings": [],
+  "commits": [
+    {
+      "repo_id": "d3bcb7a418f29e5d",
+      "sha": "155bf1679e353a6a0facb26273aad0d700000000",
+      "author_time": "2026-11-03T15:42:00Z",
+      "committer_time": "2026-11-03T15:42:00Z",
+      "subject": "Show the branch in popovers",
+      "files_changed": [
+        "ui/popover.tsx"
+      ],
+      "author_email": "me@example.com"
+    }
+  ],
+  "suspended": [],
+  "entries": [],
+  "gap_marks": [],
+  "rules": [
+    {
+      "id": "01M3VNBWG0JDRRHVJCEC5C9ZRD",
+      "priority": 100,
+      "enabled": true,
+      "match": {
+        "kind": "repo",
+        "value": "d3bcb7a418f29e5d"
+      },
+      "then": {
+        "project_id": "prj-acme-api",
+        "task_id": "tsk-acme-api-dev"
+      }
+    }
+  ],
+  "catalog": {
+    "clients": [
+      {
+        "id": "cli-acme",
+        "code": "ACME",
+        "name": "Acme Corp",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "cli-internal",
+        "code": "INT",
+        "name": "Internal",
+        "billable_default": false,
+        "external_refs": {},
+        "archived": false
+      }
+    ],
+    "projects": [
+      {
+        "id": "prj-acme-api",
+        "client_id": "cli-acme",
+        "code": "ACME-API",
+        "name": "Acme API",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "prj-acme-web",
+        "client_id": "cli-acme",
+        "code": "ACME-WEB",
+        "name": "Acme Web",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "prj-internal",
+        "client_id": "cli-internal",
+        "code": "INT-MTG",
+        "name": "Internal meetings",
+        "billable_default": false,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "prj-acme-docs",
+        "client_id": "cli-acme",
+        "code": "ACME-DOCS",
+        "name": "Acme Docs",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      }
+    ],
+    "tasks": [
+      {
+        "id": "tsk-acme-api-dev",
+        "project_id": "prj-acme-api",
+        "code": "DEV",
+        "name": "Development",
+        "billable_default": true,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "tsk-internal-standup",
+        "project_id": "prj-internal",
+        "code": "STANDUP",
+        "name": "Stand-ups",
+        "billable_default": false,
+        "external_refs": {},
+        "archived": false
+      },
+      {
+        "id": "tsk-internal-notes",
+        "project_id": "prj-internal",
+        "code": "NOTES",
+        "name": "Notes and planning",
+        "billable_default": false,
+        "external_refs": {},
+        "archived": false
+      }
+    ]
+  },
+  "repos": [
+    {
+      "id": "d3bcb7a418f29e5d",
+      "root": "/Users/me/src/acme-api",
+      "remote_url": "https://example.com/acme/acme-api.git",
+      "name": "acme-api",
+      "user_email": "me@example.com",
+      "first_seen": "2026-11-03T15:00:00Z",
+      "last_seen": "2026-11-03T15:15:00Z",
+      "ignored": false
+    },
+    {
+      "id": "587294f70901e13a",
+      "root": "/Users/me/src/acme-api/.claude/worktrees/agent-x",
+      "remote_url": "https://example.com/acme/agent-x.git",
+      "name": "agent-x",
+      "user_email": "me@example.com",
+      "first_seen": "2026-11-03T15:30:00Z",
+      "last_seen": "2026-11-03T15:48:00Z",
+      "ignored": false
+    }
+  ],
+  "dismissed_proposal_ids": [],
+  "ignored_conflict_ids": [],
+  "status": "open"
+}

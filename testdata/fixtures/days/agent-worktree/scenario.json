@@ -1,0 +1,15 @@
+{
+  "name": "agent-worktree",
+  "description": "A Claude turn in acme-api and a Codex turn in its agent worktree share the parent lane and repo rule. Each keeps its branch, and the parent scan supplies the commit during the Codex turn.",
+  "date": "2026-11-03",
+  "timezone": "America/Chicago",
+  "settings": {
+    "identity": {
+      "emails": [
+        "me@example.com"
+      ]
+    },
+    "timezone": "America/Chicago"
+  },
+  "expected": "golden"
+}

@@ -168,7 +168,7 @@ func (b *Builder) Snapshot(ctx context.Context, date model.LocalDate) (Snapshot,
 	if in.Catalog, err = catalog.Load(ctx, b.DB); err != nil {
 		return Snapshot{}, fmt.Errorf("daymodel: catalog: %w", err)
 	}
-	if in.Repos, err = repos.List(ctx, b.DB); err != nil {
+	if in.Repos, err = repos.Recorded(ctx, b.DB); err != nil {
 		return Snapshot{}, fmt.Errorf("daymodel: repos: %w", err)
 	}
 	nonNil(&in)

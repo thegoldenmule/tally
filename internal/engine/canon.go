@@ -77,6 +77,7 @@ func canonical(in model.Inputs) model.Inputs {
 		c.FilesChanged = sortedSet(c.FilesChanged)
 		out.Commits[i] = c
 	}
+	out.Commits = owningCommits(out.Commits, in.Repos)
 	slices.SortFunc(out.Commits, func(a, b model.Commit) int {
 		return cmp.Or(a.AuthorTime.Compare(b.AuthorTime), cmp.Compare(a.RepoID, b.RepoID), cmp.Compare(a.SHA, b.SHA))
 	})
@@ -124,6 +125,46 @@ func canonical(in model.Inputs) model.Inputs {
 		out.Repos[i] = r
 	}
 	slices.SortFunc(out.Repos, func(a, b model.Repo) int { return cmp.Compare(a.ID, b.ID) })
+	return out
+}
+
+// owningCommits reconciles old scans of agent checkouts. Prefer the parent's
+// observation; when only worktrees saw a SHA, use the lowest recorded repo id.
+func owningCommits(commits []model.Commit, repos []model.Repo) []model.Commit {
+	if len(commits) == 0 {
+		return commits
+	}
+	owners := map[string]string{}
+	for _, r := range repos {
+		if id, _ := model.OwningRepo(r.ID, r.Root, ""); id != r.ID {
+			owners[r.ID] = id
+		}
+	}
+	if len(owners) == 0 {
+		return commits
+	}
+	type key struct{ repo, sha string }
+	preferred := map[key]string{}
+	for _, c := range commits {
+		if id, ok := owners[c.RepoID]; ok {
+			k := key{id, c.SHA}
+			if source, seen := preferred[k]; !seen || (source != id && c.RepoID < source) {
+				preferred[k] = c.RepoID
+			}
+		} else {
+			preferred[key{c.RepoID, c.SHA}] = c.RepoID
+		}
+	}
+	out := commits[:0]
+	for _, c := range commits {
+		if id, ok := owners[c.RepoID]; ok {
+			if preferred[key{id, c.SHA}] != c.RepoID {
+				continue
+			}
+			c.RepoID = id
+		}
+		out = append(out, c)
+	}
 	return out
 }
 

@@ -68,6 +68,7 @@ func (b *Builder) Live(ctx context.Context, r store.Reader) (model.LiveModel, er
 		if x.Attended != nil {
 			ls.Attended = *x.Attended
 		}
+		var checkout string
 		if x.Agent.OrClaude() == model.AgentCodex {
 			if c, ok, err := lastCodex(ctx, r, x.SessionID); err != nil {
 				return out, err
@@ -76,10 +77,7 @@ func (b *Builder) Live(ctx context.Context, r store.Reader) (model.LiveModel, er
 				if c.cwd != "" {
 					ls.Cwd = c.cwd
 				}
-				if c.repoRoot != "" {
-					ls.RepoID = model.RepoIDForRoot(c.repoRoot)
-					ls.RepoName = repoName[ls.RepoID]
-				}
+				checkout = c.repoRoot
 			}
 		} else if h, ok, err := lastHook(ctx, r, x.SessionID); err != nil {
 			return out, err
@@ -88,11 +86,13 @@ func (b *Builder) Live(ctx context.Context, r store.Reader) (model.LiveModel, er
 			if h.Cwd != "" {
 				ls.Cwd = h.Cwd
 			}
-			if h.RepoRoot != "" {
-				ls.RepoID = model.RepoIDForRoot(h.RepoRoot)
-				ls.RepoName = repoName[ls.RepoID]
-			}
+			checkout = h.RepoRoot
 		}
+		ls.RepoID, _ = model.OwningRepo("", checkout, ls.Cwd)
+		if ls.RepoID == "" && checkout != "" {
+			ls.RepoID = model.RepoIDForRoot(checkout)
+		}
+		ls.RepoName = repoName[ls.RepoID]
 		if t, ok := latest[x.SessionID]; ok && (t.EndedAt == nil || t.EndedAt.After(now)) && now.Sub(t.PromptAt) <= capd {
 			ls.CurrentTurn = &model.LiveTurn{PromptID: t.PromptID, StartedAt: t.PromptAt,
 				LastHeartbeatAt: t.LastHeartbeatAt, ToolCount: t.ToolCount}

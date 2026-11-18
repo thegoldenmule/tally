@@ -212,7 +212,10 @@ func (r *run) buildTurns() {
 		ti.segs = segmentsOf(t)
 		ti.maps = make([]*mapping, len(ti.segs))
 		for j := range ti.segs {
-			ti.maps[j] = r.mapActivity(t, &ti.segs[j])
+			seg := &ti.segs[j]
+			checkout := seg.RepoRoot
+			seg.RepoID, seg.RepoRoot = model.OwningRepo(seg.RepoID, checkout, seg.Cwd)
+			ti.maps[j] = r.mapActivity(t, seg, checkout)
 		}
 		bySession[t.SessionID] = append(bySession[t.SessionID], i)
 	}
@@ -248,10 +251,10 @@ type piece struct {
 	m       *mapping
 }
 
-// segmentRuns returns the turn's segments (a synthetic one when it has none).
+// segmentsOf copies the recorded segments for attribution (a synthetic one when it has none).
 func segmentsOf(t *model.Turn) []model.TurnSegment {
 	if len(t.Segments) > 0 {
-		return t.Segments
+		return slices.Clone(t.Segments)
 	}
 	return []model.TurnSegment{{At: t.PromptAt}}
 }

@@ -1,9 +1,6 @@
-// Project lanes: the day timeline shows one lane per repo or folder, with Claude Code worktrees
-// folded into the folder they belong to, instead of one lane per attribution key. The daemon's
-// Claude lanes are keyed by repo id or `dir:<path>` (engine laneOf), so a folder and its worktrees
-// arrive as separate lanes, and commits arrive in a list of their own. These pure helpers say
-// which folder (the group key) a lane or a commit belongs to and what to call it; model.ts merges
-// by the group key. Presentation only: the engine's keys are untouched.
+// Group engine lanes and commit markers by project folder for the day timeline.
+// The daemon attributes agent worktrees to their parent. These helpers also
+// recognize recorded checkout paths when grouping directory lanes and repo references.
 import type { ActivityLane, CommitMarker } from '@/api/types'
 
 /** The repo fields the timeline needs (GET /api/repos). */
