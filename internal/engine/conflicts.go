@@ -27,16 +27,17 @@ func (r *run) addConflict(d conflictDraft) {
 	c.EntryIDs = sortedSet(c.EntryIDs)
 	c.SessionIDs = sortedSet(c.SessionIDs)
 	c.OccurrenceKeys = sortedSet(c.OccurrenceKeys)
-	// Filter after aggregation so fractional claims from the same party add up.
-	c.Candidates = slices.DeleteFunc(c.Candidates, func(p model.ConflictCandidate) bool { return p.Seconds == 0 })
-	if c.Candidates == nil {
-		c.Candidates = []model.ConflictCandidate{}
-	}
 	refs := slices.Concat(d.refs, c.EntryIDs, c.SessionIDs, c.OccurrenceKeys)
 	for _, cand := range c.Candidates {
 		refs = append(refs, "key:"+keyString(cand.Key))
 	}
 	c.ID = ConflictID(c.Kind, c.Start, c.End, refs)
+	// Persisted ignores include every distinct project key, even when its
+	// coverage rounds to zero. Only positive-weight candidates are actionable.
+	c.Candidates = slices.DeleteFunc(c.Candidates, func(p model.ConflictCandidate) bool { return p.Seconds == 0 })
+	if c.Candidates == nil {
+		c.Candidates = []model.ConflictCandidate{}
+	}
 	r.drafts = append(r.drafts, d)
 }
 
