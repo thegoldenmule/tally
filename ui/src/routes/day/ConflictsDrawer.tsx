@@ -43,10 +43,10 @@ export function ConflictsDrawer({ day, entries, catalog, commands, readOnly, bus
   // instead of on <body>.
   const after = (p: Promise<boolean>) => {
     setPending(true)
-    headingRef.current?.focus()
+    headingRef.current?.focus({ preventScroll: true })
     void p.finally(() => {
       setPending(false)
-      headingRef.current?.focus()
+      headingRef.current?.focus({ preventScroll: true })
     })
   }
 
