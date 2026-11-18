@@ -222,6 +222,13 @@ type Totals struct {
 	ByProject       []ProjectTotal `json:"by_project"`
 }
 
+// DaySettings includes the client preference only on days it changed the review.
+// GET /api/settings always returns the full configuration.
+type DaySettings struct {
+	Settings
+	Conflicts ConflictSettings `json:"conflicts,omitzero"`
+}
+
 // DayModel is the engine output for one local day plus the stored state the
 // day view needs (GET /api/days/{date}, PLAN.md §6, §9). Same inputs must give
 // byte-identical JSON.
@@ -253,8 +260,8 @@ type DayModel struct {
 	// DismissedProposalIDs and IgnoredConflictIDs echo Inputs: the engine
 	// leaves those proposals out of Proposals (their time stays a gap) and
 	// those conflicts out of Conflicts. The UI uses them for "undismiss".
-	DismissedProposalIDs []string `json:"dismissed_proposal_ids"`
-	IgnoredConflictIDs   []string `json:"ignored_conflict_ids"`
-	Totals               Totals   `json:"totals"`
-	Settings             Settings `json:"settings" doc:"Settings snapshot the day was computed with"`
+	DismissedProposalIDs []string    `json:"dismissed_proposal_ids"`
+	IgnoredConflictIDs   []string    `json:"ignored_conflict_ids"`
+	Totals               Totals      `json:"totals"`
+	Settings             DaySettings `json:"settings" doc:"Settings snapshot the day was computed with"`
 }

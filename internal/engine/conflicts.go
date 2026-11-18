@@ -164,11 +164,21 @@ func tieDetail(tie []*model.Rule) string {
 
 // buildConflicts raises every conflict of PLAN.md §6.1 step 10, drops the
 // ignored ones and links the rest to proposals.
-func (r *run) buildConflicts() {
+func (r *run) buildConflicts(ordinary *run) {
 	r.drafts = r.drafts[:0]
-	r.multitasking()
+	r.multitasking(ordinary)
 	r.overlaps()
-	r.fragmented()
+	if ordinary == r {
+		r.fragmented()
+	} else {
+		// Settlement splits proposal cells. Keep the original grid's
+		// fragmented cards and link them to the visible proposals below.
+		for _, d := range ordinary.drafts {
+			if d.c.Kind == model.ConflictFragmented {
+				r.drafts = append(r.drafts, d)
+			}
+		}
+	}
 	r.unattended()
 	r.needsProject()
 	r.meetingUnmapped()
@@ -214,11 +224,11 @@ func (r *run) buildConflicts() {
 // with meeting_precedence = conflict, a meeting whose cells were left
 // without a proposal because agent attention overlaps it. The detail
 // names the agents of the sessions involved (Claude, Codex).
-func (r *run) multitasking() {
+func (r *run) multitasking(ordinary *run) {
 	agents := r.sessionAgents()
 	for j := range r.meetings {
 		mi := &r.meetings[j]
-		if !mi.counted || intervals.Empty(mi.inDay) {
+		if !mi.counted || mi.settled || intervals.Empty(mi.inDay) {
 			continue
 		}
 		free := intervals.Subtract([]intervals.Interval{mi.inDay}, r.blocked)
@@ -226,8 +236,10 @@ func (r *run) multitasking() {
 			continue
 		}
 		contested := false
-		if len(r.contested) > 0 {
-			for _, c := range r.cells {
+		// Give and Ignore address the ordinary whole-meeting card. Its
+		// existence uses the original grid even if a neighbour was settled.
+		if len(ordinary.contested) > 0 {
+			for _, c := range ordinary.cells {
 				if c.contested && intervals.Overlaps(c.iv, mi.inDay) {
 					contested = true
 					break

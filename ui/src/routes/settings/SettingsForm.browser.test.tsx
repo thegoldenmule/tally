@@ -11,7 +11,7 @@ import { FIELDS, type SettingsPatch } from './settingsSchema'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const settings: Settings = scenarios['sample:meeting-overlap'].day.settings
+const settings: Settings = scenarios['sample:meeting-overlap'].settings
 let root: Root
 let host: HTMLDivElement
 let onSave: ReturnType<typeof vi.fn<(patch: SettingsPatch) => Promise<SaveFailure | undefined>>>

@@ -1,0 +1,21 @@
+{
+  "id": "01M6GZ60H071R77082JAP46WPK",
+  "occurred_at": "2026-11-03T15:07:00Z",
+  "source": "rollout",
+  "data": {
+    "kind": "turn_started",
+    "thread_id": "019addad-77c3-7e6c-890f-09ba282fdf87",
+    "root_thread_id": "019addad-77c3-7e6c-890f-09ba282fdf87",
+    "turn_id": "019a161d-4b74-752d-8ef4-c0f5216c81df",
+    "at": "2026-11-03T15:07:00Z",
+    "cwd": "/Users/me/src/tern-pilot",
+    "repo_root": "/Users/me/src/tern-pilot",
+    "repo_id": "58eabe78a00ce179",
+    "branch": "main",
+    "originator": "codex-tui",
+    "thread_source": "user",
+    "cli_version": "0.169.0",
+    "trigger": "user",
+    "rollout_path": "/Users/me/.codex/sessions/2026/11/03/rollout-2026-11-03T15-07-00-019addad-77c3-7e6c-890f-09ba282fdf87.jsonl"
+  }
+}

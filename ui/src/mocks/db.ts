@@ -114,7 +114,7 @@ export class MockDb {
   constructor(scenarioName: string = DEFAULT_SCENARIO) {
     this.scenario = scenarios[scenarioName] ?? scenarios[DEFAULT_SCENARIO]
     const day = clone(this.scenario.day)
-    this.settings = clone(day.settings)
+    this.settings = clone(this.scenario.settings)
     this.tz = day.timezone
     this.projects = clone(this.scenario.catalog.projects)
     this.tasks = clone(this.scenario.catalog.tasks)
@@ -165,7 +165,7 @@ export class MockDb {
       timezone: this.tz,
       start: formatInstant(b.start),
       end: formatInstant(b.end),
-      engine_version: 1,
+      engine_version: 2,
       inputs_hash: `mock-${date}`,
       status: 'open',
       ready_for_review: false,

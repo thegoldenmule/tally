@@ -40,7 +40,7 @@ const today: DayModel = { ...scenarios['sample:meeting-overlap'].day, date: toda
 const worker = setupWorker(
   http.get('/api/days/:date', () => HttpResponse.json(today)),
   // "system": today is the browser's date, as the test computes it.
-  http.get('/api/settings', () => HttpResponse.json({ ...today.settings, timezone: 'system' })),
+  http.get('/api/settings', () => HttpResponse.json({ ...scenarios['sample:meeting-overlap'].settings, timezone: 'system' })),
   http.get('/api/weeks/:w', () => {
     weekRequests++
     return HttpResponse.json(week)

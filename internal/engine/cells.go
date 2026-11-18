@@ -45,7 +45,11 @@ type cellInfo struct {
 	winUnits  int64 // the winner's coverage (fraction of the cell: winUnits / (freeLen × fullWeight))
 }
 
+// The original grid is shared by contest detection and the ordinary review.
 func (r *run) buildCells() {
+	if r.cells != nil {
+		return
+	}
 	lines := intervals.DayGridLines(r.day, r.loc, r.grid)
 	r.cells = make([]cellInfo, len(lines))
 	for i, l := range lines {
@@ -170,6 +174,10 @@ type prop struct {
 	units map[int]int64
 }
 
+func (r *run) winnerTouches(key int, s sub) bool {
+	return slices.ContainsFunc(s.contrib, func(ct contrib) bool { return r.items[ct.item].key == key })
+}
+
 // buildProposals merges adjacent winning cell pieces with the same key.
 func (r *run) buildProposals() {
 	var props []*prop
@@ -186,7 +194,7 @@ func (r *run) buildProposals() {
 			// A free piece of a winning cell that the winner does not
 			// touch at all (an entry or gap mark split the cell) would be a
 			// proposal without evidence: leave it out.
-			if !slices.ContainsFunc(s.contrib, func(ct contrib) bool { return r.items[ct.item].key == c.winner }) {
+			if !r.winnerTouches(c.winner, s) {
 				cur = nil
 				continue
 			}
