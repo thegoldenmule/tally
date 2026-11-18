@@ -92,6 +92,12 @@ async function loaded() {
   // them can change its height. Layout snapshots must start from the loaded page.
   await vi.waitFor(() => expect(page.getByTestId('day-summary-panel').element().textContent).not.toMatch(/\bprj-/))
   await vi.waitFor(() => expect(qc.isFetching()).toBe(0))
+  // Task names arrive with their own query: wait until it holds data, not just until nothing
+  // is fetching (a failed first fetch is retried later and would rename candidates mid-test).
+  await vi.waitFor(() => {
+    const tasks = qc.getQueryCache().findAll({ predicate: (q) => JSON.stringify(q.queryKey).includes('/api/tasks') })
+    expect(tasks.length > 0 && tasks.every((q) => q.state.status === 'success' && q.state.data !== undefined)).toBe(true)
+  })
   // Under load the web font can arrive after the first paint and re-wrap the text once.
   await document.fonts.ready
 }
