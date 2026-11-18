@@ -138,6 +138,24 @@ func TestGolden(t *testing.T) {
 	}
 }
 
+func TestGoldenConflictIDs(t *testing.T) {
+	for _, l := range loadScenarios(t) {
+		t.Run(l.sc.Name, func(t *testing.T) {
+			var expected model.DayModel
+			readJSON(t, filepath.Join(l.dir, "expected.json"), &expected)
+			got := Propose(l.sc.Date, l.loc, l.in, l.settings).Conflicts
+			if len(got) != len(expected.Conflicts) {
+				t.Fatalf("got %d conflicts, want %d", len(got), len(expected.Conflicts))
+			}
+			for i, want := range expected.Conflicts {
+				if got[i].ID != want.ID {
+					t.Errorf("conflict %d (%s): got ID %s, want %s", i, want.Kind, got[i].ID, want.ID)
+				}
+			}
+		})
+	}
+}
+
 func firstDiff(a, b []byte) string {
 	al, bl := strings.Split(string(a), "\n"), strings.Split(string(b), "\n")
 	for i := 0; i < len(al) && i < len(bl); i++ {

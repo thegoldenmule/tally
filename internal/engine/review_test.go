@@ -179,17 +179,29 @@ func TestMultitaskingRoundsCoverageAfterGrouping(t *testing.T) {
 	b.Segments[0].Cwd += "/src"
 	c := stopTurn("c", "3", apiRoot, "09:00:00", "09:00:01")
 	c.Segments[0].Branch = "other"
-	in := model.Inputs{Turns: []model.Turn{a, b, c}, Rules: reviewRules(), Meetings: []model.CalendarOccurrence{{
+	d := stopTurn("d", "4", webRoot, "09:00:00", "09:00:01")
+	in := model.Inputs{Turns: []model.Turn{a, b, c, d}, Rules: reviewRules(), Meetings: []model.CalendarOccurrence{{
 		OccurrenceKey: "sync", Start: a.PromptAt, End: at("09:30:00"), Status: model.MeetingConfirmed,
 	}}}
+	// Main hashed all project keys, including d's quarter-second claim.
+	const persistedID = "c-ce0dbcd6ab33cd6a93ca9028a1c1f396"
 	for _, cf := range Propose(reviewDay, time.UTC, in, s).Conflicts {
 		if cf.Kind == model.ConflictMultitasking {
+			if cf.ID != persistedID {
+				t.Errorf("multitasking ID = %s, want %s", cf.ID, persistedID)
+			}
 			if len(cf.Candidates) != 2 {
 				t.Fatalf("expected meeting and merged checkout after rounding: %+v", cf.Candidates)
 			}
 			coding := cf.Candidates[1]
-			if coding.Seconds != 1 || !slices.Equal(coding.Refs, []string{"a/1", "b/2"}) || !slices.Equal(cf.SessionIDs, []string{"a", "b", "c"}) {
+			if coding.Seconds != 1 || !slices.Equal(coding.Refs, []string{"a/1", "b/2"}) || !slices.Equal(cf.SessionIDs, []string{"a", "b", "c", "d"}) {
 				t.Fatalf("lost coverage or provenance: %+v", cf)
+			}
+			in.IgnoredConflictIDs = []string{persistedID}
+			for _, remaining := range Propose(reviewDay, time.UTC, in, s).Conflicts {
+				if remaining.Kind == model.ConflictMultitasking {
+					t.Fatalf("ignored conflict reappeared as %s", remaining.ID)
+				}
 			}
 			return
 		}
