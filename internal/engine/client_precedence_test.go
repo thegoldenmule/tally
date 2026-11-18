@@ -533,4 +533,17 @@ func TestClientPrecedenceLeavesUnrelatedWinningTimeIntact(t *testing.T) {
 	if !reflect.DeepEqual(base.Proposals[2], dm.Proposals[3]) {
 		t.Fatalf("proposal outside the contest changed: %+v, want %+v", dm.Proposals[3], base.Proposals[2])
 	}
+
+	// The other project owns the entire first cell. Keep the ordinary card
+	// when the client has no whole second left beyond that reservation.
+	client.PromptAt, client.Segments[0].At = at("15:13:00"), at("15:13:00")
+	for _, tc := range []struct{ name, end string }{
+		{"fully reserved", "15:14:00"},
+		{"half a second left", "15:15:00.500"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clientEnd = at(tc.end)
+			checkOrdinaryContest(t, in, s)
+		})
+	}
 }
