@@ -53,7 +53,7 @@ export const dayRoute = createRoute({
         key={date}
         date={date}
         review={review}
-        onReview={(on) => void navigate({ to: '/day/$date', params: { date }, search: on ? { review: true } : {}, replace: true })}
+        onReview={(on) => void navigate({ to: '/day/$date', params: { date }, search: on ? { review: true } : {}, replace: true, resetScroll: false })}
       />
     )
   },

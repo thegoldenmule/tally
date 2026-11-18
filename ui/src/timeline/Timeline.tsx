@@ -543,7 +543,7 @@ export function Timeline(props: TimelineProps) {
     if (!id) return
     const el = blockRefs.current.get(id) ?? laneRefs.current.get(id)
     if (el) {
-      el.focus({ preventScroll: pointerInput.current })
+      el.focus({ preventScroll: true })
       pendingFocus.current = null
     }
   })
@@ -577,11 +577,11 @@ export function Timeline(props: TimelineProps) {
     }
   })
 
-  const focusBlock = useCallback((id: string, laneId: string) => {
+  const focusBlock = useCallback((id: string, laneId: string, { preventScroll = pointerInput.current } = {}) => {
     pendingFocus.current = id
     setFocusId(id)
     setLaneMemory((m) => (m[laneId] === id ? m : { ...m, [laneId]: id }))
-    blockRefs.current.get(id)?.focus({ preventScroll: pointerInput.current })
+    blockRefs.current.get(id)?.focus({ preventScroll })
   }, [setFocusId, setLaneMemory])
 
   // The popover's lifecycle. A new entry's popover shows once the entry is on the timeline.
@@ -619,7 +619,7 @@ export function Timeline(props: TimelineProps) {
     if (document.activeElement && document.activeElement !== document.body) return
     const start = parseInstant(rawFocusId.slice(4))
     const next = lanes.find((l) => l.id === 'timesheet')?.blocks.find((b) => b.start === start && b.kind !== 'gap')
-    if (next) focusBlock(next.id, next.laneId)
+    if (next) focusBlock(next.id, next.laneId, { preventScroll: true })
   }, [lanes, rawFocusId, focusBlock])
 
   // A focused new entry (a split's second half, a created or accepted entry) gets its server id
@@ -631,7 +631,7 @@ export function Timeline(props: TimelineProps) {
     const real = resolveId(tmp)
     const b = real !== tmp ? findBlock(lanes, `entry:${real}`) : undefined
     if (!b) return
-    if (!document.activeElement || document.activeElement === document.body) focusBlock(b.id, b.laneId)
+    if (!document.activeElement || document.activeElement === document.body) focusBlock(b.id, b.laneId, { preventScroll: true })
   }, [lanes, rawFocusId, focusBlock])
 
   // Any other focused block that vanished with focus on it (accepted, deleted, merged away, or
@@ -650,7 +650,7 @@ export function Timeline(props: TimelineProps) {
       return
     }
     const near = lane.blocks.reduce((best, b) => (Math.abs(b.start - last.start) < Math.abs(best.start - last.start) ? b : best), lane.blocks[0])
-    focusBlock(near.id, lane.id)
+    focusBlock(near.id, lane.id, { preventScroll: true })
   }, [lanes, focusBlock])
 
   const rect = () =>
