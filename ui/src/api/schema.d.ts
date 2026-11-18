@@ -1052,6 +1052,9 @@ export interface components {
             agent: "claude" | "codex";
             branch?: string;
             capped: boolean;
+            /** @description Recorded repo id when folded into the parent lane */
+            checkout_repo_id?: string;
+            checkout_root?: string;
             /** Format: date-time */
             end: string;
             key: components["schemas"]["ProjectKey"];
@@ -1942,7 +1945,11 @@ export interface components {
             /** @enum {string} */
             kind: "turn" | "meeting" | "commit";
             label: string;
+            /** @description Project assigned by the winning rule */
+            project_id?: string;
             ref: string;
+            /** @description Winning rule for this segment with the tested rule enabled */
+            rule_id?: string;
             /** Format: int64 */
             seconds: number;
             /** Format: date-time */

@@ -20,6 +20,7 @@ export type Project = S['Project']
 export type Task = S['Task']
 export type Client = S['Client']
 export type Rule = S['Rule']
+export type RuleTestResult = S['RuleTestResult']
 export type RuleBody = S['RuleBody']
 export type Settings = Omit<S['SettingsBody'], 'resolved_timezone'>
 export type CommandResult = S['CommandResult']

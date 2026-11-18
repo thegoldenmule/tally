@@ -1,0 +1,19 @@
+{
+  "id": "01M6H0G460TVRVFJ5Y0X2MSR94",
+  "occurred_at": "2026-11-03T15:30:00Z",
+  "source": "rollout",
+  "data": {
+    "kind": "session",
+    "thread_id": "019ae49b-224e-7bd4-8b2a-103db6a12b60",
+    "root_thread_id": "019ae49b-224e-7bd4-8b2a-103db6a12b60",
+    "at": "2026-11-03T15:30:00Z",
+    "cwd": "/Users/me/src/acme-api/.claude/worktrees/agent-x/ui",
+    "repo_root": "/Users/me/src/acme-api/.claude/worktrees/agent-x",
+    "repo_id": "587294f70901e13a",
+    "branch": "ui/popovers",
+    "originator": "codex-tui",
+    "thread_source": "user",
+    "cli_version": "0.169.0",
+    "rollout_path": "/Users/me/.codex/sessions/2026/11/03/rollout-2026-11-03T15-30-00-019ae49b-224e-7bd4-8b2a-103db6a12b60.jsonl"
+  }
+}

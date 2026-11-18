@@ -70,6 +70,8 @@ export interface TLBlock {
   hover: string
   /** A span's turns: every turn that overlaps it, whatever its mapping, in start order. */
   turns?: TLBlock[]
+  /** Recorded roots of turns folded into this span’s repo lane. */
+  checkoutRoots?: string[]
   /**
    * The coding agents behind a turn or span (its turns' `agent`), in display order. A span can hold
    * both when Claude and Codex worked in one project at once.
@@ -297,17 +299,21 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
   // commits as their evidence. Commits in a folder without Claude activity have no lane.
   type Group = { name: string; root?: string; agents: ActivityLane[]; commits: CommitMarker[]; repoRoots: string[] }
   const groups = new Map<string, Group>()
+  const foldedCheckouts = new Map<string, ActivityLane>()
   for (const lane of day.lanes.agents) {
     const key = laneGroupKey(lane)
     let g = groups.get(key)
     if (!g) groups.set(key, (g = { name: laneProjectName(lane), root: laneRoot(lane) ? key : undefined, agents: [], commits: [], repoRoots: [] }))
     g.agents.push(lane)
+    for (const b of lane.blocks) {
+      if (b.checkout_root) foldedCheckouts.set(normPath(b.checkout_root), lane)
+    }
   }
   const repos = cat.repos
   const rootOf = (c: CommitMarker) => commitRepoRoot(c, day.lanes.agents, repos)
   for (const c of day.lanes.commits) {
     // A commit whose repo is unknown (or still loading), or in a folder without Claude activity, is left out.
-    const place = commitPlace(c, day.lanes.agents, repos)
+    const place = commitPlace(c, day.lanes.agents, repos, foldedCheckouts)
     const g = place ? groups.get(place.group) : undefined
     if (!g) continue
     g.commits.push(c)
@@ -333,7 +339,7 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
           const conflictIds = conflictsFor((c) => c.session_ids.includes(b.session_id) && overlaps(iv(c), { start, end }))
           const agent = agentName(b.agent)
           const label = [
-            `${agent} turn in ${where}${b.branch ? ` on ${b.branch}` : ''}`,
+            `${agent} turn in ${b.checkout_root ?? where}${b.branch ? ` on ${b.branch}` : ''}`,
             formatRange(start, end, tz),
             b.capped ? 'capped at the unattended limit' : '',
             `maps to ${keyLabel(b.key, cat)}`,
@@ -651,6 +657,7 @@ function spanBlocks(
     // Commits made during the span; one at the instant two spans meet goes to the earlier.
     const mine = commits.filter((c) => c.start >= start && c.start <= end && !placed.has(c.id))
     for (const c of mine) placed.add(c.id)
+    const checkoutRoots = [...new Set(items.map((b) => (b.ref as ActivityBlock).checkout_root).filter((x): x is string => !!x))]
     const branches = [...new Set(items.map((b) => (b.ref as ActivityBlock).branch).filter((x): x is string => !!x))]
     const capped = items.filter((b) => b.variant === 'capped').length
     const count = plural(items.length, 'turn')
@@ -676,6 +683,7 @@ function spanBlocks(
     const hover = [
       name,
       branches.length ? `${branches.length === 1 ? 'Branch' : 'Branches'}: ${branches.join(', ')}` : '',
+      ...checkoutRoots,
       [range, count, activeText, commitText].filter(Boolean).join(' · '),
       mapsText[0].toUpperCase() + mapsText.slice(1),
     ]
@@ -697,6 +705,7 @@ function spanBlocks(
       ref: longest.ref,
       colour,
       turns: items,
+      checkoutRoots,
       owners,
       commits: mine,
       maps: maps.map((m) => keys.get(m)!),

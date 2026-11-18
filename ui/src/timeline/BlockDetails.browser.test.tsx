@@ -281,6 +281,12 @@ describe('activity', () => {
     expect(host.querySelector('ul[aria-label="Evidence"]')).toBeNull()
   })
 
+  it('shows the recorded paths of folded checkouts', async () => {
+    const roots = ['/src/repo/.claude/worktrees/one', '/src/repo/.claude/worktrees/two']
+    show({ ...firstSpan(), checkoutRoots: roots })
+    for (const root of roots) await expect.element(page.getByText(root, { exact: true })).toBeVisible()
+  })
+
   it('shows recorded time and overlap under the active total for a mixed span', async () => {
     const d = scenarios['sample:claude-codex-mixed-lane'].day
     const span = lanesOf(d).find((lane) => lane.label === 'acme-web')!.blocks[0]

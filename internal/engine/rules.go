@@ -15,7 +15,9 @@ type mapping struct {
 	key    model.ProjectKey
 	ruleID string
 	// root and branch group coding claims after cwd and file rules have matched.
-	root, branch string
+	root, branch             string
+	lane                     string // attribution key, shared by the turn and its attention blocks
+	checkout, checkoutRepoID string // recorded root and repo id when folded into a parent lane
 	// tpl is the matching rule's description_template, if any.
 	tpl string
 	// tie lists the enabled rules that share the highest matching priority
@@ -103,11 +105,22 @@ func globRegexp(g string) string {
 	return b.String()
 }
 
+var windowsVolume = regexp.MustCompile(`^(?:[A-Za-z]:|//[^/]+/[^/]+)`)
+
 func cleanSlash(p string) string {
 	if p == "" {
 		return ""
 	}
-	return filepath.ToSlash(filepath.Clean(p))
+	if filepath.Separator == '\\' || !windowsRoot(p) {
+		return filepath.ToSlash(filepath.Clean(p))
+	}
+	// Replay Windows paths on other hosts without cleaning past the volume root.
+	p = strings.ReplaceAll(p, `\`, "/")
+	volume := windowsVolume.FindString(p)
+	if p == volume {
+		return p
+	}
+	return volume + path.Clean(p[len(volume):])
 }
 
 // atOrBelow reports whether p is dir or inside it (both cleaned, slash-separated).
@@ -139,7 +152,11 @@ func (c *compiledRule) matches(s *subject) bool {
 			return false
 		}
 		root := cleanSlash(s.repoRoot)
+		windowsPaths := windowsRoot(s.repoRoot) || windowsRoot(s.cwd)
 		for _, p := range s.paths {
+			if windowsPaths {
+				p = strings.ReplaceAll(p, `\`, "/") // file paths may be repo-relative
+			}
 			p = cleanSlash(p)
 			if c.globBase {
 				if c.re.MatchString(path.Base(p)) {
@@ -213,10 +230,21 @@ func (r *run) mapActivity(t *model.Turn, seg *model.TurnSegment) *mapping {
 	if m, ok := r.mapCache[ck]; ok {
 		return m
 	}
-	m := r.evaluate(&subject{repoID: seg.RepoID, repoRoot: seg.RepoRoot, cwd: seg.Cwd, branch: seg.Branch, paths: t.FilePaths})
+	sub := subject{repoID: seg.RepoID, repoRoot: seg.RepoRoot, cwd: seg.Cwd, branch: seg.Branch, paths: t.FilePaths}
+	parent, folded := r.parents[seg.RepoRoot]
+	m := r.evaluate(&sub)
+	if folded && m.ruleID == "" && len(m.tie) == 0 {
+		sub.repoID = parent.ID
+		m = r.evaluate(&sub)
+	}
+	m.lane = laneOf(seg)
 	m.root = cleanSlash(seg.RepoRoot)
 	if m.root == "" {
 		m.root = laneOf(seg)
+	}
+	if folded {
+		m.lane, m.root = parent.ID, cleanSlash(parent.Root)
+		m.checkout, m.checkoutRepoID = seg.RepoRoot, seg.RepoID
 	}
 	m.branch = seg.Branch
 	r.mapCache[ck] = m
