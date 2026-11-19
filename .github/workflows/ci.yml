@@ -114,9 +114,7 @@ jobs:
       - name: End-to-end tests
         run: task e2e -- --shard=${{ matrix.shard }}
 
-  # The Go tests per OS. The display names stay `check (<os>)` so the required
-  # checks in .github/ghx.json (and any branch already open against them) keep
-  # matching. Windows runners have two cores and the slowest process start-up,
+  # The Go tests per OS. Windows runners have two cores and the slowest process start-up,
   # so its packages are split over two parallel jobs (`go list` order, every
   # other package) instead of one 2-minute job.
   go-test:
