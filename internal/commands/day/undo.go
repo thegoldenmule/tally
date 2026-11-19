@@ -207,7 +207,8 @@ func (c *tx) entryPlan(id string, cur, from, to *entryState, reason string) (fun
 		return func() error { return nil }, true, nil
 	case !to.Exists:
 		// The action created the entry: undo deletes it (soft).
-		if !cur.Exists || cur.Deleted || !sameFields(cur, from, allFields) {
+		// Accept can create a proposal entry and absorb it in the same action.
+		if !cur.Exists || cur.Deleted != from.Deleted || !sameFields(cur, from, allFields) {
 			return nil, false, nil
 		}
 	case !from.Exists:

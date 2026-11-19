@@ -277,54 +277,58 @@ func (s *Service) Merge(ctx context.Context, ids []string, expected map[string]i
 		if err != nil {
 			return err
 		}
-		survivor := 0
-		start, end := sts[0].Start, sts[0].End
-		for i, st := range sts {
-			if st.Date != sts[0].Date {
-				return invalid("entry_ids", "the entries are on different days")
-			}
-			if st.Start.Before(sts[survivor].Start) {
-				survivor = i
-			}
-			if st.Start.Before(start) {
-				start = st.Start
-			}
-			if st.End.After(end) {
-				end = st.End
-			}
-		}
-		if err := c.lock(sts[0].Date); err != nil {
-			return err
-		}
-		// Entries of one stored date can lie on both sides of a local
-		// midnight after the timezone setting changed; the merged entry must
-		// not cross it (the no-crossing rule of patches and shifts).
-		_, loc, err := c.cfg()
-		if err != nil {
-			return err
-		}
-		if day := intervals.DayBounds(model.DateOf(start.In(loc)), loc); end.After(day.End) {
-			return invalid("entry_ids", "the merged entry would span local midnight in the current time zone; move the entries first")
-		}
-		var absorbed []string
-		for i := range sts {
-			if i != survivor {
-				absorbed = append(absorbed, ids[i])
-			}
-		}
-		if err := c.emitEntry(ids[survivor], sts[survivor], events.EntryMergedV1{AbsorbedIDs: absorbed, Start: start, End: end}); err != nil {
-			return err
-		}
-		for i, st := range sts {
-			if i == survivor {
-				continue
-			}
-			if err := c.emitEntry(ids[i], st, events.EntryDeletedV1{Reason: "merged"}); err != nil {
-				return err
-			}
-		}
-		return nil
+		return c.mergeEntries(ids, sts)
 	})
+}
+
+func (c *tx) mergeEntries(ids []string, sts []*entryState) error {
+	survivor := 0
+	start, end := sts[0].Start, sts[0].End
+	for i, st := range sts {
+		if st.Date != sts[0].Date {
+			return invalid("entry_ids", "the entries are on different days")
+		}
+		if st.Start.Before(sts[survivor].Start) {
+			survivor = i
+		}
+		if st.Start.Before(start) {
+			start = st.Start
+		}
+		if st.End.After(end) {
+			end = st.End
+		}
+	}
+	if err := c.lock(sts[0].Date); err != nil {
+		return err
+	}
+	// Entries of one stored date can lie on both sides of a local
+	// midnight after the timezone setting changed; the merged entry must
+	// not cross it (the no-crossing rule of patches and shifts).
+	_, loc, err := c.cfg()
+	if err != nil {
+		return err
+	}
+	if day := intervals.DayBounds(model.DateOf(start.In(loc)), loc); end.After(day.End) {
+		return invalid("entry_ids", "the merged entry would span local midnight in the current time zone; move the entries first")
+	}
+	var absorbed []string
+	for i := range sts {
+		if i != survivor {
+			absorbed = append(absorbed, ids[i])
+		}
+	}
+	if err := c.emitEntry(ids[survivor], sts[survivor], events.EntryMergedV1{AbsorbedIDs: absorbed, Start: start, End: end}); err != nil {
+		return err
+	}
+	for i, st := range sts {
+		if i == survivor {
+			continue
+		}
+		if err := c.emitEntry(ids[i], st, events.EntryDeletedV1{Reason: "merged"}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // snapWithinDay snaps both edges of an entry to the nearest grid lines,
