@@ -15,7 +15,7 @@ const WT4 = `${TREX}/.claude/worktrees/lmt-4`
 const dirLane = (path: string, blocks: ActivityBlock[] = []): ActivityLane => ({ key: `dir:${path}`, label: path, blocks })
 
 const sample = scenarios['sample:meeting-overlap']
-const catalog: Catalog = { projects: sample.catalog.projects, tasks: sample.catalog.tasks }
+const catalog: Catalog = sample.catalog
 const base: DayModel = sample.day
 const NONE: ProjectKey = { project_id: '', billable: false }
 const turn = (start: string, end: string, session: string, key: ProjectKey = NONE, branch?: string): ActivityBlock => ({
@@ -53,9 +53,9 @@ describe('buildLanes project lanes', () => {
 
   it('has one lane per folder with Claude activity, in first-appearance order, and none for commits alone', () => {
     expect(lanes.map((l) => l.id)).toEqual(['calendar', `project:${TREX}`, 'project:/src/acme-api', 'suggested', 'timesheet'])
-    expect(projects.map((l) => [l.label, l.a11yLabel, l.agents, l.colour])).toEqual([
-      ['trex-pilot', 'Claude activity in trex-pilot', ['claude'], 0],
-      ['acme-api', 'Claude activity in acme-api', ['claude'], 1],
+    expect(projects.map((l) => [l.label, l.a11yLabel, l.agents])).toEqual([
+      ['trex-pilot', 'Claude activity in trex-pilot', ['claude']],
+      ['acme-api', 'Claude activity in acme-api', ['claude']],
     ])
     // acme-web only has a commit that day: no lane, and in no span.
     expect(lanes.flatMap((l) => l.blocks.flatMap((b) => [b, ...(b.commits ?? [])])).some((b) => b.id.includes('ccccccc3'))).toBe(false)
@@ -71,7 +71,7 @@ describe('buildLanes project lanes', () => {
       [`turn:dir:${TREX}:s1:s1-p`, 'turn', `dir:${TREX}`],
       [`turn:dir:${WT4}:s3:s3-p`, 'turn', `dir:${WT4}`],
     ])
-    expect(span.colour).toBe(0)
+    expect(span.clients?.map((c) => c.name)).toEqual(['No client'])
     expect(span.title).toBe('trex-pilot')
     expect(span.label).toMatch(/^Activity in trex-pilot, .*, 2 turns, 50 min active, 1 commit, maps to No project$/)
     expect(span.turns![1].label).toMatch(/^Claude turn in trex-pilot \(worktree lmt-4\), /)
@@ -386,6 +386,23 @@ describe('spans in a project lane', () => {
     // The shared span keeps the keys it is split between; the others carry their one key.
     expect(lane.blocks.map((b) => b.maps?.map((k) => k.project_id))).toEqual([['p1'], ['p1', 'p2'], ['p1']])
     expect(lane.blocks.map((b) => b.id)).toEqual([`span:${T1}`, `span:${T2}:after:${T1}`, `span:${T1}:after:${T2}`])
+  })
+
+  it.each([
+    ['prj-acme-web', ['Acme Corp']],
+    ['prj-internal', ['Acme Corp', 'Internal']],
+  ] as const)('colours a shared span once per client when Acme API overlaps %s', (project, clients) => {
+    const from = at('15:00')
+    const to = at('15:30')
+    const api = { project_id: 'prj-acme-api', billable: true }
+    const other = { project_id: project, billable: true }
+    const lane = laneOf(
+      [turn(from, to, 's1', api), att(from, to, 's1', api, 0.5)],
+      [{ ...turn(from, to, 's2', other), agent: 'codex' }, att(from, to, 's2', other, 0.5)],
+    )
+    expect(lane.blocks).toHaveLength(1)
+    expect(lane.blocks[0].clients?.map((client) => client.name)).toEqual(clients)
+    expect(lane.agentRows?.map((row) => row.intervals[0].clients[0].name)).toEqual(['Acme Corp', clients.at(-1)])
   })
 
   it('splits where a turn changes folder or mapping at a cwd change, with unique turn ids', () => {
@@ -704,7 +721,7 @@ describe('buildLanes agents (Claude and Codex)', () => {
   it('builds Claude and Codex rows from turns in the same repo', () => {
     const day = scenarios['sample:claude-codex-mixed-lane'].day
     const lane = projectLanes(day).find((l) => l.label === 'acme-web')!
-    expect(lane.agentRows).toEqual([
+    expect(lane.agentRows).toMatchObject([
       { agent: 'claude', intervals: [{ start: parseInstant('2026-11-03T15:20:00Z'), end: parseInstant('2026-11-03T15:34:00Z') }] },
       { agent: 'codex', intervals: [
         { start: parseInstant('2026-11-03T15:13:00.3Z'), end: parseInstant('2026-11-03T15:39:00Z') },
@@ -734,7 +751,7 @@ describe('buildLanes agents (Claude and Codex)', () => {
       ]),
       dirLane(WT4, [turn(at('15:10'), at('15:24'), 's3')]),
     ], []))
-    expect(lane.agentRows).toEqual([
+    expect(lane.agentRows).toMatchObject([
       { agent: 'claude', intervals: [interval('15:00', '15:24'), interval('15:28', '15:40')] },
       { agent: 'codex', intervals: [interval('15:05', '15:33')] },
     ])

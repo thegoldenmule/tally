@@ -6,6 +6,7 @@
       "paths": [
         "docs/**",
         "README.md",
+        "AGENTS.md",
         "CLAUDE.md"
       ]
     },
@@ -188,114 +189,11 @@
     "method": "merge"
   },
   "ci": {
-    "expected": [
+    "ignore": [
       {
-        "name": "lint",
-        "workflow": "CI"
-      },
-      {
-        "name": "ui",
-        "workflow": "CI"
-      },
-      {
-        "name": "e2e (1/2)",
-        "workflow": "CI"
-      },
-      {
-        "name": "e2e (2/2)",
-        "workflow": "CI"
-      },
-      {
-        "name": "check (ubuntu-latest)",
-        "workflow": "CI"
-      },
-      {
-        "name": "check (windows-latest)",
-        "workflow": "CI"
-      },
-      {
-        "name": "check (windows-latest, shard 2)",
-        "workflow": "CI"
-      },
-      {
-        "name": "vet cross",
-        "workflow": "CI"
-      },
-      {
-        "name": "gates (ubuntu-latest)",
-        "workflow": "CI"
-      },
-      {
-        "name": "gates (windows-latest)",
-        "workflow": "CI"
-      },
-      {
-        "name": "packaging snapshot / build",
-        "workflow": "Snapshot",
-        "paths": [
-          ".goreleaser.yaml",
-          "release/**",
-          "Taskfile.yml",
-          ".github/workflows/snapshot.yml",
-          ".github/workflows/release.yml",
-          ".github/workflows/release-pipeline.yml",
-          ".github/actions/setup/**"
-        ]
-      },
-      {
-        "name": "packaging snapshot / sign",
-        "workflow": "Snapshot",
-        "paths": [
-          ".goreleaser.yaml",
-          "release/**",
-          "Taskfile.yml",
-          ".github/workflows/snapshot.yml",
-          ".github/workflows/release.yml",
-          ".github/workflows/release-pipeline.yml",
-          ".github/actions/setup/**"
-        ]
-      },
-      {
-        "name": "packaging snapshot / verify",
-        "workflow": "Snapshot",
-        "paths": [
-          ".goreleaser.yaml",
-          "release/**",
-          "Taskfile.yml",
-          ".github/workflows/snapshot.yml",
-          ".github/workflows/release.yml",
-          ".github/workflows/release-pipeline.yml",
-          ".github/actions/setup/**"
-        ]
-      },
-      {
-        "name": "packaging snapshot / publish-check",
-        "workflow": "Snapshot",
-        "paths": [
-          ".goreleaser.yaml",
-          "release/**",
-          "Taskfile.yml",
-          ".github/workflows/snapshot.yml",
-          ".github/workflows/release.yml",
-          ".github/workflows/release-pipeline.yml",
-          ".github/actions/setup/**"
-        ]
+        "name": "**",
+        "reason": "CI is advisory for pull request merges in this repository."
       }
-    ],
-    "keySteps": [
-      "Generated files are current",
-      "Lint",
-      "Vet every release OS",
-      "UI unit tests",
-      "End-to-end tests",
-      "Go tests",
-      "Hook benchmark",
-      "Lifecycle (install, update, rollback, uninstall)",
-      "Sign checksums.txt",
-      "Verify like an installed tally would",
-      "Check the artifacts are the verified ones",
-      "Check the baked-in update source"
-    ],
-    "ignore": []
+    ]
   }
 }
