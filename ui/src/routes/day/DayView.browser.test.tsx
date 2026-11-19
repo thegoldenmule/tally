@@ -1075,6 +1075,22 @@ describe('layout: the day summary under a full-width timeline', () => {
     expect(drawer().element().getBoundingClientRect().top).toBeGreaterThan(page.getByTestId('day-summary-table').element().getBoundingClientRect().bottom)
   })
 
+  it('uses the summary swatches for clients across calendar, code, suggestions and timesheet entries', async () => {
+    await loaded()
+    const legend = page.getByRole('list', { name: 'Client colors' }).element()
+    const swatches = new Map(Array.from(legend.querySelectorAll('li'), (item) =>
+      [item.textContent, getComputedStyle(item.querySelector('span')!).backgroundColor],
+    ))
+    expect([...swatches.keys()]).toEqual(['Acme Corp', 'Internal', 'No client'])
+    expect(new Set(swatches.values()).size).toBe(3)
+    expect(getComputedStyle(block(`entry:${ENTRY}`)!).backgroundColor).toBe(swatches.get('Acme Corp'))
+    expect(getComputedStyle(block('proposal:p-1')!).backgroundColor).toBe(swatches.get('Acme Corp'))
+    expect(getComputedStyle(area().querySelector('[data-kind="span"]')!).backgroundColor).toBe(swatches.get('Acme Corp'))
+    expect(getComputedStyle(block('proposal:p-2')!).backgroundColor).toBe(swatches.get('Internal'))
+    expect(getComputedStyle(area().querySelector('[data-kind="meeting"]')!).backgroundColor).toBe(swatches.get('Internal'))
+    expect(getComputedStyle(block('proposal:p-5')!).backgroundColor).toBe(swatches.get('No client'))
+  })
+
   it('totals the time by project in a footer row', async () => {
     await loaded()
     const table = page.getByTestId('day-summary-table').element() as HTMLTableElement

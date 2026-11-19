@@ -5,19 +5,31 @@
 import { useMemo, type ReactNode } from 'react'
 import type { DayModel } from '@/api/types'
 import { formatDuration } from '@/lib/time'
-import { keyLabel, type Catalog } from '@/timeline/model'
+import { clientFill } from '@/timeline/clientColours'
+import { keyLabel, type Catalog, type TLLane } from '@/timeline/model'
 
 /** Props of {@link DaySummaryPanel}. */
 export interface DaySummaryPanelProps {
   day: DayModel
   catalog: Catalog
+  lanes: TLLane[]
   /** The conflicts drawer, beside the table. */
   conflicts?: ReactNode
 }
 
 /** The day summary panel. */
-export function DaySummaryPanel({ day, catalog, conflicts }: DaySummaryPanelProps) {
+export function DaySummaryPanel({ day, catalog, lanes, conflicts }: DaySummaryPanelProps) {
   const totals = day.totals
+  const legend = useMemo(() => {
+    const used = lanes.flatMap((lane) => [
+      ...lane.chips.map((chip) => chip.client),
+      ...lane.blocks.flatMap((block) => block.clients ?? []),
+      ...lane.underlays.flatMap((band) => band.clients),
+      ...(lane.agentRows ?? []).flatMap((row) => row.intervals.flatMap((band) => band.clients)),
+    ])
+    return [...new Map(used.map((client) => [client.id, client])).values()]
+      .sort((a, b) => Number(!a.id) - Number(!b.id) || a.name.localeCompare(b.name))
+  }, [lanes])
   const rows = useMemo(
     () => totals.by_project.filter((r) => r.entry_seconds || r.proposed_seconds).sort((a, b) => b.entry_seconds - a.entry_seconds),
     [totals.by_project],
@@ -32,7 +44,16 @@ export function DaySummaryPanel({ day, catalog, conflicts }: DaySummaryPanelProp
         <div className="flex min-w-0 flex-col gap-4">
           <div>
             <h2 className="font-heading text-sm font-semibold">Day summary</h2>
-            <p className="text-muted-foreground">Click a block for its details.</p>
+            {legend.length > 0 && (
+              <ul aria-label="Client colors" className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+                {legend.map((client) => (
+                  <li key={client.id} className="flex items-center gap-1.5">
+                    <span aria-hidden className="size-3 shrink-0 rounded-sm border border-foreground/30" style={clientFill([client])} />
+                    {client.name}
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
           <table className="w-full text-left text-xs tabular-nums" data-testid="day-summary-table">
             <caption className="sr-only">Time by project</caption>
