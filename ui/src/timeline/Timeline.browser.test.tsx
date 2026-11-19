@@ -714,12 +714,19 @@ describe('block labels and status indicators', () => {
     render(richDay())
   })
 
-  it('labels only attributed entries with a client name and gives every block an accessible name', () => {
+  it('labels suggestions with a single client and gives every block an accessible name', () => {
     const kinds = new Set(blocks().map((b) => b.dataset.kind))
     expect([...kinds].sort()).toEqual(['entry', 'gap', 'gapmark', 'meeting', 'proposal', 'span'])
+    const labels: Record<string, string> = {
+      [ENTRY]: 'Acme Corp',
+      'proposal:p-1': 'Acme Corp',
+      'proposal:p-2': 'Internal',
+      'proposal:p-3': 'Acme Corp',
+      'proposal:p-4': 'Acme Corp',
+      'proposal:p-5': 'No client',
+    }
     for (const b of blocks()) {
-      const proposal = day.proposals.find((p) => b.dataset.blockId === `proposal:${p.id}`)
-      expect(b.innerText, b.dataset.blockId).toBe(proposal?.description ?? (b.dataset.blockId === ENTRY ? 'Acme Corp' : ''))
+      expect(b.innerText, b.dataset.blockId).toBe(labels[b.dataset.blockId!] ?? '')
       expect(b.getAttribute('aria-label'), b.dataset.blockId).toMatch(/\w/)
       expect(b.getAttribute('aria-roledescription'), b.dataset.blockId).toMatch(/\w/)
     }
