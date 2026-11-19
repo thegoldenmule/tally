@@ -718,7 +718,8 @@ describe('block labels and status indicators', () => {
     const kinds = new Set(blocks().map((b) => b.dataset.kind))
     expect([...kinds].sort()).toEqual(['entry', 'gap', 'gapmark', 'meeting', 'proposal', 'span'])
     for (const b of blocks()) {
-      expect(b.innerText, b.dataset.blockId).toBe(b.dataset.blockId === ENTRY ? 'Acme Corp' : '')
+      const proposal = day.proposals.find((p) => b.dataset.blockId === `proposal:${p.id}`)
+      expect(b.innerText, b.dataset.blockId).toBe(proposal?.description ?? (b.dataset.blockId === ENTRY ? 'Acme Corp' : ''))
       expect(b.getAttribute('aria-label'), b.dataset.blockId).toMatch(/\w/)
       expect(b.getAttribute('aria-roledescription'), b.dataset.blockId).toMatch(/\w/)
     }

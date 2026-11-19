@@ -29,6 +29,7 @@ import {
   union,
   type Interval,
 } from '@/lib/intervals'
+import { acceptedMerges } from '@/timeline/acceptedEntries'
 import { fromWallClock } from '@/lib/time'
 import type { ResolveConflictBodyT } from './bodies'
 import { DEFAULT_SCENARIO, scenarios, type Scenario } from './fixtures'
@@ -497,20 +498,24 @@ export class MockDb {
     const s = this.state(date)
     const ch = this.begin(date)
     ch.accepted = { before: [...s.accepted], after: [...s.accepted, ...chosen.map((p) => p.id)] }
-    for (const p of chosen) {
-      this.putEntry(ch, {
-        id: mockUlid(),
-        version: 1,
-        date,
-        start: p.start,
-        end: p.end,
-        project_id: p.key.project_id,
-        task_id: p.key.task_id,
-        billable: p.key.billable,
-        description: p.description,
-        origin: 'proposal',
-      })
-      s.accepted.add(p.id)
+    const fresh = chosen.map((p): Entry => ({
+      id: mockUlid(),
+      version: 1,
+      date,
+      start: p.start,
+      end: p.end,
+      project_id: p.key.project_id,
+      task_id: p.key.task_id,
+      billable: p.key.billable,
+      description: p.description,
+      origin: 'proposal',
+    }))
+    for (const p of chosen) s.accepted.add(p.id)
+    for (const e of fresh) this.putEntry(ch, e)
+    for (const { survivor, absorbed } of acceptedMerges(day, day.entries, fresh)) {
+      const orig = this.find(survivor.id)!.e
+      this.putEntry(ch, { ...survivor, version: orig.version + (orig.description === survivor.description ? 1 : 2) })
+      for (const e of absorbed) this.putEntry(ch, null, e.id)
     }
     return this.commit(ch)
   }

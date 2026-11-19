@@ -63,6 +63,8 @@ func (s *Service) Accept(ctx context.Context, date model.LocalDate, ids []string
 		if len(chosen) == 0 {
 			return invalid("proposal_ids", "%s has no suggestions to accept", date)
 		}
+		pieces := slices.Clone(dm.Entries)
+		accepted := make(map[string]bool, len(chosen))
 		for _, p := range chosen {
 			pdate, err := c.placed(p.Start, p.End)
 			if err != nil {
@@ -80,9 +82,57 @@ func (s *Service) Accept(ctx context.Context, date model.LocalDate, ids []string
 			}); err != nil {
 				return err
 			}
+			pieces = append(pieces, st.entry(id))
+			accepted[id] = true
 		}
-		return nil
+		return c.combineAccepted(date, snap.Zone, pieces, accepted)
 	})
+}
+
+// Only combine runs that this accept touches. Existing splits elsewhere are intentional.
+func (c *tx) combineAccepted(date model.LocalDate, zone *time.Location, pieces []model.Entry, accepted map[string]bool) error {
+	bounds := intervals.DayBounds(date, zone)
+	pieces = slices.DeleteFunc(pieces, func(e model.Entry) bool {
+		return e.Date != date || e.Start.Before(bounds.Start) || e.End.After(bounds.End)
+	})
+	slices.SortStableFunc(pieces, func(a, b model.Entry) int { return a.Start.Compare(b.Start) })
+	for len(pieces) > 0 {
+		n := 1
+		for n < len(pieces) {
+			a, b := pieces[n-1], pieces[n]
+			if !a.End.Equal(b.Start) || a.ProjectID != b.ProjectID || a.TaskID != b.TaskID || a.Billable != b.Billable {
+				break
+			}
+			n++
+		}
+		run := pieces[:n]
+		pieces = pieces[n:]
+		if n < 2 || !slices.ContainsFunc(run, func(e model.Entry) bool { return accepted[e.ID] }) {
+			continue
+		}
+		var ids, notes []string
+		var states []*entryState
+		for _, e := range run {
+			st, err := c.entry(e.ID)
+			if err != nil {
+				return err
+			}
+			ids = append(ids, e.ID)
+			states = append(states, st)
+			if e.Description != "" && !slices.Contains(notes, e.Description) {
+				notes = append(notes, e.Description)
+			}
+		}
+		if err := c.mergeEntries(ids, states); err != nil {
+			return err
+		}
+		if description := strings.Join(notes, "\n"); description != states[0].Description {
+			if err := c.emitEntry(ids[0], states[0], events.EntryUpdatedV1{Description: &description}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Dismiss hides proposals of date (proposal.dismissed).

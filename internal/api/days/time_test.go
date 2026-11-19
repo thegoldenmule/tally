@@ -137,17 +137,11 @@ func TestFallBackCommands(t *testing.T) {
 		t.Fatalf("proposed %ds: %+v", proposed, dm.Proposals)
 	}
 	r = h.cmd(http.MethodPost, "/api/days/"+fall+"/accept", map[string]any{"proposal_ids": pids, "inputs_hash": dm.InputsHash})
-	var accepted int64
-	for _, x := range r.Entries {
-		accepted += seconds(x)
-		if x.Date.String() != fall {
-			t.Errorf("accepted entry on %s", x.Date)
-		}
+	// The adjacent snapped entry joins the meeting, including across the clock change.
+	if len(r.Entries) != 1 || r.Entries[0].Date.String() != fall || !r.Entries[0].Start.Equal(first(0, 30)) || !r.Entries[0].End.Equal(first(2, 30)) {
+		t.Fatalf("combined entry: %+v", r.Entries)
 	}
-	if accepted != proposed {
-		t.Fatalf("accepted %ds, proposed %ds", accepted, proposed)
-	}
-	if got := h.day(fall).Totals.EntrySeconds; got != accepted+3600 {
+	if got := h.day(fall).Totals.EntrySeconds; got != proposed+3600 {
 		t.Fatalf("total %d", got)
 	}
 }
