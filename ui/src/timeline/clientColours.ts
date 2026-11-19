@@ -13,13 +13,19 @@ export const noClient: ClientColour = { id: '', name: 'No client', fill: 'var(--
 /** Use the full catalog, including archived clients, so every day uses the same palette. */
 export function clientColours(clients: Client[], projects: Project[]) {
   const byId = new Map<string, ClientColour>()
-  const sorted = [...clients].sort((a, b) => a.id.localeCompare(b.id))
-  sorted.forEach(({ id, name }, index) => {
+  // A standalone project can be the billing identity itself. Give it a palette
+  // slot alongside clients, shared across every item mapped to that project.
+  const sorted = [
+    ...clients.map(({ id, name }) => ({ id, name, kind: 'client' })),
+    ...projects.filter((p) => !p.client_id).map(({ id, name }) => ({ id, name, kind: 'project' })),
+  ].sort((a, b) => a.id.localeCompare(b.id) || a.kind.localeCompare(b.kind))
+  sorted.forEach(({ kind, id, name }, index) => {
     // Golden-angle spacing keeps successive clients distinct as the catalog grows.
     const hue = (200 + index * 137.508) % 360
-    byId.set(id, { id, name, fill: `oklch(var(--client-lightness) 0.12 ${hue})` })
+    const key = `${kind}:${id}`
+    byId.set(key, { id: key, name, fill: `oklch(var(--client-lightness) 0.12 ${hue})` })
   })
-  const byProject = new Map(projects.map((p) => [p.id, byId.get(p.client_id ?? '')]))
+  const byProject = new Map(projects.map((p) => [p.id, byId.get(p.client_id ? `client:${p.client_id}` : `project:${p.id}`)]))
   return (key?: Pick<ProjectKey, 'project_id'>) => byProject.get(key?.project_id ?? '') ?? noClient
 }
 
