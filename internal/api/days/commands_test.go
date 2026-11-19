@@ -322,6 +322,39 @@ func TestAcceptUndoRedo(t *testing.T) {
 	}
 }
 
+func TestAcceptBridgesMatchingEntriesAndUndoesAsOneAction(t *testing.T) {
+	h := newHarness(t)
+	h.meeting("bridge", at(tue, 10, 0), at(tue, 11, 0))
+	left := h.create(at(tue, 9, 0), at(tue, 10, 0), map[string]any{"description": "Earlier note"})
+	right := h.create(at(tue, 11, 0), at(tue, 12, 0), map[string]any{"description": "Later note"})
+	other := h.create(at(tue, 12, 0), at(tue, 13, 0), map[string]any{"billable": true})
+	day := h.day(tue)
+	if len(day.Proposals) != 1 {
+		t.Fatalf("expected one suggestion: %+v", day.Proposals)
+	}
+	p := day.Proposals[0]
+	acc := h.cmd(http.MethodPost, "/api/days/"+tue+"/accept", map[string]any{"proposal_ids": []string{p.ID}, "inputs_hash": day.InputsHash})
+	check := func() {
+		t.Helper()
+		entries := h.entriesOf(tue)
+		got := entries[left.ID]
+		if len(entries) != 2 || got.Start != left.Start || got.End != right.End || got.Description != "Earlier note\n"+p.Description+"\nLater note" || entries[other.ID] != other {
+			t.Fatalf("combined timesheet: %+v", entries)
+		}
+	}
+	check()
+	if len(acc.Entries) != 1 || acc.Entries[0].ID != left.ID || !slices.Contains(acc.DeletedEntryIDs, right.ID) {
+		t.Fatalf("command result: %+v", acc)
+	}
+	h.undo(acc.CorrelationID)
+	es := h.entriesOf(tue)
+	if len(es) != 3 || es[left.ID].End != left.End || es[left.ID].Description != left.Description || es[right.ID].Description != right.Description || len(h.day(tue).Proposals) != 1 {
+		t.Fatalf("undo accept: %+v", es)
+	}
+	h.redo(acc.CorrelationID)
+	check()
+}
+
 func TestDismissIgnoreAndGaps(t *testing.T) {
 	h := newHarness(t)
 	h.meeting("m1", at(tue, 10, 0), at(tue, 11, 0))

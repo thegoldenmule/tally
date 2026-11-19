@@ -39,6 +39,7 @@ import type { CommandResult, CreateEntryBody, DayModel, Entry, ErrorModel, GapMa
 import { formatInstant, parseInstant, type Instant, type Interval } from '@/lib/intervals'
 import { toast } from '@/lib/toast'
 import { duplicateRange, entryInterval, mergeEntries, shiftEntries, snapEntries, splitEntry, withRange, type SnapContext } from './entryOps'
+import { acceptedMerges, compareInstants, sameBillingKey } from './acceptedEntries'
 import { applyOps, bindTempId, hiddenProposals, newTempId, overlayStore, resolveId, type PendingOp } from './overlay'
 import { recordStep, settleStep, takeRedo, takeUndo, undoStore, useUndoState } from './undoStack'
 
@@ -433,22 +434,13 @@ function notSaved(message: string) {
 /** Why a duplicate was not made: an edit it copied (shown, still pending) failed. */
 export const DUPLICATE_STALE = 'Not duplicated: an earlier edit to that entry failed, so the copy would not match it.'
 
-/**
- * Pairs the local (temporary) entries of an accept with the entries the server created, each one
- * used once: same range and the same project, task and billable flag. Exported for tests.
- */
-export function matchCreated(locals: readonly Entry[], created: readonly Entry[]): [string, string][] {
-  const same = (a: Entry, b: Entry) =>
-    parseInstant(a.start) === parseInstant(b.start) &&
-    parseInstant(a.end) === parseInstant(b.end) &&
-    (a.project_id ?? '') === (b.project_id ?? '') &&
-    (a.task_id ?? '') === (b.task_id ?? '') &&
-    a.billable === b.billable
-  const free = [...created]
+/** Bind each pending suggestion to the returned entry that contains it after combining. */
+export function matchCreated(locals: readonly Entry[], entries: readonly Entry[]): [string, string][] {
   const pairs: [string, string][] = []
-  for (const l of locals) {
-    const i = free.findIndex((e) => same(l, e))
-    if (i >= 0) pairs.push([l.id, free.splice(i, 1)[0].id])
+  for (const local of locals) {
+    const match = entries.find((e) => e.date === local.date && sameBillingKey(e, local) &&
+      compareInstants(e.start, local.start) <= 0 && compareInstants(e.end, local.end) >= 0)
+    if (match) pairs.push([local.id, match.id])
   }
   return pairs
 }
@@ -963,12 +955,20 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
       description: p.description,
       origin: 'proposal',
     }))
+    const shown = applyOps(day.entries, overlayStore.get(date), resolveId)
+    const touches = acceptedMerges(day, shown, locals).flatMap(({ survivor, absorbed }) => [survivor.id, ...absorbed.map((e) => e.id)])
     await run({
       op: {
-        apply: (es, r) => [...es, ...locals.filter((l) => r(l.id) === l.id || !es.some((e) => e.id === r(l.id)))],
+        apply: (es, resolve) => {
+          const pending = locals.filter((l) => resolve(l.id) === l.id)
+          const merges = acceptedMerges(day, es, pending)
+          const removed = new Set(merges.flatMap(({ absorbed }) => absorbed.map((e) => e.id)))
+          const survivors = new Map(merges.map(({ survivor }) => [survivor.id, survivor]))
+          return [...es, ...pending].filter((e) => !removed.has(e.id)).map((e) => survivors.get(e.id) ?? e)
+        },
         hideProposals: proposals.map((p) => p.id),
       },
-      touches: [],
+      touches: touches.filter((id) => shown.some((e) => e.id === id)),
       requests: [
         (ctx) => {
           const d = ctx.day()

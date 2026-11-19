@@ -23,7 +23,12 @@ test('every block has a role description and a full label, and only entries disp
     expect(b.role, b.id!).toBe('button')
     expect(b.rd, b.id!).toBeTruthy()
     expect(b.label.length, b.id!).toBeGreaterThan(5)
-    expect(b.text, b.id!).toBe(b.id?.startsWith('entry:') ? 'Acme Corp' : '')
+    if (b.id?.startsWith('proposal:')) {
+      expect(b.text.length).toBeGreaterThan(0)
+      expect(b.label).toContain(b.text)
+    } else {
+      expect(b.text, b.id!).toBe(b.id?.startsWith('entry:') ? 'Acme Corp' : '')
+    }
   }
   await expect(fixtureEntry(page)).toHaveAttribute('aria-roledescription', 'time entry')
   await expect(fixtureEntry(page)).toHaveAttribute('aria-label', 'Acme API · Development, 1:00–2:00 pm, 1 h, billable, “Code review with the team”, Acme Corp')
