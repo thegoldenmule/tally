@@ -6,8 +6,7 @@ name: Snapshot
 # job's checks, so every packaging change exercises build -> sign -> verify
 # -> publish-check without the release key or a tag. It passes no secret.
 # It runs on every push to main and on PRs that touch the packaging inputs.
-# Other PRs get `task vet:cross` in CI instead. Keep these paths in sync with
-# the "packaging snapshot" entries in .github/ghx.json.
+# Other PRs get `task vet:cross` in CI instead.
 
 on:
   push:

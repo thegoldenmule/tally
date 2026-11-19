@@ -2,6 +2,7 @@
 import type {
   ActivityBlock,
   ActivityLane,
+  Client,
   CommitMarker,
   Conflict,
   DayModel,
@@ -17,6 +18,7 @@ import type {
 import { MINUTE, duration, intersect, overlaps, parseDuration, parseInstant, subtract, union, type Instant, type Interval } from '@/lib/intervals'
 import { formatClock, formatDuration, formatRange } from '@/lib/time'
 import { agentName, agentsOf, agentsText, type Agent } from '@/lib/agents'
+import { clientBands, clientColours, clipClientBands, noClient, type ClientBand, type ClientColour } from './clientColours'
 import { joinSpans, mergeSpans } from './geometry'
 import {
   baseName,
@@ -62,7 +64,7 @@ export interface TLBlock {
   start: Instant
   /** Equal to `start` for point markers (commits). */
   end: Instant
-  /** Short name, for announcements and the details below the timeline (blocks show no text). */
+  /** Short name, for announcements and the block details. */
   title: string
   /** Full accessible name, e.g. "Acme API, 9:00–10:15 am, overlaps Team standup". */
   label: string
@@ -110,15 +112,8 @@ export interface TLBlock {
   muted?: boolean
   /** The underlying API object. */
   ref: Entry | Proposal | MeetingBlock | ActivityBlock | CommitMarker | Gap | GapMark
-  /** Colour slot for project lanes (0-based). */
-  colour?: number
-}
-
-/** A non-focusable underlay drawn in a lane (bridged attention). */
-export interface TLUnderlay {
-  start: Instant
-  end: Instant
-  colour?: number
+  /** Client colours for this item. Gaps and gap marks have no client attribution. */
+  clients?: ClientColour[]
 }
 
 /** One lane. */
@@ -137,25 +132,29 @@ export interface TLLane {
   detail?: string
   /** Focusable blocks in time order. */
   blocks: TLBlock[]
-  underlays: TLUnderlay[]
+  underlays: ClientBand[]
   /** All-day meetings, shown as chips in the lane header. */
-  chips: string[]
-  colour?: number
+  chips: { id: string; title: string; client: ClientColour }[]
 }
 
 export interface AgentRow {
   agent: Agent
-  intervals: Interval[]
+  intervals: ClientBand[]
 }
 
 /** The union of each agent's turns, in display order, when both agents have turns. */
 export function agentRowsFor(turns: readonly TLBlock[], agents = agentsOf(turns.flatMap((b) => b.agents ?? []))): AgentRow[] | undefined {
   if (agents.length < 2) return undefined
-  return agents.map((agent) => ({ agent, intervals: union(turns.filter((b) => b.agents?.includes(agent))) }))
+  return agents.map((agent) => ({
+    agent,
+    intervals: clientBands(turns.filter((b) => b.agents?.includes(agent))
+      .map((b) => ({ start: b.start, end: b.end, client: b.clients?.[0] ?? noClient }))),
+  }))
 }
 
 /** Catalog lookups used for labels. */
 export interface Catalog {
+  clients?: Client[]
   projects: Project[]
   tasks: Task[]
   /**
@@ -247,6 +246,7 @@ export function dayCommits(day: DayModel, cat: Catalog): TLBlock[] {
 export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hiddenProposals: ReadonlySet<string>): TLLane[] {
   const tz = day.timezone
   const idle = idleThreshold(day)
+  const clientFor = clientColours(cat.clients ?? [], cat.projects)
   const conflictsFor = (pred: (c: Conflict) => boolean) => day.conflicts.filter(pred).map((c) => c.id)
   const lanes: TLLane[] = []
 
@@ -256,7 +256,7 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
     id: 'calendar',
     kind: 'calendar',
     label: 'Calendar',
-    chips: meetings.filter((m) => m.all_day).map((m) => m.title),
+    chips: meetings.filter((m) => m.all_day).map((m) => ({ id: m.occurrence_key, title: m.title, client: clientFor(m.key) })),
     underlays: [],
     blocks: meetings
       .filter((m) => !m.all_day)
@@ -284,6 +284,7 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
           label,
           hover: `${m.title}\n${formatRange(start, end, tz)}`,
           roleDescription: 'meeting',
+          clients: [clientFor(m.key)],
           key: m.counted ? m.key : undefined,
           conflictIds,
           variant: m.my_rsvp,
@@ -321,10 +322,9 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
     if (root && !g.agents.some((l) => l.key === c.repo_id) && !g.repoRoots.includes(normPath(root))) g.repoRoots.push(normPath(root))
   }
   const labels = disambiguate(new Map([...groups].map(([k, g]) => [k, { name: g.name, root: g.root }])))
-  ;[...groups].forEach(([key, g], i) => {
+  for (const [key, g] of groups) {
     const id = `project:${key}`
     const name = labels.get(key) ?? g.name
-    const colour = i % 6
     const turns: TLBlock[] = g.agents.flatMap((lane) => {
       const worktree = lane.repo_root ?? dirOfKey(lane.key)
       const where = worktree && isWorktree(worktree) ? `${name} (worktree ${baseName(worktree)})` : name
@@ -366,7 +366,7 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
             conflictIds,
             variant: b.capped ? 'capped' : undefined,
             ref: b,
-            colour,
+            clients: [clientFor(b.key)],
           }
         })
     })
@@ -391,7 +391,9 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
       }
     })
     commits.sort(byStart)
-    const spans = spanBlocks(turns, attention, commits, { name, laneId: id, colour, idle }, day.conflicts, cat, tz)
+    const spans = spanBlocks(turns, attention, commits, { name, laneId: id, idle }, clientFor, day.conflicts, cat, tz)
+    const attentionBands = clientBands(attention.map((a) => ({ ...iv(a), client: clientFor(a.key) })))
+    const exposedAttention = subtract(attentionBands, spans).filter((u) => duration(u) >= MINUTE)
     const paths = [...new Set([...g.agents.map((l) => laneRoot(l) ?? l.label), ...g.repoRoots])]
     const laneAgents = agentsOf(turns.flatMap((b) => b.agents ?? []))
     lanes.push({
@@ -402,15 +404,13 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
       agents: laneAgents,
       agentRows: agentRowsFor(turns, laneAgents),
       detail: paths.join('\n'),
-      colour,
       chips: [],
       // Attention the spans do not already cover (they take in the pauses it bridged), as one band
       // per stretch, however many worktrees it came from.
-      underlays: subtract(union(attention.map(iv)), union(spans.map((b) => ({ start: b.start, end: b.end })))).filter((u) => duration(u) >= MINUTE)
-        .map((u) => ({ ...u, colour })),
+      underlays: clipClientBands(attentionBands, exposedAttention),
       blocks: spans,
     })
-  })
+  }
 
   // 3. Suggested
   lanes.push({
@@ -444,6 +444,7 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
           label,
           hover: hoverText(p.description, keyLabel(p.key, cat), formatRange(start, end, tz)),
           roleDescription: 'suggestion',
+          clients: [clientFor(p.key)],
           key: p.key,
           conflictIds,
           variant: p.confidence,
@@ -458,6 +459,8 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
   const entryBlocks: TLBlock[] = entries.map((e) => {
     const start = t(e.start)
     const end = t(e.end)
+    const client = clientFor(e)
+    const projectLabel = entryProjectLabel(e, cat)
     const others = entries.filter((o) => o.id !== e.id && overlaps({ start, end }, iv(o)))
     const overlapsWith = [
       ...counted.filter((m) => overlaps({ start, end }, iv(m))).map((m) => m.title),
@@ -465,13 +468,14 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
     ]
     const conflictIds = conflictsFor((c) => c.entry_ids.includes(e.id))
     const label = [
-      entryProjectLabel(e, cat),
+      projectLabel,
       formatRange(start, end, tz),
       formatDuration(end - start),
       e.billable ? 'billable' : 'non-billable',
       e.description ? `“${e.description}”` : '',
       overlapsWith.length ? `overlaps ${overlapsWith.join(' and ')}` : '',
       conflictText(conflictIds.length),
+      client.id && !projectLabel.split(' · ').includes(client.name) ? client.name : undefined,
     ]
       .filter(Boolean)
       .join(', ')
@@ -481,9 +485,10 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
       kind: 'entry',
       start,
       end,
-      title: entryProjectLabel(e, cat),
+      clients: [client],
+      title: projectLabel,
       label,
-      hover: hoverText(e.description, entryProjectLabel(e, cat), formatRange(start, end, tz)),
+      hover: hoverText(e.description, projectLabel, formatRange(start, end, tz)),
       roleDescription: 'time entry',
       key: { project_id: e.project_id, task_id: e.task_id, billable: e.billable },
       conflictIds,
@@ -544,7 +549,6 @@ const MIXED = 'mixed:'
 interface SpanLane {
   name: string
   laneId: string
-  colour: number
   /** Pauses up to this long (ms) join: the `idle_threshold` setting ({@link idleThreshold}). */
   idle: number
 }
@@ -576,11 +580,12 @@ function spanBlocks(
   attention: ActivityBlock[],
   commits: TLBlock[],
   lane: SpanLane,
+  clientFor: ReturnType<typeof clientColours>,
   conflicts: Conflict[],
   cat: Catalog,
   tz: string,
 ): TLBlock[] {
-  const { name, laneId, colour } = lane
+  const { name, laneId } = lane
   const keys = new Map<string, ProjectKey>()
   const mapping = (k: ProjectKey) => {
     const m = mappingOf(k)
@@ -687,6 +692,7 @@ function spanBlocks(
       [range, count, activeText, commitText].filter(Boolean).join(' · '),
       mapsText[0].toUpperCase() + mapsText.slice(1),
     ]
+    const projectKeys = maps.map((m) => keys.get(m)!)
     return {
       id,
       laneId,
@@ -703,12 +709,12 @@ function spanBlocks(
       conflictIds,
       variant: capped ? 'capped' : undefined,
       ref: longest.ref,
-      colour,
       turns: items,
       checkoutRoots,
       owners,
       commits: mine,
-      maps: maps.map((m) => keys.get(m)!),
+      maps: projectKeys,
+      clients: [...new Set(projectKeys.map(clientFor))],
       active,
       activeIntervals: counted,
       joined: { before, after: r + 1 < runs.length && pieces[runs[r + 1][0]].start === end },

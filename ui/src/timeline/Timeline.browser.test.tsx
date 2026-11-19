@@ -14,12 +14,12 @@ import { toastQueue } from '@/lib/toast'
 import type { DayCommands } from './commands'
 import { emptySelection, selectionReducer, type SelectionState } from './selection'
 import type { Zoom } from './geometry'
-import type { BlockFilter } from './model'
+import { buildLanes, type BlockFilter } from './model'
 import { reviewFilter } from './review'
 import { Timeline, type TimelineProps } from './Timeline'
 
 const day: DayModel = scenarios['sample:meeting-overlap'].day
-const catalog = { projects: scenarios['sample:meeting-overlap'].catalog.projects, tasks: scenarios['sample:meeting-overlap'].catalog.tasks }
+const catalog = scenarios['sample:meeting-overlap'].catalog
 const ENTRY = 'entry:01M6F4DGR04RE2FNA6Z78Y6YCF'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -85,7 +85,7 @@ function render(d: DayModel = shown, g: GridMinutes = grid) {
         day={d}
         entries={d.entries}
         hiddenProposals={new Set()}
-        catalog={catalog}
+        lanes={buildLanes(d, d.entries, catalog, new Set())}
         gridMinutes={grid}
         zoom={zoom}
         now={now}
@@ -430,6 +430,20 @@ describe('agent glyphs (Claude and Codex)', () => {
     expect(host.querySelector('[data-agent-badge]')).toBeNull()
   })
 
+  it('uses the same row treatment for every code lane and a distinct one for calendar', () => {
+    render(mixed)
+    const treatment = (el: Element) => {
+      const style = getComputedStyle(el)
+      return [style.backgroundColor, style.borderBottomStyle, style.borderBottomColor]
+    }
+    const code = treatment(laneOf('acme-web'))
+    expect(treatment(laneOf('acme-api'))).toEqual(code)
+    const calendar = treatment(host.querySelector('[role="group"][data-lane-id="calendar"]')!)
+    expect(calendar[0]).not.toBe(code[0])
+    expect(calendar[1]).toBe('dashed')
+    expect(code[1]).toBe('solid')
+  })
+
   it('gives a lane holding both agents both glyphs and a name with both', () => {
     now = parseInstant('2026-11-03T18:00:00Z')
     render(mixed)
@@ -678,7 +692,7 @@ describe('agent glyphs (Claude and Codex)', () => {
   })
 })
 
-describe('textless blocks', () => {
+describe('block labels and status indicators', () => {
   // The sample day plus an entry that needs a project and a span with a capped turn, so every kind
   // and state of block is on the track: meetings (one not counted), spans, suggestions, entries,
   // a gap mark, gaps and conflicts.
@@ -700,11 +714,11 @@ describe('textless blocks', () => {
     render(richDay())
   })
 
-  it('shows no text on any block, and every block keeps its accessible name', () => {
+  it('labels only attributed entries with a client name and gives every block an accessible name', () => {
     const kinds = new Set(blocks().map((b) => b.dataset.kind))
     expect([...kinds].sort()).toEqual(['entry', 'gap', 'gapmark', 'meeting', 'proposal', 'span'])
     for (const b of blocks()) {
-      expect(b.innerText, b.dataset.blockId).toBe('')
+      expect(b.innerText, b.dataset.blockId).toBe(b.dataset.blockId === ENTRY ? 'Acme Corp' : '')
       expect(b.getAttribute('aria-label'), b.dataset.blockId).toMatch(/\w/)
       expect(b.getAttribute('aria-roledescription'), b.dataset.blockId).toMatch(/\w/)
     }
@@ -757,7 +771,7 @@ describe('textless blocks', () => {
     pointer('pointerdown', el, r.left + r.width / 2, y)
     for (let i = 1; i <= 8; i++) pointer('pointermove', tracks(), r.left + r.width / 2 + ((xOf('2026-11-02T20:30:00Z') - r.left - r.width / 2) * i) / 8, y)
     expect(readout()!.textContent).toBe('2:00–3:00 pm')
-    expect(el.innerText).toBe('')
+    expect(el.innerText).toBe('Acme Corp')
     const rr = readout()!.getBoundingClientRect()
     const er = el.getBoundingClientRect()
     expect(rr.bottom).toBeLessThanOrEqual(er.top)

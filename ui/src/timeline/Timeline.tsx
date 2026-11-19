@@ -9,16 +9,17 @@ import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu'
 import type { DayModel, Entry, Gap, GapMark, GridMinutes, Proposal } from '@/api/types'
-import { intersect, overlaps, parseInstant, type Instant, type Interval } from '@/lib/intervals'
+import { overlaps, parseInstant, type Instant, type Interval } from '@/lib/intervals'
 import { formatClock, formatDuration, formatRange } from '@/lib/time'
 import { agentName, type Agent } from '@/lib/agents'
 import { BlockPopover, type ClientBox } from './BlockPopover'
 import { canAcceptAll, type BaseVersions, type DayCommands } from './commands'
 import { disclosureFocusTarget } from './disclosureFocus'
+import { clientFill, clipClientBands } from './clientColours'
 import { GAP_MARK_ICONS } from './gapMarkIcons'
 import { entryInterval, snapRange, splitPoint, stepMove, stepResize, nextEntry, type SnapContext } from './entryOps'
 import { axisLines, openingScroll, packRows, pct, scrollFor, timeAt, trackWidth, viewWindow, workdayWindow, type Zoom } from './geometry'
-import { buildLanes, entryIdOf, findBlock, proposalIdOf, type AgentRow, type BlockFilter, type Catalog, type TLBlock, type TLLane } from './model'
+import { entryIdOf, findBlock, proposalIdOf, type BlockFilter, type TLBlock, type TLLane } from './model'
 import { beginPress, endPress, updatePress, type Outcome, type Press, type Preview } from './pointer'
 import { resolveId } from './overlay'
 import { selectedOf, type SelectionAction, type SelectionState } from './selection'
@@ -31,7 +32,7 @@ export interface TimelineProps {
   /** Entries with optimistic edits applied. */
   entries: Entry[]
   hiddenProposals: ReadonlySet<string>
-  catalog: Catalog
+  lanes: TLLane[]
   gridMinutes: GridMinutes
   zoom: Zoom
   /** The current instant (drives the now-line). */
@@ -108,6 +109,12 @@ function count(n: number, one: string, many: string): string {
 
 // A project lane holds spans of agent activity (its commits are their evidence, not drawn).
 const LANE_HEIGHT: Record<TLLane['kind'], number> = { calendar: 44, project: 38, suggested: 44, timesheet: 60 }
+const ROW_TREATMENT: Record<TLLane['kind'], string> = {
+  calendar: 'border-dashed border-foreground/30 bg-foreground/[0.07]',
+  project: 'border-solid border-foreground/15 bg-foreground/[0.025]',
+  suggested: 'border-dotted border-foreground/35 bg-foreground/[0.045]',
+  timesheet: 'border-solid border-foreground/40 bg-foreground/[0.09]',
+}
 const AGENT_ROW_STYLE = { height: '0.75rem' }
 const AGENT_ROW_CLASS = 'border-b border-gridline/50'
 
@@ -210,20 +217,19 @@ function isEditKey(e: KeyboardEvent, b: TLBlock | undefined, laneId: string): bo
 
 /** The day timeline. */
 export function Timeline(props: TimelineProps) {
-  const { day, entries, hiddenProposals, catalog, gridMinutes, zoom, now, commands, selection, onSelection, readOnly, filter } = props
+  const { day, entries, hiddenProposals, lanes: allLanes, gridMinutes, zoom, now, commands, selection, onSelection, readOnly, filter } = props
   const tz = day.timezone
   const ctx: SnapContext = useMemo(
     () => ({ tz, gridMinutes, bounds: { start: parseInstant(day.start), end: parseInstant(day.end) } }),
     [tz, gridMinutes, day.start, day.end],
   )
 
-  const allLanes = useMemo(() => buildLanes(day, entries, catalog, hiddenProposals), [day, entries, catalog, hiddenProposals])
   const lanes = useMemo(() => {
     if (!filter) return allLanes
     return allLanes.map((lane) => {
       const blocks = lane.blocks.filter((b) => filter(b, day))
       const agentRows = blocks.length
-        ? lane.agentRows?.map(({ agent, intervals }) => ({ agent, intervals: intersect(intervals, blocks) }))
+        ? lane.agentRows?.map(({ agent, intervals }) => ({ agent, intervals: clipClientBands(intervals, blocks) }))
         : undefined
       return { ...lane, blocks, agentRows }
     })
@@ -1397,7 +1403,7 @@ export function Timeline(props: TimelineProps) {
   }
 
   // The block being moved or resized (by pointer, or grabbed with the keyboard) and its range as it
-  // stands: blocks carry no text, so its times show in a readout above it until the gesture ends.
+  // stands: its times show in a readout above it until the gesture ends.
   // Several entries moving together show their count and the range they span together.
   const moving: { blockId: string; range: Interval; count: number } | undefined = grab
     ? { blockId: grab.blockId, range: grab.range, count: 1 }
@@ -1507,11 +1513,11 @@ export function Timeline(props: TimelineProps) {
                   <div title={lane.detail} data-testid={`lane-header-${lane.id}`} data-section={output ? 'output' : 'evidence'}>
                     <div
                       className={cn(
-                        'relative flex flex-col justify-center border-b pr-2 text-xs',
+                        'relative flex flex-col justify-center border-b border-l-2 pr-2 pl-2 text-xs',
                         output
-                          ? cn('border-l-2 border-l-entry/70 bg-lane pl-2 font-semibold text-foreground', lane.kind === 'suggested' && 'border-t')
+                          ? cn('font-semibold text-foreground', lane.kind === 'suggested' && 'border-t')
                           : 'truncate font-medium text-muted-foreground',
-                        lane.colour !== undefined && `tl-repo-${lane.colour}`,
+                        ROW_TREATMENT[lane.kind],
                       )}
                       style={{ height: laneHeightOf(lane) }}
                     >
@@ -1520,7 +1526,14 @@ export function Timeline(props: TimelineProps) {
                           {lane.agents?.map((a) => <LaneBadge key={a} agent={a} />)}
                           <span className="truncate">{lane.label}</span>
                         </span>
-                        {lane.chips.length > 0 && <span className="truncate font-normal">All day: {lane.chips.join(', ')}</span>}
+                        {lane.chips.length > 0 && (
+                          <span className="flex flex-wrap items-center gap-1 text-[0.625rem] font-normal">
+                            All day
+                            {lane.chips.map(({ id, title, client }) => (
+                              <span key={id} role="img" aria-label={title} title={title} className="size-2.5 rounded-sm border border-foreground/30" style={clientFill([client])} />
+                            ))}
+                          </span>
+                        )}
                         {lane.kind === 'suggested' && <AcceptShown day={day} lane={lane} hidden={hiddenProposals} filtered={!!filter} commands={commands} />}
                       </div>
                       {lane.agentRows && (
@@ -1554,7 +1567,7 @@ export function Timeline(props: TimelineProps) {
                     {lane.agentRows && (
                       <div id={rowsId} hidden={!expanded}>
                         {lane.agentRows.map(({ agent }) => (
-                          <div key={agent} className={cn(AGENT_ROW_CLASS, 'flex items-center pl-5 text-[0.625rem] leading-none text-muted-foreground')} style={AGENT_ROW_STYLE}>
+                          <div key={agent} className={cn(AGENT_ROW_CLASS, ROW_TREATMENT.project, 'flex items-center pl-5 text-[0.625rem] leading-none text-muted-foreground')} style={AGENT_ROW_STYLE}>
                             {agentName(agent)}
                           </div>
                         ))}
@@ -1821,7 +1834,7 @@ interface LaneTrackProps {
   view: Interval
   height: number
   rows: Rows
-  agentRows?: AgentRow[]
+  agentRows?: TLLane['agentRows']
   tabStop?: string
   selected: ReadonlySet<string>
   grabbedId?: string
@@ -1859,23 +1872,22 @@ function LaneTrack(p: LaneTrackProps) {
       className={cn(
         'relative outline-none focus-visible:ring-2 focus-visible:ring-ring',
         !expanded && 'border-b',
-        isOutputLane(lane) && 'bg-lane',
+        ROW_TREATMENT[lane.kind],
         lane.kind === 'suggested' && 'mt-(--tl-section-gap) border-t',
-        lane.colour !== undefined ? `tl-repo-${lane.colour}` : '',
       )}
       style={expanded ? undefined : { height }}
     >
       {/* The main row fills the collapsed track's content box. When expanded, its border separates it from the agent rows. */}
       <div className={cn('relative', expanded && 'border-b')} style={{ height: expanded ? height : '100%' }}>
         {/* Attention outside the spans (they take in the pauses it bridged): a lighter full-height
-            band in the lane colour where the time still counted. */}
+            band in the client colour where the time still counted. */}
         {lane.underlays.map((u, i) => (
           <div
             key={`u${i}`}
             aria-hidden
             data-testid="attention"
-            className="pointer-events-none absolute top-[3px] bottom-[3px] rounded-md bg-[color-mix(in_oklch,var(--repo)_20%,transparent)]"
-            style={{ left: `${pct(u.start, view)}%`, width: `${pct(u.end, view) - pct(u.start, view)}%` }}
+            className="pointer-events-none absolute top-[3px] bottom-[3px] rounded-md opacity-65"
+            style={{ ...clientFill(u.clients), left: `${pct(u.start, view)}%`, width: `${pct(u.end, view) - pct(u.start, view)}%` }}
           />
         ))}
         {lane.blocks.map((b) => (
@@ -1902,13 +1914,13 @@ function LaneTrack(p: LaneTrackProps) {
       </div>
       {p.agentRows?.map(({ agent, intervals }) => (
         <div key={agent} data-no-drag className={cn(AGENT_ROW_CLASS, 'relative')} style={AGENT_ROW_STYLE}>
-          {intervals.map(({ start, end }) => (
+          {intervals.map(({ start, end, clients }) => (
             <div
               key={start}
               aria-hidden
               data-testid="agent-bar"
-              className="pointer-events-none absolute inset-y-0.5 rounded-sm border border-[var(--repo)] bg-[color-mix(in_oklch,var(--repo)_45%,transparent)]"
-              style={{ left: `${pct(start, view)}%`, width: `${pct(end, view) - pct(start, view)}%` }}
+              className="pointer-events-none absolute inset-y-0.5 rounded-sm border border-foreground/30"
+              style={{ ...clientFill(clients), left: `${pct(start, view)}%`, width: `${pct(end, view) - pct(start, view)}%` }}
             />
           ))}
         </div>
@@ -1987,7 +1999,7 @@ function OffscreenCue(p: { side: 'before' | 'after'; count: number; onPress: () 
 }
 
 /**
- * A project lane's header glyph for one agent, tinted with the lane colour: a terminal for Claude,
+ * A project lane's header glyph for one agent: a terminal for Claude,
  * a code square for Codex. Decorative: the lane's accessible name says which agents worked in it.
  */
 function LaneBadge({ agent }: { agent: Agent }) {
@@ -1997,7 +2009,7 @@ function LaneBadge({ agent }: { agent: Agent }) {
       aria-hidden
       data-badge={agent}
       title={`${agentName(agent)} activity`}
-      className="flex size-4 shrink-0 items-center justify-center rounded-sm bg-[color-mix(in_oklch,var(--repo)_22%,transparent)] text-[var(--repo)]"
+      className="flex size-4 shrink-0 items-center justify-center rounded-sm bg-foreground/10 text-foreground/75"
     >
       <Icon className="size-3" strokeWidth={2.25} />
     </span>
@@ -2005,7 +2017,7 @@ function LaneBadge({ agent }: { agent: Agent }) {
 }
 
 /**
- * The times of a block being moved or resized, in a small label above it (blocks carry no text).
+ * The times of a block being moved or resized, in a small label above it.
  * aria-hidden: a keyboard grab announces its range, and the block's name gives it once saved.
  */
 function TimeReadout({ range, count, view, tz }: { range: Interval; count: number; view: Interval; tz: string }) {
@@ -2063,7 +2075,7 @@ interface BlockViewProps {
 }
 
 /**
- * One block on a lane. Blocks carry no text (PLAN.md §8.2): what a block is lives in its accessible
+ * Only timesheet entries display a client name. Each block has an accessible
  * name and hover, and its state shows as shape and icons, never colour alone: a conflict's outline,
  * hatch and warning icon; a capped span's timer icon; an entry that needs a project's dashed border
  * and question mark; a marked gap's kind icon; a meeting that does not count's strike line.
@@ -2101,6 +2113,7 @@ function BlockView(p: BlockViewProps) {
   const ring = 'outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 data-[selected]:ring-2 data-[selected]:ring-primary'
 
   const pos = {
+    ...(b.clients && clientFill(b.clients)),
     left: `${left}%`,
     width: `${width}%`,
     top: `calc(${(row / rows) * 100}% + 3px)`,
@@ -2115,7 +2128,7 @@ function BlockView(p: BlockViewProps) {
 
   const needsProject = b.kind === 'entry' && b.variant === 'needs-project'
   const MarkIcon = b.kind === 'gapmark' ? GAP_MARK_ICONS[b.variant as GapMark['kind']] : undefined
-  // Icons only, decorative: the accessible name says the same in words.
+  // Decorative icons: the accessible name says the same in words.
   const body = (
     <>
       {conflict && <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0 text-conflict" data-testid="conflict-icon" />}
@@ -2132,8 +2145,7 @@ function BlockView(p: BlockViewProps) {
       <div
         {...common}
         className={cn(
-          'group absolute z-10 flex cursor-grab items-center gap-1 overflow-hidden rounded-md bg-entry px-1.5 text-entry-foreground shadow-sm active:cursor-grabbing',
-          needsProject && 'bg-muted-foreground',
+          'group absolute z-10 flex cursor-grab items-center gap-1 overflow-hidden rounded-md px-1.5 text-foreground shadow-sm active:cursor-grabbing',
           p.grabbed && 'ring-2 ring-offset-2 ring-primary',
           p.readOnly && 'cursor-default',
           conflictCls,
@@ -2144,10 +2156,13 @@ function BlockView(p: BlockViewProps) {
         {conflict && <span aria-hidden className="tl-conflict-hatch pointer-events-none absolute inset-0" />}
         {/* Drawn over the block rather than as its border, so the resize edges keep the outer pixels. */}
         {needsProject && (
-          <span aria-hidden data-testid="needs-project-border" className="pointer-events-none absolute inset-0 rounded-md border-2 border-dashed border-entry-foreground/80" />
+          <span aria-hidden data-testid="needs-project-border" className="pointer-events-none absolute inset-0 rounded-md border-2 border-dashed border-foreground/80" />
         )}
         {!p.readOnly && <span data-edge="start" aria-hidden className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize hover:bg-white/30" />}
-        <span className="relative flex min-w-0 items-center gap-1">{body}</span>
+        <span className="pointer-events-none relative flex min-w-0 items-center gap-1">
+          {body}
+          {b.clients?.[0]?.id && <span className="truncate text-xs font-semibold">{b.clients[0].name}</span>}
+        </span>
         {!p.readOnly && <span data-edge="end" aria-hidden className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize hover:bg-white/30" />}
       </div>
     )
@@ -2159,7 +2174,7 @@ function BlockView(p: BlockViewProps) {
       <div
         {...common}
         className={cn(
-          'absolute z-10 flex cursor-grab items-center gap-1 overflow-hidden rounded-md border-2 border-entry/70 bg-entry/10 px-1',
+          'absolute z-10 flex cursor-grab items-center gap-1 overflow-hidden rounded-md border-2 border-foreground/55 px-1',
           border,
           conflictCls,
           ring,
@@ -2189,9 +2204,9 @@ function BlockView(p: BlockViewProps) {
   // instead of the accent edge, so the run reads as one bar.
   const meetingCls =
     b.kind === 'meeting'
-      ? cn('border bg-secondary text-secondary-foreground', b.muted && 'tl-strike border-dashed opacity-50', b.variant === 'tentative' && 'border-dashed')
+      ? cn('border border-foreground/30 text-foreground', b.muted && 'tl-strike border-dashed opacity-50', b.variant === 'tentative' && 'border-dashed')
       : cn(
-          'border-[var(--repo)] bg-[color-mix(in_oklch,var(--repo)_28%,var(--background))] text-foreground',
+          'border-foreground/30 text-foreground',
           b.joined?.before ? 'rounded-l-none border-l' : 'border-l-4',
           b.joined?.after && 'rounded-r-none',
         )
