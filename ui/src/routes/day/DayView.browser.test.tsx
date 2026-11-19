@@ -1091,6 +1091,22 @@ describe('layout: the day summary under a full-width timeline', () => {
     expect(getComputedStyle(block('proposal:p-5')!).backgroundColor).toBe(swatches.get('No client'))
   })
 
+  it('keeps standalone projects distinct when the catalog has no clients', async () => {
+    await loaded()
+    db.clients = []
+    db.projects = db.projects.map((p) => ({ ...p, client_id: undefined }))
+    await act(() => qc.invalidateQueries())
+    const entry = block(`entry:${ENTRY}`)!
+    await vi.waitFor(() => expect(entry.textContent).toBe('Acme API'))
+    const colour = (el: Element) => getComputedStyle(el).backgroundColor
+    const legend = page.getByRole('list', { name: 'Client colors' }).element()
+    const swatches = new Map(Array.from(legend.querySelectorAll('li'), (li) => [li.textContent, colour(li.querySelector('span')!)]))
+    expect(colour(entry)).toBe(swatches.get('Acme API'))
+    expect(colour(block('proposal:p-1')!)).toBe(colour(entry))
+    expect(colour(block('proposal:p-2')!)).toBe(swatches.get('Internal meetings'))
+    expect(new Set([colour(entry), colour(block('proposal:p-2')!), colour(block('proposal:p-5')!)]).size).toBe(3)
+  })
+
   it('totals the time by project in a footer row', async () => {
     await loaded()
     const table = page.getByTestId('day-summary-table').element() as HTMLTableElement
