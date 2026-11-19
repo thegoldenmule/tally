@@ -358,7 +358,7 @@ describe('inputs_hash freshness', () => {
     await drain(Promise.all([a1, a2]))
     expect(calls('/api/days/{date}/accept')).toHaveLength(1)
     expect(h.toasts).toEqual([{ message: 'There are no suggestions to accept.', level: 'warning' }])
-    expect(h.db.getDay(D).entries.filter((e) => e.origin === 'proposal')).toHaveLength(n)
+    expect(h.db.getDay(D).entries.filter((e) => e.origin === 'proposal')).toHaveLength(n - 1)
     expect(undoStore.get().undo).toHaveLength(1)
   })
 
@@ -373,7 +373,7 @@ describe('inputs_hash freshness', () => {
     expect(applyOps([], overlayStore.get(D), resolveId)).toHaveLength(n - 1)
     await drain(Promise.all([d, a]))
     expect(h.toasts).toEqual([])
-    expect(h.db.getDay(D).entries.filter((e) => e.origin === 'proposal')).toHaveLength(n - 1)
+    expect(h.db.getDay(D).entries.filter((e) => e.origin === 'proposal')).toHaveLength(n - 2)
     expect(vi.mocked(announce).mock.calls.map((x) => x[0])).toContain(`${n - 1} suggestions accepted.`)
   })
 
@@ -765,6 +765,22 @@ describe('temporary ids (an action on an entry the server has not confirmed yet)
     expect(h.toasts).toEqual([])
   })
 
+  it('extends a matching neighbor immediately and chains a pending edit on its new version', async () => {
+    const c = createDayCommands(qc, D)
+    const day = h.db.getDay(D)
+    const original = day.entries.find((e) => e.id === E)!
+    const proposal = day.proposals.find((p) => p.start === original.end)!
+    h.hold = true
+    const accept = c.accept([proposal.id])
+    const entries = applyOps(day.entries, overlayStore.get(D), resolveId)
+    expect(entries).toHaveLength(day.entries.length)
+    expect(entries.find((e) => e.id === E)).toMatchObject({ start: original.start, end: proposal.end })
+    const edit = c.patch(E, { description: 'combined work' })
+    await drain(Promise.all([accept, edit]))
+    expect(h.db.getDay(D).entries.find((e) => e.id === E)).toMatchObject({ end: proposal.end, description: 'combined work' })
+    expect(h.toasts).toEqual([])
+  })
+
   it('an edit whose entry is gone is not sent; a toast and an announcement say why', async () => {
     const c = createDayCommands(qc, D)
     expect(h.db.deleteEntry(E, 1).status).toBe(200) // deleted elsewhere ...
@@ -916,6 +932,13 @@ describe('the day cache while commands are in flight (review of #36)', () => {
       ['tmp-a', 'A'],
       ['tmp-b', 'B'],
     ])
+  })
+
+  it('binds successive accepted suggestions to the same combined entry', () => {
+    const original = server()!
+    const middle = '2026-11-02T19:30:00Z'
+    const locals = [{ ...original, id: 'tmp-a', end: middle }, { ...original, id: 'tmp-b', start: middle }]
+    expect(matchCreated(locals, [original])).toEqual([['tmp-a', original.id], ['tmp-b', original.id]])
   })
 
   describe('a request that never answers', () => {
