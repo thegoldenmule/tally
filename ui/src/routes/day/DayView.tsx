@@ -66,7 +66,9 @@ function isTextInput(el: EventTarget | null): boolean {
 /** The day screen. */
 export function DayView({ date, review, onReview, slots }: DayViewProps) {
   const dayQ = $api.useQuery('get', '/api/days/{date}', { params: { path: { date } } })
-  const projectsQ = $api.useQuery('get', '/api/projects')
+  const list = { params: { query: { include_archived: true } } }
+  const clientsQ = $api.useQuery('get', '/api/clients', list)
+  const projectsQ = $api.useQuery('get', '/api/projects', list)
   const tasksQ = $api.useQuery('get', '/api/tasks')
   // Repos put a commit in its project's lane when no Claude lane has the commit's repo id.
   const reposQ = $api.useQuery('get', '/api/repos', undefined, { retry: false })
@@ -87,11 +89,12 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
   const day = dayQ.data
   const catalog: Catalog = useMemo(
     () => ({
+      clients: clientsQ.data ?? [],
       projects: projectsQ.data ?? [],
       tasks: tasksQ.data ?? [],
       repos: Array.isArray(reposQ.data) ? reposQ.data : undefined,
     }),
-    [projectsQ.data, tasksQ.data, reposQ.data],
+    [clientsQ.data, projectsQ.data, tasksQ.data, reposQ.data],
   )
   const entries = useMemo(() => (day ? applyOps(day.entries, ops, resolveId) : []), [day, ops])
   const hidden = useMemo(() => hiddenProposals(ops), [ops])
@@ -209,7 +212,7 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
             day={day}
             entries={entries}
             hiddenProposals={hidden}
-            catalog={catalog}
+            lanes={lanes}
             gridMinutes={grid}
             zoom={zoom}
             now={now}
@@ -255,6 +258,7 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
           />
         </section>
         <DaySummaryPanel
+          lanes={lanes}
           day={day}
           catalog={catalog}
           conflicts={
