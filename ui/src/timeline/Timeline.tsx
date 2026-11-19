@@ -2182,7 +2182,10 @@ function BlockView(p: BlockViewProps) {
         style={pos}
       >
         {conflict && <span aria-hidden className="tl-conflict-hatch pointer-events-none absolute inset-0" />}
-        <span className="relative flex min-w-0 items-center gap-1">{body}</span>
+        <span className="pointer-events-none relative flex min-w-0 items-center gap-1">
+          {body}
+          <span className="truncate text-xs font-medium">{(b.ref as Proposal).description.trim() || b.title}</span>
+        </span>
       </div>
     )
   }
