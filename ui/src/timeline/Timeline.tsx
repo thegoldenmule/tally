@@ -2075,7 +2075,7 @@ interface BlockViewProps {
 }
 
 /**
- * Only timesheet entries display a client name. Each block has an accessible
+ * Suggestions and timesheet entries display the client label. Each block has an accessible
  * name and hover, and its state shows as shape and icons, never colour alone: a conflict's outline,
  * hatch and warning icon; a capped span's timer icon; an entry that needs a project's dashed border
  * and question mark; a marked gap's kind icon; a meeting that does not count's strike line.
@@ -2184,7 +2184,7 @@ function BlockView(p: BlockViewProps) {
         {conflict && <span aria-hidden className="tl-conflict-hatch pointer-events-none absolute inset-0" />}
         <span className="pointer-events-none relative flex min-w-0 items-center gap-1">
           {body}
-          <span className="truncate text-xs font-medium">{(b.ref as Proposal).description.trim() || b.title}</span>
+          <span className="truncate text-xs font-medium">{b.clients?.[0]?.name}</span>
         </span>
       </div>
     )
