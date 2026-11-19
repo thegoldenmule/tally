@@ -7,7 +7,7 @@ test.beforeEach(async ({ page }) => {
   await openDay(page)
 })
 
-test('every block has a role description and a full label, and only entries display their client name', async ({ page }) => {
+test('every block has a role description and a full label, and suggestions and entries display their client label', async ({ page }) => {
   await expect(fixtureEntry(page)).toHaveText('Acme Corp')
   const blocks = await page.locator('[data-block-id]').evaluateAll((els) =>
     els.map((el) => ({
@@ -25,14 +25,14 @@ test('every block has a role description and a full label, and only entries disp
     expect(b.label.length, b.id!).toBeGreaterThan(5)
     if (b.id?.startsWith('proposal:')) {
       expect(b.text.length).toBeGreaterThan(0)
-      expect(b.label).toContain(b.text)
+      expect(b.label.startsWith(`Suggested: ${b.text},`)).toBe(true)
     } else {
       expect(b.text, b.id!).toBe(b.id?.startsWith('entry:') ? 'Acme Corp' : '')
     }
   }
   await expect(fixtureEntry(page)).toHaveAttribute('aria-roledescription', 'time entry')
   await expect(fixtureEntry(page)).toHaveAttribute('aria-label', 'Acme API · Development, 1:00–2:00 pm, 1 h, billable, “Code review with the team”, Acme Corp')
-  await expect(page.locator('[data-block-id="proposal:p-2"]')).toHaveAttribute('aria-label', /^Suggested: Internal meetings · Stand-ups, 9:30–10:00 am, low confidence, Team standup, has a conflict$/)
+  await expect(page.locator('[data-block-id="proposal:p-2"]')).toHaveAttribute('aria-label', /^Suggested: Internal, Internal meetings · Stand-ups, 9:30–10:00 am, low confidence, Team standup, has a conflict$/)
   // A span names no agent; its lane does ("Claude activity in acme-api").
   const span = page.locator('[data-kind="span"]').first()
   await expect(span).toHaveAttribute('aria-roledescription', 'activity')

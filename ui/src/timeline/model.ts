@@ -425,8 +425,11 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
         const start = t(p.start)
         const end = t(p.end)
         const conflictIds = [...new Set([...p.conflict_ids, ...conflictsFor((c) => c.proposal_ids.includes(p.id))])]
+        const client = clientFor(p.key)
+        const projectLabel = keyLabel(p.key, cat)
         const label = [
-          `Suggested: ${keyLabel(p.key, cat)}`,
+          `Suggested: ${client.name}`,
+          projectLabel !== client.name && projectLabel,
           formatRange(start, end, tz),
           `${p.confidence} confidence`,
           p.description,
@@ -440,11 +443,11 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
           kind: 'proposal' as const,
           start,
           end,
-          title: keyLabel(p.key, cat),
+          title: projectLabel,
           label,
-          hover: hoverText(p.description, keyLabel(p.key, cat), formatRange(start, end, tz)),
+          hover: hoverText(p.description, projectLabel, formatRange(start, end, tz)),
           roleDescription: 'suggestion',
-          clients: [clientFor(p.key)],
+          clients: [client],
           key: p.key,
           conflictIds,
           variant: p.confidence,

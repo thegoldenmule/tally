@@ -124,7 +124,7 @@ test('dropping a suggestion on the timesheet accepts it', async ({ page }) => {
 
 test('shift-click selects several entries and arrow keys shift them all', async ({ page }) => {
   // Blocks carry no buttons: accept the suggestion from its context menu.
-  await page.getByRole('button', { name: /^Suggested: Acme API/ }).first().click({ button: 'right' })
+  await page.getByRole('button', { name: /^Suggested: Acme Corp,/ }).first().click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Accept suggestion' }).click()
   await expect(entryBlocks(page)).toHaveCount(2)
   await fixtureEntry(page).click()
