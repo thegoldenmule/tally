@@ -115,10 +115,21 @@ type RepoUpdatedV1 struct {
 }
 
 // ProposalDismissedV1 hides engine proposals of the day (the ✕ on a
-// suggestion). IDs are the deterministic Proposal.ID values; a dismissal
-// stops matching when the proposal's range or key changes.
+// suggestion). IDs are the deterministic Proposal.ID values. Ranges record
+// the time each dismissed proposal covered: the engine suggests nothing in
+// that time again, whatever later activity does to the proposal's range or
+// key. Events written before Ranges existed only match by id, so they stop
+// matching once the proposal's range or key changes.
 type ProposalDismissedV1 struct {
-	ProposalIDs []string `json:"proposal_ids"`
+	ProposalIDs []string         `json:"proposal_ids"`
+	Ranges      []DismissedRange `json:"ranges,omitempty" doc:"time each dismissed proposal covered, keyed by its id"`
+}
+
+// DismissedRange is the time a dismissed proposal covered.
+type DismissedRange struct {
+	ProposalID string    `json:"proposal_id"`
+	Start      time.Time `json:"start"`
+	End        time.Time `json:"end"`
 }
 
 // ProposalUndismissedV1 shows dismissed proposals again.
@@ -287,7 +298,7 @@ func init() {
 	Register[EntryDeletedV1](TypeEntryDeleted, 1, ua, entry, WithDoc("An entry was deleted (soft delete)."))
 	Register[RepoUpdatedV1](TypeRepoUpdated, 1, ua, WithStream("repo:<repo_id>"), WithDoc("The user ignored or un-ignored a repository."))
 	Register[EntryRestoredV1](TypeEntryRestored, 1, ua, entry, WithDoc("A deleted entry was restored with the fields it had when deleted (undo of entry.deleted or of a merge)."))
-	Register[ProposalDismissedV1](TypeProposalDismissed, 1, ua, day, WithDoc("Engine proposals of the day were dismissed; the engine leaves them out."))
+	Register[ProposalDismissedV1](TypeProposalDismissed, 1, ua, day, WithDoc("Engine proposals of the day were dismissed; the engine suggests nothing in their time again."))
 	Register[ProposalUndismissedV1](TypeProposalUndismissed, 1, ua, day, WithDoc("Dismissed proposals were shown again."))
 	Register[ConflictIgnoredV1](TypeConflictIgnored, 1, ua, day, WithDoc("A conflict of the day was ignored; the engine leaves it out."))
 	Register[ConflictUnignoredV1](TypeConflictUnignored, 1, ua, day, WithDoc("An ignored conflict was shown again."))
