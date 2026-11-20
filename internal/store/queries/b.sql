@@ -165,16 +165,16 @@ ORDER BY start_at, gap_id;
 -- name: InsertDismissedProposal :exec
 -- A dismissal without a range (an old event, or an id that was not a
 -- current proposal) never clears a range already recorded.
-INSERT INTO dismissed_proposals (date, proposal_id, start_at, end_at)
-VALUES (sqlc.arg(date), sqlc.arg(proposal_id), sqlc.arg(start_at), sqlc.arg(end_at))
-ON CONFLICT (date, proposal_id) DO UPDATE SET start_at = excluded.start_at, end_at = excluded.end_at
+INSERT INTO dismissed_proposals (date, proposal_id, start_at, end_at, project_id)
+VALUES (sqlc.arg(date), sqlc.arg(proposal_id), sqlc.arg(start_at), sqlc.arg(end_at), sqlc.arg(project_id))
+ON CONFLICT (date, proposal_id) DO UPDATE SET start_at = excluded.start_at, end_at = excluded.end_at, project_id = excluded.project_id
 WHERE excluded.start_at <> '';
 
 -- name: DeleteDismissedProposal :exec
 DELETE FROM dismissed_proposals WHERE date = sqlc.arg(date) AND proposal_id = sqlc.arg(proposal_id);
 
 -- name: ListDismissedProposals :many
-SELECT proposal_id, start_at, end_at FROM dismissed_proposals WHERE date = sqlc.arg(date) ORDER BY proposal_id;
+SELECT proposal_id, start_at, end_at, project_id FROM dismissed_proposals WHERE date = sqlc.arg(date) ORDER BY proposal_id;
 
 -- name: InsertIgnoredConflict :exec
 INSERT INTO ignored_conflicts (date, conflict_id) VALUES (sqlc.arg(date), sqlc.arg(conflict_id))

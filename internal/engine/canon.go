@@ -143,19 +143,26 @@ func sortedSet(s []string) []string {
 	return slices.Compact(out)
 }
 
-// dismissedRanges returns the non-empty ranges in UTC, merged and sorted;
-// nil when there are none, so the field stays out of the JSON and the hash.
-func dismissedRanges(in []model.Interval) []model.Interval {
-	var out []model.Interval
-	for _, iv := range in {
-		if iv.Start.Before(iv.End) {
-			out = append(out, model.Interval{Start: iv.Start.UTC(), End: iv.End.UTC()})
+// dismissedRanges returns the non-empty ranges in UTC, merged per project
+// and sorted; nil when there are none, so the field stays out of the JSON
+// and the hash.
+func dismissedRanges(in []model.DismissedRange) []model.DismissedRange {
+	byProject := map[string][]intervals.Interval{}
+	for _, d := range in {
+		if d.Start.Before(d.End) {
+			byProject[d.ProjectID] = append(byProject[d.ProjectID], intervals.New(d.Start.UTC(), d.End.UTC()))
 		}
 	}
-	if len(out) == 0 {
-		return nil
+	var out []model.DismissedRange
+	for project, ivs := range byProject {
+		for _, iv := range intervals.Union(ivs) {
+			out = append(out, model.DismissedRange{ProjectID: project, Start: iv.Start, End: iv.End})
+		}
 	}
-	return intervals.Union(out)
+	slices.SortFunc(out, func(a, b model.DismissedRange) int {
+		return cmp.Or(a.Start.Compare(b.Start), a.End.Compare(b.End), cmp.Compare(a.ProjectID, b.ProjectID))
+	})
+	return out
 }
 
 // ProposalID returns the deterministic id of a proposal (PLAN.md §6.1 step 8):
@@ -169,9 +176,9 @@ func dismissedRanges(in []model.Interval) []model.Interval {
 // The id depends on nothing else (not on evidence, confidence or engine
 // internals), so UI selection is stable across regeneration. proposal.dismissed
 // events record these ids, and the engine leaves out every proposal whose id
-// is dismissed. Since the id changes with the range or key, a dismissal also
-// records the proposal's range (Inputs.DismissedRanges), and the engine keeps
-// every later proposal out of that time.
+// is dismissed. Since the id changes with the range, a dismissal also
+// records the proposal's range and project (Inputs.DismissedRanges), and the
+// engine keeps later proposals for that project out of that time.
 func ProposalID(day model.LocalDate, start, end time.Time, key model.ProjectKey) string {
 	return "p-" + hashParts("tally/proposal/v1", day.String(), ts(start), ts(end), key.ProjectID, key.TaskID, boolStr(key.Billable))
 }

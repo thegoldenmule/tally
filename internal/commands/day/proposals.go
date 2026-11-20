@@ -136,9 +136,9 @@ func (c *tx) combineAccepted(date model.LocalDate, zone *time.Location, pieces [
 }
 
 // Dismiss hides proposals of date (proposal.dismissed). The event records
-// the range of every id that is a current proposal, so the engine keeps
-// suggestions out of that time even after the proposal's range or key
-// changes. An id that is not current is recorded without a range.
+// the range and project of every id that is a current proposal, so the
+// engine keeps that project's suggestions out of that time even after the
+// proposal's range changes. An id that is not current is recorded without a range.
 func (s *Service) Dismiss(ctx context.Context, date model.LocalDate, ids []string) (Result, error) {
 	return s.run(ctx, func(c *tx) error {
 		ids = cleanIDs(ids)
@@ -156,7 +156,7 @@ func (s *Service) Dismiss(ctx context.Context, date model.LocalDate, ids []strin
 		var ranges []events.DismissedRange
 		for _, p := range engine.Propose(date, snap.Zone, snap.Inputs, snap.Settings).Proposals {
 			if slices.Contains(ids, p.ID) {
-				ranges = append(ranges, events.DismissedRange{ProposalID: p.ID, Start: p.Start.UTC(), End: p.End.UTC()})
+				ranges = append(ranges, events.DismissedRange{ProposalID: p.ID, ProjectID: p.Key.ProjectID, Start: p.Start.UTC(), End: p.End.UTC()})
 			}
 		}
 		return c.emitDay(date, events.ProposalDismissedV1{ProposalIDs: ids, Ranges: ranges})

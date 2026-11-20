@@ -180,6 +180,7 @@ func (r *run) winnerTouches(key int, s sub) bool {
 
 // buildProposals merges adjacent winning cell pieces with the same key.
 func (r *run) buildProposals() {
+	r.dismissedRanges = nil
 	var props []*prop
 	var cur *prop
 	// Pieces join the open proposal only when they touch it and share its
@@ -194,8 +195,14 @@ func (r *run) buildProposals() {
 			// A free piece of a winning cell that the winner does not
 			// touch at all (an entry or gap mark split the cell) would be a
 			// proposal without evidence: leave it out. So is a piece in the
-			// time of a dismissed proposal: the user already said no to it.
-			if !r.winnerTouches(c.winner, s) || r.inDismissedRange(s.iv) {
+			// time of a dismissed proposal for the same project: the user
+			// already said no to it.
+			if !r.winnerTouches(c.winner, s) {
+				cur = nil
+				continue
+			}
+			if r.inDismissedRange(s.iv, r.keys[c.winner].ProjectID) {
+				r.dismissedRanges = append(r.dismissedRanges, s.iv)
 				cur = nil
 				continue
 			}
@@ -215,7 +222,6 @@ func (r *run) buildProposals() {
 			}
 		}
 	}
-	r.dismissedRanges = slices.Clone(r.in.DismissedRanges)
 	dismissed := map[string]bool{}
 	for _, id := range r.in.DismissedProposalIDs {
 		dismissed[id] = true
@@ -231,11 +237,11 @@ func (r *run) buildProposals() {
 	}
 }
 
-// inDismissedRange reports whether iv overlaps the time of a proposal the
-// user dismissed (Inputs.DismissedRanges).
-func (r *run) inDismissedRange(iv intervals.Interval) bool {
+// inDismissedRange reports whether iv overlaps the time of a dismissed
+// proposal for project (Inputs.DismissedRanges).
+func (r *run) inDismissedRange(iv intervals.Interval, project string) bool {
 	for _, d := range r.in.DismissedRanges {
-		if intervals.Overlaps(d, iv) {
+		if d.ProjectID == project && intervals.Overlaps(intervals.New(d.Start, d.End), iv) {
 			return true
 		}
 	}
