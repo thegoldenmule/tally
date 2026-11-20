@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thegoldenmule/tally/internal/intervals"
 	"github.com/thegoldenmule/tally/internal/model"
 )
 
@@ -26,6 +27,7 @@ func canonical(in model.Inputs) model.Inputs {
 		Rules:                make([]model.Rule, len(in.Rules)),
 		Repos:                make([]model.Repo, len(in.Repos)),
 		DismissedProposalIDs: sortedSet(in.DismissedProposalIDs),
+		DismissedRanges:      dismissedRanges(in.DismissedRanges),
 		IgnoredConflictIDs:   sortedSet(in.IgnoredConflictIDs),
 		Status:               in.Status,
 		EntriesHash:          in.EntriesHash,
@@ -141,6 +143,21 @@ func sortedSet(s []string) []string {
 	return slices.Compact(out)
 }
 
+// dismissedRanges returns the non-empty ranges in UTC, merged and sorted;
+// nil when there are none, so the field stays out of the JSON and the hash.
+func dismissedRanges(in []model.Interval) []model.Interval {
+	var out []model.Interval
+	for _, iv := range in {
+		if iv.Start.Before(iv.End) {
+			out = append(out, model.Interval{Start: iv.Start.UTC(), End: iv.End.UTC()})
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return intervals.Union(out)
+}
+
 // ProposalID returns the deterministic id of a proposal (PLAN.md §6.1 step 8):
 //
 //	"p-" + hex(SHA-256(join("\x00", "tally/proposal/v1", date, start, end,
@@ -152,9 +169,9 @@ func sortedSet(s []string) []string {
 // The id depends on nothing else (not on evidence, confidence or engine
 // internals), so UI selection is stable across regeneration. proposal.dismissed
 // events record these ids, and the engine leaves out every proposal whose id
-// is dismissed. A dismissal therefore stops matching as soon as the
-// proposal's range or key changes: the suggestion is different, so it is
-// shown again.
+// is dismissed. Since the id changes with the range or key, a dismissal also
+// records the proposal's range (Inputs.DismissedRanges), and the engine keeps
+// every later proposal out of that time.
 func ProposalID(day model.LocalDate, start, end time.Time, key model.ProjectKey) string {
 	return "p-" + hashParts("tally/proposal/v1", day.String(), ts(start), ts(end), key.ProjectID, key.TaskID, boolStr(key.Billable))
 }

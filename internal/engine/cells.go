@@ -193,8 +193,9 @@ func (r *run) buildProposals() {
 		for _, s := range c.subs {
 			// A free piece of a winning cell that the winner does not
 			// touch at all (an entry or gap mark split the cell) would be a
-			// proposal without evidence: leave it out.
-			if !r.winnerTouches(c.winner, s) {
+			// proposal without evidence: leave it out. So is a piece in the
+			// time of a dismissed proposal: the user already said no to it.
+			if !r.winnerTouches(c.winner, s) || r.inDismissedRange(s.iv) {
 				cur = nil
 				continue
 			}
@@ -214,6 +215,7 @@ func (r *run) buildProposals() {
 			}
 		}
 	}
+	r.dismissedRanges = slices.Clone(r.in.DismissedRanges)
 	dismissed := map[string]bool{}
 	for _, id := range r.in.DismissedProposalIDs {
 		dismissed[id] = true
@@ -227,4 +229,15 @@ func (r *run) buildProposals() {
 		}
 		r.props = append(r.props, p)
 	}
+}
+
+// inDismissedRange reports whether iv overlaps the time of a proposal the
+// user dismissed (Inputs.DismissedRanges).
+func (r *run) inDismissedRange(iv intervals.Interval) bool {
+	for _, d := range r.in.DismissedRanges {
+		if intervals.Overlaps(d, iv) {
+			return true
+		}
+	}
+	return false
 }
