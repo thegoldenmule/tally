@@ -359,7 +359,7 @@ CREATE TABLE projection_checkpoints (name TEXT PRIMARY KEY, last_seq INTEGER NOT
 | `entry.merged` | `entry:<ulid>` | `absorbed_ids[]`, plus the merged `start`/`end` (each absorbed entry also gets an `entry.deleted`, same correlation id) |
 | `entry.deleted` | `entry:<ulid>` | `reason` (soft delete: the projection keeps the row's fields) |
 | `entry.restored` | `entry:<ulid>` | `reason`. Undo of `entry.deleted`: clears the deleted flag, every other field keeps its value at deletion; no-op if not deleted. Undo of a merge = `entry.updated` (start/end back) on the survivor + `entry.restored` per absorbed entry, one correlation id |
-| `proposal.dismissed` / `proposal.undismissed` | `day:<date>` | `proposal_ids[]` (deterministic proposal ids; the engine leaves dismissed ones out) |
+| `proposal.dismissed` / `proposal.undismissed` | `day:<date>` | `proposal_ids[]` (deterministic proposal ids; the engine leaves dismissed ones out); `proposal.dismissed` also has `ranges[]` (`proposal_id`, `start`, `end`): the time each dismissed proposal covered, which stays free of proposals |
 | `conflict.ignored` / `conflict.unignored` | `day:<date>` | `conflict_id` (deterministic; the engine leaves ignored ones out) |
 | `gap.marked` / `gap.unmarked` | `day:<date>` | `gap_id` (ULID), `start`, `end`, `kind` (`break|personal|non_billable|unknown_ack`) |
 | `day.approved` / `day.reopened` | `day:<date>` | `entries_hash` (snapshot of what was approved); `day.approved` also lists `entry_ids[]` |
@@ -461,7 +461,7 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
    - **Cells partly covered by an entry or gap mark:** the free part of the cell is a "partial cell". It is eligible only if the free part is at least `min_cell_fill × cell` **and** the winner covers at least `min_cell_fill` of that free part. A winning partial cell's proposal edge sits on the entry or gap edge, not the grid line.
    - Proposal boundaries fall on grid lines, entry/gap-mark edges, or the exact boundaries of time settled by client precedence. Off-grid entries come from Alt-drags or an earlier grid size.
    - Changing `grid_minutes` never moves existing entries. The UI offers "Snap selected to grid" as an explicit action.
-8. **Merge** adjacent cells with the same key into **proposals**. Proposals whose id is in a `proposal.dismissed` (not undismissed) are left out, and their time is a gap; conflicts whose id is in a `conflict.ignored` are left out of step 10. Each proposal has a deterministic id `hash(date, start, end, key)` so UI selection is stable across regeneration, plus:
+8. **Merge** adjacent cells with the same key into **proposals**. Proposals whose id is in a `proposal.dismissed` (not undismissed) are left out, and their time is a gap. So is every cell piece that overlaps a dismissed proposal's recorded range, whatever its key: once later activity reshapes a dismissed proposal (new id), only the time outside the dismissed range is proposed; conflicts whose id is in a `conflict.ignored` are left out of step 10. Each proposal has a deterministic id `hash(date, start, end, key)` so UI selection is stable across regeneration, plus:
    - `evidence[]`: turn ids, meeting keys and commit shas, with the exact minutes each contributed.
    - `confidence`: `high | medium | low`.
    - `description`: from the template (§6.5).
