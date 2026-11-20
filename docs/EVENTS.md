@@ -470,11 +470,15 @@ A project was patched.
 
 Stream `day:<YYYY-MM-DD>` · Go `events.ProposalDismissedV1`
 
-Engine proposals of the day were dismissed; the engine leaves them out.
+Engine proposals of the day were dismissed; the engine suggests nothing in their time again.
 
 | Field | Type | Notes |
 |---|---|---|
 | `proposal_ids` | []string |  |
+| `ranges?` | []object | time each dismissed proposal covered, keyed by its id |
+| `ranges[].proposal_id` | string |  |
+| `ranges[].start` | time |  |
+| `ranges[].end` | time |  |
 
 ### `proposal.undismissed` v1, latest
 

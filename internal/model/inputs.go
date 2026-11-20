@@ -226,9 +226,14 @@ type Inputs struct {
 	Repos        []Repo               `json:"repos"`
 	// DismissedProposalIDs (proposal.dismissed minus proposal.undismissed on
 	// the day stream) are left out of the DayModel's proposals; their time
-	// becomes a gap. Ids are deterministic, so a dismissal stops matching when
-	// the proposal's range or key changes.
+	// becomes a gap. Ids are deterministic, so on its own an id stops
+	// matching when the proposal's range or key changes.
 	DismissedProposalIDs []string `json:"dismissed_proposal_ids"`
+	// DismissedRanges are the times the dismissed proposals covered when
+	// they were dismissed. The engine proposes nothing that overlaps them,
+	// so a dismissal sticks after later activity reshapes the proposal; new
+	// time next to a dismissed range is still proposed.
+	DismissedRanges []Interval `json:"dismissed_ranges,omitempty"`
 	// IgnoredConflictIDs (conflict.ignored minus conflict.unignored) are left
 	// out of the DayModel's conflicts.
 	IgnoredConflictIDs []string `json:"ignored_conflict_ids"`

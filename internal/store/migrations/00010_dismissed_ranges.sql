@@ -1,0 +1,12 @@
+-- Sticky dismissals: dismissed_proposals keeps the time each dismissed
+-- proposal covered (proposal.dismissed ranges), so the engine can keep
+-- suggestions out of that time after the proposal's range or key changes.
+-- Rows from events without ranges keep '' and match by id only.
+
+-- +goose Up
+ALTER TABLE dismissed_proposals ADD COLUMN start_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE dismissed_proposals ADD COLUMN end_at   TEXT NOT NULL DEFAULT '';
+
+-- +goose Down
+ALTER TABLE dismissed_proposals DROP COLUMN end_at;
+ALTER TABLE dismissed_proposals DROP COLUMN start_at;
