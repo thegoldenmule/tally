@@ -8,6 +8,14 @@ type Interval struct {
 	End   time.Time `json:"end"`
 }
 
+// DismissedRange is the time a dismissed proposal covered and the project
+// it suggested ("" for an unassigned proposal).
+type DismissedRange struct {
+	ProjectID string    `json:"project_id,omitempty"`
+	Start     time.Time `json:"start"`
+	End       time.Time `json:"end"`
+}
+
 // TurnEndKind says how a turn ended.
 type TurnEndKind string
 
@@ -229,11 +237,12 @@ type Inputs struct {
 	// becomes a gap. Ids are deterministic, so on its own an id stops
 	// matching when the proposal's range or key changes.
 	DismissedProposalIDs []string `json:"dismissed_proposal_ids"`
-	// DismissedRanges are the times the dismissed proposals covered when
-	// they were dismissed. The engine proposes nothing that overlaps them,
-	// so a dismissal sticks after later activity reshapes the proposal; new
-	// time next to a dismissed range is still proposed.
-	DismissedRanges []Interval `json:"dismissed_ranges,omitempty"`
+	// DismissedRanges are the times and projects of the dismissed proposals
+	// when they were dismissed. The engine proposes nothing for that
+	// project that overlaps them, so a dismissal sticks after later
+	// activity reshapes the proposal; new time next to a dismissed range,
+	// and other projects' time inside it, is still proposed.
+	DismissedRanges []DismissedRange `json:"dismissed_ranges,omitempty"`
 	// IgnoredConflictIDs (conflict.ignored minus conflict.unignored) are left
 	// out of the DayModel's conflicts.
 	IgnoredConflictIDs []string `json:"ignored_conflict_ids"`

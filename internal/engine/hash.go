@@ -194,6 +194,7 @@ func (r *run) inputsHash(changed bool) string {
 		w.str("dismissed_ranges")
 		w.int(len(in.DismissedRanges))
 		for _, iv := range in.DismissedRanges {
+			w.str(iv.ProjectID)
 			w.time(iv.Start)
 			w.time(iv.End)
 		}

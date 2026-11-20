@@ -136,6 +136,7 @@ type DismissedProposal struct {
 	ProposalID string
 	StartAt    string
 	EndAt      string
+	ProjectID  string
 }
 
 type Entry struct {
