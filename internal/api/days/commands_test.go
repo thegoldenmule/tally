@@ -573,3 +573,46 @@ func TestNullableIDJSON(t *testing.T) {
 		}
 	}
 }
+
+// A dismissal keeps suggestions out of the dismissed time after the
+// suggestion changes shape (and so its id): only new time is suggested.
+func TestDismissSticksWhenSuggestionChanges(t *testing.T) {
+	h := newHarness(t)
+	h.meeting("m1", at(tue, 10, 0), at(tue, 11, 0))
+	pid := h.day(tue).Proposals[0].ID
+	base := "/api/days/" + tue
+	r := h.cmd(http.MethodPost, base+"/dismiss", map[string]any{"proposal_ids": []string{pid}})
+
+	// The meeting runs longer: the old id no longer matches, but its hour stays dismissed.
+	h.meeting("m1", at(tue, 9, 30), at(tue, 11, 30))
+	spans := func() []string {
+		var out []string
+		for _, p := range h.day(tue).Proposals {
+			out = append(out, p.Start.Format("15:04")+"-"+p.End.Format("15:04"))
+		}
+		return out
+	}
+	want := func(step string, w ...string) {
+		t.Helper()
+		if got := spans(); !slices.Equal(got, w) {
+			t.Fatalf("%s: proposals %v, want %v", step, got, w)
+		}
+	}
+	// at() is Chicago local time; proposals are UTC (CST is UTC-6).
+	want("extended", "15:30-16:00", "17:00-17:30")
+	if dm := h.day(tue); !slices.Contains(dm.DismissedProposalIDs, pid) {
+		t.Fatalf("dismissed ids: %v", dm.DismissedProposalIDs)
+	}
+
+	// Undo and redo keep the range.
+	h.undo(r.CorrelationID)
+	want("undo dismiss", "15:30-17:30")
+	h.redo(r.CorrelationID)
+	want("redo dismiss", "15:30-16:00", "17:00-17:30")
+
+	// Undismissing shows the whole suggestion again; undoing that hides the hour again.
+	u := h.cmd(http.MethodPost, base+"/undismiss", map[string]any{"proposal_ids": []string{pid}})
+	want("undismiss", "15:30-17:30")
+	h.undo(u.CorrelationID)
+	want("undo undismiss", "15:30-16:00", "17:00-17:30")
+}
