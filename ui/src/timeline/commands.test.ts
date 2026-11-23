@@ -1144,7 +1144,7 @@ describe('combining on edit (resize, move, project change)', () => {
     const [first, second] = created.map((r) => (r.body as CommandResult).entries[0])
     seed()
     const c = createDayCommands(qc, D)
-    await c.setRange(first.id, { start: parseInstant(first.start), end: parseInstant('2026-11-02T21:10:00Z') })
+    await c.setRange(first.id, { start: parseInstant(first.start), end: parseInstant('2026-11-02T21:10:00Z') }, 'resized')
     const day = h.db.getDay(D)
     const joined = day.entries.find((e) => e.id === first.id)!
     expect(day.entries.some((e) => e.id === second.id)).toBe(false)
