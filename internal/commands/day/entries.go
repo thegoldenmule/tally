@@ -2,12 +2,14 @@ package day
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/thegoldenmule/tally/internal/events"
 	"github.com/thegoldenmule/tally/internal/intervals"
 	"github.com/thegoldenmule/tally/internal/model"
 	"github.com/thegoldenmule/tally/internal/projections/catalog"
+	"github.com/thegoldenmule/tally/internal/projections/entries"
 )
 
 // MaxCreateDays bounds how many local days one created entry may span (it
@@ -211,7 +213,25 @@ func (s *Service) Patch(ctx context.Context, id string, p Patch) (Result, error)
 		if !fs.any() {
 			return nil // nothing changes: no event, no correlation id
 		}
-		return c.emitEntry(id, st, patchTo(&next, fs))
+		if err := c.emitEntry(id, st, patchTo(&next, fs)); err != nil {
+			return err
+		}
+		if !fs.start && !fs.end && !fs.project && !fs.task && !fs.billable {
+			return nil // a note or a date-only change cannot make entries meet
+		}
+		// The edited entry may now touch or overlap a matching neighbour
+		// (a resize, a move, a project change): combine them like Accept does.
+		_, loc, err := c.cfg()
+		if err != nil {
+			return err
+		}
+		day, err := entries.ForDate(c.ctx, c.q, next.Date)
+		if err != nil {
+			return err
+		}
+		day = slices.DeleteFunc(day, func(e model.Entry) bool { return e.ID == id })
+		day = append(day, next.entry(id))
+		return c.combineTouching(next.Date, loc, day, map[string]bool{id: true})
 	})
 }
 
