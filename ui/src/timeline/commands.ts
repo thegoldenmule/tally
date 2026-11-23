@@ -171,6 +171,21 @@ export function applyPatch(e: Entry, p: Omit<PatchEntryBody, 'expected_version'>
   return next
 }
 
+/**
+ * After a patch that can make entries meet (range, project, task or billable), joins the edited
+ * entry with touching or overlapping entries of the same billing key, as the daemon does in the
+ * patch transaction. Exported for tests.
+ */
+export function combineEdited(day: Pick<DayModel, 'start' | 'end' | 'date'> | undefined, entries: Entry[], id: string, p: Omit<PatchEntryBody, 'expected_version'>): Entry[] {
+  const edited = entries.find((e) => e.id === id)
+  if (!day || !edited || (p.start === undefined && p.end === undefined && p.project_id === undefined && p.task_id === undefined && p.billable === undefined)) return entries
+  const merges = acceptedMerges(day, entries.filter((e) => e.id !== id), [edited])
+  if (merges.length === 0) return entries
+  const removed = new Set(merges.flatMap(({ absorbed }) => absorbed.map((e) => e.id)))
+  const survivors = new Map(merges.map(({ survivor }) => [survivor.id, survivor]))
+  return entries.filter((e) => !removed.has(e.id)).map((e) => survivors.get(e.id) ?? e)
+}
+
 /** Merges a command result into the cached day model. Exported for tests. */
 export function mergeResult(day: DayModel, r: CommandResult): DayModel {
   const deleted = new Set(r.deleted_entry_ids)
@@ -742,7 +757,12 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
 
   const patch: DayCommands['patch'] = async (id, p, done = 'Entry updated.', base) => {
     await run({
-      op: { apply: (es, r) => es.map((e) => (e.id === r(id) ? applyPatch(e, p) : e)) },
+      op: {
+        apply: (es, r) => {
+          const patched = es.map((e) => (e.id === r(id) ? applyPatch(e, p) : e))
+          return combineEdited(qc.getQueryData<DayModel>(dayQueryKey(date)), patched, r(id), p)
+        },
+      },
       touches: [id],
       base,
       requests: [
