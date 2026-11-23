@@ -14,6 +14,7 @@ import {
   GUARD_MAX_MS,
   RELOAD_LATE,
   applyPatch,
+  combineEdited,
   createDayCommands,
   failureLogSize,
   forgetRefused,
@@ -1112,5 +1113,67 @@ describe('timeouts and failures, second review of #36', () => {
     const c = createDayCommands(qc, D)
     await c.move([E], 10.5 * HOUR, 'moved') // 422: logged
     expect(failureLogSize(D)).toBe(0)
+  })
+})
+
+describe('combining on edit (resize, move, project change)', () => {
+  const entry = (id: string, start: string, end: string, project_id = 'prj-a') => ({
+    id, version: 1, date: D, start, end, project_id, billable: true, description: '', origin: 'user' as const,
+  })
+  const day = { date: D, start: '2026-11-02T06:00:00Z', end: '2026-11-03T06:00:00Z' }
+  const a = entry('a', '2026-11-02T15:00:00Z', '2026-11-02T16:00:00Z')
+  const b = entry('b', '2026-11-02T16:30:00Z', '2026-11-02T17:00:00Z')
+
+  it('joins a resized entry with an overlapped neighbour of the same project', () => {
+    const out = combineEdited(day, [applyPatch(a, { end: '2026-11-02T16:45:00Z' }), b], 'a', a)
+    expect(out.map((e) => [e.id, e.start, e.end])).toEqual([['a', a.start, b.end]])
+  })
+
+  it('leaves other projects, unchanged keys and unknown billing alone', () => {
+    const resized = applyPatch(a, { end: '2026-11-02T16:45:00Z' })
+    expect(combineEdited(day, [resized, { ...b, project_id: 'prj-b' }], 'a', a)).toHaveLength(2)
+    // A patch that restates the current range changes nothing, so nothing combines.
+    const touching = { ...b, start: a.end }
+    expect(combineEdited(day, [applyPatch(a, { start: a.start, end: a.end }), touching], 'a', a)).toHaveLength(2)
+    // A project change without billable takes a default the client cannot see.
+    const reprojected = applyPatch(a, { project_id: 'prj-b' })
+    expect(combineEdited(day, [reprojected, { ...b, project_id: 'prj-b', start: a.end }], 'a', a, true)).toHaveLength(2)
+  })
+
+  const mk = (start: string, end: string) => (h.db.createEntry({ start, end, project_id: 'prj-a', billable: true } as never).body as CommandResult).entries[0]
+  const shownEntries = () => applyOps(qc.getQueryData<DayModel>(dayQueryKey(D))!.entries, overlayStore.get(D), resolveId)
+
+  it('a resize shows the joined entry while in flight and the daemon agrees after the reply', async () => {
+    const first = mk('2026-11-02T20:00:00Z', '2026-11-02T20:30:00Z')
+    const second = mk('2026-11-02T21:00:00Z', '2026-11-02T21:30:00Z')
+    seed()
+    const c = createDayCommands(qc, D)
+    h.hold = true
+    const p = c.setRange(first.id, { start: parseInstant(first.start), end: parseInstant('2026-11-02T21:10:00Z') }, 'resized')
+    const during = shownEntries()
+    expect(during.some((e) => e.id === second.id)).toBe(false)
+    expect(during.find((e) => e.id === first.id)!.end).toBe(second.end)
+    await drain(p)
+    const after = h.db.getDay(D).entries
+    expect(after.some((e) => e.id === second.id)).toBe(false)
+    expect(after.find((e) => e.id === first.id)!.end).toBe(second.end)
+    expect(shownEntries().map((e) => [e.id, e.start, e.end])).toEqual(after.map((e) => [e.id, e.start, e.end]))
+  })
+
+  it('a single-entry drag-move shows the join, and the surviving neighbour is touched', async () => {
+    const first = mk('2026-11-02T20:00:00Z', '2026-11-02T20:30:00Z')
+    const second = mk('2026-11-02T21:00:00Z', '2026-11-02T21:30:00Z')
+    seed()
+    const c = createDayCommands(qc, D)
+    h.hold = true
+    const p = c.move([second.id], -30 * 60_000, 'moved') // flush against first, which survives
+    const during = shownEntries()
+    expect(during.some((e) => e.id === second.id)).toBe(false)
+    expect(during.find((e) => e.id === first.id)!.end).toBe('2026-11-02T21:00:00Z')
+    // A quick follow-up on the survivor is queued behind the move, so it sees the bumped version.
+    const q = c.patch(first.id, { description: 'after' }, 'noted')
+    await drain(Promise.all([p, q]))
+    expect(h.toasts.filter((t) => t.level !== 'info')).toEqual([])
+    expect(h.db.getDay(D).entries.find((e) => e.id === first.id)!.description).toBe('after')
   })
 })
