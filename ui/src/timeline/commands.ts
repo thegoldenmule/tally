@@ -171,19 +171,46 @@ export function applyPatch(e: Entry, p: Omit<PatchEntryBody, 'expected_version'>
   return next
 }
 
+type EditDay = Pick<DayModel, 'start' | 'end' | 'date'>
+
 /**
- * After a patch that can make entries meet (range, project, task or billable), joins the edited
- * entry with touching or overlapping entries of the same billing key, as the daemon does in the
- * patch transaction. Exported for tests.
+ * The combines the daemon makes after an edit: the edited entry joins touching or overlapping
+ * entries of the same billing key, but only when its range or billing key actually changed. A
+ * project change without a billable value takes the new project's default, which the client cannot
+ * see here, so no combine is predicted (the refetch shows it). `entries` already hold the edit.
  */
-export function combineEdited(day: Pick<DayModel, 'start' | 'end' | 'date'> | undefined, entries: Entry[], id: string, p: Omit<PatchEntryBody, 'expected_version'>): Entry[] {
+function editMerges(day: EditDay | undefined, entries: readonly Entry[], id: string, before: Entry | undefined, billableUnknown: boolean) {
   const edited = entries.find((e) => e.id === id)
-  if (!day || !edited || (p.start === undefined && p.end === undefined && p.project_id === undefined && p.task_id === undefined && p.billable === undefined)) return entries
-  const merges = acceptedMerges(day, entries.filter((e) => e.id !== id), [edited])
+  if (!day || !edited || !before || billableUnknown) return []
+  const changed =
+    compareInstants(edited.start, before.start) !== 0 || compareInstants(edited.end, before.end) !== 0 ||
+    (edited.project_id ?? '') !== (before.project_id ?? '') || (edited.task_id ?? '') !== (before.task_id ?? '') ||
+    edited.billable !== before.billable
+  if (!changed) return []
+  return acceptedMerges(day, entries.filter((e) => e.id !== id), [edited])
+}
+
+/**
+ * Applies the daemon's combine after a patch or move to `entries` (which already hold the edit):
+ * `before` is the edited entry as it was. Exported for tests.
+ */
+export function combineEdited(day: EditDay | undefined, entries: Entry[], id: string, before: Entry | undefined, billableUnknown = false): Entry[] {
+  const merges = editMerges(day, entries, id, before, billableUnknown)
   if (merges.length === 0) return entries
   const removed = new Set(merges.flatMap(({ absorbed }) => absorbed.map((e) => e.id)))
   const survivors = new Map(merges.map(({ survivor }) => [survivor.id, survivor]))
   return entries.filter((e) => !removed.has(e.id)).map((e) => survivors.get(e.id) ?? e)
+}
+
+/** Ids a queued edit touches: the entry, plus the survivor and absorbed entries of its combine. */
+function editTouches(qc: QueryClient, date: string, id: string, edit: (e: Entry) => Entry, billableUnknown: boolean): string[] {
+  const day = qc.getQueryData<DayModel>(dayQueryKey(date))
+  if (!day) return [id]
+  const shown = applyOps(day.entries, overlayStore.get(date), resolveId)
+  const before = shown.find((e) => e.id === resolveId(id))
+  const merged = shown.map((e) => (e === before ? edit(e) : e))
+  const ids = editMerges(day, merged, resolveId(id), before, billableUnknown).flatMap(({ survivor, absorbed }) => [survivor.id, ...absorbed.map((e) => e.id)])
+  return [...new Set([id, ...ids])]
 }
 
 /** Merges a command result into the cached day model. Exported for tests. */
@@ -756,14 +783,16 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
   const create: DayCommands['create'] = (range, fields = {}) => createWith(range, fields)
 
   const patch: DayCommands['patch'] = async (id, p, done = 'Entry updated.', base) => {
+    const billableUnknown = p.project_id !== undefined && p.billable === undefined
     await run({
       op: {
         apply: (es, r) => {
+          const before = es.find((e) => e.id === r(id))
           const patched = es.map((e) => (e.id === r(id) ? applyPatch(e, p) : e))
-          return combineEdited(qc.getQueryData<DayModel>(dayQueryKey(date)), patched, r(id), p)
+          return combineEdited(qc.getQueryData<DayModel>(dayQueryKey(date)), patched, r(id), before, billableUnknown)
         },
       },
-      touches: [id],
+      touches: editTouches(qc, date, id, (e) => applyPatch(e, p), billableUnknown),
       base,
       requests: [
         (ctx) => {
@@ -782,16 +811,18 @@ export function createDayCommands(qc: QueryClient, date: string): Omit<DayComman
   const move: DayCommands['move'] = async (ids, delta, done, base) => {
     if (ids.length === 1) {
       const id = ids[0]
+      const moved = (e: Entry) => {
+        const i = entryInterval(e)
+        return withRange(e, { start: i.start + delta, end: i.end + delta })
+      }
       await run({
         op: {
-          apply: (es, r) =>
-            es.map((e) => {
-              if (e.id !== r(id)) return e
-              const i = entryInterval(e)
-              return withRange(e, { start: i.start + delta, end: i.end + delta })
-            }),
+          apply: (es, r) => {
+            const before = es.find((e) => e.id === r(id))
+            return combineEdited(qc.getQueryData<DayModel>(dayQueryKey(date)), es.map((e) => (e === before ? moved(e) : e)), r(id), before)
+          },
         },
-        touches: [id],
+        touches: editTouches(qc, date, id, moved, false),
         base,
         requests: [
           (ctx) => {
