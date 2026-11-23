@@ -14,6 +14,7 @@ import {
   GUARD_MAX_MS,
   RELOAD_LATE,
   applyPatch,
+  combineEdited,
   createDayCommands,
   failureLogSize,
   forgetRefused,
@@ -1112,5 +1113,41 @@ describe('timeouts and failures, second review of #36', () => {
     const c = createDayCommands(qc, D)
     await c.move([E], 10.5 * HOUR, 'moved') // 422: logged
     expect(failureLogSize(D)).toBe(0)
+  })
+})
+
+describe('combining on edit (resize, move, project change)', () => {
+  const entry = (id: string, start: string, end: string, project_id = 'prj-a') => ({
+    id, version: 1, date: D, start, end, project_id, billable: true, description: '', origin: 'user' as const,
+  })
+  const day = { date: D, start: '2026-11-02T06:00:00Z', end: '2026-11-03T06:00:00Z' }
+  const a = entry('a', '2026-11-02T15:00:00Z', '2026-11-02T16:00:00Z')
+  const b = entry('b', '2026-11-02T16:30:00Z', '2026-11-02T17:00:00Z')
+
+  it('joins a resized entry with an overlapped neighbour of the same project', () => {
+    const patch = { end: '2026-11-02T16:45:00Z' }
+    const out = combineEdited(day, [applyPatch(a, patch), b], 'a', patch)
+    expect(out.map((e) => [e.id, e.start, e.end])).toEqual([['a', a.start, b.end]])
+  })
+
+  it('leaves other projects and note-only edits alone', () => {
+    const patch = { end: '2026-11-02T16:45:00Z' }
+    const c = { ...b, project_id: 'prj-b' }
+    expect(combineEdited(day, [applyPatch(a, patch), c], 'a', patch)).toHaveLength(2)
+    const note = { description: 'x' }
+    expect(combineEdited(day, [applyPatch(a, note), { ...b, start: a.end }], 'a', note)).toHaveLength(2)
+  })
+
+  it('the mock daemon combines on patch and the optimistic view agrees', async () => {
+    const mk = (start: string, end: string) => h.db.createEntry({ start, end, project_id: 'prj-a', billable: true } as never)
+    const created = [mk('2026-11-02T20:00:00Z', '2026-11-02T20:30:00Z'), mk('2026-11-02T21:00:00Z', '2026-11-02T21:30:00Z')]
+    const [first, second] = created.map((r) => (r.body as CommandResult).entries[0])
+    seed()
+    const c = createDayCommands(qc, D)
+    await c.setRange(first.id, { start: parseInstant(first.start), end: parseInstant('2026-11-02T21:10:00Z') })
+    const day = h.db.getDay(D)
+    const joined = day.entries.find((e) => e.id === first.id)!
+    expect(day.entries.some((e) => e.id === second.id)).toBe(false)
+    expect(joined.end).toBe(second.end)
   })
 })
