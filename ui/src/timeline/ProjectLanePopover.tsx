@@ -35,6 +35,8 @@ export function ProjectLanePopover({ label, info, agents, focusTrack }: Props) {
           if (e.key === 'ArrowRight') {
             e.preventDefault()
             focusTrack()
+          } else {
+            e.continuePropagation()
           }
         }}
       >
@@ -80,7 +82,7 @@ export function ProjectLanePopover({ label, info, agents, focusTrack }: Props) {
               </div>
             )}
             <div>
-              <dt className={term}>Today</dt>
+              <dt className={term}>Activity</dt>
               <dd className="space-y-0.5">
                 {agents.length > 0 && <p>{agents.map(agentName).join(' and ')}</p>}
                 <p>{info.activeMinutes} min active · {info.sessions} {info.sessions === 1 ? 'session' : 'sessions'}</p>
