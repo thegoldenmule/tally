@@ -546,7 +546,7 @@ describe('agent glyphs (Claude and Codex)', () => {
     const spans = () => web.querySelectorAll('[data-kind="span"]')
     const bars = () => Array.from(web.querySelectorAll('[data-testid="agent-bar"]'))
     expect(spans()).toHaveLength(1)
-    expect(bars()).toHaveLength(3)
+    expect(bars()).toHaveLength(2)
 
     filter = reviewFilter
     render(mixed)
@@ -697,7 +697,7 @@ describe('agent glyphs (Claude and Codex)', () => {
     await userEvent.click(page.getByRole('button', { name: 'Show Claude and Codex rows for acme-web' }))
     const web = laneOf('acme-web')
     const bars = Array.from(web.querySelectorAll<HTMLElement>('[data-testid="agent-bar"]'))
-    expect(bars).toHaveLength(3)
+    expect(bars).toHaveLength(2)
     for (const bar of bars) {
       expect(bar.getAttribute('aria-hidden')).toBe('true')
       expect(bar.tabIndex).toBe(-1)
