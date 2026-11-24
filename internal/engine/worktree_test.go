@@ -525,6 +525,10 @@ func TestHomeRepoOrder(t *testing.T) {
 		name string
 		a, b model.Repo
 	}{
+		{"non-ignored linked worktree before ignored main", model.Repo{Root: "/feature", MainRoot: "/main"},
+			model.Repo{Root: "/main", MainRoot: "/main", Ignored: true}},
+		{"known main before unknown checkout outside agent folders", model.Repo{Root: `C:\h\.codex\worktrees\1\api`, MainRoot: "C:/h/.codex/worktrees/1/api", FirstSeen: late},
+			model.Repo{Root: "C:/api", FirstSeen: early}},
 		{"non-ignored agent worktree", model.Repo{ID: "z", Root: "/h/.codex/worktrees/1/api", FirstSeen: late},
 			model.Repo{ID: "a", Root: "/api", FirstSeen: early, Ignored: true}},
 		{"outside agent worktree", model.Repo{ID: "z", Root: "/a/very/long/path/api", FirstSeen: late},
@@ -540,5 +544,47 @@ func TestHomeRepoOrder(t *testing.T) {
 		if !homeRepo(tc.a, tc.b) || homeRepo(tc.b, tc.a) {
 			t.Errorf("%s: want %s before %s", tc.name, tc.a.Root, tc.b.Root)
 		}
+	}
+}
+
+func TestMainRootCheckoutLanes(t *testing.T) {
+	const main = "/repos/project"
+	const feature = "/work/feature"
+	const clone = "/elsewhere/clone"
+	const remote = "git@github.com:acme/api.git"
+	for _, tc := range []struct {
+		name  string
+		repos []model.Repo
+		want  string
+	}{
+		{"remote-less worktree seen first", []model.Repo{
+			{Root: main, MainRoot: main, FirstSeen: at("08:15:00")},
+			{Root: feature, MainRoot: main, FirstSeen: at("08:00:00")},
+		}, main},
+		{"worktree and clone connected through main", []model.Repo{
+			{Root: main, MainRoot: main, RemoteURL: remote, FirstSeen: at("08:15:00")},
+			{Root: feature, MainRoot: main, FirstSeen: at("08:00:00")},
+			{Root: clone, MainRoot: clone, RemoteURL: remote, FirstSeen: at("08:30:00")},
+		}, main},
+		{"linked worktree identifies legacy main", []model.Repo{
+			{Root: main, FirstSeen: at("08:00:00")},
+			{Root: feature, MainRoot: main, FirstSeen: at("08:15:00")},
+		}, main},
+		{"unknown main falls back to first seen", []model.Repo{
+			{Root: main, RemoteURL: remote, FirstSeen: at("08:15:00")},
+			{Root: feature, RemoteURL: remote, FirstSeen: at("08:00:00")},
+		}, feature},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := model.Inputs{Repos: tc.repos}
+			for i, repo := range in.Repos {
+				in.Repos[i].ID = model.RepoIDForRoot(repo.Root)
+				in.Turns = append(in.Turns, stopTurn(repo.Root, "p", repo.Root, "09:00:00", "09:15:00"))
+			}
+			lanes := Propose(reviewDay, time.UTC, in, reviewSettings()).Lanes.Agents
+			if len(lanes) != 1 || lanes[0].RepoRoot != tc.want || lanes[0].Key != model.RepoIDForRoot(tc.want) {
+				t.Fatalf("want one lane under %s, got %+v", tc.want, lanes)
+			}
+		})
 	}
 }

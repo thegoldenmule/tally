@@ -21,6 +21,7 @@ import (
 	"github.com/thegoldenmule/tally/internal/events"
 	"github.com/thegoldenmule/tally/internal/model"
 	"github.com/thegoldenmule/tally/internal/projections/builtin"
+	"github.com/thegoldenmule/tally/internal/sources/claude"
 	"github.com/thegoldenmule/tally/internal/spool"
 	"github.com/thegoldenmule/tally/internal/store"
 	"github.com/thegoldenmule/tally/internal/store/db"
@@ -81,8 +82,8 @@ func fakeGit(cwd string) *spool.Git {
 	return &spool.Git{RepoRoot: "/work/" + repo, Branch: "main"}
 }
 
-func fakeGitInfo(_ context.Context, root string) (string, string) {
-	return "https://example.com/acme/" + filepath.Base(root) + ".git", "me@example.com"
+func fakeGitInfo(_ context.Context, root string) claude.GitInfo {
+	return claude.GitInfo{RemoteURL: "https://example.com/acme/" + filepath.Base(root) + ".git", UserEmail: "me@example.com", MainRoot: root}
 }
 
 // copyHome copies the fixture home into a temp dir and returns it.
@@ -287,6 +288,9 @@ func TestImportFixtures(t *testing.T) {
 		if e.Type == events.TypeRepoDiscovered {
 			var rd events.RepoDiscoveredV1
 			_ = json.Unmarshal(e.Data, &rd)
+			if rd.MainRoot != rd.Root {
+				t.Errorf("main root = %q, want %q", rd.MainRoot, rd.Root)
+			}
 			repos = append(repos, rd.Root+" "+rd.RemoteURL)
 		}
 	}

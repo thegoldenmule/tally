@@ -68,7 +68,7 @@ func load(t *testing.T, sc scenario.Scenario) *store.DB {
 		}
 	}
 	ing := claude.New(claude.Options{Store: d, Spool: spoolDir, Settle: -1,
-		GitInfo: func(context.Context, string) (string, string) { return "", "" }})
+		GitInfo: func(context.Context, string) claude.GitInfo { return claude.GitInfo{} }})
 	st, err := ing.IngestOnce(ctx)
 	if err != nil {
 		t.Fatal(err)

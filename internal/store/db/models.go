@@ -219,6 +219,7 @@ type Repo struct {
 	FirstSeen string
 	LastSeen  string
 	Ignored   int64
+	MainRoot  string
 }
 
 type Rule struct {

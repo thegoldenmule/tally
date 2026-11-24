@@ -197,14 +197,25 @@ A commit authored by one of the user's identities. Point evidence for descriptio
 
 Stream `repo:<repo_id>` · Go `events.RepoDiscoveredV1`
 
-A git repository seen for the first time in a hook event.
+A git repository discovered by Claude Code or Codex ingest.
 
 | Field | Type | Notes |
 |---|---|---|
 | `root` | string |  |
+| `main_root?` | string | main checkout’s root, equal to root for a main checkout; empty when unknown |
 | `remote_url?` | string | from .git/config |
 | `name` | string | display name (last path element) |
 | `user_email?` | string | git -C <root> config user.email (includes global config) |
+
+### `repo.main_root_resolved` v1, latest
+
+Stream `repo:<repo_id>` · Go `events.RepoMainRootResolvedV1`
+
+Startup inspection identified the main checkout of a previously catalogued repository.
+
+| Field | Type | Notes |
+|---|---|---|
+| `main_root` | string | main checkout’s root |
 
 ### `system.suspended` v1, latest
 
