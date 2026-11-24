@@ -226,25 +226,32 @@ func (r *run) hasTask(id string) bool { _, ok := r.tasks[id]; return ok }
 
 // mapActivity returns the (cached) mapping of an activity piece.
 func (r *run) mapActivity(t *model.Turn, seg *model.TurnSegment) *mapping {
-	ck := strings.Join(append([]string{seg.RepoID, seg.RepoRoot, seg.Cwd, seg.Branch}, t.FilePaths...), "\x00")
+	target := seg
+	var parentLane, parentRoot string
+	if parent := r.parents[seg]; parent != nil {
+		target = parent
+		parentLane, parentRoot = laneOf(parent), parent.RepoRoot
+	}
+	ck := strings.Join(append([]string{parentLane, parentRoot, seg.RepoID, seg.RepoRoot, seg.Cwd, seg.Branch}, t.FilePaths...), "\x00")
 	if m, ok := r.mapCache[ck]; ok {
 		return m
 	}
 	sub := subject{repoID: seg.RepoID, repoRoot: seg.RepoRoot, cwd: seg.Cwd, branch: seg.Branch, paths: t.FilePaths}
-	parent, folded := r.parents[seg.RepoRoot]
 	m := r.evaluate(&sub)
-	if folded && m.ruleID == "" && len(m.tie) == 0 {
-		sub.repoID = parent.ID
+	if target != seg && target.RepoID != "" && m.ruleID == "" && len(m.tie) == 0 {
+		sub.repoID = target.RepoID
 		m = r.evaluate(&sub)
 	}
-	m.lane = laneOf(seg)
-	m.root = cleanSlash(seg.RepoRoot)
+	m.lane = laneOf(target)
+	m.root = cleanSlash(target.RepoRoot)
 	if m.root == "" {
-		m.root = laneOf(seg)
+		m.root = m.lane
 	}
-	if folded {
-		m.lane, m.root = parent.ID, cleanSlash(parent.Root)
+	if target != seg {
 		m.checkout, m.checkoutRepoID = seg.RepoRoot, seg.RepoID
+		if m.checkout == "" {
+			m.checkout = seg.Cwd
+		}
 	}
 	m.branch = seg.Branch
 	r.mapCache[ck] = m
