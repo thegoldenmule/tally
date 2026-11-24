@@ -51,13 +51,14 @@ The projection records **facts only**. It never closes a turn by inference: `end
 matching `Stop`/`StopFailure`. The engine owns the single turn-close rule (PLAN.md §6.1 step 1, `model.Turn`
 godoc): the matching Stop/StopFailure if there is one, otherwise the **earliest** of the session's next
 `prompt` interaction, its next `session_end`, its next `idle_prompt` − 60 s and `last_heartbeat_at` + 1 min
-(over those that exist after the prompt), always capped at `max_unattended_turn`. That is why
+(over those that exist after the prompt). Fallback ends remain subject to `max_unattended_turn`. That is why
 `interactions` must include every `session_end` and `idle_prompt`.
 
 - **Turn:** one per `UserPromptSubmit`, keyed by `(session_id, prompt_id)`.
   - `prompt_at` = the prompt's `received_at`.
   - `ended_at` / `end_kind` = the first later `Stop` (`"stop"`) or `StopFailure` (`"stop_failure"`) in the
     same session with the same `prompt_id`. Absent for an interrupted turn (Esc emits nothing, C0).
+  - `heartbeats` lists activity instants after the prompt through the recorded end of an attended turn longer than `max_unattended_turn`. The engine checks the gaps between them.
   - `last_heartbeat_at` = the latest `PostToolUse`, `PostToolUseFailure`, `SubagentStart` or `SubagentStop`
     with the same `prompt_id` before the turn ended; `prompt_at` if there is none. A `SubagentStop` with
     `agent_type: ""` (internal agent: compaction, title generator) is **not** a heartbeat and is ignored.
@@ -92,6 +93,7 @@ has `parent_thread_id` (thread source `subagent`).
   with `agent: "codex"` and `source: "rollout"`. Helper threads never make turns.
   - `prompt_at` = the turn's first `prompt` line, else its `turn_started`.
   - `ended_at` / `end_kind` = its `turn_completed` (`"stop"`) or `turn_aborted` (`"interrupted"`).
+  - `heartbeats` lists activity instants after the prompt through the recorded end of an attended turn longer than `max_unattended_turn`. The engine checks the gaps between them.
   - `last_heartbeat_at` = the latest `activity` or helper line of the turn before it ended; `prompt_at` if none. A
     helper line joins the root turn named by its `parent_turn_id` (a helper's `turn_started`), else the root turn
     open at its time.
@@ -159,7 +161,7 @@ WP C scenarios (`America/Chicago`; settings beyond `timezone` and `identity.emai
 | `dst-fall-back` | Sunday 2026-11-01, a 25-hour day [Sunday work hours 00:00–04:00]: work across the repeated 01:00–02:00 hour; the 01:45 CDT line is followed by 01:00 CST. |
 | `midnight-spanning` | Tuesday 2026-11-03: work from 23:42 the evening before runs past midnight, work from 23:20 runs past the end of the day (its proposal ends exactly at midnight), and an entry of the previous day is in the inputs but not in the model. |
 | `missing-stop-fallbacks` | Four interrupted turns, one per turn-close fallback, each the earliest candidate: next prompt, SessionEnd, `idle_prompt` − 60 s, last heartbeat + 1 min. |
-| `unattended-cap` | Two turns capped by `max_unattended_turn` (one with a `Stop` 55 minutes after its prompt and a subagent, one interrupted with 35 minutes of heartbeats) and a `StopFailure` turn after a `PostToolUseFailure`: `unattended_cap` conflicts, low confidence. |
+| `unattended-cap` | Two turns capped by `max_unattended_turn` (one with a `Stop` 55 minutes after its prompt and a subagent, one interrupted with 35 minutes of heartbeats) and a `StopFailure` turn after a `PostToolUseFailure`. Capped blocks carry the timer marker only. |
 | `tentative-not-counted` | [`count_tentative` false] a `STATUS:TENTATIVE` meeting and a tentatively answered one are not counted, so Claude keeps the time; an accepted meeting the user organizes is counted and mapped by a `calendar_organizer` rule, with a prompt during it (`multitasking`). |
 | `declined-and-free` | Declined, transparent, cancelled, unanswered (`needs_action`) and all-day meetings during Claude work: none counts, no multitasking. |
 | `fragmented-cell` | [`grid_minutes` 30] three sessions in three repos inside one cell; the unmapped acme-docs session wins with 13 of 30 minutes: `fragmented` and `needs_project`, low confidence. |

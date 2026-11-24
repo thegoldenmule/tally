@@ -305,6 +305,47 @@ func TestImportFixtures(t *testing.T) {
 	}
 }
 
+func TestRolloutSourceAttendance(t *testing.T) {
+	for _, tc := range []struct {
+		source, originator string
+		attended           bool
+	}{
+		{"exec", "", false},
+		{"exec", "codex-tui", false},
+		{"cli", "", true},
+		{"vscode", "", true},
+		{"", "codex_exec", false},
+		{"", "", true},
+	} {
+		t.Run(tc.source+"/"+tc.originator, func(t *testing.T) {
+			d := openStore(t)
+			home := t.TempDir()
+			lines := readLines(t, filepath.Join(fixtureHome, fileA))
+			meta := map[string]string{"id": threadA}
+			if tc.source != "" {
+				meta["source"] = tc.source
+			}
+			if tc.originator != "" {
+				meta["originator"] = tc.originator
+			}
+			raw, err := json.Marshal(map[string]any{"type": "session_meta", "timestamp": "2026-11-16T15:00:00Z", "payload": meta})
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines[0] = string(raw)
+			writeFile(t, filepath.Join(home, fileA), strings.Join(lines, "\n")+"\n")
+			pass(t, newReader(d, home, -1))
+			turn, err := db.New(d.ReadDB()).GetTurn(t.Context(), db.GetTurnParams{SessionID: threadA, PromptID: "turn-a1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (turn.Attended != 0) != tc.attended {
+				t.Errorf("turn attended = %d, want %v", turn.Attended, tc.attended)
+			}
+		})
+	}
+}
+
 // Helper threads: the replayed parent prefix is skipped, their lines go to
 // the root's stream, and their turns point at the parent turn.
 func TestHelperPrefixSkipped(t *testing.T) {

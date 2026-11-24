@@ -75,6 +75,19 @@ func (r *run) inputsHash(changed bool) string {
 		w.timep(t.EndedAt)
 		w.str(string(t.EndKind))
 		w.time(t.LastHeartbeatAt)
+		// Invalidate reviews made under the old cap and conflict rules. Short
+		// turns retain their original encoding on ordinary and client days.
+		end := t.LastHeartbeatAt.Add(heartbeatGrace)
+		if t.EndedAt != nil {
+			end = *t.EndedAt
+		}
+		if end.Sub(t.PromptAt) > r.s.MaxUnattendedTurn.Std() || len(t.Heartbeats) > 0 {
+			w.str("turn-activity/v1")
+			w.int(len(t.Heartbeats))
+			for _, at := range t.Heartbeats {
+				w.time(at)
+			}
+		}
 		w.bool(t.Attended)
 		w.int(len(t.Segments))
 		for j, sg := range t.Segments {

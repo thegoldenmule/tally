@@ -42,6 +42,12 @@ func canonical(in model.Inputs) model.Inputs {
 	for i, t := range in.Turns {
 		t.PromptAt = t.PromptAt.UTC()
 		t.LastHeartbeatAt = t.LastHeartbeatAt.UTC()
+		t.Heartbeats = slices.Clone(t.Heartbeats)
+		for i := range t.Heartbeats {
+			t.Heartbeats[i] = t.Heartbeats[i].UTC()
+		}
+		slices.SortFunc(t.Heartbeats, time.Time.Compare)
+		t.Heartbeats = slices.CompactFunc(t.Heartbeats, time.Time.Equal)
 		if t.EndedAt != nil {
 			e := t.EndedAt.UTC()
 			t.EndedAt = &e

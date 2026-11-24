@@ -417,6 +417,7 @@ func generate(t *testing.T, sp genSpec) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	fixtureHeartbeats(in.Turns, effectiveSettings(t, rawSettings))
 	if sp.post != nil {
 		loc, err := time.LoadLocation(sp.tz)
 		if err != nil {

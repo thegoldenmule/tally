@@ -244,7 +244,7 @@ func fixtureSpecs() []genSpec {
 		},
 		{
 			name: "unattended-cap", date: "2026-11-03", tz: ct,
-			desc: "max_unattended_turn = 30m caps two turns: a 55-minute agentic turn that does end with a Stop (with a subagent), and an interrupted turn whose heartbeats run for 35 minutes. In between, a turn ends with StopFailure after a PostToolUseFailure. Both capped turns raise unattended_cap and make their proposals low confidence.",
+			desc: "max_unattended_turn = 30m caps two turns: a 55-minute agentic turn that does end with a Stop (with a subagent), and an interrupted turn whose heartbeats run for 35 minutes. In between, a turn ends with StopFailure after a PostToolUseFailure. The stopped turn has 10-minute gaps and the interrupted turn has no recorded end. Both carry a cap marker.",
 			events: func(b *builder) {
 				a := b.session("a", apiRoot, false)
 				b.at("14:55:00").start(a, "startup")

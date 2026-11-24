@@ -226,7 +226,7 @@ func TestNoEvidencelessPartialPiece(t *testing.T) {
 	}
 }
 
-// Finding 4: unattended_cap and meeting_unmapped are not raised for time the
+// A cap is evidence only. meeting_unmapped is not raised for time the
 // user already covered with entries or gap marks.
 func TestNoConflictsOnPinnedTime(t *testing.T) {
 	s := reviewSettings()
@@ -242,7 +242,7 @@ func TestNoConflictsOnPinnedTime(t *testing.T) {
 		}
 		return k
 	}
-	if k := kinds(Propose(reviewDay, time.UTC, in, s)); k[model.ConflictUnattendedCap] != 1 || k[model.ConflictMeetingUnmapped] != 1 {
+	if k := kinds(Propose(reviewDay, time.UTC, in, s)); k[model.ConflictUnattendedCap] != 0 || k[model.ConflictMeetingUnmapped] != 1 {
 		t.Fatalf("without entries: %v", k)
 	}
 	in.Entries = []model.Entry{{ID: "e1", Date: reviewDay, Start: at("12:55:00"), End: at("13:40:00"), ProjectID: "prj-api"}}

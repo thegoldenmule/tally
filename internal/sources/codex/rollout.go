@@ -167,6 +167,7 @@ type fileState struct {
 	RootThreadID   string
 	ParentThreadID string
 	Originator     string
+	SessionSource  string
 	ThreadSource   string
 	CLIVersion     string
 	// StartOrdinal is subagent_history_start_ordinal (helper threads), or -1.
@@ -356,6 +357,9 @@ func (s *fileState) sessionMeta(env envelope, lineAt time.Time, path string, out
 		s.RootThreadID = m.SessionID
 	}
 	s.ParentThreadID = m.ParentThreadID
+	if len(m.Source) > 0 && m.Source[0] == '"' {
+		_ = json.Unmarshal(m.Source, &s.SessionSource)
+	}
 	if s.ParentThreadID == "" && len(m.Source) > 0 && m.Source[0] == '{' {
 		var src sessionSource
 		if json.Unmarshal(m.Source, &src) == nil && src.Subagent != nil && src.Subagent.ThreadSpawn != nil {
@@ -384,7 +388,7 @@ func (s *fileState) sessionMeta(env envelope, lineAt time.Time, path string, out
 func (s *fileState) base(path string) events.CodexRolloutSeenV1 {
 	return events.CodexRolloutSeenV1{
 		ThreadID: s.ThreadID, RootThreadID: s.RootThreadID, ParentThreadID: s.ParentThreadID,
-		Originator: s.Originator, ThreadSource: s.ThreadSource, CLIVersion: s.CLIVersion,
+		Originator: s.Originator, SessionSource: s.SessionSource, ThreadSource: s.ThreadSource, CLIVersion: s.CLIVersion,
 		TurnID: s.Turn, RolloutPath: path,
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"math/rand/v2"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -282,5 +283,37 @@ func TestCodexAttended(t *testing.T) {
 	// Only Codex rows are touched: the Claude path still writes claude.
 	if ts[0].Agent != model.AgentCodex || ts[0].Source != SourceRollout || ts[0].EndKind != model.TurnEndNone {
 		t.Fatalf("turn %+v", ts[0])
+	}
+}
+
+func TestCodexOverlappingTurnEvidence(t *testing.T) {
+	conn := storetest.OpenSQLite(t)
+	m := time.Minute
+	drafts := []events.Draft{
+		codexLine(t, 0, events.CodexKindTurnStarted, turnID("first")),
+		codexLine(t, 10*m, events.CodexKindTurnStarted, turnID("second")),
+	}
+	for offset := 5 * m; offset <= 45*m; offset += 5 * m {
+		drafts = append(drafts, codexLine(t, offset, events.CodexKindActivity, helperOf("")))
+	}
+	drafts = append(drafts, codexLine(t, 45*m, events.CodexKindTurnCompleted, turnID("first")),
+		codexLine(t, 50*m, events.CodexKindTurnCompleted, turnID("second")))
+	applyAll(t, conn, New(), appendDrafts(t, drafts))
+	ts, err := ForDay(t.Context(), conn, codexT0, codexT0.Add(time.Hour), model.DefaultSettings("off"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ts) != 2 {
+		t.Fatalf("got %d turns, want 2", len(ts))
+	}
+	if !slices.Equal(ts[0].Heartbeats, []time.Time{codexT0.Add(5 * m)}) {
+		t.Errorf("first turn borrowed a later heartbeat: %v", ts[0].Heartbeats)
+	}
+	var want []time.Time
+	for offset := 15 * m; offset <= 45*m; offset += 5 * m {
+		want = append(want, codexT0.Add(offset))
+	}
+	if !slices.Equal(ts[1].Heartbeats, want) {
+		t.Errorf("second turn heartbeats = %v, want %v", ts[1].Heartbeats, want)
 	}
 }
