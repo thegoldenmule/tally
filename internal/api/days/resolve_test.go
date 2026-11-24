@@ -577,7 +577,7 @@ func newScenarioHarness(t *testing.T, name string) *harness {
 		}
 	}
 	ing := claude.New(claude.Options{Store: d, Spool: spool, Settle: -1,
-		GitInfo: func(context.Context, string) (string, string) { return "", "" }})
+		GitInfo: func(context.Context, string) claude.GitInfo { return claude.GitInfo{} }})
 	if _, err := ing.IngestOnce(ctx); err != nil {
 		t.Fatal(err)
 	}

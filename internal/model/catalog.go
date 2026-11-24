@@ -98,6 +98,7 @@ type Rule struct {
 type Repo struct {
 	ID        string    `json:"id" doc:"RepoIDForRoot(root)"`
 	Root      string    `json:"root"`
+	MainRoot  string    `json:"main_root,omitempty"`
 	RemoteURL string    `json:"remote_url,omitempty"`
 	Name      string    `json:"name"`
 	UserEmail string    `json:"user_email,omitempty"`
