@@ -192,6 +192,17 @@ func (r *run) inputsHash(changed bool) string {
 	w.str(string(in.Status))
 	w.timep(in.ApprovedAt)
 	w.str(in.EntriesHash)
+	// Appended only when present, so days without range dismissals keep
+	// the hashes they had before ranges existed.
+	if len(in.DismissedRanges) > 0 {
+		w.str("dismissed_ranges")
+		w.int(len(in.DismissedRanges))
+		for _, iv := range in.DismissedRanges {
+			w.str(iv.ProjectID)
+			w.time(iv.Start)
+			w.time(iv.End)
+		}
+	}
 	w.flush()
 	return hex.EncodeToString(w.h.Sum(nil)[:16])
 }

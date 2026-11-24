@@ -134,6 +134,9 @@ type Day struct {
 type DismissedProposal struct {
 	Date       string
 	ProposalID string
+	StartAt    string
+	EndAt      string
+	ProjectID  string
 }
 
 type Entry struct {

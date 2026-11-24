@@ -174,11 +174,14 @@ func patchTo(target *entryState, fs entryFields) events.EntryUpdatedV1 {
 type dayState struct {
 	marks     map[string]model.GapMark
 	dismissed map[string]bool
-	ignored   map[string]bool
+	// ranges are the recorded ranges of dismissed proposals, by id.
+	ranges  map[string]events.DismissedRange
+	ignored map[string]bool
 }
 
 func newDayState() *dayState {
-	return &dayState{marks: map[string]model.GapMark{}, dismissed: map[string]bool{}, ignored: map[string]bool{}}
+	return &dayState{marks: map[string]model.GapMark{}, dismissed: map[string]bool{},
+		ranges: map[string]events.DismissedRange{}, ignored: map[string]bool{}}
 }
 
 func (st *dayState) apply(date model.LocalDate, v any) {
@@ -191,9 +194,17 @@ func (st *dayState) apply(date model.LocalDate, v any) {
 		for _, id := range p.ProposalIDs {
 			st.dismissed[id] = true
 		}
+		// Like the projection: a dismissal without a range keeps the one
+		// already recorded.
+		for _, r := range p.Ranges {
+			if slices.Contains(p.ProposalIDs, r.ProposalID) && r.Start.Before(r.End) {
+				st.ranges[r.ProposalID] = r
+			}
+		}
 	case events.ProposalUndismissedV1:
 		for _, id := range p.ProposalIDs {
 			delete(st.dismissed, id)
+			delete(st.ranges, id)
 		}
 	case events.ConflictIgnoredV1:
 		st.ignored[p.ConflictID] = true
