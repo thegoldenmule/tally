@@ -209,6 +209,33 @@ describe('Timeline pointer machine in a real browser', () => {
 describe('project lanes', () => {
   const LANE = 'project:/Users/me/src/acme-api'
 
+  it('opens project details from the header and restores focus on Escape', async () => {
+    const header = page.getByRole('button', { name: 'Details for acme-api' })
+    const dialog = page.getByRole('dialog', { name: 'acme-api' })
+    await userEvent.click(header)
+    await expect.element(dialog.getByText('/Users/me/src/acme-api', { exact: true })).toBeVisible()
+    await expect.element(dialog.getByText('Activity', { exact: true })).toBeVisible()
+    await expect.element(dialog.getByRole('button', { name: 'Copy path' })).toBeVisible()
+    await userEvent.keyboard('{Escape}')
+    await expect.element(dialog).not.toBeInTheDocument()
+    await expect.element(header).toHaveFocus()
+  })
+
+  it('reaches the project header with Left Arrow without adding a Tab stop', async () => {
+    const first = host.querySelector<HTMLElement>(`[data-lane-id="${LANE}"] [data-kind="span"]`)!
+    act(() => first.focus())
+    await userEvent.keyboard('{ArrowLeft}')
+    const header = page.getByRole('button', { name: 'Details for acme-api' })
+    await expect.element(header).toHaveFocus()
+    expect((header.element() as HTMLButtonElement).tabIndex).toBe(-1)
+    await userEvent.keyboard('{Enter}')
+    await expect.element(page.getByRole('dialog', { name: 'acme-api' })).toBeVisible()
+    await userEvent.keyboard('{Escape}')
+    await expect.element(header).toHaveFocus()
+    await userEvent.keyboard('{ArrowRight}')
+    expect(document.activeElement).toBe(first)
+  })
+
   it('shows the project name with a Claude badge, names the lane as Claude activity and lists its folder', () => {
     const header = host.querySelector<HTMLElement>(`[data-testid="lane-header-${LANE}"]`)!
     expect(header.textContent).toBe('acme-api')
@@ -519,7 +546,7 @@ describe('agent glyphs (Claude and Codex)', () => {
     const spans = () => web.querySelectorAll('[data-kind="span"]')
     const bars = () => Array.from(web.querySelectorAll('[data-testid="agent-bar"]'))
     expect(spans()).toHaveLength(1)
-    expect(bars()).toHaveLength(3)
+    expect(bars()).toHaveLength(2)
 
     filter = reviewFilter
     render(mixed)
@@ -670,7 +697,7 @@ describe('agent glyphs (Claude and Codex)', () => {
     await userEvent.click(page.getByRole('button', { name: 'Show Claude and Codex rows for acme-web' }))
     const web = laneOf('acme-web')
     const bars = Array.from(web.querySelectorAll<HTMLElement>('[data-testid="agent-bar"]'))
-    expect(bars).toHaveLength(3)
+    expect(bars).toHaveLength(2)
     for (const bar of bars) {
       expect(bar.getAttribute('aria-hidden')).toBe('true')
       expect(bar.tabIndex).toBe(-1)

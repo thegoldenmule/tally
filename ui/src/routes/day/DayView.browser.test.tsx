@@ -123,6 +123,15 @@ async function openGap(start: string) {
   await expect.element(page.getByTestId('gap-popover')).toBeVisible()
 }
 
+it('opens keyboard help with ? when the project lane header has focus', async () => {
+  const header = page.getByRole('button', { name: 'Details for acme-api' })
+  await expect.element(header).toBeVisible()
+  act(() => (header.element() as HTMLButtonElement).focus())
+  await expect.element(header).toHaveFocus()
+  await userEvent.keyboard('?')
+  await expect.element(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible()
+})
+
 describe('gap quick-fill popover', () => {
   it('opens from the keyboard and marks exactly the gap as a break', async () => {
     const gap = day().gaps[0]

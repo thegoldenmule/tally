@@ -88,20 +88,23 @@ ORDER BY at, session_id, event_id;
 -- ---------------------------------------------------------------- repos
 
 -- name: GetRepo :one
-SELECT id, root, remote_url, name, user_email, first_seen, last_seen, ignored
+SELECT id, root, remote_url, name, user_email, first_seen, last_seen, ignored, main_root
 FROM repos WHERE id = sqlc.arg(id);
 
+-- name: ReposWithoutMainRoot :many
+SELECT id, root FROM repos WHERE main_root = '' ORDER BY id;
+
 -- name: UpsertRepo :exec
-INSERT INTO repos (id, root, remote_url, name, user_email, first_seen, last_seen, ignored)
+INSERT INTO repos (id, root, remote_url, name, user_email, first_seen, last_seen, ignored, main_root)
 VALUES (sqlc.arg(id), sqlc.arg(root), sqlc.arg(remote_url), sqlc.arg(name), sqlc.arg(user_email),
-        sqlc.arg(first_seen), sqlc.arg(last_seen), sqlc.arg(ignored))
+        sqlc.arg(first_seen), sqlc.arg(last_seen), sqlc.arg(ignored), sqlc.arg(main_root))
 ON CONFLICT (id) DO UPDATE SET
   root = excluded.root, remote_url = excluded.remote_url, name = excluded.name,
   user_email = excluded.user_email, first_seen = excluded.first_seen, last_seen = excluded.last_seen,
-  ignored = excluded.ignored;
+  ignored = excluded.ignored, main_root = excluded.main_root;
 
 -- name: ListRepos :many
-SELECT id, root, remote_url, name, user_email, first_seen, last_seen, ignored
+SELECT id, root, remote_url, name, user_email, first_seen, last_seen, ignored, main_root
 FROM repos ORDER BY name, id;
 
 -- ---------------------------------------------------------------- entries

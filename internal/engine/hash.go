@@ -82,11 +82,11 @@ func (r *run) inputsHash(changed bool) string {
 			w.str(sg.Cwd, sg.RepoID, sg.RepoRoot, sg.Branch)
 			// Only tag folded time on this day. Padded inputs otherwise keep
 			// their original encoding, including when a turn changes checkout.
-			if parent, ok := r.parents[sg.RepoRoot]; ok && !r.repos[sg.RepoID].Ignored {
+			if parent := r.parents[&t.Segments[j]]; parent != nil && !r.repos[sg.RepoID].Ignored {
 				ti := &r.turns[i]
 				if intervals.Overlaps(ti.segmentInterval(j, ti.own), r.bounds) ||
 					intervals.Overlaps(ti.segmentInterval(j, ti.engaged), r.bounds) {
-					w.str("worktree-lane", parent.ID)
+					w.str("folded-lane/v2", laneOf(parent)) // v2: rules retry with the owner's root and directory
 				}
 			}
 		}
@@ -179,6 +179,10 @@ func (r *run) inputsHash(changed bool) string {
 	w.int(len(in.Repos))
 	for _, r := range in.Repos {
 		w.str(r.ID, r.Root, r.RemoteURL, r.Name, r.UserEmail)
+		// Preserve the historical encoding for catalog rows without git metadata.
+		if r.MainRoot != "" {
+			w.str("main_root", r.MainRoot)
+		}
 		w.time(r.FirstSeen)
 		w.time(r.LastSeen)
 		w.bool(r.Ignored)

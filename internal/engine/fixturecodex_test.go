@@ -131,7 +131,7 @@ func (b *builder) codexAbort(c *genCodex) *builder {
 // codexRecord renders codex event i of a scenario.
 func (b *builder) codexRecord(i int, e genCodexEvent) codexRecord {
 	c := e.c
-	// The reader's shapes (docs/handoffs/codex-reader.md): provenance on
+	// The reader's shapes: provenance on
 	// every line; a helper's ParentTurnID only on its turn_started.
 	v := events.CodexRolloutSeenV1{Kind: e.kind, ThreadID: c.thread, RootThreadID: c.root, TurnID: e.turn, At: e.at,
 		Cwd: e.cwd, Trigger: e.trigger, Originator: c.originator, ThreadSource: "user", CLIVersion: "0.169.0",

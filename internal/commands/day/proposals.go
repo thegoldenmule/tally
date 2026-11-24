@@ -85,51 +85,77 @@ func (s *Service) Accept(ctx context.Context, date model.LocalDate, ids []string
 			pieces = append(pieces, st.entry(id))
 			accepted[id] = true
 		}
-		return c.combineAccepted(date, snap.Zone, pieces, accepted)
+		return c.combineTouching(date, snap.Zone, pieces, accepted)
 	})
 }
 
-// Only combine runs that this accept touches. Existing splits elsewhere are intentional.
-func (c *tx) combineAccepted(date model.LocalDate, zone *time.Location, pieces []model.Entry, accepted map[string]bool) error {
+// combineTouching merges every run of same-key entries (project, task,
+// billable) that touch or overlap and contain an entry of touched. Runs
+// elsewhere are left alone: existing splits are intentional. Accept and
+// Patch share it, so the combined result and its single correlation id (one
+// undo step) are the same whichever edit made the entries meet.
+func (c *tx) combineTouching(date model.LocalDate, zone *time.Location, pieces []model.Entry, touched map[string]bool) error {
 	bounds := intervals.DayBounds(date, zone)
-	pieces = slices.DeleteFunc(pieces, func(e model.Entry) bool {
+	pieces = slices.DeleteFunc(slices.Clone(pieces), func(e model.Entry) bool {
 		return e.Date != date || e.Start.Before(bounds.Start) || e.End.After(bounds.End)
 	})
 	slices.SortStableFunc(pieces, func(a, b model.Entry) int { return a.Start.Compare(b.Start) })
-	for len(pieces) > 0 {
-		n := 1
-		for n < len(pieces) {
-			a, b := pieces[n-1], pieces[n]
-			if !a.End.Equal(b.Start) || a.ProjectID != b.ProjectID || a.TaskID != b.TaskID || a.Billable != b.Billable {
-				break
+	type key struct {
+		project, task string
+		billable      bool
+	}
+	var order []key
+	groups := map[key][]model.Entry{}
+	for _, e := range pieces {
+		k := key{e.ProjectID, e.TaskID, e.Billable}
+		if _, ok := groups[k]; !ok {
+			order = append(order, k)
+		}
+		groups[k] = append(groups[k], e)
+	}
+	for _, k := range order {
+		group := groups[k]
+		for len(group) > 0 {
+			n, end := 1, group[0].End
+			for n < len(group) && !group[n].Start.After(end) {
+				if group[n].End.After(end) {
+					end = group[n].End
+				}
+				n++
 			}
-			n++
-		}
-		run := pieces[:n]
-		pieces = pieces[n:]
-		if n < 2 || !slices.ContainsFunc(run, func(e model.Entry) bool { return accepted[e.ID] }) {
-			continue
-		}
-		var ids, notes []string
-		var states []*entryState
-		for _, e := range run {
-			st, err := c.entry(e.ID)
-			if err != nil {
+			run := group[:n]
+			group = group[n:]
+			if n < 2 || !slices.ContainsFunc(run, func(e model.Entry) bool { return touched[e.ID] }) {
+				continue
+			}
+			if err := c.combineRun(run); err != nil {
 				return err
 			}
-			ids = append(ids, e.ID)
-			states = append(states, st)
-			if e.Description != "" && !slices.Contains(notes, e.Description) {
-				notes = append(notes, e.Description)
-			}
 		}
-		if err := c.mergeEntries(ids, states); err != nil {
+	}
+	return nil
+}
+
+func (c *tx) combineRun(run []model.Entry) error {
+	var ids, notes []string
+	var states []*entryState
+	for _, e := range run {
+		st, err := c.entry(e.ID)
+		if err != nil {
 			return err
 		}
-		if description := strings.Join(notes, "\n"); description != states[0].Description {
-			if err := c.emitEntry(ids[0], states[0], events.EntryUpdatedV1{Description: &description}); err != nil {
-				return err
-			}
+		ids = append(ids, e.ID)
+		states = append(states, st)
+		if e.Description != "" && !slices.Contains(notes, e.Description) {
+			notes = append(notes, e.Description)
+		}
+	}
+	if err := c.mergeEntries(ids, states); err != nil {
+		return err
+	}
+	if description := strings.Join(notes, "\n"); description != states[0].Description {
+		if err := c.emitEntry(ids[0], states[0], events.EntryUpdatedV1{Description: &description}); err != nil {
+			return err
 		}
 	}
 	return nil

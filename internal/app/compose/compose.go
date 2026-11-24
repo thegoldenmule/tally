@@ -406,6 +406,7 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 			Interval: func() time.Duration { c, cancel := bg(); defer cancel(); return settingsNow(c).GitScan.Std() }})
 		scanner.Store(dm.Scanner)
 		for _, svc := range []app.Service{
+			gitsrc.NewMainRootBackfill(d, now(), log),
 			dm.Ingester,
 			dm.Poller,
 			dm.Backfill,

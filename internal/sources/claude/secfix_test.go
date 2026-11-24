@@ -23,7 +23,7 @@ func TestIngestGitInfoHangs(t *testing.T) {
 	sp, names := stage(t, "single-repo")
 	block := make(chan struct{})
 	t.Cleanup(func() { close(block) })
-	hang := func(context.Context, string) (string, string) { <-block; return "x", "y" }
+	hang := func(context.Context, string) GitInfo { <-block; return GitInfo{RemoteURL: "x", UserEmail: "y"} }
 	ing := New(Options{Store: d, Spool: sp, GitInfo: hang})
 	ing.opts.gitInfoTimeout = 50 * time.Millisecond
 	done := make(chan Stats, 1)
@@ -52,7 +52,7 @@ func TestIngestGitInfoPassBudget(t *testing.T) {
 	sp, names := stage(t, "fragmented-cell") // three repos
 	block := make(chan struct{})
 	t.Cleanup(func() { close(block) })
-	hang := func(context.Context, string) (string, string) { <-block; return "x", "y" }
+	hang := func(context.Context, string) GitInfo { <-block; return GitInfo{RemoteURL: "x", UserEmail: "y"} }
 	ing := New(Options{Store: d, Spool: sp, GitInfo: hang})
 	ing.opts.gitInfoTimeout = time.Minute
 	ing.opts.gitInfoBudget = 200 * time.Millisecond
@@ -76,7 +76,7 @@ func TestIngestGitInfoPassBudget(t *testing.T) {
 func TestIngestGitInfoPanics(t *testing.T) {
 	d := openStore(t)
 	sp, names := stage(t, "single-repo")
-	boom := func(context.Context, string) (string, string) { panic("remote https://user:secret@x") }
+	boom := func(context.Context, string) GitInfo { panic("remote https://user:secret@x") }
 	st, err := New(Options{Store: d, Spool: sp, GitInfo: boom}).IngestOnce(ctx)
 	if err != nil || st.Ingested != len(names) {
 		t.Fatalf("stats %+v, %v", st, err)
