@@ -77,9 +77,14 @@ func remoteKey(raw string) string {
 		if k == "" {
 			return ""
 		}
-		return "file:" + strings.ToLower(strings.TrimSuffix(k, ".git"))
+		k = strings.TrimRight(strings.TrimSuffix(k, ".git"), "/")
+		return "file:" + strings.ToLower(k)
 	}
-	if u, err := url.Parse(s); err == nil && u.Scheme != "" {
+	if strings.Contains(s, "://") {
+		u, err := url.Parse(s)
+		if err != nil {
+			return ""
+		}
 		if u.Scheme == "file" {
 			s = u.Path
 		} else {
@@ -96,7 +101,7 @@ func remoteKey(raw string) string {
 		if k == "" {
 			return ""
 		}
-		return "file:" + strings.TrimSuffix(k, ".git")
+		return "file:" + strings.TrimRight(strings.TrimSuffix(k, ".git"), "/")
 	}
 	p = strings.TrimSuffix(strings.Trim(p, "/"), ".git")
 	if p == "" {
@@ -111,11 +116,13 @@ func agentCheckout(key string) bool {
 }
 
 // homeRepo reports whether a should be the home of a remote's checkouts
-// rather than b: a repo outside an agent's worktree folder, then the one
-// first seen earliest (the checkout the others were made from, as a rule;
-// git does not record which checkout is the main one in tally's catalog),
-// then the shortest root, then the lowest id.
+// in preference to b. It prefers a non-ignored repo, then one outside an
+// agent's worktree folder, then the earliest known first-seen time.
+// Ties go to the shortest root, then the lowest root, then the lowest id.
 func homeRepo(a, b model.Repo) bool {
+	if a.Ignored != b.Ignored {
+		return !a.Ignored
+	}
 	ka, kb := rootKey(a.Root), rootKey(b.Root)
 	if wa, wb := agentCheckout(ka), agentCheckout(kb); wa != wb {
 		return !wa

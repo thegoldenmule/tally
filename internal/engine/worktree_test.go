@@ -359,14 +359,20 @@ func TestRemoteKey(t *testing.T) {
 	for _, tc := range []struct{ in, want string }{
 		{"git@github.com:acme/api.git", gh},
 		{"git@github.com:Acme/API", gh},
+		{"github-work:acme/api.git", "github-work/acme/api"},
+		{"github.com:acme/api", gh},
 		{"https://github.com/acme/api.git", gh},
 		{"https://github.com/acme/api/", gh},
 		{"ssh://git@github.com:22/acme/api.git", gh},
 		{"ssh://git@GitHub.com/acme/api", gh},
 		{"https://gitlab.com/acme/api.git", "gitlab.com/acme/api"},
 		{"/srv/git/api.git", "file:/srv/git/api"},
+		{"/x/api", "file:/x/api"},
+		{"/x/api/.git/", "file:/x/api"},
+		{"/x/api/.git", "file:/x/api"},
 		{"file:///srv/git/api.git", "file:/srv/git/api"},
 		{`C:\git\API.git`, "file:c:/git/api"},
+		{`C:\git\API\.git\`, "file:c:/git/api"},
 		{"../api", ""},
 		{"/srv/../git/api", ""},
 		{"", ""},
@@ -486,6 +492,15 @@ func TestCheckoutsOfOneRemoteShareALane(t *testing.T) {
 			t.Errorf("ignored checkout's time shown: %+v", b)
 		}
 	}
+	// With the earliest checkout ignored, the clone's activity folds into feature.
+	in = build(clone)
+	for i := range in.Repos {
+		in.Repos[i].Ignored = in.Repos[i].Root == mainDir
+	}
+	dm = Propose(reviewDay, time.UTC, in, reviewSettings())
+	if len(dm.Lanes.Agents) != 1 || dm.Lanes.Agents[0].Key != model.RepoIDForRoot(feature) || dm.Lanes.Agents[0].RepoRoot != feature {
+		t.Fatalf("want the clone's activity in %s, got %+v", feature, dm.Lanes.Agents)
+	}
 }
 
 func TestAgentWorktreeOfACloneFoldsIntoTheHomeRepo(t *testing.T) {
@@ -510,6 +525,8 @@ func TestHomeRepoOrder(t *testing.T) {
 		name string
 		a, b model.Repo
 	}{
+		{"non-ignored agent worktree", model.Repo{ID: "z", Root: "/h/.codex/worktrees/1/api", FirstSeen: late},
+			model.Repo{ID: "a", Root: "/api", FirstSeen: early, Ignored: true}},
 		{"outside agent worktree", model.Repo{ID: "z", Root: "/a/very/long/path/api", FirstSeen: late},
 			model.Repo{ID: "a", Root: "/h/.codex/worktrees/1/api", FirstSeen: early}},
 		{"claude worktree", model.Repo{ID: "z", Root: "/x/api-long", FirstSeen: late},
