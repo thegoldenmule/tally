@@ -65,7 +65,7 @@ type run struct {
 
 	rules    []compiledRule
 	mapCache map[string]*mapping
-	parents  map[string]model.Repo // recorded checkout root → parent catalog row
+	parents  map[*model.TurnSegment]*model.TurnSegment // canonical segment → folded lane
 	repos    map[string]model.Repo
 	projects map[string]model.Project
 	tasks    map[string]model.Task
@@ -106,7 +106,7 @@ func newRun(day model.LocalDate, tz *time.Location, in model.Inputs, s model.Set
 	in = canonical(in)
 	r := &run{
 		day: day, loc: tz, bounds: intervals.DayBounds(day, tz), s: s, in: in,
-		parents: worktreeParents(in),
+		parents: segmentParents(in),
 		repos:   make(map[string]model.Repo, len(in.Repos)),
 	}
 	for _, repo := range in.Repos {
@@ -352,13 +352,15 @@ func (r *run) lanes(mergeTurns bool) model.Lanes {
 	}
 	foldedRepos := map[string]string{} // recorded checkout id → parent with activity today
 	lane := func(p *piece) *model.ActivityLane {
-		seg := *p.seg
-		if parent, ok := r.parents[seg.RepoRoot]; ok {
-			foldedRepos[seg.RepoID] = parent.ID
-			seg.RepoID, seg.RepoRoot = parent.ID, parent.Root
+		seg := p.seg
+		if parent := r.parents[seg]; parent != nil {
+			if seg.RepoID != "" {
+				foldedRepos[seg.RepoID] = p.lane
+			}
+			seg = parent
 		}
 		if lanes[p.lane] == nil {
-			lanes[p.lane] = &model.ActivityLane{Key: p.lane, Label: r.laneLabel(p.lane, &seg), RepoRoot: seg.RepoRoot,
+			lanes[p.lane] = &model.ActivityLane{Key: p.lane, Label: r.laneLabel(p.lane, seg), RepoRoot: seg.RepoRoot,
 				Blocks: make([]model.ActivityBlock, 0, sizes[p.lane])}
 		}
 		return lanes[p.lane]

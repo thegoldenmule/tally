@@ -82,11 +82,11 @@ func (r *run) inputsHash(changed bool) string {
 			w.str(sg.Cwd, sg.RepoID, sg.RepoRoot, sg.Branch)
 			// Only tag folded time on this day. Padded inputs otherwise keep
 			// their original encoding, including when a turn changes checkout.
-			if parent, ok := r.parents[sg.RepoRoot]; ok && !r.repos[sg.RepoID].Ignored {
+			if parent := r.parents[&t.Segments[j]]; parent != nil && !r.repos[sg.RepoID].Ignored {
 				ti := &r.turns[i]
 				if intervals.Overlaps(ti.segmentInterval(j, ti.own), r.bounds) ||
 					intervals.Overlaps(ti.segmentInterval(j, ti.engaged), r.bounds) {
-					w.str("worktree-lane", parent.ID)
+					w.str("worktree-lane", laneOf(parent))
 				}
 			}
 		}
