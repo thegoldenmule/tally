@@ -6,9 +6,11 @@
 package days
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -108,7 +110,14 @@ func apply(ctx context.Context, q *db.Queries, day *db.Day, env events.Envelope,
 		day.ApprovedEntryIdsJson = "[]"
 	case events.ProposalDismissedV1:
 		for _, id := range p.ProposalIDs {
-			if err := q.InsertDismissedProposal(ctx, db.InsertDismissedProposalParams{Date: date, ProposalID: id}); err != nil {
+			row := db.InsertDismissedProposalParams{Date: date, ProposalID: id}
+			for _, r := range p.Ranges {
+				if r.ProposalID == id && r.Start.Before(r.End) {
+					row.StartAt, row.EndAt, row.ProjectID = pjutil.Time(r.Start), pjutil.Time(r.End), r.ProjectID
+					break
+				}
+			}
+			if err := q.InsertDismissedProposal(ctx, row); err != nil {
 				return err
 			}
 		}
@@ -142,6 +151,9 @@ type State struct {
 	// DismissedProposalIDs and IgnoredConflictIDs are sorted.
 	DismissedProposalIDs []string
 	IgnoredConflictIDs   []string
+	// DismissedRanges are the recorded ranges and projects of the dismissed
+	// proposals (dismissals from events without ranges have none), sorted.
+	DismissedRanges []model.DismissedRange
 }
 
 // Load returns the projected state of date. A day without events is open,
@@ -149,7 +161,7 @@ type State struct {
 func Load(ctx context.Context, q db.DBTX, date model.LocalDate) (State, error) {
 	qs := db.New(q)
 	st := State{Status: model.DayOpen, ApprovedEntryIDs: []string{}, GapMarks: []model.GapMark{},
-		DismissedProposalIDs: []string{}, IgnoredConflictIDs: []string{}}
+		DismissedProposalIDs: []string{}, IgnoredConflictIDs: []string{}, DismissedRanges: []model.DismissedRange{}}
 	d, err := qs.GetDay(ctx, date.String())
 	switch {
 	case pjutil.NotFound(err):
@@ -178,11 +190,27 @@ func Load(ctx context.Context, q db.DBTX, date model.LocalDate) (State, error) {
 		}
 		st.GapMarks = append(st.GapMarks, m)
 	}
-	if ids, err := qs.ListDismissedProposals(ctx, date.String()); err != nil {
+	dismissed, err := qs.ListDismissedProposals(ctx, date.String())
+	if err != nil {
 		return st, err
-	} else if ids != nil {
-		st.DismissedProposalIDs = ids
 	}
+	for _, d := range dismissed {
+		st.DismissedProposalIDs = append(st.DismissedProposalIDs, d.ProposalID)
+		if d.StartAt == "" {
+			continue
+		}
+		iv := model.DismissedRange{ProjectID: d.ProjectID}
+		if iv.Start, err = pjutil.ParseTime(d.StartAt); err != nil {
+			return st, err
+		}
+		if iv.End, err = pjutil.ParseTime(d.EndAt); err != nil {
+			return st, err
+		}
+		st.DismissedRanges = append(st.DismissedRanges, iv)
+	}
+	slices.SortFunc(st.DismissedRanges, func(a, b model.DismissedRange) int {
+		return cmp.Or(a.Start.Compare(b.Start), a.End.Compare(b.End), cmp.Compare(a.ProjectID, b.ProjectID))
+	})
 	if ids, err := qs.ListIgnoredConflicts(ctx, date.String()); err != nil {
 		return st, err
 	} else if ids != nil {

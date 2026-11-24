@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thegoldenmule/tally/internal/intervals"
 	"github.com/thegoldenmule/tally/internal/model"
 )
 
@@ -26,6 +27,7 @@ func canonical(in model.Inputs) model.Inputs {
 		Rules:                make([]model.Rule, len(in.Rules)),
 		Repos:                make([]model.Repo, len(in.Repos)),
 		DismissedProposalIDs: sortedSet(in.DismissedProposalIDs),
+		DismissedRanges:      dismissedRanges(in.DismissedRanges),
 		IgnoredConflictIDs:   sortedSet(in.IgnoredConflictIDs),
 		Status:               in.Status,
 		EntriesHash:          in.EntriesHash,
@@ -141,6 +143,28 @@ func sortedSet(s []string) []string {
 	return slices.Compact(out)
 }
 
+// dismissedRanges returns the non-empty ranges in UTC, merged per project
+// and sorted; nil when there are none, so the field stays out of the JSON
+// and the hash.
+func dismissedRanges(in []model.DismissedRange) []model.DismissedRange {
+	byProject := map[string][]intervals.Interval{}
+	for _, d := range in {
+		if d.Start.Before(d.End) {
+			byProject[d.ProjectID] = append(byProject[d.ProjectID], intervals.New(d.Start.UTC(), d.End.UTC()))
+		}
+	}
+	var out []model.DismissedRange
+	for project, ivs := range byProject {
+		for _, iv := range intervals.Union(ivs) {
+			out = append(out, model.DismissedRange{ProjectID: project, Start: iv.Start, End: iv.End})
+		}
+	}
+	slices.SortFunc(out, func(a, b model.DismissedRange) int {
+		return cmp.Or(a.Start.Compare(b.Start), a.End.Compare(b.End), cmp.Compare(a.ProjectID, b.ProjectID))
+	})
+	return out
+}
+
 // ProposalID returns the deterministic id of a proposal (PLAN.md §6.1 step 8):
 //
 //	"p-" + hex(SHA-256(join("\x00", "tally/proposal/v1", date, start, end,
@@ -152,9 +176,9 @@ func sortedSet(s []string) []string {
 // The id depends on nothing else (not on evidence, confidence or engine
 // internals), so UI selection is stable across regeneration. proposal.dismissed
 // events record these ids, and the engine leaves out every proposal whose id
-// is dismissed. A dismissal therefore stops matching as soon as the
-// proposal's range or key changes: the suggestion is different, so it is
-// shown again.
+// is dismissed. Since the id changes with the range, a dismissal also
+// records the proposal's range and project (Inputs.DismissedRanges), and the
+// engine keeps later proposals for that project out of that time.
 func ProposalID(day model.LocalDate, start, end time.Time, key model.ProjectKey) string {
 	return "p-" + hashParts("tally/proposal/v1", day.String(), ts(start), ts(end), key.ProjectID, key.TaskID, boolStr(key.Billable))
 }
