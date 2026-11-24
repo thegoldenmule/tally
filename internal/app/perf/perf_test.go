@@ -236,7 +236,7 @@ func TestYear(t *testing.T) {
 			}
 		}
 		ing := claude.New(claude.Options{Store: dc, Spool: sp, Settle: -1, Logger: slog.New(slog.DiscardHandler),
-			GitInfo: func(context.Context, string) (string, string) { return "", "" }})
+			GitInfo: func(context.Context, string) claude.GitInfo { return claude.GitInfo{} }})
 		stop := profile(t, profDir, "ingest")
 		start := time.Now()
 		st, err := ing.IngestOnce(ctx)

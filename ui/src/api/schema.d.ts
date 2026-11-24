@@ -1891,6 +1891,7 @@ export interface components {
             ignored: boolean;
             /** Format: date-time */
             last_seen: string;
+            main_root?: string;
             name: string;
             remote_url?: string;
             root: string;

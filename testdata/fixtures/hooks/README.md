@@ -1,8 +1,7 @@
 # Claude Code hook payload fixtures (C0)
 
 Real hook stdin payloads captured on 2026-11-03 from **Claude Code 2.1.317** (native install,
-macOS 26 / Darwin 25.3.0 arm64, `--model haiku`, which reports as `claude-haiku-5-5`). Findings and
-answers to the plan's `[verify]` items are in [`docs/handoffs/C0.md`](../../../docs/handoffs/C0.md).
+macOS 26 / Darwin 25.3.0 arm64, `--model haiku`, which reports as `claude-haiku-5-5`).
 
 Each `*.json` file at the top level is **one hook's stdin, verbatim apart from anonymization**. Field
 names, field order, JSON types and id formats are unchanged.

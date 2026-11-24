@@ -175,7 +175,7 @@ func (q *Queries) GetProject(ctx context.Context, id string) (Project, error) {
 
 const getRepo = `-- name: GetRepo :one
 
-SELECT id, root, remote_url, name, user_email, first_seen, last_seen, ignored
+SELECT id, root, remote_url, name, user_email, first_seen, last_seen, ignored, main_root
 FROM repos WHERE id = ?1
 `
 
@@ -192,6 +192,7 @@ func (q *Queries) GetRepo(ctx context.Context, id string) (Repo, error) {
 		&i.FirstSeen,
 		&i.LastSeen,
 		&i.Ignored,
+		&i.MainRoot,
 	)
 	return i, err
 }
@@ -717,7 +718,7 @@ func (q *Queries) ListProjects(ctx context.Context) ([]Project, error) {
 }
 
 const listRepos = `-- name: ListRepos :many
-SELECT id, root, remote_url, name, user_email, first_seen, last_seen, ignored
+SELECT id, root, remote_url, name, user_email, first_seen, last_seen, ignored, main_root
 FROM repos ORDER BY name, id
 `
 
@@ -739,6 +740,7 @@ func (q *Queries) ListRepos(ctx context.Context) ([]Repo, error) {
 			&i.FirstSeen,
 			&i.LastSeen,
 			&i.Ignored,
+			&i.MainRoot,
 		); err != nil {
 			return nil, err
 		}
@@ -979,6 +981,38 @@ func (q *Queries) ListTurnsStartedBetween(ctx context.Context, arg ListTurnsStar
 			&i.Source,
 			&i.Agent,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const reposWithoutMainRoot = `-- name: ReposWithoutMainRoot :many
+SELECT id, root FROM repos WHERE main_root = '' ORDER BY id
+`
+
+type ReposWithoutMainRootRow struct {
+	ID   string
+	Root string
+}
+
+func (q *Queries) ReposWithoutMainRoot(ctx context.Context) ([]ReposWithoutMainRootRow, error) {
+	rows, err := q.db.QueryContext(ctx, reposWithoutMainRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReposWithoutMainRootRow
+	for rows.Next() {
+		var i ReposWithoutMainRootRow
+		if err := rows.Scan(&i.ID, &i.Root); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1290,13 +1324,13 @@ func (q *Queries) UpsertProject(ctx context.Context, arg UpsertProjectParams) er
 }
 
 const upsertRepo = `-- name: UpsertRepo :exec
-INSERT INTO repos (id, root, remote_url, name, user_email, first_seen, last_seen, ignored)
+INSERT INTO repos (id, root, remote_url, name, user_email, first_seen, last_seen, ignored, main_root)
 VALUES (?1, ?2, ?3, ?4, ?5,
-        ?6, ?7, ?8)
+        ?6, ?7, ?8, ?9)
 ON CONFLICT (id) DO UPDATE SET
   root = excluded.root, remote_url = excluded.remote_url, name = excluded.name,
   user_email = excluded.user_email, first_seen = excluded.first_seen, last_seen = excluded.last_seen,
-  ignored = excluded.ignored
+  ignored = excluded.ignored, main_root = excluded.main_root
 `
 
 type UpsertRepoParams struct {
@@ -1308,6 +1342,7 @@ type UpsertRepoParams struct {
 	FirstSeen string
 	LastSeen  string
 	Ignored   int64
+	MainRoot  string
 }
 
 func (q *Queries) UpsertRepo(ctx context.Context, arg UpsertRepoParams) error {
@@ -1320,6 +1355,7 @@ func (q *Queries) UpsertRepo(ctx context.Context, arg UpsertRepoParams) error {
 		arg.FirstSeen,
 		arg.LastSeen,
 		arg.Ignored,
+		arg.MainRoot,
 	)
 	return err
 }

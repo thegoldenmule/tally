@@ -12,6 +12,7 @@ export const SHORTCUTS: { group: string; items: [string[], string][] }[] = [
     items: [
       [['Tab'], 'Next lane (one stop per lane)'],
       [['←', '→'], 'Previous / next block in the lane'],
+      [['←'], 'From the first project block, focus its header to open lane details'],
       [['↑', '↓'], 'Lane above / below'],
       [['Home', 'End'], 'First / last block'],
       [['Enter'], "Open the block's details (Space too)"],

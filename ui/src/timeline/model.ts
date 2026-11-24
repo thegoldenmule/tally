@@ -128,8 +128,8 @@ export interface TLLane {
   agents?: Agent[]
   /** Turn intervals by agent, available when both agents worked in the lane. */
   agentRows?: AgentRow[]
-  /** Header tooltip: the folders behind a project lane, one per line. */
-  detail?: string
+  /** Details for the project header, across the whole day. */
+  info?: ProjectLaneInfo
   /** Focusable blocks in time order. */
   blocks: TLBlock[]
   underlays: ClientBand[]
@@ -137,18 +137,48 @@ export interface TLLane {
   chips: { id: string; title: string; client: ClientColour }[]
 }
 
+export interface ProjectLaneInfo {
+  kind: 'repo' | 'directory'
+  path?: string
+  remote?: string
+  checkouts: { path: string; agentWorktree: boolean }[]
+  branches: string[]
+  activeMinutes: number
+  sessions: number
+}
+
 export interface AgentRow {
   agent: Agent
   intervals: ClientBand[]
 }
 
-/** The union of each agent's turns, in display order, when both agents have turns. */
-export function agentRowsFor(turns: readonly TLBlock[], agents = agentsOf(turns.flatMap((b) => b.agents ?? []))): AgentRow[] | undefined {
+function agentBands(turns: readonly TLBlock[], agent: Agent): ClientBand[] {
+  return clientBands(turns.filter((b) => b.agents?.includes(agent))
+    .map((b) => ({ start: b.start, end: b.end, client: b.clients?.[0] ?? noClient })))
+}
+
+function joinedAgentBands(span: TLBlock, agent: Agent, idle: number): ClientBand[] {
+  const bands = clipClientBands(agentBands(span.turns ?? [], agent), [span])
+  const joined: ClientBand[] = []
+  for (const band of bands) {
+    const prev = joined.at(-1)
+    if (prev && band.start - prev.end <= idle &&
+        prev.clients.length === band.clients.length && prev.clients.every((client, i) => client.id === band.clients[i].id)) {
+      prev.end = band.end
+    } else {
+      joined.push(band)
+    }
+  }
+  return joined
+}
+
+/** The timeline joins short pauses within a span. The details popover counts raw turn time. */
+export function agentRowsFor(turns: readonly TLBlock[], timeline?: { spans: readonly TLBlock[]; idle: number }): AgentRow[] | undefined {
+  const agents = agentsOf(turns.flatMap((b) => b.agents ?? []))
   if (agents.length < 2) return undefined
   return agents.map((agent) => ({
     agent,
-    intervals: clientBands(turns.filter((b) => b.agents?.includes(agent))
-      .map((b) => ({ start: b.start, end: b.end, client: b.clients?.[0] ?? noClient }))),
+    intervals: timeline ? timeline.spans.flatMap((span) => joinedAgentBands(span, agent, timeline.idle)) : agentBands(turns, agent),
   }))
 }
 
@@ -370,7 +400,8 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
           }
         })
     })
-    const attention = g.agents.flatMap((lane) => lane.blocks.filter((b) => b.kind === 'attention'))
+    const activity = g.agents.flatMap((lane) => lane.blocks)
+    const attention = activity.filter((b) => b.kind === 'attention')
     const commits: TLBlock[] = onePerSha(g.commits, day, repos).map((c) => {
       const at = t(c.at)
       return {
@@ -394,16 +425,34 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
     const spans = spanBlocks(turns, attention, commits, { name, laneId: id, idle }, clientFor, day.conflicts, cat, tz)
     const attentionBands = clientBands(attention.map((a) => ({ ...iv(a), client: clientFor(a.key) })))
     const exposedAttention = subtract(attentionBands, spans).filter((u) => duration(u) >= MINUTE)
-    const paths = [...new Set([...g.agents.map((l) => laneRoot(l) ?? l.label), ...g.repoRoots])]
-    const laneAgents = agentsOf(turns.flatMap((b) => b.agents ?? []))
+    const repoLane = g.agents.find((lane) => dirOfKey(lane.key) === undefined)
+    const repo = repoLane && repos?.find((r) => r.id === repoLane.key)
+    const path = repoLane?.repo_root || repo?.root || g.root
+    const checkoutPaths = new Set([
+      ...g.agents.map(laneRoot),
+      ...activity.map((b) => b.checkout_root),
+      ...g.repoRoots,
+    ].filter((p): p is string => !!p).map(normPath))
+    if (path) checkoutPaths.delete(normPath(path))
+    const laneAgents = agentsOf(activity.map((b) => b.agent))
     lanes.push({
       id,
       kind: 'project',
       label: name,
       a11yLabel: `${agentsText(laneAgents)} activity in ${name}`,
       agents: laneAgents,
-      agentRows: agentRowsFor(turns, laneAgents),
-      detail: paths.join('\n'),
+      agentRows: agentRowsFor(turns, { spans, idle }),
+      info: {
+        kind: repoLane ? 'repo' : 'directory',
+        path,
+        remote: repo?.remote_url || undefined,
+        checkouts: [...checkoutPaths].sort().map((path) => ({
+          path, agentWorktree: isWorktree(path) || path.includes('/.codex/worktrees/'),
+        })),
+        branches: [...new Set(activity.flatMap((b) => b.branch?.trim() ? [b.branch] : []))].sort(),
+        activeMinutes: Math.round(union([...turns, ...attentionBands]).reduce((sum, interval) => sum + duration(interval), 0) / MINUTE),
+        sessions: new Set(activity.map((b) => b.session_id).filter(Boolean)).size,
+      },
       chips: [],
       // Attention the spans do not already cover (they take in the pauses it bridged), as one band
       // per stretch, however many worktrees it came from.

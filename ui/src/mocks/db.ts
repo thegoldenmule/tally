@@ -393,6 +393,20 @@ export class MockDb {
     if (lock) return lock
     const ch = this.begin(found.e.date)
     this.putEntry(ch, next)
+    // Like the daemon: an edit that makes matching entries touch or overlap combines them.
+    const e0 = found.e
+    const rangeOrKey =
+      Date.parse(next.start) !== Date.parse(e0.start) || Date.parse(next.end) !== Date.parse(e0.end) ||
+      (next.project_id ?? '') !== (e0.project_id ?? '') || (next.task_id ?? '') !== (e0.task_id ?? '') || next.billable !== e0.billable
+    if (rangeOrKey) {
+      const day = this.getDay(next.date)
+      const others = day.entries.filter((e) => e.id !== id)
+      for (const { survivor, absorbed } of acceptedMerges(day, others, [next])) {
+        const orig = survivor.id === next.id ? next : this.find(survivor.id)!.e
+        this.putEntry(ch, { ...survivor, version: orig.version + (orig.description === survivor.description ? 1 : 2) })
+        for (const e of absorbed) this.putEntry(ch, null, e.id)
+      }
+    }
     return this.commit(ch)
   }
 

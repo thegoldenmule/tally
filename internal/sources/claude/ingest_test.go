@@ -33,8 +33,8 @@ var ctx = context.Background()
 const daysDir = "../../../testdata/fixtures/days"
 
 // fixtureGit is what the day fixtures' README says repo.discovered carries.
-func fixtureGit(_ context.Context, root string) (string, string) {
-	return "https://example.com/acme/" + path.Base(filepath.ToSlash(root)) + ".git", "me@example.com"
+func fixtureGit(_ context.Context, root string) GitInfo {
+	return GitInfo{RemoteURL: "https://example.com/acme/" + path.Base(filepath.ToSlash(root)) + ".git", UserEmail: "me@example.com"}
 }
 
 func openStore(t *testing.T) *store.DB {
@@ -342,9 +342,21 @@ func TestRepoDiscoveredOnce(t *testing.T) {
 	d := openStore(t)
 	sp, _ := stage(t, "two-parallel-repos")
 	var calls atomic.Int32
-	git := func(c context.Context, root string) (string, string) { calls.Add(1); return fixtureGit(c, root) }
+	git := func(_ context.Context, root string) GitInfo {
+		calls.Add(1)
+		return GitInfo{MainRoot: root}
+	}
 	if st, err := New(Options{Store: d, Spool: sp, GitInfo: git, BatchSize: 3}).IngestOnce(ctx); err != nil || st.Repos != 2 {
 		t.Fatalf("first %+v %v", st, err)
+	}
+	catalog, err := repos.List(ctx, d.ReadDB())
+	if err != nil || len(catalog) != 2 {
+		t.Fatalf("repos %+v, err %v", catalog, err)
+	}
+	for _, repo := range catalog {
+		if repo.MainRoot != repo.Root {
+			t.Errorf("main root %q for repo %q", repo.MainRoot, repo.Root)
+		}
 	}
 	sp2, _ := stage(t, "two-parallel-repos")
 	// Different spool, same repos, new ingester: the store already has them.

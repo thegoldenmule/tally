@@ -890,7 +890,7 @@ func TestUnarchive(t *testing.T) {
 		e.must(204, "DELETE", "/api/tasks/"+t3.ID, nil, nil)
 		e.must(204, "DELETE", "/api/projects/"+r3.ID, nil, nil)
 		e.must(204, "DELETE", "/api/clients/"+c3.ID, nil, nil)
-		e.must(204, "POST", "/api/tasks/"+t3.ID+"/unarchive", nil, nil) // its project is archived
+		e.must(204, "POST", "/api/tasks/"+t3.ID+"/unarchive", nil, nil)    // its project is archived
 		e.must(204, "POST", "/api/projects/"+r3.ID+"/unarchive", nil, nil) // its client is archived
 		var gotT model.Task
 		var gotP model.Project

@@ -320,7 +320,7 @@ func (sc Scenario) Drafts() ([]events.Draft, error) {
 		}
 	}
 	for _, r := range sc.Inputs.Repos {
-		if err := add(events.RepoStream(r.ID), events.RepoDiscoveredV1{Root: r.Root, RemoteURL: r.RemoteURL, Name: r.Name, UserEmail: r.UserEmail},
+		if err := add(events.RepoStream(r.ID), events.RepoDiscoveredV1{Root: r.Root, MainRoot: r.MainRoot, RemoteURL: r.RemoteURL, Name: r.Name, UserEmail: r.UserEmail},
 			r.FirstSeen, events.SourceHook); err != nil {
 			return nil, err
 		}

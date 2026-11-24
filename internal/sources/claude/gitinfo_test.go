@@ -80,9 +80,9 @@ func TestUserEmailFromGit(t *testing.T) {
 	if got := UserEmail(ctx, root); got != "me@example.com" {
 		t.Fatalf("email %q", got)
 	}
-	remote, email := DefaultGitInfo(ctx, root)
-	if remote != "" || email != "me@example.com" {
-		t.Fatalf("default git info %q %q", remote, email)
+	info := DefaultGitInfo(ctx, root)
+	if info != (GitInfo{UserEmail: "me@example.com", MainRoot: root}) {
+		t.Fatalf("default git info %+v", info)
 	}
 }
 

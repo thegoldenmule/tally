@@ -45,7 +45,7 @@ type Options struct {
 	Store store.Store
 	// Spool is <data>/spool. Required.
 	Spool string
-	// GitInfo looks up remote URL and user email for repo.discovered
+	// GitInfo looks up checkout metadata for repo.discovered
 	// (default [DefaultGitInfo]). It is called for several repos at once
 	// and must be safe for concurrent use.
 	GitInfo GitInfoFunc
@@ -421,8 +421,6 @@ func (i *Ingester) removeAll(items []spool.Item) {
 	}
 }
 
-type repoInfo struct{ remote, email string }
-
 // isKnown reports whether repo id already has a repo.discovered.
 func (i *Ingester) isKnown(id string) bool {
 	i.mu.Lock()
@@ -433,32 +431,31 @@ func (i *Ingester) isKnown(id string) bool {
 // gitInfo runs Options.GitInfo for root under a [gitInfoTimeout] deadline.
 // A lookup that overruns, or panics, yields empty details, so a crafted
 // repository can delay a pass by at most the timeout and never blocks or
-// crashes ingestion: the records still ingest, without remote and email.
+// crashes ingestion: the records still ingest, without git metadata.
 // An overrunning lookup is abandoned (its goroutine finishes on its own).
-func (i *Ingester) gitInfo(ctx context.Context, root string) repoInfo {
+func (i *Ingester) gitInfo(ctx context.Context, root string) GitInfo {
 	d := gitInfoTimeout
 	if i.opts.gitInfoTimeout > 0 {
 		d = i.opts.gitInfoTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
-	ch := make(chan repoInfo, 1)
+	ch := make(chan GitInfo, 1)
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
 				i.opts.Logger.Warn("claude: repo details lookup panicked", "panic", fmt.Sprintf("%T", r))
-				ch <- repoInfo{}
+				ch <- GitInfo{}
 			}
 		}()
-		r, e := i.opts.GitInfo(ctx, root)
-		ch <- repoInfo{remote: r, email: e}
+		ch <- i.opts.GitInfo(ctx, root)
 	}()
 	select {
 	case info := <-ch:
 		return info
 	case <-ctx.Done():
 		i.opts.Logger.Warn("claude: repo details lookup timed out; ingesting without them")
-		return repoInfo{}
+		return GitInfo{}
 	}
 }
 
@@ -474,7 +471,7 @@ const (
 // gitInfoWorkers at a time, until the pass's lookup deadline. Roots not
 // looked up by then (or whose lookup the deadline cut short) are returned
 // as deferred: their repo.discovered waits for a later pass.
-func (i *Ingester) lookupAll(ctx context.Context, infos map[string]repoInfo) map[string]bool {
+func (i *Ingester) lookupAll(ctx context.Context, infos map[string]GitInfo) map[string]bool {
 	deferred := map[string]bool{}
 	if len(infos) == 0 {
 		return deferred
@@ -524,14 +521,14 @@ func (i *Ingester) lookupAll(ctx context.Context, infos map[string]repoInfo) map
 // repos) of items in one store command.
 func (i *Ingester) commit(ctx context.Context, items []spool.Item) (Stats, error) {
 	// Look up git details outside the write transaction: it may exec git.
-	infos := map[string]repoInfo{}
+	infos := map[string]GitInfo{}
 	for _, it := range items {
 		if g := it.Record.Git; g != nil {
 			// Normalize runs outside i.mu: a panic in it (recovered by the
 			// pass) must not leave the mutex locked.
 			id := Normalize(it.Record).RepoID
 			if _, ok := infos[g.RepoRoot]; !ok && !i.isKnown(id) {
-				infos[g.RepoRoot] = repoInfo{}
+				infos[g.RepoRoot] = GitInfo{}
 			}
 		}
 	}
@@ -574,7 +571,7 @@ func (i *Ingester) commit(ctx context.Context, items []spool.Item) (Stats, error
 					case !found:
 						info := infos[h.RepoRoot]
 						d, err := events.NewDraft(events.RepoStream(h.RepoID), events.RepoDiscoveredV1{
-							Root: h.RepoRoot, RemoteURL: info.remote, Name: repoName(h.RepoRoot), UserEmail: info.email,
+							Root: h.RepoRoot, MainRoot: info.MainRoot, RemoteURL: info.RemoteURL, Name: repoName(h.RepoRoot), UserEmail: info.UserEmail,
 						}, events.Meta{OccurredAt: rec.ReceivedAt, Source: events.SourceHook})
 						if err != nil {
 							return nil, err

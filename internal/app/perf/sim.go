@@ -62,7 +62,7 @@ func (s *daySim) lane(l int, start time.Time, pool []*repo) {
 		sess.transcript = "/Users/me/.claude/projects/" + strings.ReplaceAll(rp.root, "/", "-") + "/" + sess.id + ".jsonl"
 		if !rp.discovered {
 			rp.discovered = true
-			it, err := draft(events.RepoStream(rp.id), events.RepoDiscoveredV1{Root: rp.root, RemoteURL: rp.remote, Name: rp.name,
+			it, err := draft(events.RepoStream(rp.id), events.RepoDiscoveredV1{Root: rp.root, MainRoot: rp.root, RemoteURL: rp.remote, Name: rp.name,
 				UserEmail: "me@example.com"}, t, events.SourceHook, "")
 			if err != nil {
 				s.err = err

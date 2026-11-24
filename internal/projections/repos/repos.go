@@ -1,5 +1,5 @@
 // Package repos is the repos projector (PLAN.md §5.4): one row per git
-// repository, from repo.discovered (root, remote, name, user email),
+// repository, from repo.discovered, repo.main_root_resolved,
 // repo.updated (the user's ignore toggle), and claude.hook and
 // codex.rollout_seen (first and last activity).
 package repos
@@ -30,13 +30,12 @@ func New() Projector { return Projector{} }
 // Name implements projections.Projector.
 func (Projector) Name() string { return Name }
 
-// SchemaVersion implements projections.Projector. Version 2
-// (wp/codex-projections) adds codex.rollout_seen.
-func (Projector) SchemaVersion() int { return 2 }
+// SchemaVersion implements projections.Projector. Version 3 adds main checkout roots.
+func (Projector) SchemaVersion() int { return 3 }
 
 // Handles implements projections.Projector.
 func (Projector) Handles() []string {
-	return []string{events.TypeRepoDiscovered, events.TypeRepoUpdated, events.TypeClaudeHook, events.TypeCodexRolloutSeen}
+	return []string{events.TypeRepoDiscovered, events.TypeRepoMainRootResolved, events.TypeRepoUpdated, events.TypeClaudeHook, events.TypeCodexRolloutSeen}
 }
 
 // Tables implements projections.Projector.
@@ -84,11 +83,20 @@ func (Projector) Apply(ctx context.Context, tx *sql.Tx, env events.Envelope) err
 		}
 		return upsert(ctx, q, id, env.OccurredAt, func(r *db.Repo) {
 			r.Root, r.RemoteUrl, r.UserEmail = p.Root, p.RemoteURL, p.UserEmail
+			if p.MainRoot != "" {
+				r.MainRoot = p.MainRoot
+			}
 			r.Name = p.Name
 			if r.Name == "" {
 				r.Name = baseName(p.Root)
 			}
 		})
+	case events.RepoMainRootResolvedV1:
+		id, err := pjutil.StreamID(env, "repo")
+		if err != nil {
+			return err
+		}
+		return upsert(ctx, q, id, time.Time{}, func(r *db.Repo) { r.MainRoot = p.MainRoot })
 	case events.RepoUpdatedV1:
 		id, err := pjutil.StreamID(env, "repo")
 		if err != nil {
@@ -135,7 +143,7 @@ func List(ctx context.Context, q db.DBTX) ([]model.Repo, error) {
 	}
 	out := make([]model.Repo, 0, len(rows))
 	for _, r := range rows {
-		m := model.Repo{ID: r.ID, Root: r.Root, RemoteURL: r.RemoteUrl, Name: r.Name, UserEmail: r.UserEmail, Ignored: pjutil.Bool(r.Ignored)}
+		m := model.Repo{ID: r.ID, Root: r.Root, MainRoot: r.MainRoot, RemoteURL: r.RemoteUrl, Name: r.Name, UserEmail: r.UserEmail, Ignored: pjutil.Bool(r.Ignored)}
 		if m.FirstSeen, err = pjutil.ParseTime(r.FirstSeen); err != nil {
 			return nil, err
 		}
