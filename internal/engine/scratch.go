@@ -66,10 +66,8 @@ func segmentParents(in model.Inputs) map[*model.TurnSegment]*model.TurnSegment {
 	history := scratchHistories(in.Turns, scratch)
 	bySlug := groups.reposBySlug(in.Repos)
 	for seg, ref := range scratch {
-		if h, present := history[ref.session]; present {
-			if owner := h.at(seg.At); owner != nil {
-				parents[seg] = groups.home(owner)
-			}
+		if owner := history[ref.session].at(seg.At); owner != nil {
+			parents[seg] = groups.home(owner)
 		} else if repo := bySlug[ref.slug]; repo != nil {
 			parents[seg] = groups.home(&model.TurnSegment{RepoID: repo.ID, RepoRoot: repo.Root})
 		}
