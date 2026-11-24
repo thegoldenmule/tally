@@ -372,9 +372,6 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 	}
 	services := app.NewRegistry()
 	if !o.SkipServices {
-		if err := gitsrc.BackfillMainRoots(ctx, d, now()); err != nil {
-			log.Warn("git: backfill main checkout roots", "err", err)
-		}
 		dm.Ingester = claude.New(claude.Options{Store: d, Spool: p.Spool, Logger: log,
 			// A session's own CLAUDE_CONFIG_DIR makes its projects dir a
 			// transcript root (PLAN.md §7.2; dm.Backfill is set below).
@@ -409,6 +406,7 @@ func (o Options) Wire(ctx context.Context, env app.ComposeEnv) (w *app.Wiring, e
 			Interval: func() time.Duration { c, cancel := bg(); defer cancel(); return settingsNow(c).GitScan.Std() }})
 		scanner.Store(dm.Scanner)
 		for _, svc := range []app.Service{
+			gitsrc.NewMainRootBackfill(d, now(), log),
 			dm.Ingester,
 			dm.Poller,
 			dm.Backfill,
