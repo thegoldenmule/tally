@@ -173,9 +173,9 @@ func TestRenderTemplate(t *testing.T) {
 	cases := map[string]string{
 		"{repo} · {branch_ticket|branch} — {top_commit_subjects|top_paths}": "acme-api · ABC-1 — a.go, b.go",
 		"{repo} · {nope} — {top_commit_subjects}":                           "acme-api",
-		"{nope} · {repo}":                       "acme-api",
-		"{repo} ·  — {top_paths}":               "acme-api — a.go, b.go",
-		"{title}":                               "Standup",
+		"{nope} · {repo}":         "acme-api",
+		"{repo} ·  — {top_paths}": "acme-api — a.go, b.go",
+		"{title}":                 "Standup",
 		"Notes — {top_commit_subjects|nothing}": "Notes",
 	}
 	for tpl, want := range cases {
