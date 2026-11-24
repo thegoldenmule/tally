@@ -1,6 +1,7 @@
 package events
 
 import (
+	"strings"
 	"time"
 
 	"github.com/thegoldenmule/tally/internal/model"
@@ -176,16 +177,22 @@ type CodexRolloutSeenV1 struct {
 	RepoID   string `json:"repo_id,omitempty" doc:"model.RepoIDForRoot(repo_root)"`
 	Branch   string `json:"branch,omitempty" doc:"session_meta.git.branch for history in the session's cwd, else FindGit(cwd)"`
 	// Provenance, from session_meta.
-	Originator   string `json:"originator,omitempty" doc:"session_meta.originator: codex-tui, codex_exec, …"`
-	ThreadSource string `json:"thread_source,omitempty" doc:"session_meta.thread_source: user|subagent"`
-	CLIVersion   string `json:"cli_version,omitempty" doc:"session_meta.cli_version"`
-	Trigger      string `json:"trigger,omitempty" doc:"task_started turn_attribution.turn_trigger: user|…"`
+	Originator    string `json:"originator,omitempty" doc:"session_meta.originator: codex-tui, codex_exec, …"`
+	SessionSource string `json:"session_source,omitempty" doc:"string form of session_meta.source: cli, vscode, exec, …"`
+	ThreadSource  string `json:"thread_source,omitempty" doc:"session_meta.thread_source: user|subagent"`
+	CLIVersion    string `json:"cli_version,omitempty" doc:"session_meta.cli_version"`
+	Trigger       string `json:"trigger,omitempty" doc:"task_started turn_attribution.turn_trigger: user|…"`
 	// Blob ids (random ULIDs, never content hashes). A purged blob leaves a
 	// dangling id.
 	PromptBlob    string `json:"prompt_blob,omitempty" doc:"blob id of the UserMessage text"`
 	CommandBlob   string `json:"command_blob,omitempty" doc:"blob id of CommandExecution.command"`
 	AssistantBlob string `json:"assistant_blob,omitempty" doc:"blob id of task_complete.last_agent_message"`
 	RolloutPath   string `json:"rollout_path" doc:"session file the line came from"`
+}
+
+// IsHeadless reports whether session_meta identifies a codex exec rollout.
+func (c CodexRolloutSeenV1) IsHeadless() bool {
+	return c.SessionSource == "exec" || strings.Contains(strings.ToLower(c.Originator), "exec")
 }
 
 // IsHelper reports whether the line comes from a helper (subagent) thread

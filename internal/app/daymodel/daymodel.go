@@ -115,7 +115,7 @@ func (b *Builder) Snapshot(ctx context.Context, date model.LocalDate) (Snapshot,
 	reach := s.MaxUnattendedTurn.Std() + s.TailAfterStop.Std()
 	in := model.Inputs{Commits: []model.Commit{}}
 
-	if in.Turns, err = turns.ForDay(ctx, b.DB, w.Start, w.End, s); err != nil {
+	if in.Turns, err = turns.ForDay(ctx, b.DB, snap.Bounds.Start, snap.Bounds.End, s); err != nil {
 		return Snapshot{}, fmt.Errorf("daymodel: turns: %w", err)
 	}
 	from := w.Start.Add(-reach)

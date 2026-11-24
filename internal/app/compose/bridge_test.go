@@ -410,3 +410,34 @@ func TestOvernightActiveTurn(t *testing.T) {
 		}
 	}
 }
+
+func TestDayLookbackIgnoresUnrelatedBackfill(t *testing.T) {
+	r := newBridgeRig(t, false)
+	friday := model.MustParseLocalDate("2026-11-06")
+	start := friday.Start(time.UTC)
+	line := func(session string, at time.Time, kind events.CodexRolloutKind) {
+		r.append(events.CodexStream(session), events.CodexRolloutSeenV1{ThreadID: session, RootThreadID: session,
+			TurnID: "turn", RolloutPath: "/root.jsonl", At: at, Kind: kind})
+	}
+	line("monday", start.Add(-4*24*time.Hour), events.CodexKindTurnStarted)
+	line("monday", start.Add(time.Hour), events.CodexKindTurnCompleted)
+	line("boundary", start.Add(-24*time.Hour), events.CodexKindTurnStarted)
+	line("boundary", start.Add(time.Hour), events.CodexKindTurnCompleted)
+	snapshot := func() daymodel.Snapshot {
+		t.Helper()
+		s, err := r.b.Builder.Snapshot(bctx, friday)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	before := snapshot()
+	line("backfill", start.Add(-24*time.Hour-time.Nanosecond), events.CodexKindTurnStarted)
+	after := snapshot()
+	if before.Hash != after.Hash {
+		t.Errorf("unrelated backfill changed Friday's hash from %s to %s", before.Hash, after.Hash)
+	}
+	if ts := after.Inputs.Turns; len(ts) != 1 || ts[0].SessionID != "boundary" {
+		t.Errorf("Friday's turns = %+v, want only the prompt at the lookback boundary", ts)
+	}
+}

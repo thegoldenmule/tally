@@ -312,7 +312,7 @@ DELETE FROM turns WHERE session_id = sqlc.arg(session_id) AND prompt_id = sqlc.a
 -- An explicitly ended turn with continuous activity can span the capped
 -- lookback. Include intervening turns for ordinary same-session clipping.
 SELECT started_at FROM turns
-WHERE attended = 1 AND ended_at > sqlc.arg(ended_after) AND started_at < sqlc.arg(before_at)
+WHERE attended = 1 AND ended_at > sqlc.arg(ended_after) AND started_at >= sqlc.arg(from_at) AND started_at < sqlc.arg(before_at)
 ORDER BY started_at LIMIT 1;
 
 -- name: AttendedTurnSpans :many
