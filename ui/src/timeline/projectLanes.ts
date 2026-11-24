@@ -7,6 +7,7 @@ export interface RepoRef {
   id: string
   name: string
   root: string
+  remote_url?: string
 }
 
 /** A Claude Code worktree below a project: `<project>/.claude/worktrees/<name>`, and anything under it. */

@@ -77,7 +77,9 @@ describe('buildLanes project lanes', () => {
     expect(span.turns![1].label).toMatch(/^Claude turn in trex-pilot \(worktree lmt-4\), /)
     // The attention lies under the span: no band.
     expect(trex.underlays).toEqual([])
-    expect(trex.detail).toBe(`${TREX}\n${WT4}`)
+    expect(trex.info).toMatchObject({
+      kind: 'directory', path: TREX, remote: undefined, checkouts: [{ path: WT4, agentWorktree: true }],
+    })
   })
 
   it('keeps each commit as evidence of the span it was made in, never as a block', () => {
@@ -92,6 +94,41 @@ describe('buildLanes project lanes', () => {
       [`project:${TREX}`, []],
       ['project:/src/acme-api', ['commit:project:/src/acme-api:aaaaaaa1']],
     ])
+  })
+})
+
+describe('project lane details', () => {
+  const codex = '/Users/x/.codex/worktrees/123/trex-pilot'
+  const clone = '/src/clone'
+  const a = turn('2026-11-02T15:00:00Z', '2026-11-02T15:20:00Z', 's1', NONE, 'main')
+  const b = turn('2026-11-02T15:10:00Z', '2026-11-02T15:30:00Z', 's2', NONE, 'feature')
+  const day = withLanes([{ key: 'trex', repo_root: TREX, label: 'trex-pilot', blocks: [
+    { ...a, checkout_root: WT4 },
+    { ...a, checkout_root: WT4 + '/', kind: 'attention' },
+    { ...b, agent: 'codex', checkout_root: codex },
+    { ...b, branch: '', checkout_root: TREX },
+    { ...a, start: '2026-11-02T15:35:00Z', end: '2026-11-02T15:40:00Z', checkout_root: clone },
+  ] }], [commit('aaaaaaa', 'clone', a.end)])
+  const repo = { id: 'trex', name: 'trex-pilot', root: TREX }
+
+  it('lists distinct folded checkouts, branches and sessions, and counts overlapping minutes once', () => {
+    const remote = 'git@example.com:team/trex-pilot.git'
+    const [lane] = projectLanes(day, { ...catalog, repos: [
+      { ...repo, remote_url: remote }, { id: 'clone', name: 'copy', root: clone, remote_url: 'another remote' },
+    ] })
+    expect(lane.agents).toEqual(['claude', 'codex'])
+    expect(lane.info).toEqual({
+      kind: 'repo', path: TREX, remote,
+      checkouts: [
+        { path: codex, agentWorktree: true }, { path: WT4, agentWorktree: true }, { path: clone, agentWorktree: false },
+      ],
+      branches: ['feature', 'main'], activeMinutes: 35, sessions: 2,
+    })
+  })
+
+  it('keeps the repo path and kind when the catalog has no remote', () => {
+    const [lane] = projectLanes(day, { ...catalog, repos: [repo] })
+    expect(lane.info).toMatchObject({ kind: 'repo', path: TREX, remote: undefined })
   })
 })
 
