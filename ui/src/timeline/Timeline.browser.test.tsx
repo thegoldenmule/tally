@@ -214,6 +214,7 @@ describe('project lanes', () => {
     const dialog = page.getByRole('dialog', { name: 'acme-api' })
     await userEvent.click(header)
     await expect.element(dialog.getByText('/Users/me/src/acme-api', { exact: true })).toBeVisible()
+    await expect.element(dialog.getByText('Activity', { exact: true })).toBeVisible()
     await expect.element(dialog.getByRole('button', { name: 'Copy path' })).toBeVisible()
     await userEvent.keyboard('{Escape}')
     await expect.element(dialog).not.toBeInTheDocument()
