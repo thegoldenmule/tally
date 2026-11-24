@@ -353,3 +353,192 @@ func TestNestedWorktreeLanesAndCommits(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoteKey(t *testing.T) {
+	const gh = "github.com/acme/api"
+	for _, tc := range []struct{ in, want string }{
+		{"git@github.com:acme/api.git", gh},
+		{"git@github.com:Acme/API", gh},
+		{"github-work:acme/api.git", "github-work/acme/api"},
+		{"github.com:acme/api", gh},
+		{"https://github.com/acme/api.git", gh},
+		{"https://github.com/acme/api/", gh},
+		{"ssh://git@github.com:22/acme/api.git", gh},
+		{"ssh://git@GitHub.com/acme/api", gh},
+		{"https://gitlab.com/acme/api.git", "gitlab.com/acme/api"},
+		{"/srv/git/api.git", "file:/srv/git/api"},
+		{"/x/api", "file:/x/api"},
+		{"/x/api/.git/", "file:/x/api"},
+		{"/x/api/.git", "file:/x/api"},
+		{"file:///srv/git/api.git", "file:/srv/git/api"},
+		{`C:\git\API.git`, "file:c:/git/api"},
+		{`C:\git\API\.git\`, "file:c:/git/api"},
+		{"../api", ""},
+		{"/srv/../git/api", ""},
+		{"", ""},
+		{"https://github.com/", ""},
+	} {
+		if got := remoteKey(tc.in); got != tc.want {
+			t.Errorf("remoteKey(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestCheckoutsOfOneRemoteShareALane(t *testing.T) {
+	const (
+		feature = "/Users/me/src/acme-api-feature"         // git worktree add ../acme-api-feature
+		codex   = "/Users/me/.codex/worktrees/a1/acme-api" // a Codex worktree: shorter than the main checkout
+		clone   = "/Users/me/old/checkouts/acme-api"       // a second clone
+		mainDir = "/Users/me/src/clients/acme/acme-api"
+		bare    = "/Users/me/scratch/acme-api" // no remote
+	)
+	remotes := map[string]string{
+		mainDir: "git@github.com:acme/api.git", feature: "git@github.com:acme/api.git",
+		codex: "https://github.com/acme/api", clone: "ssh://git@github.com/Acme/api.git",
+		webRoot: "git@github.com:acme/web.git", bare: "",
+	}
+	all := []string{mainDir, feature, codex, clone, webRoot, bare}
+	build := func(active ...string) model.Inputs {
+		in := model.Inputs{}
+		for _, root := range all {
+			id := model.RepoIDForRoot(root)
+			first := at("08:00:00") // the main checkout came first; the codex worktree has no first-seen time
+			if root != mainDir {
+				first = at("08:30:00")
+			}
+			if root == codex {
+				first = time.Time{}
+			}
+			in.Repos = append(in.Repos, model.Repo{ID: id, Root: root, RemoteURL: remotes[root], FirstSeen: first})
+			in.Commits = append(in.Commits, model.Commit{RepoID: id, SHA: "shared", AuthorTime: at("09:10:00")})
+		}
+		for i, root := range active {
+			in.Turns = append(in.Turns, stopTurn(root, "p", root, "09:00:00", "09:15:00"))
+			in.Turns[i].Segments[0].Branch = "b" + root
+		}
+		return in
+	}
+	mainID := model.RepoIDForRoot(mainDir)
+
+	dm := Propose(reviewDay, time.UTC, build(feature, codex, clone, webRoot, bare), reviewSettings())
+	lanes := map[string]model.ActivityLane{}
+	for _, l := range dm.Lanes.Agents {
+		lanes[l.Key] = l
+	}
+	if len(lanes) != 3 {
+		t.Fatalf("want main, web and the remote-less checkout, got %+v", dm.Lanes.Agents)
+	}
+	home, ok := lanes[mainID]
+	if !ok || home.RepoRoot != mainDir {
+		t.Fatalf("checkouts did not share the main checkout's lane: %+v", dm.Lanes.Agents)
+	}
+	var checkouts []string
+	for _, b := range home.Blocks {
+		if b.Kind == model.ActivityTurn {
+			checkouts = append(checkouts, b.CheckoutRoot)
+			if b.CheckoutRepoID != model.RepoIDForRoot(b.CheckoutRoot) || b.Branch != "b"+b.CheckoutRoot {
+				t.Errorf("folded block lost its checkout or branch: %+v", b)
+			}
+		}
+	}
+	slices.Sort(checkouts)
+	if want := []string{codex, clone, feature}; !slices.Equal(checkouts, want) {
+		t.Errorf("checkouts %v, want %v", checkouts, want)
+	}
+	for _, root := range []string{webRoot, bare} {
+		if l, ok := lanes[model.RepoIDForRoot(root)]; !ok || l.RepoRoot != root {
+			t.Errorf("%s lost its own lane", root)
+		}
+	}
+	// The shared SHA shows once for the folded checkouts, as the home repo's; web and the
+	// remote-less checkout keep theirs, and so does the main checkout's own copy.
+	var markers []string
+	for _, m := range dm.Lanes.Commits {
+		markers = append(markers, m.RepoID)
+	}
+	slices.Sort(markers)
+	want := []string{mainID, model.RepoIDForRoot(webRoot), model.RepoIDForRoot(bare)}
+	slices.Sort(want)
+	if !slices.Equal(markers, want) {
+		t.Errorf("markers %v, want %v", markers, want)
+	}
+
+	// Activity in the home checkout itself stays unfolded.
+	dm = Propose(reviewDay, time.UTC, build(mainDir), reviewSettings())
+	if len(dm.Lanes.Agents) != 1 || dm.Lanes.Agents[0].Key != mainID || dm.Lanes.Agents[0].Blocks[0].CheckoutRoot != "" {
+		t.Fatalf("home checkout: %+v", dm.Lanes.Agents)
+	}
+	// A rule on a checkout still wins over the home repo's rule.
+	in := build(clone)
+	in.Rules = []model.Rule{
+		rule("home", 200, model.MatchRepo, mainID, "home", ""),
+		rule("clone", 100, model.MatchRepo, model.RepoIDForRoot(clone), "clone", ""),
+	}
+	if got := Propose(reviewDay, time.UTC, in, reviewSettings()).Lanes.Agents[0].Blocks[0].Key.ProjectID; got != "clone" {
+		t.Errorf("checkout rule: got %q", got)
+	}
+	in.Rules = in.Rules[:1]
+	if got := Propose(reviewDay, time.UTC, in, reviewSettings()).Lanes.Agents[0].Blocks[0].Key.ProjectID; got != "home" {
+		t.Errorf("home repo rule: got %q", got)
+	}
+	// An ignored checkout keeps its time out of the shared lane.
+	in = build(clone, mainDir)
+	for i := range in.Repos {
+		in.Repos[i].Ignored = in.Repos[i].Root == clone
+	}
+	dm = Propose(reviewDay, time.UTC, in, reviewSettings())
+	for _, b := range dm.Lanes.Agents[0].Blocks {
+		if b.CheckoutRoot == clone {
+			t.Errorf("ignored checkout's time shown: %+v", b)
+		}
+	}
+	// With the earliest checkout ignored, the clone's activity folds into feature.
+	in = build(clone)
+	for i := range in.Repos {
+		in.Repos[i].Ignored = in.Repos[i].Root == mainDir
+	}
+	dm = Propose(reviewDay, time.UTC, in, reviewSettings())
+	if len(dm.Lanes.Agents) != 1 || dm.Lanes.Agents[0].Key != model.RepoIDForRoot(feature) || dm.Lanes.Agents[0].RepoRoot != feature {
+		t.Fatalf("want the clone's activity in %s, got %+v", feature, dm.Lanes.Agents)
+	}
+}
+
+func TestAgentWorktreeOfACloneFoldsIntoTheHomeRepo(t *testing.T) {
+	const clone = "/Users/me/old/acme-api"
+	wt := clone + "/.claude/worktrees/agent"
+	in := model.Inputs{
+		Repos: []model.Repo{
+			{ID: model.RepoIDForRoot(apiRoot), Root: apiRoot, RemoteURL: "git@github.com:acme/api.git", FirstSeen: at("08:00:00")},
+			{ID: model.RepoIDForRoot(clone), Root: clone, RemoteURL: "git@github.com:acme/api.git", FirstSeen: at("08:30:00")},
+		},
+		Turns: []model.Turn{stopTurn("s", "p", wt, "09:00:00", "09:15:00")},
+	}
+	dm := Propose(reviewDay, time.UTC, in, reviewSettings())
+	if len(dm.Lanes.Agents) != 1 || dm.Lanes.Agents[0].RepoRoot != apiRoot || dm.Lanes.Agents[0].Blocks[0].CheckoutRoot != wt {
+		t.Fatalf("lanes %+v", dm.Lanes.Agents)
+	}
+}
+
+func TestHomeRepoOrder(t *testing.T) {
+	early, late := at("08:00:00"), at("09:00:00")
+	for _, tc := range []struct {
+		name string
+		a, b model.Repo
+	}{
+		{"non-ignored agent worktree", model.Repo{ID: "z", Root: "/h/.codex/worktrees/1/api", FirstSeen: late},
+			model.Repo{ID: "a", Root: "/api", FirstSeen: early, Ignored: true}},
+		{"outside agent worktree", model.Repo{ID: "z", Root: "/a/very/long/path/api", FirstSeen: late},
+			model.Repo{ID: "a", Root: "/h/.codex/worktrees/1/api", FirstSeen: early}},
+		{"claude worktree", model.Repo{ID: "z", Root: "/x/api-long", FirstSeen: late},
+			model.Repo{ID: "a", Root: "/x/api/.claude/worktrees/w", FirstSeen: early}},
+		{"first seen", model.Repo{ID: "z", Root: "/a/long/api", FirstSeen: early}, model.Repo{ID: "a", Root: "/b/api", FirstSeen: late}},
+		{"known first seen", model.Repo{ID: "z", Root: "/a/long/api", FirstSeen: late}, model.Repo{ID: "a", Root: "/b/api"}},
+		{"shorter root", model.Repo{ID: "z", Root: "/b/api"}, model.Repo{ID: "a", Root: "/a/long/api"}},
+		{"lower root", model.Repo{ID: "z", Root: "/a/api"}, model.Repo{ID: "a", Root: "/b/api"}},
+		{"lower id", model.Repo{ID: "a", Root: "/a/api"}, model.Repo{ID: "b", Root: "/a/api"}},
+	} {
+		if !homeRepo(tc.a, tc.b) || homeRepo(tc.b, tc.a) {
+			t.Errorf("%s: want %s before %s", tc.name, tc.a.Root, tc.b.Root)
+		}
+	}
+}
