@@ -148,6 +148,7 @@ func deriveInputs(t testing.TB, recs []*spool.Record) derived {
 				continue
 			}
 			tu.LastHeartbeatAt = at
+			tu.Heartbeats = append(tu.Heartbeats, at)
 			if last := tu.Segments[len(tu.Segments)-1]; last.Cwd != p.Cwd {
 				tu.Segments = append(tu.Segments, segAt())
 			}
@@ -180,6 +181,17 @@ func deriveInputs(t testing.TB, recs []*spool.Record) derived {
 	return out
 }
 
+// Match the day reader: the engine only needs activity instants of long,
+// explicitly closed, attended turns.
+func fixtureHeartbeats(ts []model.Turn, settings model.Settings) {
+	for i := range ts {
+		t := &ts[i]
+		if !t.Attended || t.EndedAt == nil || t.EndedAt.Sub(t.PromptAt) <= settings.MaxUnattendedTurn.Std() {
+			t.Heartbeats = nil
+		}
+	}
+}
+
 // TestDeriveMatchesFixtures checks that every scenario's inputs.json turns,
 // interactions and repos follow from its spool records and Codex lines by
 // the README rules.
@@ -188,6 +200,7 @@ func TestDeriveMatchesFixtures(t *testing.T) {
 		t.Run(l.sc.Name, func(t *testing.T) {
 			codex := readCodex(t, l.dir)
 			got := mergeDerived(deriveInputs(t, readSpool(t, l.dir)), deriveCodex(t, codex), len(codex) > 0)
+			fixtureHeartbeats(got.Turns, l.settings)
 			want := derived{Turns: l.in.Turns, Interactions: l.in.Interactions, Repos: l.in.Repos}
 			for name, pair := range map[string][2]any{
 				"turns": {got.Turns, want.Turns}, "interactions": {got.Interactions, want.Interactions}, "repos": {got.Repos, want.Repos},

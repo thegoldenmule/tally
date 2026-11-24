@@ -148,7 +148,7 @@ type Settings struct {
 	LeadIn              Duration            `json:"lead_in" doc:"Time before a prompt counted as engaged (0–10m)"`
 	TailAfterStop       Duration            `json:"tail_after_stop" doc:"Time after Stop counted as engaged (0–15m)"`
 	IdleThreshold       Duration            `json:"idle_threshold" doc:"Bridge gaps shorter than this between turns (2–60m)"`
-	MaxUnattendedTurn   Duration            `json:"max_unattended_turn" doc:"Cap on a single turn's length (5m–4h)"`
+	MaxUnattendedTurn   Duration            `json:"max_unattended_turn" doc:"Limit for turns without continuous attended activity through a recorded end (5m–4h)"`
 	ParallelAttribution ParallelAttribution `json:"parallel_attribution" enum:"last_prompt,split_even,longest"`
 	MeetingPrecedence   MeetingPrecedence   `json:"meeting_precedence" enum:"meeting_over_claude,claude_over_meeting,conflict"`
 	Conflicts           ConflictSettings    `json:"conflicts"`

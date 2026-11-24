@@ -91,7 +91,8 @@ type TurnSegment struct {
 //     an earlier turn (a stale notification about the previous turn);
 //   - LastHeartbeatAt + 1 min (always present).
 //
-// The engaged end is always capped at PromptAt + max_unattended_turn.
+// The engine caps a long turn unless heartbeat evidence covers an attended
+// turn from its prompt to its recorded end.
 type Turn struct {
 	SessionID string `json:"session_id"`
 	// PromptID is the hook prompt_id of the UserPromptSubmit that started the turn.
@@ -104,6 +105,9 @@ type Turn struct {
 	// LastHeartbeatAt is the latest tool or subagent event of the turn
 	// (PromptAt when there was none).
 	LastHeartbeatAt time.Time `json:"last_heartbeat_at"`
+	// Heartbeats are the activity instants used to check continuity on long,
+	// attended turns with a recorded end. Older inputs may omit them.
+	Heartbeats []time.Time `json:"heartbeats,omitempty"`
 	// Attended is false for headless sessions (CLAUDE_CODE_SESSION_ATTENDED=0).
 	Attended      bool          `json:"attended"`
 	Segments      []TurnSegment `json:"segments"`

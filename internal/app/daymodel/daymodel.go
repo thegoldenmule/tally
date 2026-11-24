@@ -111,16 +111,18 @@ func (b *Builder) Snapshot(ctx context.Context, date model.LocalDate) (Snapshot,
 	pad := s.IdleThreshold.Std()
 	snap.Window = intervals.Interval{Start: snap.Bounds.Start.Add(-pad), End: snap.Bounds.End.Add(pad)}
 	w := snap.Window
-	// A turn prompted before the window can still reach into it: by its
-	// cap plus the tail after Stop. Its closing interactions can come up to
-	// a cap after a prompt inside the window.
+	// Missing-end fallbacks and bridges can use interactions outside the window.
 	reach := s.MaxUnattendedTurn.Std() + s.TailAfterStop.Std()
 	in := model.Inputs{Commits: []model.Commit{}}
 
-	if in.Turns, err = turns.List(ctx, b.DB, w.Start.Add(-reach), w.End); err != nil {
+	if in.Turns, err = turns.ForDay(ctx, b.DB, snap.Bounds.Start, snap.Bounds.End, s); err != nil {
 		return Snapshot{}, fmt.Errorf("daymodel: turns: %w", err)
 	}
-	if in.Interactions, err = turns.Interactions(ctx, b.DB, w.Start.Add(-reach), w.End.Add(reach)); err != nil {
+	from := w.Start.Add(-reach)
+	if len(in.Turns) > 0 && in.Turns[0].PromptAt.Before(from) {
+		from = in.Turns[0].PromptAt
+	}
+	if in.Interactions, err = turns.Interactions(ctx, b.DB, from, w.End.Add(reach)); err != nil {
 		return Snapshot{}, fmt.Errorf("daymodel: interactions: %w", err)
 	}
 	if in.Meetings, err = meetings(ctx, b.DB, w); err != nil {

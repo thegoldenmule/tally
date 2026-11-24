@@ -245,14 +245,26 @@ func (b *Bridge) Handle(ctx context.Context, envs []events.Envelope) {
 		}
 		dates = append(dates, datesFor(start, end, loc, pad)...)
 	}
+	// Completion and out-of-order activity can lift the cap on an entire
+	// turn, including a day outside the event's usual lookback.
+	capture := map[string]model.Interval{}
+	addCapture := func(session string, at time.Time) {
+		span, ok := capture[session]
+		if !ok || at.Before(span.Start) {
+			span.Start = at
+		}
+		if !ok || at.After(span.End) {
+			span.End = at
+		}
+		capture[session] = span
+	}
 	lastSeen := map[string]time.Time{} // Codex sessions' last_seen_at, read once per commit
 	for _, e := range envs {
 		seq = max(seq, e.Seq)
 		switch {
 		case e.Type == events.TypeClaudeHook:
 			liveMsg = true
-			// A hook event can extend a turn that started up to `reach`
-			// earlier, or bridge to the day after within idle_threshold.
+			addCapture(strings.TrimPrefix(e.Stream, "session:"), e.OccurredAt)
 			addRange(e.OccurredAt.Add(-reach), e.OccurredAt)
 		case e.Type == events.TypeCodexRolloutSeen:
 			// A Codex line fills turns like a hook event, at its exact
@@ -271,10 +283,12 @@ func (b *Bridge) Handle(ctx context.Context, envs []events.Envelope) {
 				}
 			}
 			liveMsg = liveMsg || e.Source != events.SourceBackfill
+			addCapture(strings.TrimPrefix(e.Stream, "codex:"), at)
 			addRange(at.Add(-reach), end)
 		case e.Type == events.TypeClaudeTranscriptSeen:
 			// Backfilled lines fill turns like hook events (WP K), but say
 			// nothing about what is live now.
+			addCapture(strings.TrimPrefix(e.Stream, "session:"), e.OccurredAt)
 			addRange(e.OccurredAt.Add(-reach), e.OccurredAt)
 		case strings.HasPrefix(e.Type, "integration."):
 			integ = true
@@ -314,6 +328,26 @@ func (b *Bridge) Handle(ctx context.Context, envs []events.Envelope) {
 			all = true
 			every = every || e.Type == events.TypeSettingsChanged || e.Type == events.TypeRepoUpdated ||
 				strings.HasPrefix(e.Stream, "rule:") || strings.HasPrefix(e.Stream, "catalog:")
+		}
+	}
+	if b.DB != nil {
+		for sid, span := range capture {
+			rows, err := db.New(b.DB).AttendedTurnSpans(ctx, db.AttendedTurnSpansParams{
+				SessionID: sid, FirstAt: pjutil.NullTime(&span.Start), LastAt: pjutil.Time(span.End),
+			})
+			if err != nil {
+				all = true
+				break
+			}
+			for _, row := range rows {
+				start, errStart := pjutil.ParseTime(row.StartedAt)
+				end, errEnd := pjutil.ParseTime(row.EndedAt.String)
+				if errStart != nil || errEnd != nil {
+					all = true
+					continue
+				}
+				addRange(start, end)
+			}
 		}
 	}
 	if all {

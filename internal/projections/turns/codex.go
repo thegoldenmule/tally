@@ -27,8 +27,7 @@ package turns
 // its turn_started; its end is its first turn_completed (stop) or
 // turn_aborted (interrupted). Its heartbeats are its own activity and
 // helper lines up to its end, plus the session-level activity (codex:open,
-// codex:other:*) from its prompt up to its end or, while it is open, the
-// next turn's prompt: the root turn that was open at that time.
+// codex:other:*) through its end and strictly before the next prompt.
 // Segments start with the cwd the turn opened in: its own turn_context cwd
 // line when that comes before its first activity, else the latest session
 // or cwd line before it; each later cwd line or command cwd that differs
@@ -94,14 +93,14 @@ const codexFarFuture = "9999-12-31T23:59:59.999999999Z"
 // files have no attribution).
 func codexUserTrigger(trigger string) bool { return trigger == "" || trigger == "user" }
 
-// codexAttendedOf is the attended value of a line's originator: codex exec
-// (originator codex_exec, or any originator naming exec) is unattended.
-func codexAttendedOf(originator string) int64 {
+// An explicit exec source takes precedence over the originator. Older
+// rollouts only identify headless sessions through their originator.
+func codexAttendedOf(c events.CodexRolloutSeenV1) int64 {
 	switch {
-	case originator == "":
-		return codexAttendedNA
-	case strings.Contains(strings.ToLower(originator), "exec"):
+	case c.IsHeadless():
 		return codexUnattended
+	case c.Originator == "" && c.SessionSource == "":
+		return codexAttendedNA
 	}
 	return codexAttended
 }
@@ -156,7 +155,7 @@ func (p Projector) codex(ctx context.Context, q *db.Queries, env events.Envelope
 	kind := codexKindOf(c)
 	f := db.InsertTurnFactParams{
 		EventID: env.ID, SessionID: sid, At: pjutil.Time(at), HookEvent: kind, Cwd: c.Cwd, RepoID: c.RepoID,
-		RepoRoot: c.RepoRoot, Branch: c.Branch, Attended: codexAttendedOf(c.Originator), FilePathsJson: "[]", Agent: agentCodex,
+		RepoRoot: c.RepoRoot, Branch: c.Branch, Attended: codexAttendedOf(c), FilePathsJson: "[]", Agent: agentCodex,
 	}
 	if f.RepoID == "" && f.RepoRoot != "" {
 		f.RepoID = model.RepoIDForRoot(f.RepoRoot)
@@ -467,6 +466,23 @@ func decodeSegments(s string) ([]model.TurnSegment, error) {
 
 func before(a, b db.TurnFact) bool { return a.At < b.At || (a.At == b.At && a.EventID < b.EventID) }
 
+// codexSessionFacts returns the helper and non-user turn facts joined by
+// time to a root turn in [promptAt, to), until the next prompt takes ownership.
+func codexSessionFacts(ctx context.Context, q *db.Queries, sid, key, promptAt, to string) ([]db.TurnFact, error) {
+	next, err := q.CodexTurnAfter(ctx, db.CodexTurnAfterParams{SessionID: sid, At: promptAt, PromptID: key})
+	if err == nil {
+		to = min(to, next.StartedAt)
+	} else if !pjutil.NotFound(err) {
+		return nil, err
+	}
+	open, err := q.ListTurnFactsBetween(ctx, db.ListTurnFactsBetweenParams{SessionID: sid, PromptID: codexKeyOpen, FromAt: promptAt, ToAt: to})
+	if err != nil {
+		return nil, err
+	}
+	other, err := q.ListCodexOtherFactsBetween(ctx, db.ListCodexOtherFactsBetweenParams{SessionID: sid, FromAt: promptAt, ToAt: to})
+	return append(open, other...), err
+}
+
 // codexRecompute derives the turns row of user turn key of session sid from
 // its facts and the session-level facts (see the file comment).
 func codexRecompute(ctx context.Context, q *db.Queries, sid, key string) error {
@@ -508,7 +524,7 @@ func codexRecompute(ctx context.Context, q *db.Queries, sid, key string) error {
 	}
 	inTurn := func(at string) bool { return at >= lower && (!t.EndedAt.Valid || at <= t.EndedAt.String) }
 
-	// Attended: the turn_started's originator, else the session line's.
+	// Use the turn_started's provenance, falling back to the session line.
 	att := start.Attended
 	if att == codexAttendedNA {
 		if s, err := q.FirstCodexSessionFact(ctx, sid); err == nil {
@@ -527,10 +543,6 @@ func codexRecompute(ctx context.Context, q *db.Queries, sid, key string) error {
 			return err
 		}
 		to = pjutil.Time(end.Add(time.Nanosecond))
-	} else if next, err := q.CodexTurnAfter(ctx, db.CodexTurnAfterParams{SessionID: sid, At: promptAt, PromptID: key}); err == nil {
-		to = next.StartedAt
-	} else if !pjutil.NotFound(err) {
-		return err
 	}
 	for _, f := range facts {
 		if f.EventID == start.EventID || f.EventID == chosen.EventID || f.HookEvent == codexCompleted ||
@@ -539,15 +551,11 @@ func codexRecompute(ctx context.Context, q *db.Queries, sid, key string) error {
 		}
 		codexCount(&t, f.HookEvent, f.At)
 	}
-	open, err := q.ListTurnFactsBetween(ctx, db.ListTurnFactsBetweenParams{SessionID: sid, PromptID: codexKeyOpen, FromAt: promptAt, ToAt: to})
+	foreign, err := codexSessionFacts(ctx, q, sid, key, promptAt, to)
 	if err != nil {
 		return err
 	}
-	other, err := q.ListCodexOtherFactsBetween(ctx, db.ListCodexOtherFactsBetweenParams{SessionID: sid, FromAt: promptAt, ToAt: to})
-	if err != nil {
-		return err
-	}
-	for _, f := range append(open, other...) {
+	for _, f := range foreign {
 		if codexHeartbeat(f.HookEvent) {
 			codexCount(&t, f.HookEvent, f.At)
 		}

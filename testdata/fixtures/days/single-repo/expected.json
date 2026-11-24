@@ -4,7 +4,7 @@
   "start": "2026-11-02T06:00:00Z",
   "end": "2026-11-03T06:00:00Z",
   "engine_version": 1,
-  "inputs_hash": "2ef8aa7b385a4f069c02ffdb3723fff4",
+  "inputs_hash": "2d50fd27c60cad0fa3a1928ce5065703",
   "status": "open",
   "ready_for_review": false,
   "work_hours": [
@@ -244,7 +244,7 @@
         "billable": true
       },
       "description": "acme-api · ABC-123 — ABC-123: read config from env",
-      "confidence": "low",
+      "confidence": "high",
       "evidence": [
         {
           "kind": "turn",
@@ -266,9 +266,7 @@
         }
       ],
       "rule_id": "01M6E5GR40CDQX7WJ3E2WJC4WP",
-      "conflict_ids": [
-        "c-f719473cd34b8c6aa200e824e9af9f42"
-      ]
+      "conflict_ids": []
     },
     {
       "id": "p-39249c06c6b9a132e51004b13bf747e7",
@@ -323,24 +321,7 @@
       "seconds": 14400
     }
   ],
-  "conflicts": [
-    {
-      "id": "c-f719473cd34b8c6aa200e824e9af9f42",
-      "kind": "unattended_cap",
-      "start": "2026-11-02T16:13:00.333Z",
-      "end": "2026-11-02T16:48:00.333Z",
-      "entry_ids": [],
-      "proposal_ids": [
-        "p-6c1c0fd42e1710cc58d18dc2e218de12"
-      ],
-      "session_ids": [
-        "e88b7591-31db-4e32-98dc-b35f94c662cd"
-      ],
-      "occurrence_keys": [],
-      "candidates": [],
-      "detail": "Turn db51dbea-653e-4f8a-a20f-493f039ef96b ran 30m19s (closed by the last heartbeat + 1 min, no Stop); capped at max_unattended_turn 30m"
-    }
-  ],
+  "conflicts": [],
   "dismissed_proposal_ids": [],
   "ignored_conflict_ids": [],
   "totals": {

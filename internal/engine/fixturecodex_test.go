@@ -227,6 +227,7 @@ func deriveCodex(t testing.TB, recs []codexRecord) derived {
 		heartbeat := func() {
 			if live && c.At.After(tu.hb) {
 				tu.hb = c.At
+				tu.t.Heartbeats = append(tu.t.Heartbeats, c.At)
 			}
 		}
 		switch {

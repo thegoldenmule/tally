@@ -169,6 +169,7 @@ One relevant line of a Codex session file (session start, turn start/end/abort, 
 | `repo_id?` | string | model.RepoIDForRoot(repo_root) |
 | `branch?` | string | session_meta.git.branch for history in the session's cwd, else FindGit(cwd) |
 | `originator?` | string | session_meta.originator: codex-tui, codex_exec, … |
+| `session_source?` | string | string form of session_meta.source: cli, vscode, exec, … |
 | `thread_source?` | string | session_meta.thread_source: user\|subagent |
 | `cli_version?` | string | session_meta.cli_version |
 | `trigger?` | string | task_started turn_attribution.turn_trigger: user\|… |

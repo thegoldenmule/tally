@@ -138,7 +138,6 @@ The drawer shows **No conflicts** on a clean day and a warning icon beside the c
 | Claude during a meeting | You prompted Claude while a meeting was on. For Codex it reads **Codex during a meeting**, or **Claude and Codex during a meeting** |
 | Overlapping entries | Two of your entries overlap |
 | Fragmented time | Three or more projects competed inside one grid cell |
-| Unattended turn capped | A turn ran longer than `max_unattended_turn` and was cut |
 | Needs a project | Activity that no rule maps to a project |
 | Meeting without a project | A meeting no rule maps to a project |
 
@@ -570,7 +569,7 @@ Durations are written like `90s`, `10m`, `1h30m` or `7d`. Setting the retention 
 
 For each local day, tally combines four kinds of evidence and proposes blocks of time. Nothing is booked until you accept it, and what you enter always wins.
 
-1. **Turns.** A turn starts when you submit a prompt to Claude Code and ends at Claude's `Stop`. A [Codex](#codex) turn starts at your prompt and ends when Codex records it complete or interrupted. tally counts the time from `lead_in` (2 minutes) before the prompt to `tail_after_stop` (3 minutes) after the end. If the next prompt of the same session comes within `idle_threshold` (10 minutes), the gap is bridged, because you were probably reading or thinking. An interrupted turn (Esc) leaves no end event, so tally ends it at the earliest of your next prompt, the session end, Claude's idle notification, or a minute after the last activity. No turn is ever counted for longer than `max_unattended_turn` (30 minutes), and a capped turn is flagged.
+1. **Turns.** A turn starts when you submit a prompt to Claude Code and ends at Claude's `Stop`. A [Codex](#codex) turn starts at your prompt and ends when Codex records it complete or interrupted. tally counts the time from `lead_in` (2 minutes) before the prompt to `tail_after_stop` (3 minutes) after the end. If the next prompt of the same session comes within `idle_threshold` (10 minutes), the gap is bridged, because you were probably reading or thinking. An interrupted Claude turn (Esc) leaves no end event, so tally ends it at the earliest of your next prompt, the session end, Claude's idle notification, or a minute after the last activity. An interactive Claude or Codex turn can count past `max_unattended_turn` (30 minutes) when it has a recorded end and each gap between the prompt, recorded activity, and the end is shorter than `idle_threshold`. That activity can come from tools, subagents, or other turn heartbeats. Otherwise tally limits the turn to 30 minutes by default, then adds the tail. The timer icon on a shortened turn is informational. Other activity or entries can still account for the rest of that time.
 2. **Attention.** You cannot attend to two sessions at once. When sessions overlap, the `parallel_attribution` setting decides who gets the time: `last_prompt` (the session you prompted most recently), `split_even`, or `longest`. Sleep and suspend periods that the daemon detected are removed.
 3. **Meetings.** A meeting counts as busy time when it is not all-day, not cancelled, not declined, not marked free, and not an unanswered invitation from someone else. Tentative meetings count only if `count_tentative` is on, and with low confidence. Client precedence applies first. For remaining overlaps with Claude or Codex, `meeting_precedence` decides: the meeting wins (default, and a "Claude during a meeting" or "Codex during a meeting" conflict is raised), the agent wins, or neither wins and you decide.
 4. **Commits.** Commits you authored are point evidence. They do not create time by themselves; they feed descriptions and confidence.
@@ -579,7 +578,7 @@ For each local day, tally combines four kinds of evidence and proposes blocks of
 
 **The grid.** The day is cut into `grid_minutes` cells. In each cell, the project with the most coverage wins if it covers at least `min_cell_fill` (34%) of the cell. Adjacent cells with the same project merge into one suggestion. Time already covered by one of your entries or gap marks is left alone, and client precedence keeps the exact edges of the time it settles.
 
-**Confidence.** *High*: one source (only coding-agent activity, or only a meeting), at least 80% average cell coverage, no conflicts. *Low*: a tentative meeting, a capped turn, a fragmented cell, or no project. *Medium*: everything else. Open a suggestion to see its evidence, with the exact minutes each source contributed.
+**Confidence.** *High*: one source (only coding-agent activity, or only a meeting), at least 80% average cell coverage, no conflicts. *Low*: a tentative meeting, a fragmented cell, or no project. *Medium*: everything else. Open a suggestion to see its evidence, with the exact minutes each source contributed.
 
 **Descriptions** come from a template, never from an LLM, so no text leaves your machine. The default is the repo, then the branch's ticket id (or the branch name), then the top commit subjects (or the top touched paths). Meetings use their title.
 

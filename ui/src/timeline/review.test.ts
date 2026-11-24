@@ -20,6 +20,17 @@ describe('unresolvedItems', () => {
     expect(u.count).toBe(day.gaps.length + 2 + 0 + 2)
   })
 
+  it('shows a cap on the activity span and counts only the remaining gaps for review', () => {
+    const { day, catalog } = scenarios['unattended-cap']
+    const spans = buildLanes(day, day.entries, catalog, new Set()).flatMap((lane) => lane.blocks).filter((b) => b.variant === 'capped')
+    expect(spans.length).toBeGreaterThan(0)
+    for (const span of spans) {
+      expect(span.hover).toContain('shortened by the unattended limit')
+      expect(isUnresolvedBlock(span, day)).toBe(false)
+    }
+    expect(unresolvedItems(day).count).toBe(day.gaps.length)
+  })
+
   it("counts the day's own project-less entries only, and skips hidden suggestions", () => {
     const own: Entry = { ...day.entries[0], id: 'x', project_id: undefined }
     const neighbour: Entry = { ...own, id: 'y', date: '2026-11-01' }

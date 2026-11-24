@@ -225,7 +225,7 @@
         "billable": true
       },
       "description": "acme-api · ABC-123 — ABC-123: read config from env",
-      "confidence": "low",
+      "confidence": "high",
       "evidence": [
         {
           "kind": "turn",
@@ -246,9 +246,7 @@
           "label": "ABC-123: read config from env"
         }
       ],
-      "conflict_ids": [
-        "c-1"
-      ],
+      "conflict_ids": [],
       "rule_id": "01M6E5GR40CDQX7WJ3E2WJC4WP"
     },
     {
@@ -304,24 +302,7 @@
       "seconds": 14400
     }
   ],
-  "conflicts": [
-    {
-      "id": "c-1",
-      "kind": "unattended_cap",
-      "start": "2026-11-02T16:45:00.333Z",
-      "end": "2026-11-02T16:58:00.12Z",
-      "entry_ids": [],
-      "proposal_ids": [
-        "p-2"
-      ],
-      "session_ids": [
-        "e88b7591-31db-4e32-98dc-b35f94c662cd"
-      ],
-      "occurrence_keys": [],
-      "candidates": [],
-      "detail": "Turn capped at max_unattended_turn"
-    }
-  ],
+  "conflicts": [],
   "dismissed_proposal_ids": [],
   "ignored_conflict_ids": [],
   "totals": {

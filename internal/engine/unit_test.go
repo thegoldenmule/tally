@@ -2,6 +2,7 @@ package engine
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -257,5 +258,60 @@ func TestEmptyDay(t *testing.T) {
 	}
 	if dm := Propose(model.MustParseLocalDate("2026-11-07"), loc, model.Inputs{}, model.DefaultSettings(model.UpdateSourceOff)); len(dm.Gaps) != 0 || len(dm.WorkHours) != 0 {
 		t.Error("a Saturday has no work hours and so no gaps")
+	}
+}
+
+func TestLongTurnActivity(t *testing.T) {
+	s := model.DefaultSettings(model.UpdateSourceOff)
+	s.LeadIn, s.TailAfterStop = 0, 0
+	beats := []int{8, 16, 24, 32, 40}
+	for _, tc := range []struct {
+		name                   string
+		agent                  model.Agent
+		minutes                []int
+		headless, open, capped bool
+	}{
+		{name: "Claude tool activity", minutes: beats},
+		{name: "Codex rollout activity", agent: model.AgentCodex, minutes: beats},
+		{name: "silent at start", minutes: []int{16, 24, 32, 40}, capped: true},
+		{name: "idle threshold inside turn", minutes: []int{8, 18, 24, 32, 40}, capped: true},
+		{name: "silent before stop", minutes: []int{8, 16, 24, 32}, capped: true},
+		{name: "legacy turn without history", capped: true},
+		{name: "headless", minutes: beats, headless: true, capped: true},
+		{name: "missing stop", minutes: beats, open: true, capped: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			turn := stopTurn("s", "p", apiRoot, "15:00:00", "15:45:00")
+			turn.Agent, turn.Attended = tc.agent, !tc.headless
+			turn.LastHeartbeatAt = at("15:40:00")
+			for _, m := range tc.minutes {
+				turn.Heartbeats = append(turn.Heartbeats, turn.PromptAt.Add(time.Duration(m)*time.Minute))
+			}
+			if tc.open {
+				turn.EndedAt, turn.EndKind = nil, ""
+			}
+			in := model.Inputs{Turns: []model.Turn{turn}, Rules: reviewRules()}
+			dm := Propose(reviewDay, time.UTC, in, s)
+			end := at("15:45:00")
+			if tc.capped {
+				end = at("15:30:00")
+			}
+			if len(dm.Conflicts) != 0 || len(dm.Proposals) != 1 {
+				t.Fatalf("conflicts %v, proposals %v", dm.Conflicts, dm.Proposals)
+			}
+			p := dm.Proposals[0]
+			if !p.End.Equal(end) || p.Confidence != model.ConfidenceHigh || p.Evidence[0].Seconds != int64(end.Sub(turn.PromptAt).Seconds()) {
+				t.Errorf("unexpected proposal %+v", p)
+			}
+			for _, b := range dm.Lanes.Agents[0].Blocks {
+				if b.Capped != tc.capped || !b.End.Equal(end) {
+					t.Errorf("unexpected activity block %+v", b)
+				}
+			}
+			slices.Reverse(turn.Heartbeats)
+			if InputsHash(reviewDay, time.UTC, in, s) != dm.InputsHash {
+				t.Error("heartbeat order changed the inputs hash")
+			}
+		})
 	}
 }
