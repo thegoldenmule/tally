@@ -155,15 +155,15 @@ func checkoutMainKey(repo model.Repo, root string, recordedMains map[string]bool
 	return rootKey(repo.MainRoot)
 }
 
-// worktreeParents maps recorded checkout roots to the catalogued repo whose
-// lane they share. An agent worktree (<parent>/.claude/worktrees/<name>)
-// belongs to its catalogued parent, and checkouts connected by shared main roots or
-// remotes belong to their group's home ([homeRepo]).
-func worktreeParents(in model.Inputs) map[string]model.Repo {
-	rows := make(map[string]int, len(in.Repos))
-	byID := make(map[string]int, len(in.Repos))
+// checkoutGroups indexes the preferred home of each catalogued checkout.
+type checkoutGroups struct {
+	byRoot, byID  map[string]*model.Repo
+	recordedMains map[string]bool
+}
+
+func groupCheckouts(repos []model.Repo) checkoutGroups {
 	recordedMains := map[string]bool{}
-	for _, repo := range in.Repos {
+	for _, repo := range repos {
 		if main := rootKey(repo.MainRoot); main != "" && repo.ID != "" && rootKey(repo.Root) != "" {
 			recordedMains[main] = true
 		}
@@ -171,7 +171,7 @@ func worktreeParents(in model.Inputs) map[string]model.Repo {
 
 	// Each component's representative is its preferred home. Joining two
 	// keys therefore preserves the best home across both groups.
-	parent := make([]int, len(in.Repos))
+	parent := make([]int, len(repos))
 	find := func(i int) int {
 		for parent[i] != i {
 			parent[i] = parent[parent[i]]
@@ -187,23 +187,21 @@ func worktreeParents(in model.Inputs) map[string]model.Repo {
 			return
 		}
 		a, b := find(i), find(j)
-		if homeRepo(in.Repos[a], in.Repos[b], recordedMains) {
+		if homeRepo(repos[a], repos[b], recordedMains) {
 			parent[b] = a
 		} else {
 			parent[a] = b
 		}
 	}
-	for i, repo := range in.Repos { // canonical order by id
+	for i, repo := range repos { // canonical order by id
 		parent[i] = i
 		if repo.ID == "" {
 			continue
 		}
-		byID[repo.ID] = i
 		root := rootKey(repo.Root)
 		if root == "" {
 			continue
 		}
-		rows[root] = i
 		if main := checkoutMainKey(repo, root, recordedMains); main != "" {
 			join(i, "main:"+main)
 		}
@@ -211,26 +209,34 @@ func worktreeParents(in model.Inputs) map[string]model.Repo {
 			join(i, "remote:"+remote)
 		}
 	}
-	parents := map[string]model.Repo{}
-	add := func(seg model.TurnSegment) {
-		if seg.RepoRoot == "" {
-			return
+	g := checkoutGroups{byRoot: map[string]*model.Repo{}, byID: map[string]*model.Repo{}, recordedMains: recordedMains}
+	for i, repo := range repos {
+		if repo.ID == "" {
+			continue
 		}
-		base := agentWorktreeParent(rootKey(seg.RepoRoot))
-		target, ok := rows[base]
-		if !ok || agentWorktreeParent(base) != "" {
-			if target, ok = byID[seg.RepoID]; !ok {
-				return
-			}
-		}
-		if home := in.Repos[find(target)]; home.ID != seg.RepoID {
-			parents[seg.RepoRoot] = home
+		home := &repos[find(i)]
+		g.byID[repo.ID] = home
+		if root := rootKey(repo.Root); root != "" {
+			g.byRoot[root] = home
 		}
 	}
-	for _, turn := range in.Turns {
-		for _, seg := range turn.Segments {
-			add(seg)
-		}
+	return g
+}
+
+// home applies the recorded .claude/worktrees parent relationship before
+// looking up the checkout's own group. Return the recorded segment when it
+// already represents its lane.
+func (g checkoutGroups) home(seg *model.TurnSegment) *model.TurnSegment {
+	if seg.RepoRoot == "" {
+		return seg
 	}
-	return parents
+	base := agentWorktreeParent(rootKey(seg.RepoRoot))
+	repo := g.byRoot[base]
+	if repo == nil || agentWorktreeParent(base) != "" {
+		repo = g.byID[seg.RepoID]
+	}
+	if repo == nil || repo.ID == seg.RepoID {
+		return seg
+	}
+	return &model.TurnSegment{RepoID: repo.ID, RepoRoot: repo.Root}
 }
