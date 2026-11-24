@@ -434,8 +434,8 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
 1. **Turns to engaged intervals, per session.** For turn *k*:
    - `start = prompt_k − lead_in`.
    - `turn_end` (the single turn-close rule; projections record facts only) is the `Stop`/`StopFailure` with the same `prompt_id` if there is one. Otherwise it is the **earliest** of the fallbacks that exist after the prompt: the session's next `UserPromptSubmit`; the session's next `SessionEnd`; the session's next `idle_prompt` Notification − 60 s; last heartbeat + 1 min.
-   - `end = min(turn_end, prompt_k + max_unattended_turn) + tail_after_stop`: always capped.
-   - If the next prompt in the same session comes within `idle_threshold` of `turn_end`, bridge the gap.
+   - For an attended Claude or Codex turn with a recorded end, count through that end when the turn has tool, subagent, or other attributed heartbeat activity and every gap from the prompt through the last heartbeat to the end is shorter than `idle_threshold`. Otherwise use `min(turn_end, prompt_k + max_unattended_turn)`. Add `tail_after_stop` to the result. A clipped turn carries the timer marker on its timeline block. Other evidence can still cover the remaining time.
+   - If the next prompt in the same session comes within `idle_threshold` of the effective end before the tail, bridge the gap.
    - Split at `CwdChanged` or cwd changes seen in heartbeats. Each piece is tagged with `repo_id`, or `dir:<path>` when there is no git repo, plus `branch`.
    - Every checkout of one repository shares a day lane. Catalogued checkouts group by shared main checkout root or matching remote URL. These links are transitive, so a remote-less worktree shares its main checkout’s lane with that checkout’s other clones. For remote URLs, scp, ssh and https forms of one host and path agree, ignoring case, user, port and a trailing `.git`. An absolute local remote keys by its path. The group prefers a non-ignored repo as its home, then a known main checkout, then a repo outside an agent's worktree folder (`.claude/worktrees`, `.codex/worktrees`), then the earliest known first-seen time, shortest root, lexicographically lowest root, and lowest id. Separate projects cloned from one template share a lane if they still use the template's origin. Turns in any other checkout of the group (git worktrees, Codex worktrees, clones) fold into the home's lane. A recorded absolute checkout root of exactly `<parent>/.claude/worktrees/<name>` also folds into the catalogued parent’s day lane (then into that parent's home) unless the parent is itself an agent worktree. The name is one segment and cannot begin with `~`. Relative paths, empty components, and `.` or `..` segments are ineligible. The fold matches the recorded spelling, including case, and accepts either separator on Windows paths. Only the recorded checkout’s ignore flag applies to its time. Evaluate rules on the recorded repo and cwd first. If no rule matches, retry folded activity with the parent’s repo id, root and working directory, using its root when the working directory is empty. Both evaluations use the recorded branch and file paths. File globs can still match paths relative to the recorded checkout. Folded turn and attention blocks carry the original `checkout_root`. Proposals use commits from the contributing checkouts. A checkout that contributes folded activity that day shares SHA markers with its parent, preferring the parent’s observation.
    - Activity under `claude-<uid>/<project-slug>/<session-uuid>` in an absolute path shares the owning Claude session’s lane, including work in git clones inside the scratchpad. Use the session’s latest non-scratch repo segment at or before the activity, or its latest repo segment if all came later, then follow that repo to its home checkout. A session that worked entirely outside git supplies its directory lane the same way. When the session is absent, match the slug against catalogued checkout roots (each non-alphanumeric character becomes `-`), using the home preference above to break ties. Folded blocks retain the recorded checkout root or, outside git, the scratch cwd.
@@ -472,13 +472,12 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
     - `multitasking`: prompting during a meeting.
     - `overlap`: user entries overlapping each other.
     - `fragmented`: three or more keys competing inside one original grid cell, scored before client precedence splits proposal time.
-    - `unattended_cap`: a turn was capped by `max_unattended_turn`.
     - `needs_project`.
     - `meeting_unmapped`.
 
 **Confidence:**
 - `high`: one source, average cell coverage of at least 0.8, no conflicts.
-- `low`: tentative meetings, an unattended cap, fragmentation, or `needs_project`.
+- `low`: tentative meetings, fragmentation, or `needs_project`.
 - `medium`: otherwise.
 
 **v1.1 refinement (not v1):** a `Notification(permission_prompt)` followed by a wait longer than `idle_threshold` before the next `PostToolUse` means the human was away. Subtract that wait.

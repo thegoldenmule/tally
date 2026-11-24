@@ -1,6 +1,6 @@
 {
   "name": "unattended-cap",
-  "description": "max_unattended_turn = 30m caps two turns: a 55-minute agentic turn that does end with a Stop (with a subagent), and an interrupted turn whose heartbeats run for 35 minutes. In between, a turn ends with StopFailure after a PostToolUseFailure. Both capped turns raise unattended_cap and make their proposals low confidence.",
+  "description": "max_unattended_turn = 30m caps two turns: a 55-minute agentic turn that does end with a Stop (with a subagent), and an interrupted turn whose heartbeats run for 35 minutes. In between, a turn ends with StopFailure after a PostToolUseFailure. The stopped turn has 10-minute gaps and the interrupted turn has no recorded end. Both carry a cap marker.",
   "date": "2026-11-03",
   "timezone": "America/Chicago",
   "settings": {

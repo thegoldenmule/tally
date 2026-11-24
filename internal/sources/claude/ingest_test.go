@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/thegoldenmule/tally/internal/app"
+	"github.com/thegoldenmule/tally/internal/app/scenario"
 	"github.com/thegoldenmule/tally/internal/events"
 	"github.com/thegoldenmule/tally/internal/model"
 	"github.com/thegoldenmule/tally/internal/projections/builtin"
@@ -197,7 +198,11 @@ func TestIngestDayScenarios(t *testing.T) {
 				t.Fatal(err)
 			}
 			from, to := time.Time{}.Add(time.Hour), time.Date(3000, 1, 1, 0, 0, 0, 0, time.UTC)
-			gotTurns, err := turns.List(ctx, d.ReadDB(), from, to)
+			sc, err := scenario.Load(filepath.Join(daysDir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			gotTurns, err := turns.ForDay(ctx, d.ReadDB(), from, to, sc.Settings)
 			if err != nil {
 				t.Fatal(err)
 			}

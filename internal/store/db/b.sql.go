@@ -10,6 +10,48 @@ import (
 	"database/sql"
 )
 
+const attendedTurnSpans = `-- name: AttendedTurnSpans :many
+SELECT started_at, ended_at FROM turns
+WHERE session_id = ?1 AND attended = 1
+  AND started_at <= ?2 AND ended_at >= ?3
+`
+
+type AttendedTurnSpansParams struct {
+	SessionID string
+	LastAt    string
+	FirstAt   sql.NullString
+}
+
+type AttendedTurnSpansRow struct {
+	StartedAt string
+	EndedAt   sql.NullString
+}
+
+// A completion or a late heartbeat can change both days of an overnight
+// turn. Read its bounds once per affected session in a capture batch.
+func (q *Queries) AttendedTurnSpans(ctx context.Context, arg AttendedTurnSpansParams) ([]AttendedTurnSpansRow, error) {
+	rows, err := q.db.QueryContext(ctx, attendedTurnSpans, arg.SessionID, arg.LastAt, arg.FirstAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AttendedTurnSpansRow
+	for rows.Next() {
+		var i AttendedTurnSpansRow
+		if err := rows.Scan(&i.StartedAt, &i.EndedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countBlobs = `-- name: CountBlobs :one
 SELECT CAST(COUNT(*) AS INTEGER) AS n FROM blobs
 `
@@ -79,6 +121,26 @@ type DeleteTurnParams struct {
 func (q *Queries) DeleteTurn(ctx context.Context, arg DeleteTurnParams) error {
 	_, err := q.db.ExecContext(ctx, deleteTurn, arg.SessionID, arg.PromptID)
 	return err
+}
+
+const earlierAttendedPrompt = `-- name: EarlierAttendedPrompt :one
+SELECT started_at FROM turns
+WHERE attended = 1 AND ended_at > ?1 AND started_at < ?2
+ORDER BY started_at LIMIT 1
+`
+
+type EarlierAttendedPromptParams struct {
+	EndedAfter sql.NullString
+	BeforeAt   string
+}
+
+// An explicitly ended turn with continuous activity can span the capped
+// lookback. Include intervening turns for ordinary same-session clipping.
+func (q *Queries) EarlierAttendedPrompt(ctx context.Context, arg EarlierAttendedPromptParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, earlierAttendedPrompt, arg.EndedAfter, arg.BeforeAt)
+	var started_at string
+	err := row.Scan(&started_at)
+	return started_at, err
 }
 
 const getClient = `-- name: GetClient :one

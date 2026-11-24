@@ -4,7 +4,7 @@
   "start": "2026-11-03T06:00:00Z",
   "end": "2026-11-04T06:00:00Z",
   "engine_version": 1,
-  "inputs_hash": "7758073ba3d9e2e9ae9b79acb947aa6a",
+  "inputs_hash": "01f144e6ab7446c7e91cdb8267069af3",
   "status": "open",
   "ready_for_review": false,
   "work_hours": [
@@ -169,7 +169,7 @@
         "billable": true
       },
       "description": "acme-api · ABC-123 — migrate.go, migrate_test.go",
-      "confidence": "low",
+      "confidence": "high",
       "evidence": [
         {
           "kind": "turn",
@@ -179,9 +179,7 @@
         }
       ],
       "rule_id": "01M3VNBWG0H6ZVKEH750TW8NAV",
-      "conflict_ids": [
-        "c-68b17bfb0804e48d4c56cff615ae28ec"
-      ]
+      "conflict_ids": []
     },
     {
       "id": "p-9ded7c0c52d9373ec057f9127e68e4a0",
@@ -215,7 +213,7 @@
         "billable": true
       },
       "description": "acme-api · ABC-123 — backfill.go",
-      "confidence": "low",
+      "confidence": "high",
       "evidence": [
         {
           "kind": "turn",
@@ -225,9 +223,7 @@
         }
       ],
       "rule_id": "01M3VNBWG0H6ZVKEH750TW8NAV",
-      "conflict_ids": [
-        "c-f3bb0d1971d6b9f4ea2aef20bdd902ef"
-      ]
+      "conflict_ids": []
     },
     {
       "id": "p-089ecfb249eaabbeb7da0a75bfcf6879",
@@ -281,40 +277,7 @@
       "seconds": 23400
     }
   ],
-  "conflicts": [
-    {
-      "id": "c-68b17bfb0804e48d4c56cff615ae28ec",
-      "kind": "unattended_cap",
-      "start": "2026-11-03T14:58:00Z",
-      "end": "2026-11-03T15:33:00Z",
-      "entry_ids": [],
-      "proposal_ids": [
-        "p-ef1c83b4aa463c7799a427a46886f4da"
-      ],
-      "session_ids": [
-        "883ab89f-c411-418e-a02c-46e494436e49"
-      ],
-      "occurrence_keys": [],
-      "candidates": [],
-      "detail": "Turn 96ebc379-ac43-435b-a7b8-3e8abc06d85a ran 55m0s (closed by its Stop); capped at max_unattended_turn 30m"
-    },
-    {
-      "id": "c-f3bb0d1971d6b9f4ea2aef20bdd902ef",
-      "kind": "unattended_cap",
-      "start": "2026-11-03T16:28:00Z",
-      "end": "2026-11-03T17:03:00Z",
-      "entry_ids": [],
-      "proposal_ids": [
-        "p-15d9ea3e8784aad77f7dd9b16192a070"
-      ],
-      "session_ids": [
-        "883ab89f-c411-418e-a02c-46e494436e49"
-      ],
-      "occurrence_keys": [],
-      "candidates": [],
-      "detail": "Turn fef74ce9-e0d0-4b61-a966-086cc840ccab ran 36m0s (closed by the last heartbeat + 1 min, no Stop); capped at max_unattended_turn 30m"
-    }
-  ],
+  "conflicts": [],
   "dismissed_proposal_ids": [],
   "ignored_conflict_ids": [],
   "totals": {

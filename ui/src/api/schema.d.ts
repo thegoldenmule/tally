@@ -1419,7 +1419,7 @@ export interface components {
             idle_threshold: string;
             /** @description Time before a prompt counted as engaged (0–10m) */
             lead_in: string;
-            /** @description Cap on a single turn's length (5m–4h) */
+            /** @description Limit for turns without continuous attended activity through a recorded end (5m–4h) */
             max_unattended_turn: string;
             mcp: components["schemas"]["MCPSettings"];
             /** @enum {string} */
@@ -2009,7 +2009,7 @@ export interface components {
             idle_threshold: string;
             /** @description Time before a prompt counted as engaged (0–10m) */
             lead_in: string;
-            /** @description Cap on a single turn's length (5m–4h) */
+            /** @description Limit for turns without continuous attended activity through a recorded end (5m–4h) */
             max_unattended_turn: string;
             mcp: components["schemas"]["MCPSettings"];
             /** @enum {string} */

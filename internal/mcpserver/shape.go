@@ -190,9 +190,9 @@ func (sh shaper) conflict(c model.Conflict) conflictOut {
 	return out
 }
 
-// conflictDetail is c's detail without opaque ids: the engine's
+// conflictDetail preserves privacy when connected to an older daemon. Its
 // unattended_cap detail starts "Turn <prompt id> ran ..."
-// (internal/engine/conflicts.go), which becomes "A turn ran ...".
+// which becomes "A turn ran ...".
 func conflictDetail(c model.Conflict) string {
 	d := c.Detail
 	if c.Kind == model.ConflictUnattendedCap && strings.HasPrefix(d, "Turn ") {

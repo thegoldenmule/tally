@@ -14,9 +14,6 @@ import (
 // conflictDraft is a conflict before ids, proposal links and ignoring.
 type conflictDraft struct {
 	c model.Conflict
-	// refs feed ConflictID in addition to entry ids, session ids,
-	// occurrence keys and candidate keys.
-	refs []string
 	// own is the proposal this conflict is about (needs_project), if any.
 	own string
 }
@@ -27,7 +24,7 @@ func (r *run) addConflict(d conflictDraft) {
 	c.EntryIDs = sortedSet(c.EntryIDs)
 	c.SessionIDs = sortedSet(c.SessionIDs)
 	c.OccurrenceKeys = sortedSet(c.OccurrenceKeys)
-	refs := slices.Concat(d.refs, c.EntryIDs, c.SessionIDs, c.OccurrenceKeys)
+	refs := slices.Concat(c.EntryIDs, c.SessionIDs, c.OccurrenceKeys)
 	for _, cand := range c.Candidates {
 		refs = append(refs, "key:"+keyString(cand.Key))
 	}
@@ -179,7 +176,6 @@ func (r *run) buildConflicts(ordinary *run) {
 			}
 		}
 	}
-	r.unattended()
 	r.needsProject()
 	r.meetingUnmapped()
 
@@ -431,51 +427,6 @@ func (r *run) cellDismissed(c *cellInfo) bool {
 // resolve.
 func (r *run) fullyPinned(iv intervals.Interval) bool {
 	return len(intervals.SubtractInto(nil, iv, r.blocked)) == 0
-}
-
-// unattended: a turn capped by max_unattended_turn. The range is the
-// turn's engaged interval inside the day.
-func (r *run) unattended() {
-	for i := range r.turns {
-		ti := &r.turns[i]
-		if !ti.capped || !r.hasPieces[i] {
-			continue
-		}
-		iv := intervals.Clip(ti.own, r.bounds)
-		if r.fullyPinned(iv) {
-			continue // entries and gap marks already cover the whole turn
-		}
-		r.addConflict(conflictDraft{c: model.Conflict{
-			Kind: model.ConflictUnattendedCap, Start: iv.Start, End: iv.End, SessionIDs: []string{ti.t.SessionID},
-			Detail: fmt.Sprintf("Turn %s ran %s (closed by %s); capped at max_unattended_turn %s",
-				ti.t.PromptID, ti.rawEnd.Sub(ti.t.PromptAt).Round(time.Second), endByText(ti), r.s.MaxUnattendedTurn),
-		}, refs: []string{"turn:" + ti.ref}})
-	}
-}
-
-// endByText names the turn-close rule that ended a turn.
-func endByText(ti *turnInfo) string {
-	switch ti.endBy {
-	case endStop:
-		switch {
-		case ti.t.EndKind == model.TurnEndStopFailure:
-			return "its StopFailure"
-		case ti.t.EndKind == model.TurnEndInterrupted:
-			return "its interruption"
-		case ti.t.Agent.OrClaude() == model.AgentCodex:
-			return "its completion"
-		}
-		return "its Stop"
-	case endNextPrompt:
-		return "the next prompt, no Stop"
-	case endSessionEnd:
-		return "SessionEnd, no Stop"
-	case endIdlePrompt:
-		return "idle_prompt − 60 s, no Stop"
-	case endHeartbeat:
-		return "the last heartbeat + 1 min, no Stop"
-	}
-	return "its prompt"
 }
 
 // needsProject: a proposal with Claude evidence and no project. When the

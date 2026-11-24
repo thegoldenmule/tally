@@ -303,3 +303,17 @@ ORDER BY at, event_id;
 
 -- name: DeleteTurn :exec
 DELETE FROM turns WHERE session_id = sqlc.arg(session_id) AND prompt_id = sqlc.arg(prompt_id);
+
+-- name: EarlierAttendedPrompt :one
+-- An explicitly ended turn with continuous activity can span the capped
+-- lookback. Include intervening turns for ordinary same-session clipping.
+SELECT started_at FROM turns
+WHERE attended = 1 AND ended_at > sqlc.arg(ended_after) AND started_at < sqlc.arg(before_at)
+ORDER BY started_at LIMIT 1;
+
+-- name: AttendedTurnSpans :many
+-- A completion or a late heartbeat can change both days of an overnight
+-- turn. Read its bounds once per affected session in a capture batch.
+SELECT started_at, ended_at FROM turns
+WHERE session_id = sqlc.arg(session_id) AND attended = 1
+  AND started_at <= sqlc.arg(last_at) AND ended_at >= sqlc.arg(first_at);

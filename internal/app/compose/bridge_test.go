@@ -374,3 +374,39 @@ func TestBridgeOverflowRefreshesEverything(t *testing.T) {
 	<-ran
 	r.b.OnAppend(burst) // after Run: ignored, never blocks
 }
+
+// Completion beyond the old lookback changes yesterday's reviewed coverage
+// and today's. The connecting evidence can come from a Codex helper.
+func TestOvernightActiveTurn(t *testing.T) {
+	r := newBridgeRig(t, false)
+	start := at("2026-11-05", 23)
+	line := func(kind events.CodexRolloutKind, offset time.Duration, helper bool) []events.Envelope {
+		c := events.CodexRolloutSeenV1{RootThreadID: "root", ThreadID: "root", TurnID: "turn",
+			RolloutPath: "/root.jsonl", At: start.Add(offset), Kind: kind}
+		if helper {
+			c.ThreadID, c.ParentThreadID, c.ThreadSource, c.TurnID = "h", "root", "subagent", "helper-turn"
+		}
+		return r.append(events.CodexStream("root"), c)
+	}
+	line(events.CodexKindTurnStarted, 0, false)
+	for d := 5 * time.Minute; d < 2*time.Hour; d += 5 * time.Minute {
+		line(events.CodexKindActivity, d, true)
+	}
+	end := line(events.CodexKindTurnCompleted, 2*time.Hour, false)
+	r.b.Handle(bctx, end)
+	if days := r.days(); !slices.Equal(days, []string{"2026-11-05", "2026-11-06"}) {
+		t.Fatalf("completion refreshed %v", days)
+	}
+	dm, err := r.b.Builder.Day(bctx, model.MustParseLocalDate("2026-11-06"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dm.Lanes.Agents) != 1 {
+		t.Fatalf("missing overnight turn: %+v", dm.Lanes.Agents)
+	}
+	for _, b := range dm.Lanes.Agents[0].Blocks {
+		if !b.Start.Equal(at("2026-11-06", 0)) || !b.End.Equal(start.Add(2*time.Hour+3*time.Minute)) || b.Capped {
+			t.Fatalf("unexpected block %+v", b)
+		}
+	}
+}
