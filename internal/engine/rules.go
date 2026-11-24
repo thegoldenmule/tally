@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -32,6 +33,7 @@ type subject struct {
 	// activity
 	repoID, repoRoot, cwd, branch string
 	paths                         []string
+	checkout                      *model.TurnSegment // recorded location of paths during an owner retry
 	// meetings
 	title, organizer string
 }
@@ -151,8 +153,12 @@ func (c *compiledRule) matches(s *subject) bool {
 		if s.meeting || (m.RepoID != "" && m.RepoID != s.repoID) {
 			return false
 		}
-		root := cleanSlash(s.repoRoot)
+		roots := [2]string{cleanSlash(s.repoRoot)}
 		windowsPaths := windowsRoot(s.repoRoot) || windowsRoot(s.cwd)
+		if s.checkout != nil {
+			roots[1] = cleanSlash(s.checkout.RepoRoot)
+			windowsPaths = windowsRoot(s.checkout.RepoRoot) || windowsRoot(s.checkout.Cwd)
+		}
 		for _, p := range s.paths {
 			if windowsPaths {
 				p = strings.ReplaceAll(p, `\`, "/") // file paths may be repo-relative
@@ -167,8 +173,10 @@ func (c *compiledRule) matches(s *subject) bool {
 			if c.re.MatchString(p) {
 				return true
 			}
-			if root != "" && atOrBelow(p, root) && p != root && c.re.MatchString(strings.TrimPrefix(p[len(root):], "/")) {
-				return true
+			for _, root := range roots {
+				if atOrBelow(p, root) && p != root && c.re.MatchString(strings.TrimPrefix(p[len(root):], "/")) {
+					return true
+				}
 			}
 		}
 		return false
@@ -227,19 +235,20 @@ func (r *run) hasTask(id string) bool { _, ok := r.tasks[id]; return ok }
 // mapActivity returns the (cached) mapping of an activity piece.
 func (r *run) mapActivity(t *model.Turn, seg *model.TurnSegment) *mapping {
 	target := seg
-	var parentLane, parentRoot string
+	var parentLane, parentRoot, parentCwd string
 	if parent := r.parents[seg]; parent != nil {
 		target = parent
-		parentLane, parentRoot = laneOf(parent), parent.RepoRoot
+		parentLane, parentRoot, parentCwd = laneOf(parent), parent.RepoRoot, cmp.Or(parent.Cwd, parent.RepoRoot)
 	}
-	ck := strings.Join(append([]string{parentLane, parentRoot, seg.RepoID, seg.RepoRoot, seg.Cwd, seg.Branch}, t.FilePaths...), "\x00")
+	ck := strings.Join(append([]string{parentLane, parentRoot, parentCwd, seg.RepoID, seg.RepoRoot, seg.Cwd, seg.Branch}, t.FilePaths...), "\x00")
 	if m, ok := r.mapCache[ck]; ok {
 		return m
 	}
 	sub := subject{repoID: seg.RepoID, repoRoot: seg.RepoRoot, cwd: seg.Cwd, branch: seg.Branch, paths: t.FilePaths}
 	m := r.evaluate(&sub)
-	if target != seg && target.RepoID != "" && m.ruleID == "" && len(m.tie) == 0 {
-		sub.repoID = target.RepoID
+	if target != seg && m.ruleID == "" && len(m.tie) == 0 {
+		sub.repoID, sub.repoRoot, sub.cwd = target.RepoID, parentRoot, parentCwd
+		sub.checkout = seg
 		m = r.evaluate(&sub)
 	}
 	m.lane = laneOf(target)
