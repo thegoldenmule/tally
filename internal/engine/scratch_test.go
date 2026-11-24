@@ -58,6 +58,7 @@ func TestScratchpadLanes(t *testing.T) {
 		{name: "session takes precedence over matching slug", sessionRoot: other, wantRoot: other, catalog: true},
 		{name: "session checkout resolves to home", sessionRoot: project, wantRoot: home, catalog: true},
 		{name: "absent session resolves by slug to home", wantRoot: home, catalog: true},
+		{name: "scratch-only session resolves by slug to home", sessionRoot: scratchDir, wantRoot: home, catalog: true},
 		{name: "scratch clone with its own remote", sessionRoot: other, wantRoot: other, clone: true},
 		{name: "unknown owner keeps directory lane"},
 		{name: "recorded directory rule wins", sessionRoot: other, wantRoot: other, dirRule: true},
