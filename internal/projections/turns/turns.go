@@ -113,8 +113,9 @@ func (Projector) Name() string { return Name }
 
 // SchemaVersion implements projections.Projector. Version 2 (WP K) adds
 // claude.transcript_seen, version 3 (wp/codex-projections) adds
-// codex.rollout_seen, so existing databases rebuild.
-func (Projector) SchemaVersion() int { return 3 }
+// codex.rollout_seen, and version 4 corrects overlapping Codex turns'
+// session-level heartbeat ownership.
+func (Projector) SchemaVersion() int { return 4 }
 
 // Handles implements projections.Projector.
 func (Projector) Handles() []string {
@@ -431,14 +432,18 @@ func List(ctx context.Context, q db.DBTX, from, to time.Time) ([]model.Turn, err
 	return out, nil
 }
 
+// maxEvidenceLookback limits how far a recorded end can extend a day read.
+const maxEvidenceLookback = 24 * time.Hour
+
 // ForDay reads the turns that can reach the padded day and their activity
 // evidence. Read heartbeat history only when it could lift the length cap.
-func ForDay(ctx context.Context, conn db.DBTX, start, end time.Time, s model.Settings) ([]model.Turn, error) {
+func ForDay(ctx context.Context, conn db.DBTX, dayStart, dayEnd time.Time, s model.Settings) ([]model.Turn, error) {
 	q := db.New(conn)
-	endedAfter := start.Add(-s.TailAfterStop.Std())
+	pad := s.IdleThreshold.Std()
+	endedAfter := dayStart.Add(-pad - s.TailAfterStop.Std())
 	from := endedAfter.Add(-s.MaxUnattendedTurn.Std())
 	early, err := q.EarlierAttendedPrompt(ctx, db.EarlierAttendedPromptParams{
-		EndedAfter: pjutil.NullTime(&endedAfter), BeforeAt: pjutil.Time(from),
+		FromAt: pjutil.Time(dayStart.Add(-maxEvidenceLookback)), EndedAfter: pjutil.NullTime(&endedAfter), BeforeAt: pjutil.Time(from),
 	})
 	if err == nil {
 		from, err = pjutil.ParseTime(early)
@@ -446,7 +451,7 @@ func ForDay(ctx context.Context, conn db.DBTX, start, end time.Time, s model.Set
 	if err != nil && !pjutil.NotFound(err) {
 		return nil, err
 	}
-	ts, err := List(ctx, conn, from, end)
+	ts, err := List(ctx, conn, from, dayEnd.Add(pad))
 	if err != nil {
 		return nil, err
 	}
@@ -473,7 +478,7 @@ func turnHeartbeats(ctx context.Context, q *db.Queries, t *model.Turn) ([]time.T
 		return nil, err
 	}
 	if t.Agent == model.AgentCodex {
-		foreign, err := codexSessionFacts(ctx, q, t.SessionID, fromAt, toAt)
+		foreign, err := codexSessionFacts(ctx, q, t.SessionID, t.PromptID, pjutil.Time(t.PromptAt), toAt)
 		if err != nil {
 			return nil, err
 		}
@@ -481,7 +486,7 @@ func turnHeartbeats(ctx context.Context, q *db.Queries, t *model.Turn) ([]time.T
 	}
 	var beats []time.Time
 	for _, f := range facts {
-		if !activityFact(t, f) {
+		if f.At < fromAt || !activityFact(t, f) {
 			continue
 		}
 		at, err := pjutil.ParseTime(f.At)

@@ -7,7 +7,6 @@ package sessions
 import (
 	"context"
 	"database/sql"
-	"strings"
 	"time"
 
 	"github.com/thegoldenmule/tally/internal/events"
@@ -155,9 +154,9 @@ func codex(ctx context.Context, q *db.Queries, env events.Envelope, c events.Cod
 	if ts > s.LastSeenAt {
 		s.LastSeenAt = ts
 	}
-	if sessionLine && c.Originator != "" {
+	if sessionLine && (c.Originator != "" || c.SessionSource != "") {
 		s.Surface = c.Originator
-		s.Attended = sql.NullInt64{Int64: pjutil.Int(!strings.Contains(strings.ToLower(c.Originator), "exec")), Valid: true}
+		s.Attended = sql.NullInt64{Int64: pjutil.Int(!c.IsHeadless()), Valid: true}
 	}
 	return q.UpsertSession(ctx, db.UpsertSessionParams(s))
 }

@@ -125,19 +125,20 @@ func (q *Queries) DeleteTurn(ctx context.Context, arg DeleteTurnParams) error {
 
 const earlierAttendedPrompt = `-- name: EarlierAttendedPrompt :one
 SELECT started_at FROM turns
-WHERE attended = 1 AND ended_at > ?1 AND started_at < ?2
+WHERE attended = 1 AND ended_at > ?1 AND started_at >= ?2 AND started_at < ?3
 ORDER BY started_at LIMIT 1
 `
 
 type EarlierAttendedPromptParams struct {
 	EndedAfter sql.NullString
+	FromAt     string
 	BeforeAt   string
 }
 
 // An explicitly ended turn with continuous activity can span the capped
 // lookback. Include intervening turns for ordinary same-session clipping.
 func (q *Queries) EarlierAttendedPrompt(ctx context.Context, arg EarlierAttendedPromptParams) (string, error) {
-	row := q.db.QueryRowContext(ctx, earlierAttendedPrompt, arg.EndedAfter, arg.BeforeAt)
+	row := q.db.QueryRowContext(ctx, earlierAttendedPrompt, arg.EndedAfter, arg.FromAt, arg.BeforeAt)
 	var started_at string
 	err := row.Scan(&started_at)
 	return started_at, err
