@@ -363,17 +363,30 @@ func (q *Queries) GetTurn(ctx context.Context, arg GetTurnParams) (Turn, error) 
 }
 
 const insertDismissedProposal = `-- name: InsertDismissedProposal :exec
-INSERT INTO dismissed_proposals (date, proposal_id) VALUES (?1, ?2)
-ON CONFLICT DO NOTHING
+INSERT INTO dismissed_proposals (date, proposal_id, start_at, end_at, project_id)
+VALUES (?1, ?2, ?3, ?4, ?5)
+ON CONFLICT (date, proposal_id) DO UPDATE SET start_at = excluded.start_at, end_at = excluded.end_at, project_id = excluded.project_id
+WHERE excluded.start_at <> ''
 `
 
 type InsertDismissedProposalParams struct {
 	Date       string
 	ProposalID string
+	StartAt    string
+	EndAt      string
+	ProjectID  string
 }
 
+// A dismissal without a range (an old event, or an id that was not a
+// current proposal) never clears a range already recorded.
 func (q *Queries) InsertDismissedProposal(ctx context.Context, arg InsertDismissedProposalParams) error {
-	_, err := q.db.ExecContext(ctx, insertDismissedProposal, arg.Date, arg.ProposalID)
+	_, err := q.db.ExecContext(ctx, insertDismissedProposal,
+		arg.Date,
+		arg.ProposalID,
+		arg.StartAt,
+		arg.EndAt,
+		arg.ProjectID,
+	)
 	return err
 }
 
@@ -540,22 +553,34 @@ func (q *Queries) ListClients(ctx context.Context) ([]Client, error) {
 }
 
 const listDismissedProposals = `-- name: ListDismissedProposals :many
-SELECT proposal_id FROM dismissed_proposals WHERE date = ?1 ORDER BY proposal_id
+SELECT proposal_id, start_at, end_at, project_id FROM dismissed_proposals WHERE date = ?1 ORDER BY proposal_id
 `
 
-func (q *Queries) ListDismissedProposals(ctx context.Context, date string) ([]string, error) {
+type ListDismissedProposalsRow struct {
+	ProposalID string
+	StartAt    string
+	EndAt      string
+	ProjectID  string
+}
+
+func (q *Queries) ListDismissedProposals(ctx context.Context, date string) ([]ListDismissedProposalsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listDismissedProposals, date)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []ListDismissedProposalsRow
 	for rows.Next() {
-		var proposal_id string
-		if err := rows.Scan(&proposal_id); err != nil {
+		var i ListDismissedProposalsRow
+		if err := rows.Scan(
+			&i.ProposalID,
+			&i.StartAt,
+			&i.EndAt,
+			&i.ProjectID,
+		); err != nil {
 			return nil, err
 		}
-		items = append(items, proposal_id)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

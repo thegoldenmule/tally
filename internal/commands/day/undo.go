@@ -304,15 +304,19 @@ func (c *tx) dayPlan(date model.LocalDate, cur, from, to *dayState) (func() erro
 			}
 		}
 		var dis, undis []string
+		var ranges []events.DismissedRange
 		for _, id := range dismissed {
 			if to.dismissed[id] {
 				dis = append(dis, id)
+				if r, ok := to.ranges[id]; ok {
+					ranges = append(ranges, r)
+				}
 			} else {
 				undis = append(undis, id)
 			}
 		}
 		if len(dis) > 0 {
-			if err := c.emitDay(date, events.ProposalDismissedV1{ProposalIDs: dis}); err != nil {
+			if err := c.emitDay(date, events.ProposalDismissedV1{ProposalIDs: dis, Ranges: ranges}); err != nil {
 				return err
 			}
 		}
