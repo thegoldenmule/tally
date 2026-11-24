@@ -66,7 +66,7 @@ run subagent-cwd "$API" "Do these steps in order, one tool call each, and do not
 5) Run Bash: cd ../../../acme-web && pwd
 6) Run Bash: pwd
 Then reply with 'done'." --allowedTools "Read Bash Glob Grep Agent Task"
-# CwdChanged only fires when a *settings-level* CwdChanged/FileChanged hook exists (see docs/handoffs/C0.md).
+# CwdChanged only fires when a *settings-level* CwdChanged/FileChanged hook exists.
 python3 -I - "$W" <<'PY'
 import json, sys
 w = sys.argv[1]

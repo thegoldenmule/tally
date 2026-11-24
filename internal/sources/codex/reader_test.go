@@ -787,7 +787,7 @@ func TestParseFileName(t *testing.T) {
 
 // TestRealLineTypesAreKnown: the top-level line types real 0.169.0 files
 // write besides the ones the reader maps (seen in the e2e dry run on real
-// sessions, docs/handoffs/codex-e2e.md) are ignored, not counted as unknown;
+// sessions) are ignored, not counted as unknown;
 // a type nobody has seen still is.
 func TestRealLineTypesAreKnown(t *testing.T) {
 	st := newFileState(fileKey{Thread: threadA})

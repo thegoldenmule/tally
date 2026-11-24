@@ -390,7 +390,7 @@ Package `internal/projections` (framework, owned by B). Each projector declares 
 | Projection | Tables | Projector owner |
 |---|---|---|
 | sessions | `sessions(session_id, started_at, ended_at, last_seen_at, surface, first_cwd, plugin_version_last)` | B |
-| turns | `turns(session_id, prompt_id, started_at, ended_at NULL, end_kind, last_heartbeat_at, repo_id, branch, attended, tool_count, subagent_count, file_paths_json, cwd_changes_json, source)`. Facts only: `ended_at` is set only by a matching `Stop`/`StopFailure`; the engine closes the rest (§6.1 step 1) from the session's prompts, `SessionEnd` and `idle_prompt` interactions. **Implemented as:** a companion `turn_facts` table holds the hook and transcript events of each `(session_id, prompt_id)` and the `turns` row is recomputed from them, so the projection does not depend on ingest order; `interactions` holds the human-presence events. **Schema version 2** (WP K) adds the `transcript.prompt` and `transcript.heartbeat` facts: a transcript prompt starts a turn only when no hook `UserPromptSubmit` covers it (`source = backfill`), deduplicated by `promptId` first and by ±2 s on the same session otherwise. Appending a Stop or heartbeat that sorts after every fact of its turn updates the row incrementally (WP P5-perf); anything else recomputes. **Schema version 3** (`wp/codex-projections`) adds Codex turns from `codex.rollout_seen` (`agent = 'codex'`, `source = rollout`, `end_kind` `stop` or `interrupted`; CODEX-PLAN.md §3.4, `docs/handoffs/codex-projections.md`) | B, K, Codex |
+| turns | `turns(session_id, prompt_id, started_at, ended_at NULL, end_kind, last_heartbeat_at, repo_id, branch, attended, tool_count, subagent_count, file_paths_json, cwd_changes_json, source)`. Facts only: `ended_at` is set only by a matching `Stop`/`StopFailure`; the engine closes the rest (§6.1 step 1) from the session's prompts, `SessionEnd` and `idle_prompt` interactions. **Implemented as:** a companion `turn_facts` table holds the hook and transcript events of each `(session_id, prompt_id)` and the `turns` row is recomputed from them, so the projection does not depend on ingest order; `interactions` holds the human-presence events. **Schema version 2** (WP K) adds the `transcript.prompt` and `transcript.heartbeat` facts: a transcript prompt starts a turn only when no hook `UserPromptSubmit` covers it (`source = backfill`), deduplicated by `promptId` first and by ±2 s on the same session otherwise. Appending a Stop or heartbeat that sorts after every fact of its turn updates the row incrementally (WP P5-perf); anything else recomputes. **Schema version 3** (`wp/codex-projections`) adds Codex turns from `codex.rollout_seen` (`agent = 'codex'`, `source = rollout`, `end_kind` `stop` or `interrupted`; CODEX-PLAN.md §3.4) | B, K, Codex |
 | repos | `repos(id, root, remote_url, name, user_email, first_seen, last_seen, ignored)` | B |
 | entries | `entries(id, version, date, start, end, project_id, task_id, description, billable, origin, deleted)` | B (projector); H (command handlers) |
 | days | `days(date, status, approved_at, entries_hash)`, `gap_marks(gap_id, date, start, end, kind, deleted)` | B |
@@ -976,7 +976,7 @@ tally/
   testdata/vectors/intervals/   C5   shared Go/TS vectors
   testdata/fixtures/hooks/      C0   real (anonymized) hook payloads and spool records
   testdata/fixtures/days/       C5 → C   day scenarios and golden DayModels
-  docs/PLAN.md, docs/ccr/, docs/handoffs/
+  docs/PLAN.md, docs/ccr/
   release/minisign.pub          P0   development public key (§12.2); secret key lives outside the repo
   .goreleaser.yaml              (goreleaser init) G
   sqlc.yaml                     (sqlc init) B
@@ -1203,7 +1203,7 @@ flowchart TD
 6. **E2E smoke:** real hook payloads (C0 fixtures) dropped into the spool → DB → `DayModel` → UI renders the lanes. Switch the UI from MSW to the real daemon in `dev`.
 7. The verifier agent reviews Phases 0–3 against §16.
 
-Status (WP P3, docs/handoffs/P3.md): steps 2–6 are done. The start sequence is lock → `update.Startup` (exit 75 while a rollback is unfinished) → `update.CheckSchema` (exit 0 on a too-new schema) → `store.Open` (pre-migrate backup, migrate, projector sync) → `RecordPreMigrateBackup`, `system.updated`, `system.daemon_started` → plugin render → services (spool ingester, calendar poller, sleep detector, daily backup, blob retention, plugin status, update checker) → HTTP server → `daemon.json`; the update service writes update-ok after 30 s. An apply or rollback request shuts down with the lock held, then exits 75 when supervised or runs `update.Takeover` (`tally daemon --takeover <pid>`); a failed takeover that took the lock back composes and serves again in the same process. The real-update test is `internal/app/compose/update_e2e_test.go` (two `tally_e2e` builds, an ephemeral key). The E2E smoke is `internal/app/compose` `TestDaemonServesScenarioDays` (all 18 scenarios) and the Playwright `daemon` project's `lanes.spec.ts`.
+Status (WP P3): steps 2–6 are done. The start sequence is lock → `update.Startup` (exit 75 while a rollback is unfinished) → `update.CheckSchema` (exit 0 on a too-new schema) → `store.Open` (pre-migrate backup, migrate, projector sync) → `RecordPreMigrateBackup`, `system.updated`, `system.daemon_started` → plugin render → services (spool ingester, calendar poller, sleep detector, daily backup, blob retention, plugin status, update checker) → HTTP server → `daemon.json`; the update service writes update-ok after 30 s. An apply or rollback request shuts down with the lock held, then exits 75 when supervised or runs `update.Takeover` (`tally daemon --takeover <pid>`); a failed takeover that took the lock back composes and serves again in the same process. The real-update test is `internal/app/compose/update_e2e_test.go` (two `tally_e2e` builds, an ephemeral key). The E2E smoke is `internal/app/compose` `TestDaemonServesScenarioDays` (all 18 scenarios) and the Playwright `daemon` project's `lanes.spec.ts`.
 
 #### Phase 4: Vertical feature slices (4 agents in parallel, then L)
 - Each slice owns its handlers in `internal/api/<slice>/`, its routes and components in `ui/src/routes/<slice>/`, and its tests.
@@ -1221,7 +1221,7 @@ Status (WP P3, docs/handoffs/P3.md): steps 2–6 are done. The start sequence is
 - **Conflict hotspots:** the shared nav/router file and `internal/api/register.go`. The orchestrator pre-creates per-slice registration stubs before launching this phase, so slices only append to their own files.
 - **Merge order:** H → I → K → J. L then runs as a fifth agent on the merged base and merges last.
 
-Status (Phase 4, done; handoffs in `docs/handoffs/`):
+Status (Phase 4, done):
 
 | WP | Status | Notes |
 |---|---|---|
@@ -1269,7 +1269,7 @@ Status (Phase 5, done):
 | mcp-catalog | merged (#43) | `suggest_rule`, catalog and rule writes, `archive_project`, `set_day_status` (`requiresUserInteraction`), the `review_day` prompt; broad `dir` rules only disabled and tested first |
 | mcp-edit | merged (#44) | Timesheet write tools 8–19, the accept retry (a second POST only after a 409 `inputs_hash`); a write that may have been applied is never repeated, and a result never fails after its write succeeded |
 | mcp-plugin | merged (#45) | `.mcp.json` rendering under `claude-plugin.lock`, `tally install --no-mcp`, `tally claude mcp on\|off\|status`, the Integrations switch, doctor and status lines; `engine.inputsHash` leaves `mcp` out |
-| mcp-docs | merged (#46) | User guide, operations, README, this catch-up, the VM checklist. The manual real-Claude run (§12.6) is still to do (`docs/handoffs/mcp-docs.md`) |
+| mcp-docs | merged (#46) | User guide, operations, README, this catch-up, the VM checklist. The manual real-Claude run (§12.6) is still to do |
 
 #### Codex as an activity source (separate plan: docs/CODEX-PLAN.md)
 
@@ -1284,7 +1284,7 @@ Built on branches `codex/<name>` and merged into `wp/codex-plan`.
 | codex-projections | merged | Codex turns (turns schema version 3), sessions and repos; Live and the SSE bridge; the git nudge on `rollout` turn ends; agent names in meeting conflicts; three golden days |
 | codex-e2e | merged | `internal/e2e/codex` end to end; a dry run on a copy of real 0.169.0 files, which found two real line types counted as unknown (fixed) |
 | codex-surface | merged | `GET/POST /api/integrations/codex*`, doctor `codex_sessions` and `codex_mcp`, `codexcli.TestedVersion`, timeline and Live agent badges, the Integrations Codex card, "Meeting over agent" labels |
-| codex-docs | this change | User guide, operations, README, this catch-up, CODEX-PLAN.md "As built", the VM checklist. A real `codex mcp add` followed by a Codex session using the tally tools is still to do (`docs/handoffs/codex-docs.md`) |
+| codex-docs | this change | User guide, operations, README, this catch-up, CODEX-PLAN.md "As built", the VM checklist. A real `codex mcp add` followed by a Codex session using the tally tools is still to do |
 
 #### Phase 6: Later (separate plans)
 - Google Calendar API (user-supplied Desktop OAuth client, loopback + PKCE, "In production" status to avoid 7-day tokens).
