@@ -76,6 +76,28 @@ func TestAgentWorktreeOwnership(t *testing.T) {
 	}
 }
 
+func TestWorktreeParentDirectoryRule(t *testing.T) {
+	const root, checkout = "/src/app", "/elsewhere/app-feature"
+	const remote = "https://example.org/team/app"
+	parentID := model.RepoIDForRoot(root)
+	turn := stopTurn("feature", "p", checkout, "09:00:00", "09:10:00")
+	in := model.Inputs{Turns: []model.Turn{turn},
+		Repos: []model.Repo{
+			{ID: parentID, Root: root, RemoteURL: remote},
+			{ID: turn.Segments[0].RepoID, Root: checkout, RemoteURL: remote},
+		},
+		Rules: []model.Rule{rule("app", 100, model.MatchDir, root, "P", "")}}
+	lanes := Propose(reviewDay, time.UTC, in, reviewSettings()).Lanes.Agents
+	if len(lanes) != 1 || lanes[0].Key != parentID || len(lanes[0].Blocks) == 0 {
+		t.Fatalf("want blocks in the parent lane, got %+v", lanes)
+	}
+	for _, b := range lanes[0].Blocks {
+		if b.Key.ProjectID != "P" || b.CheckoutRoot != checkout {
+			t.Errorf("worktree block lost its project or checkout: %+v", b)
+		}
+	}
+}
+
 func TestWorktreeIgnoreUsesRecordedRepo(t *testing.T) {
 	turn := stopTurn("s", "p", worktreeRoot, "09:00:00", "10:00:00")
 	childID := turn.Segments[0].RepoID

@@ -84,11 +84,13 @@ func TestScratchpadLanes(t *testing.T) {
 			wantLane, checkout, wantProject := model.DirKey(scratchDir), "", ""
 			if tc.wantRoot != "" {
 				wantLane, checkout, wantProject = model.RepoIDForRoot(tc.wantRoot), scratchDir, "owner-project"
-				in.Rules = append(in.Rules, rule("owner", 200, model.MatchRepo, wantLane, "owner-project", ""))
 			}
 			if tc.dirRule {
-				in.Rules = append(in.Rules, rule("scratch", 10, model.MatchDir, scratchDir, "scratch-project", ""))
+				in.Rules = []model.Rule{rule("owner", 200, model.MatchDir, tc.wantRoot, "owner-project", ""),
+					rule("scratch", 10, model.MatchDir, scratchDir, "scratch-project", "")}
 				wantProject = "scratch-project"
+			} else if tc.wantRoot != "" {
+				in.Rules = []model.Rule{rule("owner", 200, model.MatchRepo, wantLane, "owner-project", "")}
 			}
 			lanes := Propose(reviewDay, time.UTC, in, reviewSettings()).Lanes.Agents
 			if len(lanes) != 1 || lanes[0].Key != wantLane || lanes[0].RepoRoot != tc.wantRoot {
@@ -114,20 +116,26 @@ func TestScratchOwnerFollowsSessionLocation(t *testing.T) {
 	owner := stopTurn(scratchSession, "owner", "/a", "09:00:00", "10:00:00")
 	owner.Segments = append(owner.Segments,
 		model.TurnSegment{At: at("09:30:00"), Cwd: "/b", RepoRoot: "/b", RepoID: "b"},
-		model.TurnSegment{At: at("09:35:00"), Cwd: scratchDir})
+		model.TurnSegment{At: at("09:35:00"), Cwd: scratchDir},
+		model.TurnSegment{At: at("09:38:00"), Cwd: "/b/pkg", RepoRoot: "/b", RepoID: "b"})
 	impostor := stopTurn(scratchSession, "unrelated", "/wrong", "09:36:00", "09:37:00")
 	impostor.Agent = model.AgentCodex
 	in := model.Inputs{Turns: []model.Turn{owner, impostor,
 		scratchTurn("early", "08:30:00", "08:40:00"),
 		scratchTurn("first", "09:10:00", "09:15:00"),
 		scratchTurn("change", "09:30:00", "09:32:00"),
-		scratchTurn("last", "09:40:00", "09:45:00")}}
+		scratchTurn("last", "09:40:00", "09:45:00")},
+		Rules: []model.Rule{rule("pkg", 100, model.MatchDir, "/b/pkg", "pkg", "")}}
 	want := map[string]string{"early": "/b", "first": "/a", "change": "/b", "last": "/b"}
+	wantProject := map[string]string{"early": "pkg", "last": "pkg"}
 	for _, lane := range Propose(reviewDay, time.UTC, in, reviewSettings()).Lanes.Agents {
 		for _, b := range lane.Blocks {
 			if b.Kind == model.ActivityTurn && b.SessionID == "codex" {
 				if lane.RepoRoot != want[b.PromptID] || b.CheckoutRoot != scratchDir {
 					t.Errorf("prompt %s in %q with checkout %q, want %q", b.PromptID, lane.RepoRoot, b.CheckoutRoot, want[b.PromptID])
+				}
+				if b.Key.ProjectID != wantProject[b.PromptID] {
+					t.Errorf("prompt %s mapped to %q, want %q", b.PromptID, b.Key.ProjectID, wantProject[b.PromptID])
 				}
 				delete(want, b.PromptID)
 			}
@@ -138,14 +146,38 @@ func TestScratchOwnerFollowsSessionLocation(t *testing.T) {
 	}
 }
 
+func TestScratchOwnerDirectoryRule(t *testing.T) {
+	const root = "/Users/me/projects/work/platform"
+	owner := stopTurn(scratchSession, "owner", root, "09:00:00", "09:05:00")
+	child := scratchTurn("child", "09:10:00", "09:15:00")
+	in := model.Inputs{Turns: []model.Turn{owner, child},
+		Rules: []model.Rule{rule("home", 100, model.MatchDir, "/Users/me", "P", "")}}
+	lanes := Propose(reviewDay, time.UTC, in, reviewSettings()).Lanes.Agents
+	if len(lanes) != 1 || lanes[0].Key != owner.Segments[0].RepoID {
+		t.Fatalf("want one owner lane, got %+v", lanes)
+	}
+	want := model.ProjectKey{ProjectID: "P"}
+	seen := map[model.Agent]bool{}
+	for _, b := range lanes[0].Blocks {
+		seen[b.Agent] = true
+		if b.Key != want {
+			t.Errorf("%s %s block has key %+v, want %+v", b.Agent, b.Kind, b.Key, want)
+		}
+	}
+	if !seen[model.AgentClaude] || !seen[model.AgentCodex] {
+		t.Errorf("missing agent blocks: %v", seen)
+	}
+}
+
 func TestScratchOwnerOutsideGit(t *testing.T) {
 	owner := stopTurn(scratchSession, "owner", "/notes", "09:30:00", "09:40:00")
 	owner.Segments[0].RepoID, owner.Segments[0].RepoRoot = "", ""
 	child := scratchTurn("early", "09:00:00", "09:10:00")
-	in := model.Inputs{Turns: []model.Turn{owner, child}}
+	in := model.Inputs{Turns: []model.Turn{owner, child},
+		Rules: []model.Rule{rule("notes", 100, model.MatchDir, "/notes", "P", "")}}
 	lanes := Propose(reviewDay, time.UTC, in, reviewSettings()).Lanes.Agents
 	if len(lanes) != 1 || lanes[0].Key != model.DirKey("/notes") || lanes[0].Label != "/notes" || lanes[0].RepoRoot != "" ||
-		lanes[0].Blocks[0].CheckoutRoot != scratchDir {
+		lanes[0].Blocks[0].CheckoutRoot != scratchDir || lanes[0].Blocks[0].Key.ProjectID != "P" {
 		t.Fatalf("want owner's directory lane, got %+v", lanes)
 	}
 }
