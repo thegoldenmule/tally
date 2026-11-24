@@ -13,6 +13,7 @@ import { overlaps, parseInstant, type Instant, type Interval } from '@/lib/inter
 import { formatClock, formatDuration, formatRange } from '@/lib/time'
 import { agentName, type Agent } from '@/lib/agents'
 import { BlockPopover, type ClientBox } from './BlockPopover'
+import { ProjectLanePopover } from './ProjectLanePopover'
 import { canAcceptAll, type BaseVersions, type DayCommands } from './commands'
 import { disclosureFocusTarget } from './disclosureFocus'
 import { clientFill, clipClientBands } from './clientColours'
@@ -1197,6 +1198,10 @@ export function Timeline(props: TimelineProps) {
       if (next) focusLane(next, b?.start)
       return true
     }
+    if (e.key === 'ArrowLeft' && lane.info && (!b || b === lane.blocks[0])) {
+      document.getElementById(laneLabelId(lane))?.querySelector('button')?.focus({ preventScroll: true })
+      return true
+    }
     if (!b) {
       if (laneId === 'timesheet' && (e.key === 'n' || e.key === 'N' || e.key === 'Enter')) {
         void newEntryAfter(undefined)
@@ -1461,7 +1466,8 @@ export function Timeline(props: TimelineProps) {
     <div ref={rootRef} tabIndex={-1} className="flex min-w-0 flex-col select-none" data-testid="timeline">
       <span id="tl-selected" className="hidden">Selected.</span>
       <p id="tl-instructions" className="sr-only">
-        Arrow keys move between blocks and lanes. Enter or Space opens a block's details; Escape closes them. Shift+Enter
+        Arrow keys move between blocks and lanes. Left Arrow from the first project block reaches its header.
+        Enter or Space opens details; Escape closes them. Shift+Enter
         grabs an entry to move or resize it, Shift+Space adds a block to the selection. S splits, M merges with the next
         entry, D duplicates, Delete removes, A accepts a suggestion, G snaps to the grid, N adds an entry. Control or Command Z
         undoes. Press question mark for all shortcuts.
@@ -1510,7 +1516,7 @@ export function Timeline(props: TimelineProps) {
                       <span data-header-content={SECTION_LABEL}>Your day</span>
                     </div>
                   )}
-                  <div title={lane.detail} data-testid={`lane-header-${lane.id}`} data-section={output ? 'output' : 'evidence'}>
+                  <div title={lane.info?.path} data-testid={`lane-header-${lane.id}`} data-section={output ? 'output' : 'evidence'}>
                     <div
                       className={cn(
                         'relative flex flex-col justify-center border-b border-l-2 pr-2 pl-2 text-xs',
@@ -1524,7 +1530,9 @@ export function Timeline(props: TimelineProps) {
                       <div className="flex min-w-0 flex-col gap-0.5" data-header-content={lane.id}>
                         <span id={laneLabelId(lane)} className={cn('flex min-w-0 items-center gap-1', lane.agentRows && 'pr-7')}>
                           {lane.agents?.map((a) => <LaneBadge key={a} agent={a} />)}
-                          <span className="truncate">{lane.label}</span>
+                          {lane.kind === 'project' && lane.info ? (
+                            <ProjectLanePopover label={lane.label} info={lane.info} agents={lane.agents ?? []} focusTrack={() => focusLane(lane, lane.blocks[0]?.start)} />
+                          ) : <span className="truncate">{lane.label}</span>}
                         </span>
                         {lane.chips.length > 0 && (
                           <span className="flex flex-wrap items-center gap-1 text-[0.625rem] font-normal">
