@@ -38,7 +38,7 @@ export const FIELDS: readonly FieldDef[] = [
   { key: 'lead_in', label: 'Lead-in', group: 'Grid and inference', kind: 'duration', min: 0, max: 10 * D, help: 'Time before a prompt counted as engaged.', range: '0 to 10m' },
   { key: 'tail_after_stop', label: 'Tail after stop', group: 'Grid and inference', kind: 'duration', min: 0, max: 15 * D, help: 'Time after Stop counted as engaged.', range: '0 to 15m' },
   { key: 'idle_threshold', label: 'Idle threshold', group: 'Grid and inference', kind: 'duration', min: 2 * D, max: 60 * D, help: 'Gaps shorter than this between turns are bridged.', range: '2m to 60m' },
-  { key: 'max_unattended_turn', label: 'Longest unattended turn', group: 'Grid and inference', kind: 'duration', min: 5 * D, max: 4 * H, help: "Cap on a single turn's length.", range: '5m to 4h' },
+  { key: 'max_unattended_turn', label: 'Longest unattended turn', group: 'Grid and inference', kind: 'duration', min: 5 * D, max: 4 * H, help: 'Limits turns without continuous activity through a recorded end, and all headless turns.', range: '5m to 4h' },
   { key: 'parallel_attribution', label: 'Parallel sessions', group: 'Grid and inference', kind: 'enum', options: ['last_prompt', 'split_even', 'longest'], help: 'Who gets overlapping coding-agent time (Claude, Codex).', range: 'last_prompt, split_even or longest' },
   { key: 'conflicts.prefer_client', label: 'Client work takes precedence over internal work', group: 'Grid and inference', kind: 'bool',
     help: 'After entries and gap marks, an internal meeting yields time to one client key when all internal claims match the meeting. A client meeting keeps its time when all coding shares one internal key. Other overlaps follow meeting precedence.', range: 'on or off' },

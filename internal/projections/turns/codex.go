@@ -467,6 +467,17 @@ func decodeSegments(s string) ([]model.TurnSegment, error) {
 
 func before(a, b db.TurnFact) bool { return a.At < b.At || (a.At == b.At && a.EventID < b.EventID) }
 
+// codexSessionFacts returns the helper and non-user turn facts joined by
+// time to a root turn in [from, to).
+func codexSessionFacts(ctx context.Context, q *db.Queries, sid, from, to string) ([]db.TurnFact, error) {
+	open, err := q.ListTurnFactsBetween(ctx, db.ListTurnFactsBetweenParams{SessionID: sid, PromptID: codexKeyOpen, FromAt: from, ToAt: to})
+	if err != nil {
+		return nil, err
+	}
+	other, err := q.ListCodexOtherFactsBetween(ctx, db.ListCodexOtherFactsBetweenParams{SessionID: sid, FromAt: from, ToAt: to})
+	return append(open, other...), err
+}
+
 // codexRecompute derives the turns row of user turn key of session sid from
 // its facts and the session-level facts (see the file comment).
 func codexRecompute(ctx context.Context, q *db.Queries, sid, key string) error {
@@ -539,15 +550,11 @@ func codexRecompute(ctx context.Context, q *db.Queries, sid, key string) error {
 		}
 		codexCount(&t, f.HookEvent, f.At)
 	}
-	open, err := q.ListTurnFactsBetween(ctx, db.ListTurnFactsBetweenParams{SessionID: sid, PromptID: codexKeyOpen, FromAt: promptAt, ToAt: to})
+	foreign, err := codexSessionFacts(ctx, q, sid, promptAt, to)
 	if err != nil {
 		return err
 	}
-	other, err := q.ListCodexOtherFactsBetween(ctx, db.ListCodexOtherFactsBetweenParams{SessionID: sid, FromAt: promptAt, ToAt: to})
-	if err != nil {
-		return err
-	}
-	for _, f := range append(open, other...) {
+	for _, f := range foreign {
 		if codexHeartbeat(f.HookEvent) {
 			codexCount(&t, f.HookEvent, f.At)
 		}

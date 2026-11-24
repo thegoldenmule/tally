@@ -81,9 +81,6 @@ func (r *run) proposal(p *prop) model.Proposal {
 		if pc.seg.RepoID != "" {
 			repoIDs[pc.seg.RepoID] = true
 		}
-		if r.turns[pc.turn].capped {
-			lowReasons = true
-		}
 	}
 	// Each turn ref's label comes from its largest piece.
 	for _, pi := range sortedByUnits(pieceUnits) {
@@ -189,8 +186,7 @@ func isDirOfTurn(t *model.Turn, p string) bool {
 }
 
 // confidenceOf grades a proposal (PLAN.md §6.1 "Confidence"):
-//   - low: a tentative meeting, a capped (unattended) turn, a fragmented
-//     cell, or no project;
+//   - low: a tentative meeting, a fragmented cell, or no project;
 //   - high: one source (only Claude turns, or only meetings; commits are
 //     corroborating point evidence and do not count as a source), an
 //     average cell coverage of at least 0.8, and no (non-ignored) conflicts;

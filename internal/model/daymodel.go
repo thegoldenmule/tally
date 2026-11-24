@@ -105,7 +105,7 @@ type Conflict struct {
 	// Candidates are the keys competing for the conflict's time, so the
 	// conflicts drawer can offer "give the time to A / B" and "split evenly".
 	// Empty for kinds with nothing to choose between (needs_project,
-	// unattended_cap); an overlap of user entries lists them in EntryIDs.
+	// meeting_unmapped); an overlap of user entries lists them in EntryIDs.
 	Candidates []ConflictCandidate `json:"candidates"`
 	Detail     string              `json:"detail,omitempty"`
 }

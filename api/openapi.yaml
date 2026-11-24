@@ -856,7 +856,7 @@ components:
           description: Time before a prompt counted as engaged (0–10m)
           type: string
         max_unattended_turn:
-          description: Cap on a single turn's length (5m–4h)
+          description: Limit for turns without continuous attended activity through a recorded end (5m–4h)
           type: string
         mcp:
           $ref: "#/components/schemas/MCPSettings"
@@ -2214,7 +2214,7 @@ components:
           description: Time before a prompt counted as engaged (0–10m)
           type: string
         max_unattended_turn:
-          description: Cap on a single turn's length (5m–4h)
+          description: Limit for turns without continuous attended activity through a recorded end (5m–4h)
           type: string
         mcp:
           $ref: "#/components/schemas/MCPSettings"

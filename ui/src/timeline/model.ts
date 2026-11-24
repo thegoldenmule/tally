@@ -725,12 +725,13 @@ function spanBlocks(
     // The agents that own the span's time, not every turn that overlaps it. The span's name does
     // not say which: its lane's name does ("Claude activity in …").
     const agents = agentsOf(parts.flatMap((s) => ownerOf(s).owners).flatMap((b) => b.agents ?? []))
+    const capNote = capped ? `${plural(capped, 'turn')} shortened by the unattended limit` : ''
     const label = [
       `Activity in ${name}${branches.length ? ` on ${listText(branches)}` : ''}`,
       range,
       count,
       activeText,
-      capped ? `${capped} capped at the unattended limit` : '',
+      capNote,
       commitText,
       mapsText,
       conflictText(conflictIds.length),
@@ -742,6 +743,7 @@ function spanBlocks(
       branches.length ? `${branches.length === 1 ? 'Branch' : 'Branches'}: ${branches.join(', ')}` : '',
       ...checkoutRoots,
       [range, count, activeText, commitText].filter(Boolean).join(' · '),
+      capNote,
       mapsText[0].toUpperCase() + mapsText.slice(1),
     ]
     const projectKeys = maps.map((m) => keys.get(m)!)

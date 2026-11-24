@@ -28,15 +28,10 @@ const (
 
 // turnInfo is one turn after the single turn-close rule (PLAN.md §6.1 step 1).
 type turnInfo struct {
-	t   *model.Turn
-	ref string // "<session_id>/<prompt_id>" (Evidence.Ref)
-	// rawEnd is turn_end before the cap, and endBy says which rule produced it.
-	rawEnd time.Time
-	endBy  string
-	capAt  time.Time // prompt + max_unattended_turn
+	t      *model.Turn
+	ref    string // "<session_id>/<prompt_id>" (Evidence.Ref)
 	capped bool
-	// own is the turn's engaged interval: [prompt − lead_in,
-	// min(turn_end, cap) + tail_after_stop).
+	// own includes the lead-in and tail around the effective turn interval.
 	own intervals.Interval
 	// engaged is own, extended by a bridge to the next turn of the session
 	// and clipped where the next turn's own interval starts.
@@ -189,6 +184,25 @@ func (r *run) closeTurn(t *model.Turn) (time.Time, string) {
 	return end, by
 }
 
+// continuouslyActive checks each gap, including the ones at the prompt and
+// recorded end. A late heartbeat alone cannot fill an earlier silent stretch.
+func continuouslyActive(t *model.Turn, idle time.Duration) bool {
+	if !t.Attended || t.EndedAt == nil {
+		return false
+	}
+	prev := t.PromptAt
+	for _, at := range t.Heartbeats { // canonical order
+		if !at.After(prev) || at.After(*t.EndedAt) {
+			continue
+		}
+		if at.Sub(prev) >= idle {
+			return false
+		}
+		prev = at
+	}
+	return prev.After(t.PromptAt) && t.EndedAt.Sub(prev) < idle
+}
+
 // timeTurns closes and bridges turns before mapping activity to lanes.
 func (r *run) timeTurns() {
 	lead, tail := r.s.LeadIn.Std(), r.s.TailAfterStop.Std()
@@ -200,11 +214,9 @@ func (r *run) timeTurns() {
 		ti := &r.turns[i]
 		ti.t = t
 		ti.ref = t.SessionID + "/" + t.PromptID
-		ti.rawEnd, ti.endBy = r.closeTurn(t)
-		ti.capAt = t.PromptAt.Add(maxTurn)
-		eff := ti.rawEnd
-		if eff.After(ti.capAt) {
-			eff, ti.capped = ti.capAt, true
+		eff, _ := r.closeTurn(t)
+		if capAt := t.PromptAt.Add(maxTurn); eff.After(capAt) && !continuouslyActive(t, idle) {
+			eff, ti.capped = capAt, true
 		}
 		ti.own = intervals.New(t.PromptAt.Add(-lead), eff.Add(tail))
 		ti.engaged = ti.own
@@ -230,16 +242,13 @@ func (r *run) timeTurns() {
 func (r *run) buildTurns() {
 	r.timeTurns()
 	r.pieces = r.pieces[:0]
-	r.hasPieces = make([]bool, len(r.turns))
 	for i := range r.turns {
 		ti := &r.turns[i]
 		ti.maps = make([]*mapping, len(ti.segs))
 		for j := range ti.segs {
 			ti.maps[j] = r.mapActivity(ti.t, &ti.segs[j])
 		}
-		n := len(r.pieces)
 		r.cutPieces(i)
-		r.hasPieces[i] = len(r.pieces) > n
 	}
 }
 

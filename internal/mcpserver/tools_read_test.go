@@ -288,41 +288,11 @@ func TestGetDayShapesCandidateID(t *testing.T) {
 	}
 }
 
-// TestUnattendedCapDetail: the engine's unattended_cap detail names the
-// turn's prompt id; summary mode says "A turn" instead, full mode keeps it.
-func TestUnattendedCapDetail(t *testing.T) {
-	t.Parallel()
-	sc := loadScenario(t, "unattended-cap")
-	f := serveScenario(t, sc, nil)
-	cs := session(t, f.server("v"))
-	var raw model.DayModel
-	if err := f.d.Client.Do(context.Background(), http.MethodGet, "/api/days/"+sc.Date.String(), &raw); err != nil {
-		t.Fatal(err)
-	}
-	var prompts []string
-	for _, c := range raw.Conflicts {
-		if c.Kind == model.ConflictUnattendedCap {
-			prompts = append(prompts, strings.Fields(c.Detail)[1])
-		}
-	}
-	if len(prompts) == 0 {
-		t.Fatal("the scenario has no unattended_cap conflict")
-	}
-	summary := ok[dayOut](t, cs, "get_day", map[string]any{"date": sc.Date.String()})
-	full := ok[dayOut](t, cs, "get_day", map[string]any{"date": sc.Date.String(), "detail": "full"})
-	js := mustJSON(t, summary)
-	for _, id := range prompts {
-		if strings.Contains(js, id) {
-			t.Fatalf("summary names prompt id %s", id)
-		}
-		if !strings.Contains(mustJSON(t, full), id) {
-			t.Fatalf("full mode lost the engine detail for %s", id)
-		}
-	}
-	for _, c := range summary.Conflicts {
-		if c.Kind == "unattended_cap" && !strings.HasPrefix(c.Detail, "A turn ran ") {
-			t.Fatalf("detail %q", c.Detail)
-		}
+// Older daemons included the prompt id in this conflict's detail.
+func TestLegacyUnattendedCapDetail(t *testing.T) {
+	c := model.Conflict{Kind: model.ConflictUnattendedCap, Detail: "Turn private-id ran 55m"}
+	if got := conflictDetail(c); got != "A turn ran 55m" {
+		t.Errorf("summary detail = %q", got)
 	}
 }
 

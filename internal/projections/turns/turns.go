@@ -375,13 +375,7 @@ func recompute(ctx context.Context, q *db.Queries, session, key string) error {
 	segs := []model.TurnSegment{first}
 	paths := []string{}
 	for _, f := range facts {
-		switch f.HookEvent {
-		case hookPostToolUse, hookPostToolUseFailure, hookSubagentStart, hookSubagentStop:
-		case factTranscriptHeartbeat:
-			if source != SourceBackfill {
-				continue // the hooks cover this turn
-			}
-		default:
+		if !claudeHeartbeat(source, f.HookEvent) {
 			continue
 		}
 		if f.At < p.At || (t.EndedAt.Valid && f.At > t.EndedAt.String) {
@@ -435,6 +429,91 @@ func List(ctx context.Context, q db.DBTX, from, to time.Time) ([]model.Turn, err
 		out = append(out, t)
 	}
 	return out, nil
+}
+
+// ForDay reads the turns that can reach the padded day and their activity
+// evidence. Read heartbeat history only when it could lift the length cap.
+func ForDay(ctx context.Context, conn db.DBTX, start, end time.Time, s model.Settings) ([]model.Turn, error) {
+	q := db.New(conn)
+	endedAfter := start.Add(-s.TailAfterStop.Std())
+	from := endedAfter.Add(-s.MaxUnattendedTurn.Std())
+	early, err := q.EarlierAttendedPrompt(ctx, db.EarlierAttendedPromptParams{
+		EndedAfter: pjutil.NullTime(&endedAfter), BeforeAt: pjutil.Time(from),
+	})
+	if err == nil {
+		from, err = pjutil.ParseTime(early)
+	}
+	if err != nil && !pjutil.NotFound(err) {
+		return nil, err
+	}
+	ts, err := List(ctx, conn, from, end)
+	if err != nil {
+		return nil, err
+	}
+	for i := range ts {
+		t := &ts[i]
+		if !t.Attended || t.EndedAt == nil || t.EndedAt.Sub(t.PromptAt) <= s.MaxUnattendedTurn.Std() {
+			continue
+		}
+		t.Heartbeats, err = turnHeartbeats(ctx, q, t)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return ts, nil
+}
+
+func turnHeartbeats(ctx context.Context, q *db.Queries, t *model.Turn) ([]time.Time, error) {
+	fromAt := pjutil.Time(t.PromptAt.Add(time.Nanosecond))
+	toAt := pjutil.Time(t.EndedAt.Add(time.Nanosecond))
+	facts, err := q.ListTurnFactsBetween(ctx, db.ListTurnFactsBetweenParams{
+		SessionID: t.SessionID, PromptID: t.PromptID, FromAt: fromAt, ToAt: toAt,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if t.Agent == model.AgentCodex {
+		foreign, err := codexSessionFacts(ctx, q, t.SessionID, fromAt, toAt)
+		if err != nil {
+			return nil, err
+		}
+		facts = append(facts, foreign...)
+	}
+	var beats []time.Time
+	for _, f := range facts {
+		if !activityFact(t, f) {
+			continue
+		}
+		at, err := pjutil.ParseTime(f.At)
+		if err != nil {
+			return nil, err
+		}
+		beats = append(beats, at)
+	}
+	slices.SortFunc(beats, time.Time.Compare)
+	return slices.CompactFunc(beats, time.Time.Equal), nil
+}
+
+// Use the same heartbeat sources as the turns projection. A Codex turn's
+// own end is the endpoint being checked, never corroborating activity.
+func activityFact(t *model.Turn, f db.TurnFact) bool {
+	if t.Agent == model.AgentCodex {
+		if f.PromptID == t.PromptID && (f.HookEvent == codexTurnStarted || f.HookEvent == codexCompleted || f.HookEvent == codexAborted) {
+			return false
+		}
+		return codexHeartbeat(f.HookEvent)
+	}
+	return claudeHeartbeat(t.Source, f.HookEvent)
+}
+
+func claudeHeartbeat(source, kind string) bool {
+	switch kind {
+	case hookPostToolUse, hookPostToolUseFailure, hookSubagentStart, hookSubagentStop:
+		return true
+	case factTranscriptHeartbeat:
+		return source == SourceBackfill
+	}
+	return false
 }
 
 func toModel(r db.Turn) (model.Turn, error) {

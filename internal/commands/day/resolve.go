@@ -74,7 +74,7 @@ type Resolution struct {
 // Cuts fall on the nearest whole minute unless that would leave a share
 // empty, which only happens for shares under about a minute; then the cut is
 // exact. Each new entry takes the candidate's label as its description.
-// Conflicts with nothing to choose between (needs_project, unattended_cap,
+// Conflicts with nothing to choose between (needs_project,
 // meeting_unmapped) cannot be resolved this way: ignore them, or edit the
 // blocks (422).
 func (s *Service) ResolveConflict(ctx context.Context, date model.LocalDate, id string, r Resolution) (Result, error) {

@@ -77,7 +77,6 @@ type run struct {
 	sessions  map[string]*sessionIndex
 	turns     []turnInfo
 	pieces    []piece
-	hasPieces []bool
 	att       []attSeg
 	meetings  []meetingInfo
 	claims    [][]*overlapClaim
