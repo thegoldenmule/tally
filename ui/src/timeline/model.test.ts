@@ -760,10 +760,7 @@ describe('buildLanes agents (Claude and Codex)', () => {
     const lane = projectLanes(day).find((l) => l.label === 'acme-web')!
     expect(lane.agentRows).toMatchObject([
       { agent: 'claude', intervals: [{ start: parseInstant('2026-11-03T15:20:00Z'), end: parseInstant('2026-11-03T15:34:00Z') }] },
-      { agent: 'codex', intervals: [
-        { start: parseInstant('2026-11-03T15:13:00.3Z'), end: parseInstant('2026-11-03T15:39:00Z') },
-        { start: parseInstant('2026-11-03T15:43:00.25Z'), end: parseInstant('2026-11-03T16:05:00Z') },
-      ] },
+      { agent: 'codex', intervals: [{ start: parseInstant('2026-11-03T15:13:00.3Z'), end: parseInstant('2026-11-03T16:05:00Z') }] },
     ])
   })
 
@@ -778,8 +775,12 @@ describe('buildLanes agents (Claude and Codex)', () => {
     expect(codexOnly.agentRows).toBeUndefined()
   })
 
-  it('merges overlapping turns for the same agent and leaves gaps between turns', () => {
-    const [lane] = projectLanes(withLanes([
+  it.each([
+    ['3m', [interval('15:00', '15:24'), interval('15:28', '15:40')]],
+    ['4m', [interval('15:00', '15:40')]],
+    ['5m', [interval('15:00', '15:40')]],
+  ] as const)('applies idle_threshold %s to an agent’s four-minute pause within one span', (idle, intervals) => {
+    const day = withLanes([
       dirLane(TERN, [
         turn(at('15:00'), at('15:20'), 's1'),
         turn(at('15:28'), at('15:40'), 's2'),
@@ -787,11 +788,43 @@ describe('buildLanes agents (Claude and Codex)', () => {
         codex(at('15:05'), at('15:33'), 'c1'),
       ]),
       dirLane(WT4, [turn(at('15:10'), at('15:24'), 's3')]),
-    ], []))
+    ], [])
+    const [lane] = projectLanes({ ...day, settings: { ...day.settings, idle_threshold: idle } })
+    expect(lane.blocks).toHaveLength(1)
     expect(lane.agentRows).toMatchObject([
-      { agent: 'claude', intervals: [interval('15:00', '15:24'), interval('15:28', '15:40')] },
+      { agent: 'claude', intervals },
       { agent: 'codex', intervals: [interval('15:05', '15:33')] },
     ])
+  })
+
+  it('keeps a short pause open when another mapping’s attention splits the main row', () => {
+    const [lane] = projectLanes(withLanes([dirLane(TERN, [
+      turn(at('15:00'), at('15:10'), 's1'),
+      codex(at('15:02'), at('15:08'), 'c1'),
+      { ...attention(at('15:11'), at('15:12')), key: { project_id: 'other', billable: true } },
+      turn(at('15:13'), at('15:20'), 's2'),
+    ])], []))
+    expect(lane.blocks).toHaveLength(2)
+    expect(lane.agentRows).toMatchObject([
+      { agent: 'claude', intervals: [interval('15:00', '15:10'), interval('15:13', '15:20')] },
+      { agent: 'codex', intervals: [interval('15:02', '15:08')] },
+    ])
+  })
+
+  it('joins by client colour when a second agent owns the whole span', () => {
+    const key = (project_id: string) => ({ project_id, billable: true })
+    const owner = codex(at('15:00'), at('15:30'), 'c1')
+    const [lane] = projectLanes(withLanes([dirLane(TERN, [
+      owner, { ...owner, kind: 'attention' },
+      turn(at('15:01'), at('15:05'), 's1', key('prj-acme-web')),
+      turn(at('15:07'), at('15:12'), 's2', key('prj-acme-api')),
+      turn(at('15:14'), at('15:20'), 's3', key('prj-internal')),
+    ])], []))
+    expect(lane.blocks).toHaveLength(1)
+    expect(lane.agentRows?.[0]).toMatchObject({ agent: 'claude', intervals: [
+      { ...interval('15:01', '15:12'), clients: [{ name: 'Acme Corp' }] },
+      { ...interval('15:14', '15:20'), clients: [{ name: 'Internal' }] },
+    ] })
   })
 
   it('names a Codex-only lane and its turns after Codex; its spans name no agent', () => {
@@ -842,6 +875,10 @@ describe('buildLanes agents (Claude and Codex)', () => {
       [['claude'], 'activity'],
       [['codex'], 'activity'],
       [['claude'], 'activity'],
+    ])
+    expect(lane.agentRows).toMatchObject([
+      { agent: 'claude', intervals: [interval('15:00', '15:10'), interval('15:10', '15:50'), interval('15:50', '16:00')] },
+      { agent: 'codex', intervals: [interval('15:10', '15:50')] },
     ])
   })
 
