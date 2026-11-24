@@ -1939,6 +1939,8 @@ components:
         last_seen:
           format: date-time
           type: string
+        main_root:
+          type: string
         name:
           type: string
         remote_url:

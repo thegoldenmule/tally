@@ -115,15 +115,20 @@ func agentCheckout(key string) bool {
 	return strings.Contains(key, "/.claude/worktrees/") || strings.Contains(key, "/.codex/worktrees/")
 }
 
-// homeRepo reports whether a should be the home of a remote's checkouts
-// in preference to b. It prefers a non-ignored repo, then one outside an
-// agent's worktree folder, then the earliest known first-seen time.
+// homeRepo reports whether a should be the home of a group of checkouts
+// in preference to b. It prefers a non-ignored repo, then a known main checkout,
+// then one outside an agent's worktree folder, then the earliest known first-seen time.
 // Ties go to the shortest root, then the lowest root, then the lowest id.
 func homeRepo(a, b model.Repo) bool {
 	if a.Ignored != b.Ignored {
 		return !a.Ignored
 	}
 	ka, kb := rootKey(a.Root), rootKey(b.Root)
+	mainA := ka != "" && ka == rootKey(a.MainRoot)
+	mainB := kb != "" && kb == rootKey(b.MainRoot)
+	if mainA != mainB {
+		return mainA
+	}
 	if wa, wb := agentCheckout(ka), agentCheckout(kb); wa != wb {
 		return !wa
 	}
@@ -144,35 +149,64 @@ func homeRepo(a, b model.Repo) bool {
 
 // worktreeParents maps recorded checkout roots to the catalogued repo whose
 // lane they share. An agent worktree (<parent>/.claude/worktrees/<name>)
-// belongs to its catalogued parent, and every checkout of one remote (git
-// worktrees, Codex worktrees, separate clones) to that remote's home repo
-// ([homeRepo]). The catalog supplies the actual repo id, including on
-// cross-platform replay.
+// belongs to its catalogued parent, and checkouts connected by shared main roots or
+// remotes belong to their group's home ([homeRepo]).
 func worktreeParents(in model.Inputs) map[string]model.Repo {
-	rows := make(map[string]model.Repo, len(in.Repos))
-	byID := make(map[string]model.Repo, len(in.Repos))
-	homes := map[string]model.Repo{}
-	for _, repo := range in.Repos { // canonical order by id
+	rows := make(map[string]int, len(in.Repos))
+	byID := make(map[string]int, len(in.Repos))
+
+	// Each component's representative is its preferred home. Joining two
+	// keys therefore preserves the best home across both groups.
+	parent := make([]int, len(in.Repos))
+	find := func(i int) int {
+		for parent[i] != i {
+			parent[i] = parent[parent[i]]
+			i = parent[i]
+		}
+		return i
+	}
+	members := map[string]int{}
+	join := func(i int, key string) {
+		j, ok := members[key]
+		if !ok {
+			members[key] = i
+			return
+		}
+		a, b := find(i), find(j)
+		if homeRepo(in.Repos[a], in.Repos[b]) {
+			parent[b] = a
+		} else {
+			parent[a] = b
+		}
+	}
+	for i, repo := range in.Repos { // canonical order by id
+		parent[i] = i
 		if repo.ID == "" {
 			continue
 		}
-		byID[repo.ID] = repo
-		key := rootKey(repo.Root)
-		if key == "" {
+		byID[repo.ID] = i
+		root := rootKey(repo.Root)
+		if root == "" {
 			continue
 		}
-		rows[key] = repo
-		if rk := remoteKey(repo.RemoteURL); rk != "" {
-			if cur, ok := homes[rk]; !ok || homeRepo(repo, cur) {
-				homes[rk] = repo
-			}
+		rows[root] = i
+		if main := rootKey(repo.MainRoot); main != "" {
+			join(i, "main:"+main)
+		}
+		if remote := remoteKey(repo.RemoteURL); remote != "" {
+			join(i, "remote:"+remote)
 		}
 	}
-	home := func(repo model.Repo) model.Repo {
-		if h, ok := homes[remoteKey(repo.RemoteURL)]; ok && rootKey(repo.Root) != "" {
-			return h
+	// An older discovery can still be identified as the main checkout by
+	// another row's MainRoot. Only recorded main roots create this link.
+	for i, repo := range in.Repos {
+		if repo.ID == "" || repo.Root == repo.MainRoot {
+			continue // known main checkouts already joined above
 		}
-		return repo
+		key := "main:" + rootKey(repo.Root)
+		if _, ok := members[key]; ok {
+			join(i, key)
+		}
 	}
 	parents := map[string]model.Repo{}
 	add := func(seg model.TurnSegment) {
@@ -186,8 +220,8 @@ func worktreeParents(in model.Inputs) map[string]model.Repo {
 				return
 			}
 		}
-		if target = home(target); target.ID != seg.RepoID {
-			parents[seg.RepoRoot] = target
+		if home := in.Repos[find(target)]; home.ID != seg.RepoID {
+			parents[seg.RepoRoot] = home
 		}
 	}
 	for _, turn := range in.Turns {

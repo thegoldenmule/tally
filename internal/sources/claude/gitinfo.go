@@ -13,23 +13,30 @@ import (
 	gitsrc "github.com/thegoldenmule/tally/internal/sources/git"
 )
 
-// GitInfoFunc returns what repo.discovered records about the repository at
-// root: the remote URL and the user's git email. Empty strings mean unknown.
-type GitInfoFunc func(ctx context.Context, root string) (remoteURL, userEmail string)
+// GitInfo contains the metadata looked up for repo.discovered. Empty fields are unknown.
+type GitInfo struct {
+	RemoteURL string
+	UserEmail string
+	MainRoot  string
+}
+
+// GitInfoFunc looks up a checkout's metadata before the ingest transaction.
+type GitInfoFunc func(ctx context.Context, root string) GitInfo
 
 // DefaultGitInfo reads the remote URL from the repository's config file
 // ([RemoteURL]) and the email with `git -C <root> config user.email`
-// ([UserEmail]), which includes the global config.
+// ([UserEmail]), which includes the global config. It resolves the main checkout
+// from local git metadata with [gitsrc.MainRoot].
 //
 // A root that is not absolute on the running OS (relative, or a record
-// written on another OS) or is a UNC share yields ("", ""): nothing is read
+// written on another OS) or is a UNC share yields empty details: nothing is read
 // and git never runs there (the spool record's string check accepts every
 // OS's absolute forms, for fixtures).
-func DefaultGitInfo(ctx context.Context, root string) (string, string) {
+func DefaultGitInfo(ctx context.Context, root string) GitInfo {
 	if !safefile.LocalAbs(root) {
-		return "", ""
+		return GitInfo{}
 	}
-	return RemoteURL(root), UserEmail(ctx, root)
+	return GitInfo{RemoteURL: RemoteURL(root), UserEmail: UserEmail(ctx, root), MainRoot: gitsrc.MainRoot(root)}
 }
 
 // gitTimeout bounds the `git config` call.
@@ -37,7 +44,7 @@ const gitTimeout = 3 * time.Second
 
 // gitInfoTimeout bounds one [Ingester] lookup of a repository's details,
 // whatever the GitInfoFunc does: a lookup that has not returned by then
-// counts as unknown and the records ingest without remote and email.
+// counts as unknown and the records ingest without git metadata.
 const gitInfoTimeout = 5 * time.Second
 
 // UserEmail runs `git -C <root> config user.email` and returns its output,

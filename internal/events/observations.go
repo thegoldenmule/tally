@@ -12,6 +12,7 @@ const (
 	TypeClaudeTranscriptSeen  = "claude.transcript_seen"
 	TypeCodexRolloutSeen      = "codex.rollout_seen"
 	TypeRepoDiscovered        = "repo.discovered"
+	TypeRepoMainRootResolved  = "repo.main_root_resolved"
 	TypeGitCommitSeen         = "git.commit_seen"
 	TypeCalendarSourceAdded   = "calendar.source_added"
 	TypeCalendarSourceUpdated = "calendar.source_updated"
@@ -197,9 +198,15 @@ func (c CodexRolloutSeenV1) IsHelper() bool {
 // RepoDiscoveredV1 is emitted when ingest first sees a repo_root.
 type RepoDiscoveredV1 struct {
 	Root      string `json:"root"`
+	MainRoot  string `json:"main_root,omitempty" doc:"main checkout’s root, equal to root for a main checkout; empty when unknown"`
 	RemoteURL string `json:"remote_url,omitempty" doc:"from .git/config"`
 	Name      string `json:"name" doc:"display name (last path element)"`
 	UserEmail string `json:"user_email,omitempty" doc:"git -C <root> config user.email (includes global config)"`
+}
+
+// RepoMainRootResolvedV1 supplies the main checkout for an existing catalog row.
+type RepoMainRootResolvedV1 struct {
+	MainRoot string `json:"main_root" doc:"main checkout’s root"`
 }
 
 // GitCommitSeenV1 is a commit by the user (PLAN.md §7.4), stream "repo:<id>".
@@ -264,7 +271,9 @@ func init() {
 	Register[CodexRolloutSeenV1](TypeCodexRolloutSeen, 1, obs, WithStream("codex:<root_thread_id>"),
 		WithDoc("One relevant line of a Codex session file (session start, turn start/end/abort, cwd change, activity, prompt). Event id = hash of (thread_id, ordinal). Free text is stored in blobs."))
 	Register[RepoDiscoveredV1](TypeRepoDiscovered, 1, obs, WithStream("repo:<repo_id>"),
-		WithDoc("A git repository seen for the first time in a hook event."))
+		WithDoc("A git repository discovered by Claude Code or Codex ingest."))
+	Register[RepoMainRootResolvedV1](TypeRepoMainRootResolved, 1, obs, WithStream("repo:<repo_id>"),
+		WithDoc("Startup inspection identified the main checkout of a previously catalogued repository."))
 	Register[GitCommitSeenV1](TypeGitCommitSeen, 1, obs, WithStream("repo:<repo_id>"),
 		WithDoc("A commit authored by one of the user's identities. Point evidence for descriptions and confidence."))
 	Register[CalendarSourceAddedV1](TypeCalendarSourceAdded, 1, obs, WithStream("calendar:<source_id>"),
