@@ -162,6 +162,7 @@ func (b *Builder) Snapshot(ctx context.Context, date model.LocalDate) (Snapshot,
 		if d == date {
 			in.Status, in.ApprovedAt, in.EntriesHash = st.Status, st.ApprovedAt, st.EntriesHash
 			in.DismissedProposalIDs, in.IgnoredConflictIDs = st.DismissedProposalIDs, st.IgnoredConflictIDs
+			in.DismissedRanges = st.DismissedRanges
 		}
 	}
 	if in.Rules, err = rules.List(ctx, b.DB); err != nil {
