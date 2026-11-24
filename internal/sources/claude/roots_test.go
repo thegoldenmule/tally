@@ -105,8 +105,8 @@ func TestBackfillIgnoredRootsWindow(t *testing.T) {
 // never read and git never runs there.
 func TestDefaultGitInfoNonLocal(t *testing.T) {
 	for _, root := range []string{"rel/repo", `\\server\share\repo`, "//server/share/repo"} {
-		if r, e := DefaultGitInfo(context.Background(), root); r != "" || e != "" {
-			t.Errorf("DefaultGitInfo(%q) = %q, %q", root, r, e)
+		if info := DefaultGitInfo(context.Background(), root); info != (GitInfo{}) {
+			t.Errorf("DefaultGitInfo(%q) = %+v", root, info)
 		}
 	}
 }

@@ -179,6 +179,10 @@ func (r *run) inputsHash(changed bool) string {
 	w.int(len(in.Repos))
 	for _, r := range in.Repos {
 		w.str(r.ID, r.Root, r.RemoteURL, r.Name, r.UserEmail)
+		// Preserve the historical encoding for catalog rows without git metadata.
+		if r.MainRoot != "" {
+			w.str("main_root", r.MainRoot)
+		}
 		w.time(r.FirstSeen)
 		w.time(r.LastSeen)
 		w.bool(r.Ignored)

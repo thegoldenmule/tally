@@ -73,7 +73,7 @@ type Options struct {
 	// negative value keeps it forever, n stores text only for lines from
 	// the last n days (docs/CODEX-PLAN.md §3.3). Nil means forever.
 	RetentionDays func(ctx context.Context) int
-	// GitInfo looks up remote URL and user email for repo.discovered
+	// GitInfo looks up checkout metadata for repo.discovered
 	// (default [claude.DefaultGitInfo]).
 	GitInfo claude.GitInfoFunc
 	// FindGit finds the repository of a cwd (default [hook.FindGit]).
@@ -895,17 +895,15 @@ func (r *Reader) enrich(out *lineOut, st *fileState, memo map[string]*spool.Git,
 	}
 }
 
-type repoInfo struct{ remote, email string }
-
 // commit appends the lines' events in one store command, with their text
 // blobs and a repo.discovered for each repository not seen before. Lines
 // whose event id exists are skipped, blobs included.
 func (r *Reader) commit(ctx context.Context, lines []lineOut, source events.Source, days int, ps *passStats) error {
 	// Look up repo details outside the write transaction: it may exec git.
-	infos := map[string]repoInfo{}
+	infos := map[string]claude.GitInfo{}
 	for _, l := range lines {
 		if l.Ev.RepoID != "" && !r.known[l.Ev.RepoID] {
-			infos[l.Ev.RepoRoot] = repoInfo{}
+			infos[l.Ev.RepoRoot] = claude.GitInfo{}
 		}
 	}
 	for root := range infos {
@@ -941,7 +939,7 @@ func (r *Reader) commit(ctx context.Context, lines []lineOut, source events.Sour
 				if !found {
 					info := infos[ev.RepoRoot]
 					d, err := events.NewDraft(events.RepoStream(id), events.RepoDiscoveredV1{
-						Root: ev.RepoRoot, RemoteURL: info.remote, Name: path.Base(filepath.ToSlash(ev.RepoRoot)), UserEmail: info.email,
+						Root: ev.RepoRoot, MainRoot: info.MainRoot, RemoteURL: info.RemoteURL, Name: path.Base(filepath.ToSlash(ev.RepoRoot)), UserEmail: info.UserEmail,
 					}, events.Meta{OccurredAt: ev.At, Source: source})
 					if err != nil {
 						return nil, err
@@ -995,24 +993,23 @@ func (r *Reader) commit(ctx context.Context, lines []lineOut, source events.Sour
 
 // gitInfo runs Options.GitInfo for root under a [gitInfoTimeout] deadline;
 // a lookup that overruns or panics yields empty details.
-func (r *Reader) gitInfo(ctx context.Context, root string) repoInfo {
+func (r *Reader) gitInfo(ctx context.Context, root string) claude.GitInfo {
 	ctx, cancel := context.WithTimeout(ctx, gitInfoTimeout)
 	defer cancel()
-	ch := make(chan repoInfo, 1)
+	ch := make(chan claude.GitInfo, 1)
 	go func() {
 		defer func() {
 			if rec := recover(); rec != nil {
-				ch <- repoInfo{}
+				ch <- claude.GitInfo{}
 			}
 		}()
-		remote, email := r.opts.GitInfo(ctx, root)
-		ch <- repoInfo{remote: remote, email: email}
+		ch <- r.opts.GitInfo(ctx, root)
 	}()
 	select {
 	case info := <-ch:
 		return info
 	case <-ctx.Done():
-		return repoInfo{}
+		return claude.GitInfo{}
 	}
 }
 

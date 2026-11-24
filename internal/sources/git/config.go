@@ -46,36 +46,70 @@ func ReadConfig(root string) ([]byte, error) {
 // path.
 func GitDir(root string) string {
 	dot := filepath.Join(root, ".git")
+	gd, cd := gitDirs(root)
+	if cd != "" {
+		return cd
+	}
+	if gd != "" {
+		return gd
+	}
+	return dot
+}
+
+// MainRoot returns the main checkout's root when local git metadata identifies
+// it. Submodules and worktrees of bare repositories have no known main root.
+func MainRoot(root string) string {
+	if !safefile.LocalAbs(root) {
+		return ""
+	}
+	dot := filepath.Join(root, ".git")
 	fi, err := os.Lstat(dot)
-	if err != nil || !fi.Mode().IsRegular() {
-		return dot
-	}
-	b, err := safefile.ReadFile(dot, pointerLimit)
 	if err != nil {
-		return dot
+		return ""
 	}
-	gd, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir:")
+	if fi.IsDir() {
+		return root
+	}
+	_, cd := gitDirs(root)
+	if filepath.Base(cd) == ".git" {
+		if fi, err := os.Lstat(cd); err == nil && fi.IsDir() {
+			return filepath.Dir(cd)
+		}
+	}
+	return ""
+}
+
+// gitDirs reads a checkout's gitdir pointer and, if present, its commondir.
+// Keeping them distinct lets MainRoot tell a linked worktree from a submodule.
+func gitDirs(root string) (gitdir, commondir string) {
+	b, err := safefile.ReadFile(filepath.Join(root, ".git"), pointerLimit)
+	if err != nil {
+		return "", ""
+	}
+	target, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir:")
 	if !ok {
-		return dot
+		return "", ""
 	}
-	gd = filepath.FromSlash(strings.TrimSpace(gd))
-	if safefile.IsUNC(gd) {
-		return dot // a network gitdir is never followed
+	gitdir = pointerPath(root, target)
+	if gitdir == "" {
+		return "", ""
 	}
-	if !filepath.IsAbs(gd) {
-		gd = filepath.Join(root, gd)
+	c, err := safefile.ReadFile(filepath.Join(gitdir, "commondir"), pointerLimit)
+	if err != nil {
+		return gitdir, ""
 	}
-	if c, err := safefile.ReadFile(filepath.Join(gd, "commondir"), pointerLimit); err == nil {
-		cd := filepath.FromSlash(strings.TrimSpace(string(c)))
-		if safefile.IsUNC(cd) {
-			return gd
-		}
-		if !filepath.IsAbs(cd) {
-			cd = filepath.Join(gd, cd)
-		}
-		return filepath.Clean(cd)
+	return gitdir, pointerPath(gitdir, string(c))
+}
+
+func pointerPath(base, target string) string {
+	p := filepath.FromSlash(strings.TrimSpace(target))
+	if p == "" || safefile.IsUNC(p) {
+		return ""
 	}
-	return gd
+	if filepath.IsAbs(p) {
+		return filepath.Clean(p)
+	}
+	return filepath.Join(base, p)
 }
 
 // WalkConfig calls fn for every key = value line of git config text, with
