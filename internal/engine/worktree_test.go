@@ -541,7 +541,7 @@ func TestHomeRepoOrder(t *testing.T) {
 		{"lower root", model.Repo{ID: "z", Root: "/a/api"}, model.Repo{ID: "a", Root: "/b/api"}},
 		{"lower id", model.Repo{ID: "a", Root: "/a/api"}, model.Repo{ID: "b", Root: "/a/api"}},
 	} {
-		if !homeRepo(tc.a, tc.b) || homeRepo(tc.b, tc.a) {
+		if !homeRepo(tc.a, tc.b, nil) || homeRepo(tc.b, tc.a, nil) {
 			t.Errorf("%s: want %s before %s", tc.name, tc.a.Root, tc.b.Root)
 		}
 	}
@@ -567,8 +567,8 @@ func TestMainRootCheckoutLanes(t *testing.T) {
 			{Root: clone, MainRoot: clone, RemoteURL: remote, FirstSeen: at("08:30:00")},
 		}, main},
 		{"linked worktree identifies legacy main", []model.Repo{
-			{Root: main, FirstSeen: at("08:00:00")},
-			{Root: feature, MainRoot: main, FirstSeen: at("08:15:00")},
+			{Root: feature, MainRoot: main, FirstSeen: at("08:00:00")},
+			{Root: main, FirstSeen: at("08:15:00")},
 		}, main},
 		{"unknown main falls back to first seen", []model.Repo{
 			{Root: main, RemoteURL: remote, FirstSeen: at("08:15:00")},
@@ -586,5 +586,26 @@ func TestMainRootCheckoutLanes(t *testing.T) {
 				t.Fatalf("want one lane under %s, got %+v", tc.want, lanes)
 			}
 		})
+	}
+}
+
+func TestReusedMainRootKeepsSeparateLanes(t *testing.T) {
+	in := model.Inputs{Repos: []model.Repo{
+		{Root: "/old-feature", MainRoot: "/src/a"},
+		{Root: "/src/a", MainRoot: "/src/b"},
+		{Root: "/src/b", MainRoot: "/src/b"},
+	}}
+	for i, repo := range in.Repos {
+		in.Repos[i].ID = model.RepoIDForRoot(repo.Root)
+		in.Turns = append(in.Turns, stopTurn(repo.Root, "p", repo.Root, "09:00:00", "09:15:00"))
+	}
+	lanes := Propose(reviewDay, time.UTC, in, reviewSettings()).Lanes.Agents
+	var homes []string
+	for _, lane := range lanes {
+		homes = append(homes, lane.RepoRoot)
+	}
+	slices.Sort(homes)
+	if !slices.Equal(homes, []string{"/old-feature", "/src/b"}) {
+		t.Fatalf("lane homes = %v, want /old-feature and /src/b", homes)
 	}
 }

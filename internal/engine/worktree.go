@@ -119,13 +119,13 @@ func agentCheckout(key string) bool {
 // in preference to b. It prefers a non-ignored repo, then a known main checkout,
 // then one outside an agent's worktree folder, then the earliest known first-seen time.
 // Ties go to the shortest root, then the lowest root, then the lowest id.
-func homeRepo(a, b model.Repo) bool {
+func homeRepo(a, b model.Repo, recordedMains map[string]bool) bool {
 	if a.Ignored != b.Ignored {
 		return !a.Ignored
 	}
 	ka, kb := rootKey(a.Root), rootKey(b.Root)
-	mainA := ka != "" && ka == rootKey(a.MainRoot)
-	mainB := kb != "" && kb == rootKey(b.MainRoot)
+	mainA := ka != "" && ka == checkoutMainKey(a, ka, recordedMains)
+	mainB := kb != "" && kb == checkoutMainKey(b, kb, recordedMains)
 	if mainA != mainB {
 		return mainA
 	}
@@ -147,6 +147,14 @@ func homeRepo(a, b model.Repo) bool {
 	return a.ID < b.ID
 }
 
+// A legacy row can be identified as a main checkout by another row.
+func checkoutMainKey(repo model.Repo, root string, recordedMains map[string]bool) string {
+	if repo.MainRoot == "" && recordedMains[root] {
+		return root
+	}
+	return rootKey(repo.MainRoot)
+}
+
 // worktreeParents maps recorded checkout roots to the catalogued repo whose
 // lane they share. An agent worktree (<parent>/.claude/worktrees/<name>)
 // belongs to its catalogued parent, and checkouts connected by shared main roots or
@@ -154,6 +162,12 @@ func homeRepo(a, b model.Repo) bool {
 func worktreeParents(in model.Inputs) map[string]model.Repo {
 	rows := make(map[string]int, len(in.Repos))
 	byID := make(map[string]int, len(in.Repos))
+	recordedMains := map[string]bool{}
+	for _, repo := range in.Repos {
+		if main := rootKey(repo.MainRoot); main != "" && repo.ID != "" && rootKey(repo.Root) != "" {
+			recordedMains[main] = true
+		}
+	}
 
 	// Each component's representative is its preferred home. Joining two
 	// keys therefore preserves the best home across both groups.
@@ -173,7 +187,7 @@ func worktreeParents(in model.Inputs) map[string]model.Repo {
 			return
 		}
 		a, b := find(i), find(j)
-		if homeRepo(in.Repos[a], in.Repos[b]) {
+		if homeRepo(in.Repos[a], in.Repos[b], recordedMains) {
 			parent[b] = a
 		} else {
 			parent[a] = b
@@ -190,22 +204,11 @@ func worktreeParents(in model.Inputs) map[string]model.Repo {
 			continue
 		}
 		rows[root] = i
-		if main := rootKey(repo.MainRoot); main != "" {
+		if main := checkoutMainKey(repo, root, recordedMains); main != "" {
 			join(i, "main:"+main)
 		}
 		if remote := remoteKey(repo.RemoteURL); remote != "" {
 			join(i, "remote:"+remote)
-		}
-	}
-	// An older discovery can still be identified as the main checkout by
-	// another row's MainRoot. Only recorded main roots create this link.
-	for i, repo := range in.Repos {
-		if repo.ID == "" || repo.Root == repo.MainRoot {
-			continue // known main checkouts already joined above
-		}
-		key := "main:" + rootKey(repo.Root)
-		if _, ok := members[key]; ok {
-			join(i, key)
 		}
 	}
 	parents := map[string]model.Repo{}

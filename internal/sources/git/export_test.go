@@ -1,6 +1,14 @@
 package git
 
-import "github.com/thegoldenmule/tally/internal/model"
+import (
+	"time"
+
+	"github.com/thegoldenmule/tally/internal/model"
+)
+
+func (b *MainRootBackfill) SetLookup(f func(string) string, timeout time.Duration) {
+	b.lookup, b.timeout = f, timeout
+}
 
 // SetParseLog replaces the log parser for a test and returns the restore
 // function.
