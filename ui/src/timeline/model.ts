@@ -152,13 +152,33 @@ export interface AgentRow {
   intervals: ClientBand[]
 }
 
-/** The union of each agent's turns, in display order, when both agents have turns. */
-export function agentRowsFor(turns: readonly TLBlock[], agents = agentsOf(turns.flatMap((b) => b.agents ?? []))): AgentRow[] | undefined {
+function agentBands(turns: readonly TLBlock[], agent: Agent): ClientBand[] {
+  return clientBands(turns.filter((b) => b.agents?.includes(agent))
+    .map((b) => ({ start: b.start, end: b.end, client: b.clients?.[0] ?? noClient })))
+}
+
+function joinedAgentBands(span: TLBlock, agent: Agent, idle: number): ClientBand[] {
+  const bands = clipClientBands(agentBands(span.turns ?? [], agent), [span])
+  const joined: ClientBand[] = []
+  for (const band of bands) {
+    const prev = joined.at(-1)
+    if (prev && band.start - prev.end <= idle &&
+        prev.clients.length === band.clients.length && prev.clients.every((client, i) => client.id === band.clients[i].id)) {
+      prev.end = band.end
+    } else {
+      joined.push(band)
+    }
+  }
+  return joined
+}
+
+/** The timeline joins short pauses within a span. The details popover counts raw turn time. */
+export function agentRowsFor(turns: readonly TLBlock[], timeline?: { spans: readonly TLBlock[]; idle: number }): AgentRow[] | undefined {
+  const agents = agentsOf(turns.flatMap((b) => b.agents ?? []))
   if (agents.length < 2) return undefined
   return agents.map((agent) => ({
     agent,
-    intervals: clientBands(turns.filter((b) => b.agents?.includes(agent))
-      .map((b) => ({ start: b.start, end: b.end, client: b.clients?.[0] ?? noClient }))),
+    intervals: timeline ? timeline.spans.flatMap((span) => joinedAgentBands(span, agent, timeline.idle)) : agentBands(turns, agent),
   }))
 }
 
@@ -421,7 +441,7 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
       label: name,
       a11yLabel: `${agentsText(laneAgents)} activity in ${name}`,
       agents: laneAgents,
-      agentRows: agentRowsFor(turns),
+      agentRows: agentRowsFor(turns, { spans, idle }),
       info: {
         kind: repoLane ? 'repo' : 'directory',
         path,
