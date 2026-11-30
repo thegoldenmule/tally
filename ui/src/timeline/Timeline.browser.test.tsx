@@ -1513,3 +1513,34 @@ describe('block popover', () => {
     expect(commands.accept).toHaveBeenCalledWith(['p-1'])
   })
 })
+
+describe('quitting time', () => {
+  it('draws a dotted line where 8 hours of work will land, flagged on the axis', () => {
+    // By 10:30 am (16:30Z) the suggestions hold 1h15m (9–10, 10:15–now): 6h45m to go.
+    const line = host.querySelector<HTMLElement>('[data-testid="quitting-line"]')!
+    const flag = host.querySelector<HTMLElement>('[data-testid="quitting-flag"]')!
+    expect(line).not.toBeNull()
+    expect(flag.textContent).toBe('5:15 pm')
+    expect(host.querySelector('[data-testid="quitting-time"]')!.textContent).toContain('5:15 pm')
+    const at = xOf('2026-11-02T23:15:00Z')
+    expect(Math.abs(line.getBoundingClientRect().left - at)).toBeLessThan(2)
+    expect(Math.abs(flag.getBoundingClientRect().left + flag.getBoundingClientRect().width / 2 - at)).toBeLessThan(2)
+  })
+
+  it('moves later as the day goes on without work', () => {
+    now = parseInstant('2026-11-02T18:00:00Z')
+    render()
+    // 1h45m worked by noon; the 1h idle since 11 am pushes it back.
+    expect(host.querySelector('[data-testid="quitting-flag"]')!.textContent).toBe('6:15 pm')
+  })
+
+  it('has none before any work, or on a past day that fell short of 8 hours', () => {
+    now = parseInstant('2026-11-02T14:00:00Z')
+    render()
+    expect(host.querySelector('[data-testid="quitting-line"]')).toBeNull()
+    now = parseInstant('2026-11-04T12:00:00Z')
+    render()
+    expect(host.querySelector('[data-testid="quitting-line"]')).toBeNull()
+    expect(host.querySelector('[data-testid="quitting-flag"]')).toBeNull()
+  })
+})
