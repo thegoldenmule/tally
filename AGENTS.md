@@ -6,6 +6,16 @@ Commit completed changes in small, logical increments and push each increment to
 
 Hosted CI is advisory in this repository. When asked to merge, use `ghx pr merge <pr> --expect-head <sha> --override CI_NO_CHECKS --reason "Hosted CI is advisory for Tally merges"`. The repository authorizes this specific override because ghx treats a head with only advisory checks as having no checks. Inspect individual workflow runs on GitHub when diagnosing a failure.
 
+## After landing: rebuild and reinstall
+
+Whenever a feature or fix lands on `main`, rebuild and reinstall tally on this machine without being asked, so the running daemon uses the new code. From an up-to-date `main` checkout:
+
+1. `task build`
+2. `./bin/tally install --claude --no-open` (it stops the running daemon, installs the new binary, re-renders the Claude plugin and starts the daemon again)
+3. `tally status` to confirm the daemon runs the new version (the merge commit's short SHA).
+
+Report the installed version, or the failure, when you report the work done.
+
 <!-- ghx:begin -->
 ## GitHub: use `ghx` in repos that have `.github/ghx.json`
 
