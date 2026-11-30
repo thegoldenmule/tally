@@ -274,7 +274,7 @@ func fixtureSpecs() []genSpec {
 		},
 		{
 			name: "tentative-not-counted", date: "2026-11-03", tz: ct,
-			desc:     "count_tentative = false: a meeting with STATUS:TENTATIVE and one the user answered tentatively are not counted, so Claude keeps that time; an accepted meeting the user organizes is counted and mapped by a calendar_organizer rule; the user prompted during it (multitasking).",
+			desc:     "count_tentative = false: a meeting with STATUS:TENTATIVE and one the user answered tentatively are not counted, so Claude keeps that time; an accepted meeting the user organizes is counted and mapped by a calendar_organizer rule; the user prompted during it, and the meeting keeps the time without a card.",
 			settings: map[string]any{"count_tentative": false},
 			events: func(b *builder) {
 				a := b.session("a", apiRoot, false)
@@ -540,7 +540,7 @@ func fixtureSpecs() []genSpec {
 		{
 			settings: map[string]any{"conflicts": map[string]any{"prefer_client": false}},
 			name:     "codex-meeting", date: "2026-11-03", tz: ct,
-			desc: "Codex work in acme-api around an accepted 09:30–09:45 standup, with a Codex prompt at 09:36 during it: the meeting wins the overlap (meeting_over_claude) and the multitasking conflict reads \"Prompted Codex during a meeting\". A calendar_title_regex rule maps the standup.",
+			desc: "Codex work in acme-api around an accepted 09:30–09:45 standup, with a Codex prompt at 09:36 during it: the meeting wins the overlap (meeting_over_claude) and raises no multitasking card. A calendar_title_regex rule maps the standup.",
 			events: func(b *builder) {
 				a := b.codexSession("a", apiRoot, "codex-tui")
 				b.at("15:00:00").codexStart(a)
