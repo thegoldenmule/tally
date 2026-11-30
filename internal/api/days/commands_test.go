@@ -423,7 +423,7 @@ func TestDismissIgnoreAndGaps(t *testing.T) {
 }
 
 func TestIgnoreConflictTwiceCreatesOneUndoStep(t *testing.T) {
-	h := newScenarioHarness(t, "meeting-overlap")
+	h := newMultitaskingHarness(t)
 	const date = "2026-11-02"
 	id := h.conflictOf(date, model.ConflictMultitasking).ID
 	path := "/api/days/" + date + "/conflicts/" + id + "/ignore"

@@ -298,7 +298,7 @@
         "billable": false
       },
       "description": "Team standup",
-      "confidence": "medium",
+      "confidence": "high",
       "evidence": [
         {
           "kind": "meeting",
@@ -308,9 +308,7 @@
         }
       ],
       "rule_id": "01M6E5JJQ0MVBNBZG1TTJC64FD",
-      "conflict_ids": [
-        "c-55ccf4046fe9dfe3eb735068e162e913"
-      ]
+      "conflict_ids": []
     },
     {
       "id": "p-3df9f28bb214bec458ca7619ed8565b8",
@@ -434,55 +432,6 @@
     }
   ],
   "conflicts": [
-    {
-      "id": "c-55ccf4046fe9dfe3eb735068e162e913",
-      "kind": "multitasking",
-      "start": "2026-11-02T15:30:00Z",
-      "end": "2026-11-02T16:00:00Z",
-      "entry_ids": [],
-      "proposal_ids": [
-        "p-48f7bf06a8b6da6bcf461416683dfb09"
-      ],
-      "session_ids": [
-        "bd8ec9a1-f803-45ed-bd7c-9ec7081ab44d"
-      ],
-      "occurrence_keys": [
-        "standup-7f3a@example.com/2026-11-02T15:30:00Z"
-      ],
-      "candidates": [
-        {
-          "candidate_id": "cc-f52447106fc3cbc72b749c003d1587b5",
-          "key": {
-            "project_id": "prj-internal",
-            "task_id": "tsk-internal-standup",
-            "billable": false
-          },
-          "rule_id": "01M6E5JJQ0MVBNBZG1TTJC64FD",
-          "source": "meeting",
-          "refs": [
-            "standup-7f3a@example.com/2026-11-02T15:30:00Z"
-          ],
-          "seconds": 1800,
-          "label": "Team standup"
-        },
-        {
-          "candidate_id": "cc-f1bd602c35212ff5eb650fc559ce6397",
-          "key": {
-            "project_id": "prj-acme-api",
-            "task_id": "tsk-acme-api-dev",
-            "billable": true
-          },
-          "rule_id": "01M6E5GR408M8XFDJ32NBHJNQB",
-          "source": "turn",
-          "refs": [
-            "bd8ec9a1-f803-45ed-bd7c-9ec7081ab44d/3fa41206-b3aa-4227-9b96-b06dcbaed239"
-          ],
-          "seconds": 1020,
-          "label": "acme-api · feature/ABC-123"
-        }
-      ],
-      "detail": "Prompted Claude during a meeting"
-    },
     {
       "id": "c-e64bd5ceab09d0b1ebd25081e833e1d9",
       "kind": "meeting_unmapped",

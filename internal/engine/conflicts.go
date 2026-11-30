@@ -216,11 +216,15 @@ func (r *run) buildConflicts(ordinary *run) {
 	}
 }
 
-// multitasking: prompting during a counted meeting (every precedence), or,
-// with meeting_precedence = conflict, a meeting whose cells were left
-// without a proposal because agent attention overlaps it. The detail
-// names the agents of the sessions involved (Claude, Codex).
+// multitasking: prompting during a counted meeting, or, with
+// meeting_precedence = conflict, a meeting whose cells were left without a
+// proposal because agent attention overlaps it. Under meeting_over_claude the
+// meeting already holds the time, so there is nothing to decide and no card.
+// The detail names the agents of the sessions involved (Claude, Codex).
 func (r *run) multitasking(ordinary *run) {
+	if r.s.MeetingPrecedence != model.ClaudeOverMeeting && r.s.MeetingPrecedence != model.MeetingConflict {
+		return
+	}
 	agents := r.sessionAgents()
 	for j := range r.meetings {
 		mi := &r.meetings[j]

@@ -84,6 +84,7 @@ func TestTieGoesToEarliestStartingEvidence(t *testing.T) {
 // subtracting entries reorders them.
 func TestMultitaskingClaimsSeeReorderedItems(t *testing.T) {
 	s := reviewSettings()
+	s.MeetingPrecedence = model.ClaudeOverMeeting // meeting_over_claude raises no card
 	s.ParallelAttribution = model.AttributionSplitEven
 	a := stopTurn("a", "a1", apiRoot, "09:02:00", "09:57:00") // 09:00–10:00
 	b := stopTurn("b", "b1", apiRoot, "09:12:00", "09:47:00") // 09:10–09:50, prompted during the meeting
@@ -118,6 +119,7 @@ func TestMultitaskingClaimsSeeReorderedItems(t *testing.T) {
 
 func TestMultitaskingCandidateIDsSurviveReordering(t *testing.T) {
 	s := reviewSettings()
+	s.MeetingPrecedence = model.ClaudeOverMeeting // meeting_over_claude raises no card
 	s.LeadIn, s.TailAfterStop = 0, 0
 	turn := stopTurn("session", "prompt", apiRoot, "09:00:00", "09:20:00")
 	// Two separate non-repository lanes match the same directory rule and label.
@@ -172,6 +174,7 @@ func TestMultitaskingCandidateIDsSurviveReordering(t *testing.T) {
 
 func TestMultitaskingRoundsCoverageAfterGrouping(t *testing.T) {
 	s := reviewSettings()
+	s.MeetingPrecedence = model.ClaudeOverMeeting // meeting_over_claude raises no card
 	s.LeadIn, s.TailAfterStop = 0, 0
 	s.ParallelAttribution = model.AttributionSplitEven
 	a := stopTurn("a", "1", apiRoot, "09:00:00", "09:00:01")

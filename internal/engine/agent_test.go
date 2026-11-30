@@ -61,6 +61,7 @@ func TestEmptyAgentIsClaude(t *testing.T) {
 func TestMeetingConflictNamesAgent(t *testing.T) {
 	day := model.MustParseLocalDate("2026-11-03")
 	s := model.DefaultSettings(model.UpdateSourceOff)
+	s.MeetingPrecedence = model.ClaudeOverMeeting // meeting_over_claude raises no card
 	standup := meeting("standup", "Standup", "2026-11-03T15:05:00Z", "2026-11-03T15:30:00Z", nil)
 	session := func(a model.Agent, sid string, shift time.Duration) model.Inputs {
 		in := agentInputs(a)
