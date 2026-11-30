@@ -20,11 +20,12 @@ import { clientFill, clipClientBands } from './clientColours'
 import { GAP_MARK_ICONS } from './gapMarkIcons'
 import { entryInterval, snapRange, splitPoint, stepMove, stepResize, nextEntry, type SnapContext } from './entryOps'
 import { axisLines, openingScroll, packRows, pct, scrollFor, timeAt, trackWidth, viewWindow, workdayWindow, type Zoom } from './geometry'
-import { entryIdOf, findBlock, proposalIdOf, type BlockFilter, type TLBlock, type TLLane } from './model'
+import { entryIdOf, findBlock, idleThreshold, proposalIdOf, type BlockFilter, type TLBlock, type TLLane } from './model'
 import { beginPress, endPress, updatePress, type Outcome, type Press, type Preview } from './pointer'
 import { resolveId } from './overlay'
 import { selectedOf, type SelectionAction, type SelectionState } from './selection'
 import { TimeAxis } from './TimeAxis'
+import { quittingTime } from './quittingTime'
 import { toast } from '@/lib/toast'
 
 /** Props of {@link Timeline}. */
@@ -243,6 +244,15 @@ export function Timeline(props: TimelineProps) {
   const view = useMemo(() => viewWindow({ start: dayStart, end: dayEnd }), [dayStart, dayEnd])
   const focus = useMemo(() => workdayWindow({ date: dayDate, timezone: tz, start: dayStart, end: dayEnd }), [dayDate, tz, dayStart, dayEnd])
   const axis = useMemo(() => axisLines(view, tz, gridMinutes), [view, tz, gridMinutes])
+  // Quitting time: where the day's work (all its entries and suggestions, whatever the review
+  // filter hides) reaches 8 hours, or for today, now plus what is still to go.
+  const grace = idleThreshold(day)
+  const quitAt = useMemo(() => {
+    const worked = allLanes
+      .filter((l) => l.kind === 'suggested' || l.kind === 'timesheet')
+      .flatMap((l) => l.blocks.filter((b) => b.kind === 'entry' || b.kind === 'proposal'))
+    return quittingTime(worked, { now, day: view, grace })
+  }, [allLanes, now, view, grace])
   // Packed rows and heights per lane, shared by the lane headers and the tracks.
   const layout = useMemo(() => new Map(lanes.map((l) => [l.id, { rows: laneRows(l), height: laneHeight(l) }] as const)), [lanes])
 
@@ -1458,6 +1468,9 @@ export function Timeline(props: TimelineProps) {
   const sectionGap = Math.max(SECTION_GAP_PX, headerMin[SECTION_LABEL] ?? 0)
 
   const nowPct = pct(now, view)
+  const quit = quitAt !== undefined && pct(quitAt, view) >= 0 && pct(quitAt, view) <= 100
+    ? { pct: pct(quitAt, view), text: formatClock(quitAt, tz), projected: quitAt > now }
+    : undefined
   const menuBlock = menu ? findBlock(lanes, menu.blockId) : undefined
   const menuBulk = menuBlock && usesBulkActions(menuBlock)
 
@@ -1472,6 +1485,7 @@ export function Timeline(props: TimelineProps) {
         entry, D duplicates, Delete removes, A accepts a suggestion, G snaps to the grid, N adds an entry. Control or Command Z
         undoes. Press question mark for all shortcuts.
       </p>
+      {quit && <p className="sr-only" data-testid="quitting-time">{quit.projected ? 'Projected quitting time' : 'Quitting time'} (8 hours worked) {quit.text}.</p>}
       {/* One scroller for the axis and the lanes, so they scroll together; the lane headers (and the
           corner above them) are sticky. Native focus scrolling keeps clear of them (scroll-padding),
           and overscroll-x-contain keeps a sideways swipe at either end from navigating back. */}
@@ -1499,7 +1513,7 @@ export function Timeline(props: TimelineProps) {
         >
           {/* Hides the labels scrolled past (the workday's margin keeps 8 am clear of it when the day opens). */}
           <div aria-hidden className={cn('sticky left-0 z-30 h-6', scrolls && 'bg-background')} />
-          <TimeAxis hours={axis.hours} view={view} tz={tz} width={scrolls ? trackPx : dayTrackPx} />
+          <TimeAxis hours={axis.hours} view={view} tz={tz} width={scrolls ? trackPx : dayTrackPx} quit={quit} />
           <div ref={headerColRef} className="sticky left-0 z-30 flex flex-col bg-background" data-testid="lane-headers">
             {lanes.map((lane) => {
               const output = isOutputLane(lane)
@@ -1682,6 +1696,14 @@ export function Timeline(props: TimelineProps) {
                   width: Math.abs(preview.x1 - preview.x0),
                   height: Math.abs(preview.y1 - preview.y0),
                 }}
+              />
+            )}
+            {quit && (
+              <div
+                data-testid="quitting-line"
+                aria-hidden
+                className="pointer-events-none absolute inset-y-0 z-20 w-0 border-l-2 border-dotted border-quit"
+                style={{ left: `${quit.pct}%` }}
               />
             )}
             {nowPct >= 0 && nowPct <= 100 && (
