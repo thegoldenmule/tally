@@ -15,7 +15,8 @@ export interface QuittingInput {
   target?: number
   /**
    * A pause before `now` at most this long counts as still working (the engine bridges pauses
-   * shorter than its idle threshold, and its last suggestion can trail `now` by that much).
+   * shorter than its idle threshold, and its last suggestion can trail `now` by that much). So
+   * an idle spell holds the line still for up to `grace`, then moves it later by all of it at once.
    */
   grace?: number
 }

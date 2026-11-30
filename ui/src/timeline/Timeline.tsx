@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu'
 import type { DayModel, Entry, Gap, GapMark, GridMinutes, Proposal } from '@/api/types'
-import { overlaps, parseDuration, parseInstant, type Instant, type Interval } from '@/lib/intervals'
+import { overlaps, parseInstant, type Instant, type Interval } from '@/lib/intervals'
 import { formatClock, formatDuration, formatRange } from '@/lib/time'
 import { agentName, type Agent } from '@/lib/agents'
 import { BlockPopover, type ClientBox } from './BlockPopover'
@@ -20,7 +20,7 @@ import { clientFill, clipClientBands } from './clientColours'
 import { GAP_MARK_ICONS } from './gapMarkIcons'
 import { entryInterval, snapRange, splitPoint, stepMove, stepResize, nextEntry, type SnapContext } from './entryOps'
 import { axisLines, openingScroll, packRows, pct, scrollFor, timeAt, trackWidth, viewWindow, workdayWindow, type Zoom } from './geometry'
-import { entryIdOf, findBlock, proposalIdOf, type BlockFilter, type TLBlock, type TLLane } from './model'
+import { entryIdOf, findBlock, idleThreshold, proposalIdOf, type BlockFilter, type TLBlock, type TLLane } from './model'
 import { beginPress, endPress, updatePress, type Outcome, type Press, type Preview } from './pointer'
 import { resolveId } from './overlay'
 import { selectedOf, type SelectionAction, type SelectionState } from './selection'
@@ -244,21 +244,15 @@ export function Timeline(props: TimelineProps) {
   const view = useMemo(() => viewWindow({ start: dayStart, end: dayEnd }), [dayStart, dayEnd])
   const focus = useMemo(() => workdayWindow({ date: dayDate, timezone: tz, start: dayStart, end: dayEnd }), [dayDate, tz, dayStart, dayEnd])
   const axis = useMemo(() => axisLines(view, tz, gridMinutes), [view, tz, gridMinutes])
-  // Quitting time: where the day's work (entries and suggestions, whatever the review filter
-  // shows) reaches 8 hours, or for today, now plus what is still to go.
-  const idleThreshold = day.settings.idle_threshold
+  // Quitting time: where the day's work (all its entries and suggestions, whatever the review
+  // filter hides) reaches 8 hours, or for today, now plus what is still to go.
+  const grace = idleThreshold(day)
   const quitAt = useMemo(() => {
     const worked = allLanes
       .filter((l) => l.kind === 'suggested' || l.kind === 'timesheet')
       .flatMap((l) => l.blocks.filter((b) => b.kind === 'entry' || b.kind === 'proposal'))
-    let grace = 0
-    try {
-      grace = parseDuration(idleThreshold)
-    } catch {
-      // An unreadable threshold bridges nothing.
-    }
     return quittingTime(worked, { now, day: view, grace })
-  }, [allLanes, now, view, idleThreshold])
+  }, [allLanes, now, view, grace])
   // Packed rows and heights per lane, shared by the lane headers and the tracks.
   const layout = useMemo(() => new Map(lanes.map((l) => [l.id, { rows: laneRows(l), height: laneHeight(l) }] as const)), [lanes])
 
@@ -1475,7 +1469,7 @@ export function Timeline(props: TimelineProps) {
 
   const nowPct = pct(now, view)
   const quit = quitAt !== undefined && pct(quitAt, view) >= 0 && pct(quitAt, view) <= 100
-    ? { pct: pct(quitAt, view), text: formatClock(quitAt, tz) }
+    ? { pct: pct(quitAt, view), text: formatClock(quitAt, tz), projected: quitAt > now }
     : undefined
   const menuBlock = menu ? findBlock(lanes, menu.blockId) : undefined
   const menuBulk = menuBlock && usesBulkActions(menuBlock)
@@ -1491,7 +1485,7 @@ export function Timeline(props: TimelineProps) {
         entry, D duplicates, Delete removes, A accepts a suggestion, G snaps to the grid, N adds an entry. Control or Command Z
         undoes. Press question mark for all shortcuts.
       </p>
-      {quit && <p className="sr-only" data-testid="quitting-time">Quitting time (8 hours worked) {quit.text}.</p>}
+      {quit && <p className="sr-only" data-testid="quitting-time">{quit.projected ? 'Projected quitting time' : 'Quitting time'} (8 hours worked) {quit.text}.</p>}
       {/* One scroller for the axis and the lanes, so they scroll together; the lane headers (and the
           corner above them) are sticky. Native focus scrolling keeps clear of them (scroll-padding),
           and overscroll-x-contain keeps a sideways swipe at either end from navigating back. */}
