@@ -135,7 +135,7 @@ The drawer shows **No conflicts** on a clean day and a warning icon beside the c
 
 | Kind (as shown) | Meaning |
 |---|---|
-| Claude during a meeting | You prompted Claude while a meeting was on. For Codex it reads **Codex during a meeting**, or **Claude and Codex during a meeting** |
+| Claude during a meeting | You prompted Claude while a meeting was on, with meeting precedence set to **Agent over meeting** or `conflict`. For Codex it reads **Codex during a meeting**, or **Claude and Codex during a meeting**. The default, **Meeting over agent**, gives the meeting the time and raises no card |
 | Overlapping entries | Two of your entries overlap |
 | Fragmented time | Three or more projects competed inside one grid cell |
 | Needs a project | Activity that no rule maps to a project |
@@ -476,7 +476,7 @@ Use your own data directory and port (`daemon.json` in the data directory has th
 ### Codex on the timeline and in Live
 
 - On the Day timeline, Claude and Codex activity in the same repo or folder shares a lane. Expand a mixed lane to see the agents' turns on separate rows. Open an activity bar with turns from both agents to see their recorded time and any overlap. Turn descriptions and suggestion evidence identify Codex turns by name. See [Lanes](#lanes) and [Block details](#block-details).
-- **Meetings:** an unresolved Codex prompt during a meeting raises **Codex during a meeting**, as for Claude. The meeting precedence [setting](#preferences) applies to both agents; its options read **Meeting over agent** and **Agent over meeting** (stored as `meeting_over_claude` and `claude_over_meeting`).
+- **Meetings:** under **Agent over meeting** or `conflict`, an unresolved Codex prompt during a meeting raises **Codex during a meeting**, as for Claude. The meeting precedence [setting](#preferences) applies to both agents; its options read **Meeting over agent** and **Agent over meeting** (stored as `meeting_over_claude` and `claude_over_meeting`).
 - **Live:** each Codex session shows a **Codex** badge, its repo, branch and folder, the running turn, its last event (a session-file line kind such as `turn_started` or `activity`) and "Recorded from: Codex session files" instead of a plugin version. `codex exec` sessions are marked unattended.
 
 ### Codex and MCP
@@ -571,7 +571,7 @@ For each local day, tally combines four kinds of evidence and proposes blocks of
 
 1. **Turns.** A turn starts when you submit a prompt to Claude Code and ends at Claude's `Stop`. A [Codex](#codex) turn starts at your prompt and ends when Codex records it complete or interrupted. tally counts the time from `lead_in` (2 minutes) before the prompt to `tail_after_stop` (3 minutes) after the end. If the next prompt of the same session comes within `idle_threshold` (10 minutes), the gap is bridged, because you were probably reading or thinking. An interrupted Claude turn (Esc) leaves no end event, so tally ends it at the earliest of your next prompt, the session end, Claude's idle notification, or a minute after the last activity. An interactive Claude or Codex turn can count past `max_unattended_turn` (30 minutes) when it has a recorded end and each gap between the prompt, recorded activity, and the end is shorter than `idle_threshold`. That activity can come from tools, subagents, or other turn heartbeats. Otherwise tally limits the turn to 30 minutes by default, then adds the tail. The timer icon on a shortened turn is informational. Other activity or entries can still account for the rest of that time.
 2. **Attention.** You cannot attend to two sessions at once. When sessions overlap, the `parallel_attribution` setting decides who gets the time: `last_prompt` (the session you prompted most recently), `split_even`, or `longest`. Sleep and suspend periods that the daemon detected are removed.
-3. **Meetings.** A meeting counts as busy time when it is not all-day, not cancelled, not declined, not marked free, and not an unanswered invitation from someone else. Tentative meetings count only if `count_tentative` is on, and with low confidence. Client precedence applies first. For remaining overlaps with Claude or Codex, `meeting_precedence` decides: the meeting wins (default, and a "Claude during a meeting" or "Codex during a meeting" conflict is raised), the agent wins, or neither wins and you decide.
+3. **Meetings.** A meeting counts as busy time when it is not all-day, not cancelled, not declined, not marked free, and not an unanswered invitation from someone else. Tentative meetings count only if `count_tentative` is on, and with low confidence. Client precedence applies first. For remaining overlaps with Claude or Codex, `meeting_precedence` decides: the meeting wins (default, with no conflict), the agent wins (prompting during the meeting raises a "Claude during a meeting" or "Codex during a meeting" conflict), or neither wins and you decide.
 4. **Commits.** Commits you authored are point evidence. They do not create time by themselves; they feed descriptions and confidence.
 
 **Projects.** Each piece of activity and each meeting is mapped to a project by your [rules](#rules). Anything unmapped becomes "needs project".
