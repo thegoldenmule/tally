@@ -451,8 +451,8 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
    - With one client key and mapped internal work, a client meeting keeps its available time. An internal meeting yields the union of the client's attention intervals and keeps the rest. Concurrent client turns count each instant once, including under `split_even`. Where several internal meetings cover the same remaining instant, the first occurrence in canonical order supplies its evidence. Other keys keep the time they win on the ordinary grid. A contest touching a fragmented cell uses ordinary precedence throughout, since Give and Split can book the whole cell. A settled contest produces no multitasking card. Turning the preference off uses ordinary meeting precedence throughout.
 
    For ordinary overlaps with coding attention, `meeting_precedence` applies:
-   - `meeting_over_claude` (default): the meeting wins the overlap. If a `UserPromptSubmit` happened **during** the meeting, raise a `multitasking` conflict.
-   - `claude_over_meeting`: Claude attention wins the overlap. The rest of the meeting is kept.
+   - `meeting_over_claude` (default): the meeting wins the overlap. Prompting during the meeting raises no conflict: the calendar always wins, so there is nothing to decide.
+   - `claude_over_meeting`: Claude attention wins the overlap. The rest of the meeting is kept. If a `UserPromptSubmit` happened **during** the meeting, raise a `multitasking` conflict.
    - `conflict`: neither wins. Overlapping cells get no proposal and are flagged `multitasking` for the user to decide.
 5. **Map to projects** with rules (§6.4). Unmatched segments become `project = null` ("needs project").
 6. **Respect user edits.** Subtract every non-deleted entry (all entries are pinned) and every gap mark. What the user entered always wins.
@@ -469,7 +469,7 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
    - `description`: from the template (§6.5).
 9. **Gaps.** Cells inside `work_hours` with no proposal, entry or gap mark become gap regions.
 10. **Conflicts:**
-    - `multitasking`: prompting during a meeting.
+    - `multitasking`: prompting during a meeting under `claude_over_meeting`, or contested cells under `conflict`.
     - `overlap`: user entries overlapping each other.
     - `fragmented`: three or more keys competing inside one original grid cell, scored before client precedence splits proposal time.
     - `needs_project`.

@@ -26,6 +26,7 @@ func TestAgentWorktreeOwnership(t *testing.T) {
 			Status: model.MeetingConfirmed, MyRSVP: model.RSVPAccepted, Transparency: model.Opaque}}}
 	s := reviewSettings()
 	s.ParallelAttribution = model.AttributionSplitEven
+	s.MeetingPrecedence = model.ClaudeOverMeeting // meeting_over_claude raises no card
 	dm := Propose(reviewDay, time.UTC, in, s)
 	if len(dm.Lanes.Agents) != 1 || dm.Lanes.Agents[0].Key != id {
 		t.Fatalf("want one parent lane, got %+v", dm.Lanes.Agents)

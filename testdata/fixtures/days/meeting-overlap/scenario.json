@@ -1,6 +1,6 @@
 {
   "name": "meeting-overlap",
-  "description": "acme-api sessions plus calendar: an accepted standup with a prompt during it (multitasking), a declined meeting and a transparent all-day event (both excluded), a tentative 1:1 (counted, low confidence), an existing user entry 13:00–14:00 that a turn overlaps, and a lunch break gap mark.",
+  "description": "acme-api sessions plus calendar: an accepted standup with a prompt during it (the meeting keeps the time and raises no card), a declined meeting and a transparent all-day event (both excluded), a tentative 1:1 (counted, low confidence), an existing user entry 13:00–14:00 that a turn overlaps, and a lunch break gap mark.",
   "date": "2026-11-02",
   "timezone": "America/Chicago",
   "settings": {

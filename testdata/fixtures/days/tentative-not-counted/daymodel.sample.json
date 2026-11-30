@@ -198,7 +198,7 @@
         "billable": true
       },
       "description": "Client sync",
-      "confidence": "medium",
+      "confidence": "high",
       "evidence": [
         {
           "kind": "meeting",
@@ -208,9 +208,7 @@
         }
       ],
       "rule_id": "01M3VNBWG0SRZS3RZQPEJ1P5V4",
-      "conflict_ids": [
-        "c-4c7d831c0d054a4aefc37e8f605d0df6"
-      ]
+      "conflict_ids": []
     }
   ],
   "entries": [],
@@ -227,56 +225,7 @@
       "seconds": 23400
     }
   ],
-  "conflicts": [
-    {
-      "id": "c-4c7d831c0d054a4aefc37e8f605d0df6",
-      "kind": "multitasking",
-      "start": "2026-11-03T17:00:00Z",
-      "end": "2026-11-03T17:30:00Z",
-      "entry_ids": [],
-      "proposal_ids": [
-        "p-bd79d2229f9d2ca9aeb2615d915792ab"
-      ],
-      "session_ids": [
-        "cb6dd1d8-7cc5-4674-af27-af70f053f0a0"
-      ],
-      "occurrence_keys": [
-        "client-sync-c4d2@example.com/2026-11-03T17:00:00Z"
-      ],
-      "candidates": [
-        {
-          "candidate_id": "cc-2c71635c66cc614bfbd91a5ee9fc9f10",
-          "key": {
-            "project_id": "prj-acme-web",
-            "billable": true
-          },
-          "rule_id": "01M3VNBWG0SRZS3RZQPEJ1P5V4",
-          "source": "meeting",
-          "refs": [
-            "client-sync-c4d2@example.com/2026-11-03T17:00:00Z"
-          ],
-          "seconds": 1800,
-          "label": "Client sync"
-        },
-        {
-          "candidate_id": "cc-804832a66c2ee64a7a8f4f8265a931e6",
-          "key": {
-            "project_id": "prj-acme-api",
-            "task_id": "tsk-acme-api-dev",
-            "billable": true
-          },
-          "rule_id": "01M3VNBWG05CKT76E6VKS811J5",
-          "source": "turn",
-          "refs": [
-            "cb6dd1d8-7cc5-4674-af27-af70f053f0a0/8bcc18fc-7521-4795-a435-0b454ab861f4"
-          ],
-          "seconds": 600,
-          "label": "acme-api · feature/ABC-123"
-        }
-      ],
-      "detail": "Prompted Claude during a meeting"
-    }
-  ],
+  "conflicts": [],
   "dismissed_proposal_ids": [],
   "ignored_conflict_ids": [],
   "totals": {

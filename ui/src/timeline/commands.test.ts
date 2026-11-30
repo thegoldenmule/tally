@@ -464,7 +464,14 @@ describe('approved days and patches', () => {
   })
 })
 
+// meeting-overlap's inputs under claude_over_meeting: the default
+// meeting_over_claude gives the standup its time without a multitasking card.
+const MULTITASKING_SCENARIO = 'meeting-claude-over-meeting'
+
 describe('gaps and conflicts (WP L)', () => {
+  beforeEach(() => {
+    h.db = new MockDb(MULTITASKING_SCENARIO)
+  })
   const multitasking = () => h.db.getDay(D).conflicts.find((c) => c.kind === 'multitasking')!
   const spans = () => h.db.getDay(D).entries.map((e) => `${e.start}/${e.end} ${e.project_id ?? ''}`).sort()
 
@@ -1075,6 +1082,7 @@ describe('timeouts and failures, second review of #36', () => {
   })
 
   it('DUPLICATE_STALE only for a failure of an edit on the copied entry (not another entry, not a settled conflict)', async () => {
+    h.db = new MockDb(MULTITASKING_SCENARIO)
     const candidate_id = h.db.getDay(D).conflicts.find((x) => x.kind === 'multitasking')!.candidates[0].candidate_id
     const other = (h.db.createEntry({ start: '2026-11-02T15:00:00Z', end: '2026-11-02T16:00:00Z' }).body as CommandResult).entries[0]
     qc.setQueryData(dayQueryKey(D), h.db.getDay(D))

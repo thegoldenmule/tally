@@ -1,6 +1,6 @@
 {
   "name": "codex-meeting",
-  "description": "Codex work in acme-api around an accepted 09:30–09:45 standup, with a Codex prompt at 09:36 during it: the meeting wins the overlap (meeting_over_claude) and the multitasking conflict reads \"Prompted Codex during a meeting\". A calendar_title_regex rule maps the standup.",
+  "description": "Codex work in acme-api around an accepted 09:30–09:45 standup, with a Codex prompt at 09:36 during it: the meeting wins the overlap (meeting_over_claude) and raises no multitasking card. A calendar_title_regex rule maps the standup.",
   "date": "2026-11-03",
   "timezone": "America/Chicago",
   "settings": {
