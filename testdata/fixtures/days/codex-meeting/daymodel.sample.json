@@ -178,7 +178,7 @@
         "billable": false
       },
       "description": "Standup",
-      "confidence": "medium",
+      "confidence": "high",
       "evidence": [
         {
           "kind": "meeting",
@@ -188,9 +188,7 @@
         }
       ],
       "rule_id": "01M3VNBWG0PXYYWPXZ0MMXV6YZ",
-      "conflict_ids": [
-        "c-93e46dc35bbab93a648634286ddcc1f7"
-      ]
+      "conflict_ids": []
     },
     {
       "id": "p-7d4513ac595a2ecc4b9c484d501d1434",
@@ -235,57 +233,7 @@
       "seconds": 27000
     }
   ],
-  "conflicts": [
-    {
-      "id": "c-93e46dc35bbab93a648634286ddcc1f7",
-      "kind": "multitasking",
-      "start": "2026-11-03T15:30:00Z",
-      "end": "2026-11-03T15:45:00Z",
-      "entry_ids": [],
-      "proposal_ids": [
-        "p-4f97ced915f18ff6daf3ee6e2e75ff2e"
-      ],
-      "session_ids": [
-        "019a5cd7-e8b7-778d-8f8f-88a7419dde5f"
-      ],
-      "occurrence_keys": [
-        "standup-9f3c@example.com/2026-11-03T15:30:00Z"
-      ],
-      "candidates": [
-        {
-          "candidate_id": "cc-c1e4cd3df6c9a192098113fda4be3edb",
-          "key": {
-            "project_id": "prj-internal",
-            "task_id": "tsk-internal-standup",
-            "billable": false
-          },
-          "rule_id": "01M3VNBWG0PXYYWPXZ0MMXV6YZ",
-          "source": "meeting",
-          "refs": [
-            "standup-9f3c@example.com/2026-11-03T15:30:00Z"
-          ],
-          "seconds": 900,
-          "label": "Standup"
-        },
-        {
-          "candidate_id": "cc-0b2deb5743e76b0cdfd7a197124e18dc",
-          "key": {
-            "project_id": "prj-acme-api",
-            "task_id": "tsk-acme-api-dev",
-            "billable": true
-          },
-          "rule_id": "01M3VNBWG0MNGAJH0BRPMJNXNP",
-          "source": "turn",
-          "refs": [
-            "019a5cd7-e8b7-778d-8f8f-88a7419dde5f/019a6a79-5afd-7cfc-835e-238056ac7377"
-          ],
-          "seconds": 660,
-          "label": "acme-api · feature/ABC-123"
-        }
-      ],
-      "detail": "Prompted Codex during a meeting"
-    }
-  ],
+  "conflicts": [],
   "dismissed_proposal_ids": [],
   "ignored_conflict_ids": [],
   "totals": {

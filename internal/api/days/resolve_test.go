@@ -199,7 +199,7 @@ func TestResolveRefusals(t *testing.T) {
 }
 
 func TestStaleIgnoreAfterResolution(t *testing.T) {
-	h := newScenarioHarness(t, "meeting-overlap")
+	h := newMultitaskingHarness(t)
 	const date = "2026-11-02"
 	c := h.conflictOf(date, model.ConflictMultitasking)
 	for _, body := range []map[string]any{giveCand(c.Candidates[0]), splitCandidates(c)} {
@@ -215,11 +215,12 @@ func TestStaleIgnoreAfterResolution(t *testing.T) {
 	}
 }
 
-// The meeting-overlap scenario has a multitasking conflict (prompting
-// Claude in acme-api during the team standup, 09:30–10:00 CST on
-// 2026-11-02) with two candidates, and an unmapped meeting with none.
+// Under claude_over_meeting the meeting-overlap scenario has a multitasking
+// conflict (prompting Claude in acme-api during the team standup,
+// 09:30–10:00 CST on 2026-11-02) with two candidates, and an unmapped meeting
+// with none.
 func TestResolveCandidatesWithUndo(t *testing.T) {
-	h := newScenarioHarness(t, "meeting-overlap")
+	h := newMultitaskingHarness(t)
 	const date = "2026-11-02"
 	c := h.conflictOf(date, model.ConflictMultitasking)
 	if len(c.Candidates) != 2 {
@@ -281,7 +282,7 @@ func TestResolveCandidatesWithUndo(t *testing.T) {
 }
 
 func TestResolveMergedCheckoutAfterFileAndDirectoryChanges(t *testing.T) {
-	h := newScenarioHarness(t, "meeting-overlap")
+	h := newMultitaskingHarness(t)
 	const date = "2026-11-02"
 	const root = "/Users/me/src/acme-api"
 	seen := h.conflictOf(date, model.ConflictMultitasking)
@@ -326,7 +327,7 @@ func TestResolveMergedCheckoutAfterFileAndDirectoryChanges(t *testing.T) {
 }
 
 func TestResolveSplitRejectsChangedCandidateSet(t *testing.T) {
-	h := newScenarioHarness(t, "meeting-overlap")
+	h := newMultitaskingHarness(t)
 	const date = "2026-11-02"
 	const root = "/Users/me/src/acme-api"
 	seen := h.conflictOf(date, model.ConflictMultitasking)
@@ -384,7 +385,7 @@ func appendClaudeHook(h *harness, ev events.ClaudeHookV1, stamp time.Time) {
 }
 
 func TestResolveGivesEitherSameKeyCandidateAfterReorder(t *testing.T) {
-	h := newScenarioHarness(t, "meeting-overlap")
+	h := newMultitaskingHarness(t)
 	const date = "2026-11-02"
 	const root = "/Users/me/src/acme-api"
 	ctx := context.Background()
@@ -527,6 +528,18 @@ func TestResolveSplitAmongThreeCandidates(t *testing.T) {
 // spool records through the real ingester.
 func newScenarioHarness(t *testing.T, name string) *harness {
 	t.Helper()
+	return newScenarioHarnessWith(t, name, nil)
+}
+
+// newMultitaskingHarness serves meeting-overlap under claude_over_meeting:
+// the default meeting_over_claude raises no card for the standup prompt.
+func newMultitaskingHarness(t *testing.T) *harness {
+	t.Helper()
+	return newScenarioHarnessWith(t, "meeting-overlap", func(s *model.Settings) { s.MeetingPrecedence = model.ClaudeOverMeeting })
+}
+
+func newScenarioHarnessWith(t *testing.T, name string, edit func(*model.Settings)) *harness {
+	t.Helper()
 	root, err := scenario.Root()
 	if err != nil {
 		t.Fatal(err)
@@ -534,6 +547,9 @@ func newScenarioHarness(t *testing.T, name string) *harness {
 	sc, err := scenario.Load(filepath.Join(root, name))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if edit != nil {
+		edit(&sc.Settings)
 	}
 	ctx := context.Background()
 	reg, err := projectors.Registry()

@@ -55,8 +55,14 @@ func TestClientPrecedenceBeforeMeetingPolicy(t *testing.T) {
 	s.Conflicts.PreferClient = false
 	dm := Propose(day, time.UTC, in, s)
 	checkBlocks(t, dm, wantBlock{"prj-nw", "15:00:00", "15:30:00"}, wantBlock{"prj-ini", "16:30:00", "17:00:00"})
-	if dm.InputsHash == on || len(dm.Conflicts) != 2 || len(dm.Conflicts[0].Candidates) != 3 || dm.Conflicts[0].Candidates[2].Seconds != 120 {
-		t.Fatalf("disabled precedence should restore the legacy claims and change the hash: %+v", dm.Conflicts)
+	if dm.InputsHash == on || len(dm.Conflicts) != 0 {
+		t.Fatalf("disabled precedence should keep both meetings without a card and change the hash: %+v", dm.Conflicts)
+	}
+	// The default raises no card; the legacy claims show where one is raised.
+	s.MeetingPrecedence = model.ClaudeOverMeeting
+	dm = Propose(day, time.UTC, in, s)
+	if len(dm.Conflicts) != 2 || len(dm.Conflicts[0].Candidates) != 3 || dm.Conflicts[0].Candidates[2].Seconds != 120 {
+		t.Fatalf("disabled precedence should restore the legacy claims: %+v", dm.Conflicts)
 	}
 }
 
@@ -78,15 +84,24 @@ func TestClientPrecedenceSubtractsPinnedTimeFirst(t *testing.T) {
 func checkOrdinaryContest(t *testing.T, in model.Inputs, s model.Settings) {
 	t.Helper()
 	day := model.MustParseLocalDate("2026-11-03")
-	s.Conflicts.PreferClient = false
-	base := Propose(day, time.UTC, in, s)
-	if !slices.ContainsFunc(base.Conflicts, func(c model.Conflict) bool { return c.Kind == model.ConflictMultitasking }) {
-		t.Fatal("fixture has no ordinary meeting conflict")
+	policies := []model.MeetingPrecedence{s.MeetingPrecedence}
+	if s.MeetingPrecedence == model.MeetingOverClaude {
+		// The default raises no card, so also probe the contest where one is raised.
+		policies = append(policies, model.ClaudeOverMeeting)
 	}
-	s.Conflicts.PreferClient = true
-	got, want := marshal(t, Propose(day, time.UTC, in, s)), marshal(t, base)
-	if !bytes.Equal(got, want) {
-		t.Fatal(firstDiff(got, want))
+	for _, policy := range policies {
+		s.MeetingPrecedence = policy
+		s.Conflicts.PreferClient = false
+		base := Propose(day, time.UTC, in, s)
+		card := slices.ContainsFunc(base.Conflicts, func(c model.Conflict) bool { return c.Kind == model.ConflictMultitasking })
+		if card != (policy != model.MeetingOverClaude) {
+			t.Fatalf("%s: multitasking card present = %v", policy, card)
+		}
+		s.Conflicts.PreferClient = true
+		got, want := marshal(t, Propose(day, time.UTC, in, s)), marshal(t, base)
+		if !bytes.Equal(got, want) {
+			t.Fatalf("%s: %s", policy, firstDiff(got, want))
+		}
 	}
 }
 
@@ -157,9 +172,6 @@ func TestClientPrecedenceAmbiguousClaims(t *testing.T) {
 		}
 	}
 	dm := Propose(day, time.UTC, in, s)
-	if len(dm.Conflicts) != 2 || len(dm.Conflicts[0].Candidates) != 3 || !dm.Conflicts[0].End.Equal(at("15:30:00")) {
-		t.Fatalf("competing client keys: %+v", dm.Conflicts)
-	}
 	if dm.Proposals[0].Key.ProjectID != "prj-nw" {
 		t.Fatal("ambiguous contest should follow meeting precedence")
 	}
@@ -190,7 +202,7 @@ func TestClientPrecedenceRequiresClientAndBillableKey(t *testing.T) {
 				in.Rules = slices.DeleteFunc(in.Rules, func(r model.Rule) bool { return r.Match.Kind == model.MatchCalendarTitleRegex })
 			}
 			dm := Propose(model.MustParseLocalDate("2026-11-03"), time.UTC, in, s)
-			if len(dm.Conflicts) < 2 || dm.Proposals[0].End != at("15:30:00") {
+			if dm.Proposals[0].End != at("15:30:00") {
 				t.Fatalf("unexpected precedence: %+v %+v", dm.Conflicts, dm.Proposals)
 			}
 		})
@@ -237,7 +249,8 @@ func TestClientPrecedenceUnmappedClaimKeepsWholeContest(t *testing.T) {
 	in.Rules = slices.DeleteFunc(in.Rules, func(r model.Rule) bool {
 		return r.Match.Kind == model.MatchRepo && r.Then.ProjectID == "prj-nw"
 	})
-	for _, policy := range []model.MeetingPrecedence{model.MeetingOverClaude, model.ClaudeOverMeeting, model.MeetingConflict} {
+	// meeting_over_claude raises no card; the policies below do.
+	for _, policy := range []model.MeetingPrecedence{model.ClaudeOverMeeting, model.MeetingConflict} {
 		t.Run(string(policy), func(t *testing.T) {
 			s.MeetingPrecedence = policy
 			s.Conflicts.PreferClient = false
@@ -318,22 +331,14 @@ func TestClientPrecedenceConcurrentTurnUnion(t *testing.T) {
 func TestClientPrecedenceHashFollowsVisibleResult(t *testing.T) {
 	in, s := clientDay(t)
 	day := model.MustParseLocalDate("2026-11-03")
-	in.Meetings = in.Meetings[1:] // Initech DSU already wins under ordinary precedence.
+	in.Meetings = in.Meetings[1:] // Initech DSU already wins under ordinary precedence, without a card.
 	s.Conflicts.PreferClient = false
-	base := Propose(day, time.UTC, in, s)
-	if len(base.Conflicts) != 1 {
-		t.Fatalf("expected the DSU conflict: %+v", base.Conflicts)
-	}
-	for _, ignored := range [][]string{nil, {base.Conflicts[0].ID}} {
-		in.IgnoredConflictIDs = ignored
-		s.Conflicts.PreferClient = false
-		off := Propose(day, time.UTC, in, s)
-		s.Conflicts.PreferClient = true
-		on := Propose(day, time.UTC, in, s)
-		different := !reflect.DeepEqual(on.Proposals, off.Proposals) || !reflect.DeepEqual(on.Conflicts, off.Conflicts)
-		if different != (len(ignored) == 0) || different != (on.InputsHash != off.InputsHash) || InputsHash(day, time.UTC, in, s) != on.InputsHash {
-			t.Errorf("ignore %v: result changed %v, hash on %s off %s", ignored, different, on.InputsHash, off.InputsHash)
-		}
+	off := Propose(day, time.UTC, in, s)
+	s.Conflicts.PreferClient = true
+	on := Propose(day, time.UTC, in, s)
+	if len(off.Conflicts) != 0 || !reflect.DeepEqual(on.Proposals, off.Proposals) || !reflect.DeepEqual(on.Conflicts, off.Conflicts) ||
+		on.InputsHash != off.InputsHash || InputsHash(day, time.UTC, in, s) != on.InputsHash {
+		t.Errorf("unchanged result must keep its hash: on %s off %s, conflicts %+v", on.InputsHash, off.InputsHash, off.Conflicts)
 	}
 }
 

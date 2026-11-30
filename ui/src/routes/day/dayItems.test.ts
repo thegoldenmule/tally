@@ -76,12 +76,13 @@ describe('conflictParties', () => {
 
 describe('conflictAgentsText', () => {
   it('names the agents of a multitasking conflict’s sessions', () => {
-    const codex = scenarios['codex-meeting'].day
-    const c = codex.conflicts.find((x) => x.kind === 'multitasking')!
-    expect(conflictKindText(c.kind, conflictAgentsText(c, codex))).toBe('Codex during a meeting')
-    const claude = scenarios['meeting-overlap'].day
+    // meeting_over_claude (the default) raises no card, so read one under claude_over_meeting.
+    const claude = scenarios['meeting-claude-over-meeting'].day
     const m = claude.conflicts.find((x) => x.kind === 'multitasking')!
     expect(conflictKindText(m.kind, conflictAgentsText(m, claude))).toBe('Claude during a meeting')
+    const codex = scenarios['codex-meeting'].day
+    const c = { session_ids: [...new Set(codex.lanes.agents.flatMap((l) => l.blocks.map((b) => b.session_id)))] }
+    expect(conflictKindText('multitasking', conflictAgentsText(c, codex))).toBe('Codex during a meeting')
     const both = { lanes: { ...codex.lanes, agents: [...codex.lanes.agents, ...claude.lanes.agents] } }
     expect(conflictAgentsText({ session_ids: [...c.session_ids, ...m.session_ids] }, both)).toBe('Claude and Codex')
     expect(conflictAgentsText({ session_ids: ['unknown'] }, codex)).toBe('Claude')

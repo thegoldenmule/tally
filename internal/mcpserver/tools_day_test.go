@@ -27,7 +27,7 @@ import (
 // The meeting-overlap day (America/Chicago, UTC−6 on 2026-11-02) in local
 // time: work hours 08:00–18:00; a user entry 13:00–14:00 (ACME-API DEV); a
 // break mark 12:00–12:45; suggestions 09:00–09:30 ACME-API, 09:30–10:00
-// INT-MTG STANDUP (a multitasking conflict with ACME-API), 10:15–11:00 and
+// INT-MTG STANDUP (the meeting wins without a card), 10:15–11:00 and
 // 14:00–14:30 ACME-API, 15:00–15:30 needing a project (a meeting_unmapped
 // conflict); gaps 08:00–09:00, 10:00–10:15, 11:00–12:00, 12:45–13:00,
 // 14:30–15:00 and 15:30–18:00.
@@ -39,6 +39,17 @@ func dayFixture(t *testing.T) (fixture, *mcp.ClientSession, *Server) {
 	f := serveScenario(t, loadScenario(t, "meeting-overlap"), nil)
 	s := f.server(composetest.Version)
 	return f, session(t, s), s
+}
+
+// multitaskingFixture serves meeting-overlap under claude_over_meeting, where
+// the standup prompt raises a multitasking card with the meeting and
+// ACME-API as candidates (meeting_over_claude raises none).
+func multitaskingFixture(t *testing.T) (fixture, *mcp.ClientSession) {
+	t.Helper()
+	sc := loadScenario(t, "meeting-overlap")
+	sc.Settings.MeetingPrecedence = model.ClaudeOverMeeting
+	f := serveScenario(t, sc, nil)
+	return f, session(t, f.server(composetest.Version))
 }
 
 // wrote calls a write tool that must succeed and checks that it appended
@@ -399,6 +410,7 @@ func TestDayTools(t *testing.T) {
 	})
 
 	t.Run("resolve_conflict", func(t *testing.T) {
+		f, cs := multitaskingFixture(t)
 		d := dayOf(t, cs)
 		mt := conflictOfKind(t, d, "multitasking")
 		// give to the meeting's candidate, named by project code only.
@@ -542,7 +554,7 @@ func TestDayTools(t *testing.T) {
 		e := d0.Entries[0]
 		p := d0.Suggestions[0]
 		mark := d0.GapMarks[0]
-		mt := conflictOfKind(t, d0, "multitasking")
+		mt := conflictOfKind(t, d0, "meeting_unmapped")
 		for tool, args := range map[string]map[string]any{
 			"accept_suggestions":  {"date": day, "suggestion_ids": []string{p.ID}},
 			"dismiss_suggestions": {"date": day, "suggestion_ids": []string{p.ID}},
