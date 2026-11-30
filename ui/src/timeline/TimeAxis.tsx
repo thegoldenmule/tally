@@ -1,6 +1,7 @@
 // The hour labels above the lanes, thinned to the axis width (axisLabels.ts).
 import { LogOutIcon } from 'lucide-react'
 import type { Instant, Interval } from '@/lib/intervals'
+import { cn } from '@/lib/utils'
 import { axisLabels } from './axisLabels'
 import { pct } from './geometry'
 
@@ -8,6 +9,8 @@ import { pct } from './geometry'
 export interface QuitMark {
   pct: number
   text: string
+  /** Still ahead (projected from now), not already reached. */
+  projected: boolean
 }
 
 /**
@@ -34,9 +37,13 @@ export function TimeAxis({ hours, view, tz, width, quit }: { hours: readonly Ins
       {quit && (
         <span
           data-testid="quitting-flag"
-          className="absolute bottom-0.5 z-10 flex -translate-x-1/2 items-center gap-0.5 rounded-sm bg-quit px-1 leading-4 font-medium whitespace-nowrap text-background"
+          className={cn(
+            'absolute bottom-0.5 z-10 flex items-center gap-0.5 rounded-sm bg-quit px-1 leading-4 font-medium whitespace-nowrap text-background',
+            // Centred on its line, but kept inside the axis at the day's ends.
+            quit.pct < 3 ? 'translate-x-0' : quit.pct > 97 ? '-translate-x-full' : '-translate-x-1/2',
+          )}
           style={{ left: `${quit.pct}%` }}
-          title={`Quitting time: 8 hours worked at ${quit.text}`}
+          title={`${quit.projected ? 'Projected quitting time' : 'Quitting time'}: 8 hours worked at ${quit.text}`}
         >
           <LogOutIcon className="size-2.5" />
           {quit.text}

@@ -220,7 +220,7 @@ const DEFAULT_IDLE = 10 * MINUTE
  * are already attention. A span's active time leaves the pauses out; an entry made from it covers
  * them.
  */
-function idleThreshold(day: DayModel): number {
+export function idleThreshold(day: DayModel): number {
   try {
     return day.settings?.idle_threshold ? parseDuration(day.settings.idle_threshold) : DEFAULT_IDLE
   } catch {
