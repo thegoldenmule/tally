@@ -469,7 +469,7 @@ The engine depends on `internal/intervals`, an interval-algebra package: union, 
    - `description`: from the template (§6.5).
 9. **Gaps.** Cells inside `work_hours` with no proposal, entry or gap mark become gap regions.
 10. **Conflicts:**
-    - `multitasking`: prompting during a meeting under `claude_over_meeting`, or contested cells under `conflict`.
+    - `multitasking`: prompting during a meeting under `claude_over_meeting` or `conflict`, or contested cells under `conflict`.
     - `overlap`: user entries overlapping each other.
     - `fragmented`: three or more keys competing inside one original grid cell, scored before client precedence splits proposal time.
     - `needs_project`.

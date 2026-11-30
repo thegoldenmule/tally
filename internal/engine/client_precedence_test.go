@@ -84,19 +84,24 @@ func TestClientPrecedenceSubtractsPinnedTimeFirst(t *testing.T) {
 func checkOrdinaryContest(t *testing.T, in model.Inputs, s model.Settings) {
 	t.Helper()
 	day := model.MustParseLocalDate("2026-11-03")
-	s.Conflicts.PreferClient = false
+	policies := []model.MeetingPrecedence{s.MeetingPrecedence}
 	if s.MeetingPrecedence == model.MeetingOverClaude {
-		// The default raises no card, so probe the contest where one is raised.
-		s.MeetingPrecedence = model.ClaudeOverMeeting
+		// The default raises no card, so also probe the contest where one is raised.
+		policies = append(policies, model.ClaudeOverMeeting)
 	}
-	base := Propose(day, time.UTC, in, s)
-	if !slices.ContainsFunc(base.Conflicts, func(c model.Conflict) bool { return c.Kind == model.ConflictMultitasking }) {
-		t.Fatal("fixture has no ordinary meeting conflict")
-	}
-	s.Conflicts.PreferClient = true
-	got, want := marshal(t, Propose(day, time.UTC, in, s)), marshal(t, base)
-	if !bytes.Equal(got, want) {
-		t.Fatal(firstDiff(got, want))
+	for _, policy := range policies {
+		s.MeetingPrecedence = policy
+		s.Conflicts.PreferClient = false
+		base := Propose(day, time.UTC, in, s)
+		card := slices.ContainsFunc(base.Conflicts, func(c model.Conflict) bool { return c.Kind == model.ConflictMultitasking })
+		if card != (policy != model.MeetingOverClaude) {
+			t.Fatalf("%s: multitasking card present = %v", policy, card)
+		}
+		s.Conflicts.PreferClient = true
+		got, want := marshal(t, Propose(day, time.UTC, in, s)), marshal(t, base)
+		if !bytes.Equal(got, want) {
+			t.Fatalf("%s: %s", policy, firstDiff(got, want))
+		}
 	}
 }
 
