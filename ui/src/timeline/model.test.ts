@@ -479,6 +479,8 @@ describe('spans in a project lane', () => {
     expect(lanes.map((l) => l.label)).toEqual([expect.stringMatching(/ · Acme Corp$/), expect.stringMatching(/ · Internal$/)])
     expect(ranges(lanes[0])).toEqual([['15:00', '15:20'], ['15:40', '16:00']])
     expect(ranges(lanes[1])).toEqual([['15:20', '15:40']])
+    // Neighbours in another row are not joined to.
+    expect(lanes.flatMap((l) => l.blocks.map((b) => b.joined))).toEqual(Array(3).fill({ before: false, after: false }))
   })
 
   it('keeps a turn’s conflict on the row whose client the engine gave its time, and counts only shown time', () => {

@@ -499,7 +499,15 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
       const split = rows.length > 1
       const rowId = n === 0 ? id : `${id}#${row.client.id || 'none'}`
       const rowName = split ? `${name} · ${row.client.name}` : name
-      const blocks = split ? row.spans.map((s) => ({ ...s, laneId: rowId, commits: s.commits?.map((c) => ({ ...c, laneId: rowId })) })) : row.spans
+      // A split row's spans join only their flush neighbours in the same row.
+      const blocks = split
+        ? row.spans.map((s, i, all) => ({
+            ...s,
+            laneId: rowId,
+            commits: s.commits?.map((c) => ({ ...c, laneId: rowId })),
+            joined: { before: i > 0 && all[i - 1].end === s.start, after: i + 1 < all.length && all[i + 1].start === s.end },
+          }))
+        : row.spans
       const rowTurns = split ? [...new Set(blocks.flatMap((s) => s.turns ?? []))] : turns
       const laneAgents = split ? agentsOf(rowTurns.flatMap((b) => b.agents ?? [])) : agentsOf(activity.map((b) => b.agent))
       lanes.push({
