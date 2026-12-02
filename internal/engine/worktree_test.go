@@ -112,7 +112,8 @@ func TestWorktreeIgnoreUsesRecordedRepo(t *testing.T) {
 		!dm.Proposals[0].Start.Equal(at("09:00:00")) || !dm.Proposals[0].End.Equal(at("10:00:00")) {
 		t.Fatalf("unignored checkout should retain its hour: %+v", dm.Proposals)
 	}
-	if len(dm.Lanes.Agents) != 1 || dm.Lanes.Agents[0].Key != "parent" || len(dm.Lanes.Agents[0].Blocks) != 2 {
+	// The home maps to no project, so the checkout's rule gives it its own lane.
+	if len(dm.Lanes.Agents) != 1 || dm.Lanes.Agents[0].Key != childID || len(dm.Lanes.Agents[0].Blocks) != 2 {
 		t.Fatalf("missing checkout turn or attention: %+v", dm.Lanes.Agents)
 	}
 	in.Repos[0].Ignored, in.Repos[1].Ignored = false, true
@@ -523,6 +524,106 @@ func TestCheckoutsOfOneRemoteShareALane(t *testing.T) {
 	dm = Propose(reviewDay, time.UTC, in, reviewSettings())
 	if len(dm.Lanes.Agents) != 1 || dm.Lanes.Agents[0].Key != model.RepoIDForRoot(feature) || dm.Lanes.Agents[0].RepoRoot != feature {
 		t.Fatalf("want the clone's activity in %s, got %+v", feature, dm.Lanes.Agents)
+	}
+}
+
+// A checkout folded into its home maps as the home does, so a lane is one project. A rule
+// that covers the home as well (a catch-all directory, say) does not split the checkout off;
+// only a rule for the checkout alone does, and then the checkout keeps its own lane.
+func TestFoldedCheckoutMapsAsItsHome(t *testing.T) {
+	const (
+		home  = "/Users/me/projects/oci/ai-training-fed"
+		clone = "/Users/me/projects/oci/automode-test"
+	)
+	homeID, cloneID := model.RepoIDForRoot(home), model.RepoIDForRoot(clone)
+	build := func(rules ...model.Rule) model.Inputs {
+		in := model.Inputs{Rules: rules, Repos: []model.Repo{
+			{ID: homeID, Root: home, RemoteURL: "git@github.com:oci/ai-training-fed.git", FirstSeen: at("08:00:00")},
+			{ID: cloneID, Root: clone, RemoteURL: "git@github.com:oci/ai-training-fed.git", FirstSeen: at("08:30:00")},
+		}}
+		for _, root := range []string{home, clone} {
+			in.Commits = append(in.Commits, model.Commit{RepoID: model.RepoIDForRoot(root), SHA: "shared", AuthorTime: at("09:20:00")})
+		}
+		in.Turns = []model.Turn{stopTurn("h", "p1", home, "09:00:00", "09:15:00"), stopTurn("c", "p2", clone, "09:30:00", "09:45:00")}
+		in.Interactions = promptsOf(in.Turns...)
+		return in
+	}
+	projects := func(l model.ActivityLane) []string {
+		var out []string
+		for _, b := range l.Blocks {
+			if !slices.Contains(out, b.Key.ProjectID) {
+				out = append(out, b.Key.ProjectID)
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	homeRule := rule("home", 105, model.MatchDir, home, "fed", "")
+	catchAll := rule("all", 10, model.MatchDir, "/Users/me", "internal", "")
+
+	dm := Propose(reviewDay, time.UTC, build(homeRule, catchAll), reviewSettings())
+	if len(dm.Lanes.Agents) != 1 || dm.Lanes.Agents[0].Key != homeID {
+		t.Fatalf("want the clone folded into its home, got %+v", dm.Lanes.Agents)
+	}
+	if got := projects(dm.Lanes.Agents[0]); !slices.Equal(got, []string{"fed"}) {
+		t.Fatalf("a catch-all rule split the folded clone off its home's project: %v", got)
+	}
+
+	// Tied catch-alls that cover the home as well do not leave the clone unmapped in the home's lane.
+	dm = Propose(reviewDay, time.UTC, build(homeRule, catchAll, rule("all2", 10, model.MatchDir, "/Users/me/projects", "other", "")), reviewSettings())
+	if len(dm.Lanes.Agents) != 1 || !slices.Equal(projects(dm.Lanes.Agents[0]), []string{"fed"}) {
+		t.Fatalf("tied catch-alls: %+v", dm.Lanes.Agents)
+	}
+	// An absolute file glob on the clone's folder singles the clone out, like a directory rule.
+	glob := build(homeRule, catchAll, rule("abs", 200, model.MatchPathGlob, clone+"/**", "other", ""))
+	glob.Turns[1].FilePaths = []string{clone + "/x.go"}
+	dm = Propose(reviewDay, time.UTC, glob, reviewSettings())
+	if len(dm.Lanes.Agents) != 2 {
+		t.Fatalf("absolute clone glob should split the clone off: %+v", dm.Lanes.Agents)
+	}
+	// A relative glob matches the same edit made in the home, so the clone maps as the home would.
+	glob = build(homeRule, catchAll, rule("rel", 200, model.MatchPathGlob, "docs/**", "docs", ""))
+	glob.Turns[1].FilePaths = []string{clone + "/docs/a.md"}
+	dm = Propose(reviewDay, time.UTC, glob, reviewSettings())
+	if len(dm.Lanes.Agents) != 1 || !slices.Equal(projects(dm.Lanes.Agents[0]), []string{"docs", "fed"}) {
+		t.Fatalf("relative glob: %+v", dm.Lanes.Agents)
+	}
+
+	// An absolute glob on the home's folder maps the clone's same edit as it maps the home's.
+	glob = build(homeRule, catchAll, rule("homeabs", 200, model.MatchPathGlob, home+"/docs/**", "docs", ""))
+	glob.Turns[1].FilePaths = []string{clone + "/docs/a.md"}
+	dm = Propose(reviewDay, time.UTC, glob, reviewSettings())
+	if len(dm.Lanes.Agents) != 1 || !slices.Equal(projects(dm.Lanes.Agents[0]), []string{"docs", "fed"}) {
+		t.Fatalf("absolute home glob: %+v", dm.Lanes.Agents)
+	}
+
+	// A rule for the clone alone that names the same project keeps it folded.
+	dm = Propose(reviewDay, time.UTC, build(homeRule, catchAll, rule("same", 50, model.MatchDir, clone, "fed", "")), reviewSettings())
+	if len(dm.Lanes.Agents) != 1 || !slices.Equal(projects(dm.Lanes.Agents[0]), []string{"fed"}) {
+		t.Fatalf("same-project checkout rule: %+v", dm.Lanes.Agents)
+	}
+
+	// A rule for the clone alone that names another project gives it its own lane.
+	dm = Propose(reviewDay, time.UTC, build(homeRule, catchAll, rule("other", 50, model.MatchDir, clone, "other", "")), reviewSettings())
+	lanes := map[string]model.ActivityLane{}
+	for _, l := range dm.Lanes.Agents {
+		lanes[l.Key] = l
+	}
+	if len(lanes) != 2 || !slices.Equal(projects(lanes[homeID]), []string{"fed"}) || !slices.Equal(projects(lanes[cloneID]), []string{"other"}) {
+		t.Fatalf("want a lane per project, got %+v", dm.Lanes.Agents)
+	}
+	if l := lanes[cloneID]; l.RepoRoot != clone || l.Blocks[0].CheckoutRoot != "" {
+		t.Fatalf("the clone's own lane should not read as folded: %+v", l)
+	}
+	var markers []string
+	for _, m := range dm.Lanes.Commits {
+		markers = append(markers, m.RepoID)
+	}
+	slices.Sort(markers)
+	want := []string{homeID, cloneID}
+	slices.Sort(want)
+	if !slices.Equal(markers, want) {
+		t.Errorf("each lane keeps its own commit marker: got %v, want %v", markers, want)
 	}
 }
 

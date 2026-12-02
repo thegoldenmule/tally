@@ -352,7 +352,8 @@ func (r *run) lanes(mergeTurns bool) model.Lanes {
 	foldedRepos := map[string]string{} // recorded checkout id → parent with activity today
 	lane := func(p *piece) *model.ActivityLane {
 		seg := p.seg
-		if parent := r.parents[seg]; parent != nil {
+		// A checkout a rule maps to another project keeps its own lane (see mapActivity).
+		if parent := r.parents[seg]; parent != nil && p.lane == laneOf(parent) {
 			if seg.RepoID != "" {
 				foldedRepos[seg.RepoID] = p.lane
 			}

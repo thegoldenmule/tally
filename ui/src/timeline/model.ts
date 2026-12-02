@@ -152,13 +152,14 @@ export interface AgentRow {
   intervals: ClientBand[]
 }
 
-function agentBands(turns: readonly TLBlock[], agent: Agent): ClientBand[] {
+/** An agent's turns as client bands, in the row's one client colour when it has one. */
+function agentBands(turns: readonly TLBlock[], agent: Agent, client?: ClientColour): ClientBand[] {
   return clientBands(turns.filter((b) => b.agents?.includes(agent))
-    .map((b) => ({ start: b.start, end: b.end, client: b.clients?.[0] ?? noClient })))
+    .map((b) => ({ start: b.start, end: b.end, client: client ?? b.clients?.[0] ?? noClient })))
 }
 
-function joinedAgentBands(span: TLBlock, agent: Agent, idle: number): ClientBand[] {
-  const bands = clipClientBands(agentBands(span.turns ?? [], agent), [span])
+function joinedAgentBands(span: TLBlock, agent: Agent, idle: number, client?: ClientColour): ClientBand[] {
+  const bands = clipClientBands(agentBands(span.turns ?? [], agent, client), [span])
   const joined: ClientBand[] = []
   for (const band of bands) {
     const prev = joined.at(-1)
@@ -173,13 +174,58 @@ function joinedAgentBands(span: TLBlock, agent: Agent, idle: number): ClientBand
 }
 
 /** The timeline joins short pauses within a span. The details popover counts raw turn time. */
-export function agentRowsFor(turns: readonly TLBlock[], timeline?: { spans: readonly TLBlock[]; idle: number }): AgentRow[] | undefined {
+export function agentRowsFor(turns: readonly TLBlock[], timeline?: { spans: readonly TLBlock[]; idle: number; client?: ClientColour }): AgentRow[] | undefined {
   const agents = agentsOf(turns.flatMap((b) => b.agents ?? []))
   if (agents.length < 2) return undefined
   return agents.map((agent) => ({
     agent,
-    intervals: timeline ? timeline.spans.flatMap((span) => joinedAgentBands(span, agent, timeline.idle)) : agentBands(turns, agent),
+    intervals: timeline ? timeline.spans.flatMap((span) => joinedAgentBands(span, agent, timeline.idle, timeline.client)) : agentBands(turns, agent),
   }))
+}
+
+/**
+ * A project row is one client's colour. The spans and attention of a folder whose time maps to
+ * several clients go to a row per client, the one with the most active time first. A span split
+ * between clients (split_even) is in each of their rows, in that row's colour; its copies after
+ * the first take the client into their id and leave its commits to the first.
+ */
+export function clientRows(spans: readonly TLBlock[], underlays: readonly ClientBand[]) {
+  type Row = { client: ClientColour; spans: TLBlock[]; underlays: ClientBand[]; time: Interval[]; active: number }
+  const rows = new Map<string, Row>()
+  const rowOf = (client: ClientColour) => {
+    let row = rows.get(client.id)
+    if (!row) rows.set(client.id, (row = { client, spans: [], underlays: [], time: [], active: 0 }))
+    return row
+  }
+  for (const span of spans) for (const client of span.clients?.length ? span.clients : [noClient]) {
+    const row = rowOf(client)
+    row.spans.push(span)
+    row.time.push(...(span.activeIntervals ?? [span]))
+  }
+  for (const band of underlays) for (const client of band.clients) {
+    const row = rowOf(client)
+    row.underlays.push(band)
+    row.time.push(band)
+  }
+  if (rows.size <= 1) {
+    const [row] = rows.values()
+    return [row ? { ...row, spans: [...spans], underlays: [...underlays] } : { client: noClient, spans: [...spans], underlays: [...underlays], time: [], active: 0 }]
+  }
+  for (const row of rows.values()) row.active = union(row.time).reduce((sum, x) => sum + duration(x), 0)
+  const ordered = [...rows.values()].sort((a, b) => b.active - a.active || a.client.name.localeCompare(b.client.name))
+  const seen = new Set<string>()
+  for (const row of ordered) {
+    const only = [row.client]
+    row.underlays = row.underlays.map((band) => ({ ...band, clients: only }))
+    row.spans = row.spans.map((span) => {
+      if (!seen.has(span.id)) {
+        seen.add(span.id)
+        return span.clients?.length === 1 ? span : { ...span, clients: only }
+      }
+      return { ...span, id: `${span.id}#${row.client.id || 'none'}`, clients: only, commits: [] }
+    })
+  }
+  return ordered
 }
 
 /** Catalog lookups used for labels. */
@@ -434,31 +480,49 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
       ...g.repoRoots,
     ].filter((p): p is string => !!p).map(normPath))
     if (path) checkoutPaths.delete(normPath(path))
-    const laneAgents = agentsOf(activity.map((b) => b.agent))
-    lanes.push({
-      id,
-      kind: 'project',
-      label: name,
-      a11yLabel: `${agentsText(laneAgents)} activity in ${name}`,
-      agents: laneAgents,
-      agentRows: agentRowsFor(turns, { spans, idle }),
-      info: {
-        kind: repoLane ? 'repo' : 'directory',
-        path,
-        remote: repo?.remote_url || undefined,
-        checkouts: [...checkoutPaths].sort().map((path) => ({
-          path, agentWorktree: isWorktree(path) || path.includes('/.codex/worktrees/'),
-        })),
-        branches: [...new Set(activity.flatMap((b) => b.branch?.trim() ? [b.branch] : []))].sort(),
-        activeMinutes: Math.round(union([...turns, ...attentionBands]).reduce((sum, interval) => sum + duration(interval), 0) / MINUTE),
-        sessions: new Set(activity.map((b) => b.session_id).filter(Boolean)).size,
-      },
-      chips: [],
-      // Attention the spans do not already cover (they take in the pauses it bridged), as one band
-      // per stretch, however many worktrees it came from.
-      underlays: clipClientBands(attentionBands, exposedAttention),
-      blocks: spans,
-    })
+    const info: ProjectLaneInfo = {
+      kind: repoLane ? 'repo' : 'directory',
+      path,
+      remote: repo?.remote_url || undefined,
+      checkouts: [...checkoutPaths].sort().map((path) => ({
+        path, agentWorktree: isWorktree(path) || path.includes('/.codex/worktrees/'),
+      })),
+      branches: [...new Set(activity.flatMap((b) => b.branch?.trim() ? [b.branch] : []))].sort(),
+      activeMinutes: Math.round(union([...turns, ...attentionBands]).reduce((sum, interval) => sum + duration(interval), 0) / MINUTE),
+      sessions: new Set(activity.map((b) => b.session_id).filter(Boolean)).size,
+    }
+    // Attention the spans do not already cover (they take in the pauses it bridged), as one band
+    // per stretch, however many worktrees it came from.
+    const underlays = clipClientBands(attentionBands, exposedAttention)
+    const rows = clientRows(spans, underlays)
+    for (const [n, row] of rows.entries()) {
+      const split = rows.length > 1
+      const rowId = n === 0 ? id : `${id}#${row.client.id || 'none'}`
+      const rowName = split ? `${name} · ${row.client.name}` : name
+      // A split row's spans join only their flush neighbours in the same row.
+      const blocks = split
+        ? row.spans.map((s, i, all) => ({
+            ...s,
+            laneId: rowId,
+            commits: s.commits?.map((c) => ({ ...c, laneId: rowId })),
+            joined: { before: i > 0 && all[i - 1].end === s.start, after: i + 1 < all.length && all[i + 1].start === s.end },
+          }))
+        : row.spans
+      const rowTurns = split ? [...new Set(blocks.flatMap((s) => s.turns ?? []))] : turns
+      const laneAgents = split ? agentsOf(rowTurns.flatMap((b) => b.agents ?? [])) : agentsOf(activity.map((b) => b.agent))
+      lanes.push({
+        id: rowId,
+        kind: 'project',
+        label: rowName,
+        a11yLabel: `${agentsText(laneAgents)} activity in ${rowName}`,
+        agents: laneAgents,
+        agentRows: agentRowsFor(rowTurns, { spans: blocks, idle, client: row.client }),
+        info: split ? { ...info, activeMinutes: Math.round(row.active / MINUTE) } : info,
+        chips: [],
+        underlays: row.underlays,
+        blocks,
+      })
+    }
   }
 
   // 3. Suggested

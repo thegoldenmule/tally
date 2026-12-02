@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -61,7 +62,9 @@ func TestScratchpadLanes(t *testing.T) {
 		{name: "scratch-only session resolves by slug to home", sessionRoot: scratchDir, wantRoot: home, catalog: true},
 		{name: "scratch clone with its own remote", sessionRoot: other, wantRoot: other, clone: true},
 		{name: "unknown owner keeps directory lane"},
-		{name: "recorded directory rule wins", sessionRoot: other, wantRoot: other, dirRule: true},
+		// A rule for the scratch folder alone that names another project keeps it out of the
+		// owner's lane: a lane is one project.
+		{name: "recorded directory rule wins", sessionRoot: other, dirRule: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			child := scratchTurn("child", "09:10:00", "09:20:00")
@@ -86,13 +89,17 @@ func TestScratchpadLanes(t *testing.T) {
 				wantLane, checkout, wantProject = model.RepoIDForRoot(tc.wantRoot), scratchDir, "owner-project"
 			}
 			if tc.dirRule {
-				in.Rules = []model.Rule{rule("owner", 200, model.MatchDir, tc.wantRoot, "owner-project", ""),
+				in.Rules = []model.Rule{rule("owner", 200, model.MatchDir, tc.sessionRoot, "owner-project", ""),
 					rule("scratch", 10, model.MatchDir, scratchDir, "scratch-project", "")}
 				wantProject = "scratch-project"
 			} else if tc.wantRoot != "" {
 				in.Rules = []model.Rule{rule("owner", 200, model.MatchRepo, wantLane, "owner-project", "")}
 			}
 			lanes := Propose(reviewDay, time.UTC, in, reviewSettings()).Lanes.Agents
+			// The owner's own turn has a lane too when the scratch folder keeps its own.
+			if tc.dirRule {
+				lanes = slices.DeleteFunc(lanes, func(l model.ActivityLane) bool { return l.Key == model.RepoIDForRoot(tc.sessionRoot) })
+			}
 			if len(lanes) != 1 || lanes[0].Key != wantLane || lanes[0].RepoRoot != tc.wantRoot {
 				t.Fatalf("want lane (%q, %q), got %+v", wantLane, tc.wantRoot, lanes)
 			}
