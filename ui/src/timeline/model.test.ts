@@ -456,6 +456,47 @@ describe('spans in a project lane', () => {
     for (const l of lanes) expect(l.underlays.every((u) => u.clients.length === 1)).toBe(true)
   })
 
+  it('keeps block ids unique when one prompt is cut into two clients’ rows', () => {
+    const api = { project_id: 'prj-acme-api', billable: true }
+    const internal = { project_id: 'prj-internal', billable: true }
+    const lanes = projectLanes(withLanes([dirLane(TREX, [
+      { ...turn(at('15:00'), at('15:10'), 's9', api), prompt_id: 'p1' },
+      { ...turn(at('15:10'), at('15:20'), 's9', internal), prompt_id: 'p1' },
+    ])], []))
+    expect(lanes).toHaveLength(2)
+    const ids = lanes.flatMap((l) => l.blocks.flatMap((b) => [b.id, ...(b.turns ?? []).map((x) => x.id)]))
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+
+  it('leaves out of a client’s row the time the engine gave another client in the folder', () => {
+    const api = { project_id: 'prj-acme-api', billable: true }
+    const internal = { project_id: 'prj-internal', billable: true }
+    const lanes = projectLanes(withLanes([dirLane(TREX, [
+      turn(at('15:00'), at('16:00'), 's1', api), att(at('15:00'), at('15:20'), 's1', api), att(at('15:40'), at('16:00'), 's1', api),
+      turn(at('15:20'), at('15:40'), 's2', internal), att(at('15:20'), at('15:40'), 's2', internal),
+    ])], []))
+    const ranges = (l: (typeof lanes)[number]) => l.blocks.map((b) => [new Date(b.start).toISOString().slice(11, 16), new Date(b.end).toISOString().slice(11, 16)])
+    expect(lanes.map((l) => l.label)).toEqual([expect.stringMatching(/ · Acme Corp$/), expect.stringMatching(/ · Internal$/)])
+    expect(ranges(lanes[0])).toEqual([['15:00', '15:20'], ['15:40', '16:00']])
+    expect(ranges(lanes[1])).toEqual([['15:20', '15:40']])
+  })
+
+  it('shows time two clients share (split_even) in both rows, each in its own colour', () => {
+    const from = at('15:00')
+    const to = at('16:00')
+    const api = { project_id: 'prj-acme-api', billable: true }
+    const internal = { project_id: 'prj-internal', billable: true }
+    const lanes = projectLanes(withLanes([dirLane(TREX, [
+      turn(from, to, 's1', api), att(from, to, 's1', api, 0.5),
+      turn(from, to, 's2', internal), att(from, to, 's2', internal, 0.5),
+    ])], []))
+    expect(lanes.map((l) => [l.blocks.length, l.blocks[0].clients?.map((c) => c.name), l.blocks[0].key])).toEqual([
+      [1, ['Acme Corp'], undefined],
+      [1, ['Internal'], undefined],
+    ])
+    expect(lanes[0].blocks[0].label).toMatch(/split between/)
+  })
+
   it('splits where a turn changes folder or mapping at a cwd change, with unique turn ids', () => {
     const cut = (start: string, end: string, key: ProjectKey, branch: string) => ({ ...turn(at(start), at(end), 's9', key, branch) })
     const lane = laneOf(
@@ -834,8 +875,9 @@ describe('buildLanes agents (Claude and Codex)', () => {
       turn(at('15:07'), at('15:12'), 's2', key('prj-acme-api')),
       turn(at('15:14'), at('15:20'), 's3', key('prj-internal')),
     ])], []))
-    // Internal time is another client's: it gets its own row, not a stripe in Acme's.
-    expect(lanes.map((l) => l.label)).toEqual([expect.stringMatching(/ · Acme Corp$/), expect.stringMatching(/ · Internal$/)])
+    // The Internal turn falls in time the engine gave Acme (Codex's attention), so that time is
+    // Acme's and no empty Internal row is left beside it.
+    expect(lanes.map((l) => l.label)).toEqual([expect.stringMatching(/ · Acme Corp$/)])
     const [lane] = lanes
     expect(lane.blocks).toHaveLength(1)
     expect(lane.agentRows?.[0]).toMatchObject({ agent: 'claude', intervals: [
