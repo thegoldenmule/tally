@@ -425,21 +425,35 @@ describe('spans in a project lane', () => {
     expect(lane.blocks.map((b) => b.id)).toEqual([`span:${T1}`, `span:${T2}:after:${T1}`, `span:${T1}:after:${T2}`])
   })
 
-  it.each([
-    ['prj-acme-web', ['Acme Corp']],
-    ['prj-internal', ['Acme Corp', 'Internal']],
-  ] as const)('colours a shared span once per client when Acme API overlaps %s', (project, clients) => {
+  it('colours a shared span once when Acme API overlaps another Acme project', () => {
     const from = at('15:00')
     const to = at('15:30')
     const api = { project_id: 'prj-acme-api', billable: true }
-    const other = { project_id: project, billable: true }
+    const web = { project_id: 'prj-acme-web', billable: true }
     const lane = laneOf(
       [turn(from, to, 's1', api), att(from, to, 's1', api, 0.5)],
-      [{ ...turn(from, to, 's2', other), agent: 'codex' }, att(from, to, 's2', other, 0.5)],
+      [{ ...turn(from, to, 's2', web), agent: 'codex' }, att(from, to, 's2', web, 0.5)],
     )
     expect(lane.blocks).toHaveLength(1)
-    expect(lane.blocks[0].clients?.map((client) => client.name)).toEqual(clients)
-    expect(lane.agentRows?.map((row) => row.intervals[0].clients[0].name)).toEqual(['Acme Corp', clients.at(-1)])
+    expect(lane.blocks[0].clients?.map((client) => client.name)).toEqual(['Acme Corp'])
+    expect(lane.agentRows?.map((row) => row.intervals[0].clients[0].name)).toEqual(['Acme Corp', 'Acme Corp'])
+  })
+
+  it('gives each client its own row when Acme API overlaps prj-internal in one folder', () => {
+    const from = at('15:00')
+    const to = at('15:30')
+    const api = { project_id: 'prj-acme-api', billable: true }
+    const internal = { project_id: 'prj-internal', billable: true }
+    const lanes = projectLanes(withLanes([dirLane(TREX, [
+      turn(from, to, 's1', api), att(from, to, 's1', api, 0.5),
+      { ...turn(from, to, 's2', internal), agent: 'codex' }, att(from, to, 's2', internal, 0.5),
+    ])], []))
+    expect(lanes.map((l) => [l.label, [...new Set(l.blocks.flatMap((b) => b.clients!.map((c) => c.name)))]])).toEqual([
+      [expect.stringMatching(/ · Acme Corp$/), ['Acme Corp']],
+      [expect.stringMatching(/ · Internal$/), ['Internal']],
+    ])
+    expect(lanes.map((l) => l.id)).toEqual([`project:${TREX}`, expect.stringMatching(new RegExp(`^project:${TREX}#`))])
+    for (const l of lanes) expect(l.underlays.every((u) => u.clients.length === 1)).toBe(true)
   })
 
   it('splits where a turn changes folder or mapping at a cwd change, with unique turn ids', () => {
@@ -813,17 +827,19 @@ describe('buildLanes agents (Claude and Codex)', () => {
 
   it('joins by client colour when a second agent owns the whole span', () => {
     const key = (project_id: string) => ({ project_id, billable: true })
-    const owner = codex(at('15:00'), at('15:30'), 'c1')
-    const [lane] = projectLanes(withLanes([dirLane(TREX, [
+    const owner = { ...codex(at('15:00'), at('15:30'), 'c1'), key: key('prj-acme-api') }
+    const lanes = projectLanes(withLanes([dirLane(TREX, [
       owner, { ...owner, kind: 'attention' },
       turn(at('15:01'), at('15:05'), 's1', key('prj-acme-web')),
       turn(at('15:07'), at('15:12'), 's2', key('prj-acme-api')),
       turn(at('15:14'), at('15:20'), 's3', key('prj-internal')),
     ])], []))
+    // Internal time is another client's: it gets its own row, not a stripe in Acme's.
+    expect(lanes.map((l) => l.label)).toEqual([expect.stringMatching(/ · Acme Corp$/), expect.stringMatching(/ · Internal$/)])
+    const [lane] = lanes
     expect(lane.blocks).toHaveLength(1)
     expect(lane.agentRows?.[0]).toMatchObject({ agent: 'claude', intervals: [
       { ...interval('15:01', '15:12'), clients: [{ name: 'Acme Corp' }] },
-      { ...interval('15:14', '15:20'), clients: [{ name: 'Internal' }] },
     ] })
   })
 

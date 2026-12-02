@@ -358,7 +358,8 @@ describe('project lanes', () => {
     popoverSlot = standIn
     const lane = day.lanes.agents[0]
     const base = lane.blocks.find((b) => b.kind === 'turn')!
-    const other = { project_id: 'prj-other', billable: false }
+    // Another project of the same client: time two clients share would split the row instead.
+    const other = { project_id: 'prj-acme-web', billable: false }
     const at = { start: '2026-11-02T22:00:00Z', end: '2026-11-02T23:00:00Z' }
     const pair = (session: string, key = base.key) => [
       { ...base, ...at, session_id: session, prompt_id: session, key },
