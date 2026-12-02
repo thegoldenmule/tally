@@ -157,6 +157,31 @@ function agentBands(turns: readonly TLBlock[], agent: Agent): ClientBand[] {
     .map((b) => ({ start: b.start, end: b.end, client: b.clients?.[0] ?? noClient })))
 }
 
+/**
+ * Split a folder's agent lanes by the client their blocks map to: one entry per client, the
+ * client with the most turn time first. A folder with one client gives one entry, unchanged.
+ */
+export function clientRows(agents: ActivityLane[], clientFor: (k?: ProjectKey) => ClientColour): { client: ClientColour; agents: ActivityLane[] }[] {
+  const time = new Map<string, { client: ClientColour; ms: number }>()
+  for (const lane of agents) {
+    for (const b of lane.blocks) {
+      const client = clientFor(b.key)
+      const e = time.get(client.id) ?? { client, ms: 0 }
+      if (b.kind === 'turn') e.ms += t(b.end) - t(b.start)
+      time.set(client.id, e)
+    }
+  }
+  if (time.size <= 1) return [{ client: [...time.values()][0]?.client ?? noClient, agents }]
+  return [...time.values()]
+    .sort((a, b) => b.ms - a.ms || a.client.name.localeCompare(b.client.name))
+    .map(({ client }) => ({
+      client,
+      agents: agents
+        .map((lane) => ({ ...lane, blocks: lane.blocks.filter((b) => clientFor(b.key).id === client.id) }))
+        .filter((lane) => lane.blocks.length > 0),
+    }))
+}
+
 function joinedAgentBands(span: TLBlock, agent: Agent, idle: number): ClientBand[] {
   const bands = clipClientBands(agentBands(span.turns ?? [], agent), [span])
   const joined: ClientBand[] = []
@@ -352,113 +377,122 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
     if (root && !g.agents.some((l) => l.key === c.repo_id) && !g.repoRoots.includes(normPath(root))) g.repoRoots.push(normPath(root))
   }
   const labels = disambiguate(new Map([...groups].map(([k, g]) => [k, { name: g.name, root: g.root }])))
-  for (const [key, g] of groups) {
-    const id = `project:${key}`
-    const name = labels.get(key) ?? g.name
-    const turns: TLBlock[] = g.agents.flatMap((lane) => {
-      const worktree = lane.repo_root ?? dirOfKey(lane.key)
-      const where = worktree && isWorktree(worktree) ? `${name} (worktree ${baseName(worktree)})` : name
-      // A turn cut at a cwd change can leave two blocks of one prompt in a lane: the later ones
-      // take their start into the id.
-      const seen = new Set<string>()
-      return lane.blocks
-        .filter((b) => b.kind === 'turn')
-        .map((b, n) => {
-          const start = t(b.start)
-          const end = t(b.end)
-          const conflictIds = conflictsFor((c) => c.session_ids.includes(b.session_id) && overlaps(iv(c), { start, end }))
-          const agent = agentName(b.agent)
-          const label = [
-            `${agent} turn in ${b.checkout_root ?? where}${b.branch ? ` on ${b.branch}` : ''}`,
-            formatRange(start, end, tz),
-            b.capped ? 'capped at the unattended limit' : '',
-            `maps to ${keyLabel(b.key, cat)}`,
-            conflictText(conflictIds.length),
-          ]
-            .filter(Boolean)
-            .join(', ')
-          let tid = `turn:${lane.key}:${b.session_id}:${b.prompt_id ?? n}`
-          if (seen.has(tid)) tid += `@${b.start}`
-          seen.add(tid)
-          return {
-            id: tid,
-            laneId: id,
-            sourceKey: lane.key,
-            kind: 'turn' as const,
-            start,
-            end,
-            title: b.branch ?? name,
-            label,
-            hover: label,
-            roleDescription: `${agent} turn`,
-            agents: agentsOf([b.agent]),
-            key: b.key,
-            conflictIds,
-            variant: b.capped ? 'capped' : undefined,
-            ref: b,
-            clients: [clientFor(b.key)],
-          }
-        })
-    })
-    const activity = g.agents.flatMap((lane) => lane.blocks)
-    const attention = activity.filter((b) => b.kind === 'attention')
-    const commits: TLBlock[] = onePerSha(g.commits, day, repos).map((c) => {
-      const at = t(c.at)
-      return {
-        // Lane and sha only: which repo's copy survives the dedupe can change when the repo
-        // list arrives, and the id must not.
-        id: `commit:${id}:${c.sha}`,
-        laneId: id,
-        sourceKey: c.repo_id,
-        kind: 'commit' as const,
-        start: at,
-        end: at,
-        title: c.subject,
-        label: `Commit ${c.sha.slice(0, 7)} in ${name}: ${c.subject}, ${formatClock(at, tz)}`,
-        hover: `${c.sha.slice(0, 7)} ${c.subject}`,
-        roleDescription: 'commit',
-        conflictIds: [],
-        ref: c,
-      }
-    })
-    commits.sort(byStart)
-    const spans = spanBlocks(turns, attention, commits, { name, laneId: id, idle }, clientFor, day.conflicts, cat, tz)
-    const attentionBands = clientBands(attention.map((a) => ({ ...iv(a), client: clientFor(a.key) })))
-    const exposedAttention = subtract(attentionBands, spans).filter((u) => duration(u) >= MINUTE)
-    const repoLane = g.agents.find((lane) => dirOfKey(lane.key) === undefined)
-    const repo = repoLane && repos?.find((r) => r.id === repoLane.key)
-    const path = repoLane?.repo_root || repo?.root || g.root
-    const checkoutPaths = new Set([
-      ...g.agents.map(laneRoot),
-      ...activity.map((b) => b.checkout_root),
-      ...g.repoRoots,
-    ].filter((p): p is string => !!p).map(normPath))
-    if (path) checkoutPaths.delete(normPath(path))
-    const laneAgents = agentsOf(activity.map((b) => b.agent))
-    lanes.push({
-      id,
-      kind: 'project',
-      label: name,
-      a11yLabel: `${agentsText(laneAgents)} activity in ${name}`,
-      agents: laneAgents,
-      agentRows: agentRowsFor(turns, { spans, idle }),
-      info: {
-        kind: repoLane ? 'repo' : 'directory',
-        path,
-        remote: repo?.remote_url || undefined,
-        checkouts: [...checkoutPaths].sort().map((path) => ({
-          path, agentWorktree: isWorktree(path) || path.includes('/.codex/worktrees/'),
-        })),
-        branches: [...new Set(activity.flatMap((b) => b.branch?.trim() ? [b.branch] : []))].sort(),
-        activeMinutes: Math.round(union([...turns, ...attentionBands]).reduce((sum, interval) => sum + duration(interval), 0) / MINUTE),
-        sessions: new Set(activity.map((b) => b.session_id).filter(Boolean)).size,
-      },
-      chips: [],
-      // Attention the spans do not already cover (they take in the pauses it bridged), as one band
-      // per stretch, however many worktrees it came from.
-      underlays: clipClientBands(attentionBands, exposedAttention),
-      blocks: spans,
-    })
+  for (const [key, group] of groups) {
+    // A row is one client's colour. Activity in one folder that maps to several clients (a
+    // branch or file rule, say) gets a row per client, the one with the most time first; a
+    // commit goes to the first row with a span around it.
+    const rows = clientRows(group.agents, clientFor)
+    const placedCommits = new Set<string>()
+    for (const [n, row] of rows.entries()) {
+      const g = { ...group, agents: row.agents, commits: group.commits.filter((c) => !placedCommits.has(c.sha)) }
+      const id = n === 0 ? `project:${key}` : `project:${key}#${row.client.id || 'none'}`
+      const name = rows.length > 1 ? `${labels.get(key) ?? g.name} · ${row.client.name}` : (labels.get(key) ?? g.name)
+      const turns: TLBlock[] = g.agents.flatMap((lane) => {
+        const worktree = lane.repo_root ?? dirOfKey(lane.key)
+        const where = worktree && isWorktree(worktree) ? `${name} (worktree ${baseName(worktree)})` : name
+        // A turn cut at a cwd change can leave two blocks of one prompt in a lane: the later ones
+        // take their start into the id.
+        const seen = new Set<string>()
+        return lane.blocks
+          .filter((b) => b.kind === 'turn')
+          .map((b, n) => {
+            const start = t(b.start)
+            const end = t(b.end)
+            const conflictIds = conflictsFor((c) => c.session_ids.includes(b.session_id) && overlaps(iv(c), { start, end }))
+            const agent = agentName(b.agent)
+            const label = [
+              `${agent} turn in ${b.checkout_root ?? where}${b.branch ? ` on ${b.branch}` : ''}`,
+              formatRange(start, end, tz),
+              b.capped ? 'capped at the unattended limit' : '',
+              `maps to ${keyLabel(b.key, cat)}`,
+              conflictText(conflictIds.length),
+            ]
+              .filter(Boolean)
+              .join(', ')
+            let tid = `turn:${lane.key}:${b.session_id}:${b.prompt_id ?? n}`
+            if (seen.has(tid)) tid += `@${b.start}`
+            seen.add(tid)
+            return {
+              id: tid,
+              laneId: id,
+              sourceKey: lane.key,
+              kind: 'turn' as const,
+              start,
+              end,
+              title: b.branch ?? name,
+              label,
+              hover: label,
+              roleDescription: `${agent} turn`,
+              agents: agentsOf([b.agent]),
+              key: b.key,
+              conflictIds,
+              variant: b.capped ? 'capped' : undefined,
+              ref: b,
+              clients: [clientFor(b.key)],
+            }
+          })
+      })
+      const activity = g.agents.flatMap((lane) => lane.blocks)
+      const attention = activity.filter((b) => b.kind === 'attention')
+      const commits: TLBlock[] = onePerSha(g.commits, day, repos).map((c) => {
+        const at = t(c.at)
+        return {
+          // Lane and sha only: which repo's copy survives the dedupe can change when the repo
+          // list arrives, and the id must not.
+          id: `commit:${id}:${c.sha}`,
+          laneId: id,
+          sourceKey: c.repo_id,
+          kind: 'commit' as const,
+          start: at,
+          end: at,
+          title: c.subject,
+          label: `Commit ${c.sha.slice(0, 7)} in ${name}: ${c.subject}, ${formatClock(at, tz)}`,
+          hover: `${c.sha.slice(0, 7)} ${c.subject}`,
+          roleDescription: 'commit',
+          conflictIds: [],
+          ref: c,
+        }
+      })
+      commits.sort(byStart)
+      const spans = spanBlocks(turns, attention, commits, { name, laneId: id, idle }, clientFor, day.conflicts, cat, tz)
+      const attentionBands = clientBands(attention.map((a) => ({ ...iv(a), client: clientFor(a.key) })))
+      const exposedAttention = subtract(attentionBands, spans).filter((u) => duration(u) >= MINUTE)
+      const repoLane = g.agents.find((lane) => dirOfKey(lane.key) === undefined)
+      const repo = repoLane && repos?.find((r) => r.id === repoLane.key)
+      const path = repoLane?.repo_root || repo?.root || g.root
+      const checkoutPaths = new Set([
+        ...g.agents.map(laneRoot),
+        ...activity.map((b) => b.checkout_root),
+        ...g.repoRoots,
+      ].filter((p): p is string => !!p).map(normPath))
+      if (path) checkoutPaths.delete(normPath(path))
+      const laneAgents = agentsOf(activity.map((b) => b.agent))
+      lanes.push({
+        id,
+        kind: 'project',
+        label: name,
+        a11yLabel: `${agentsText(laneAgents)} activity in ${name}`,
+        agents: laneAgents,
+        agentRows: agentRowsFor(turns, { spans, idle }),
+        info: {
+          kind: repoLane ? 'repo' : 'directory',
+          path,
+          remote: repo?.remote_url || undefined,
+          checkouts: [...checkoutPaths].sort().map((path) => ({
+            path, agentWorktree: isWorktree(path) || path.includes('/.codex/worktrees/'),
+          })),
+          branches: [...new Set(activity.flatMap((b) => b.branch?.trim() ? [b.branch] : []))].sort(),
+          activeMinutes: Math.round(union([...turns, ...attentionBands]).reduce((sum, interval) => sum + duration(interval), 0) / MINUTE),
+          sessions: new Set(activity.map((b) => b.session_id).filter(Boolean)).size,
+        },
+        chips: [],
+        // Attention the spans do not already cover (they take in the pauses it bridged), as one band
+        // per stretch, however many worktrees it came from.
+        underlays: clipClientBands(attentionBands, exposedAttention),
+        blocks: spans,
+      })
+      for (const span of spans) for (const c of span.commits ?? []) placedCommits.add((c.ref as CommitMarker).sha)
+    }
   }
 
   // 3. Suggested
