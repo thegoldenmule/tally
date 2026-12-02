@@ -5,6 +5,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/thegoldenmule/tally/internal/model"
@@ -232,6 +233,22 @@ func (r *run) ruleKey(rule *model.Rule) model.ProjectKey {
 
 func (r *run) hasTask(id string) bool { _, ok := r.tasks[id]; return ok }
 
+// rebase moves the paths at or below from to the same place below to; others stay as they are.
+func rebase(paths []string, from, to string) []string {
+	from, to = cleanSlash(from), cleanSlash(to)
+	if from == "" || to == "" {
+		return paths
+	}
+	out := make([]string, len(paths))
+	for i, p := range paths {
+		out[i] = p
+		if c := cleanSlash(p); atOrBelow(c, from) {
+			out[i] = to + c[len(from):]
+		}
+	}
+	return out
+}
+
 // ruleMatches reports whether the enabled rule with this id matches s.
 func (r *run) ruleMatches(id string, s *subject) bool {
 	for i := range r.rules {
@@ -256,16 +273,24 @@ func (r *run) mapActivity(t *model.Turn, seg *model.TurnSegment) *mapping {
 	}
 	sub := subject{repoID: seg.RepoID, repoRoot: seg.RepoRoot, cwd: seg.Cwd, branch: seg.Branch, paths: t.FilePaths}
 	m := r.evaluate(&sub)
-	if target != seg && len(m.tie) == 0 {
+	if target != seg {
 		// A checkout folded into its home is the same project as the home, so it maps as
-		// the home does. Only a rule that singles out this checkout (one the home does not
-		// match) keeps its own mapping, and when that names another project the checkout
-		// keeps its own lane: a lane never mixes projects because of a fold.
+		// the home does. Only rules that single out this checkout (that would not match the
+		// same turn made in the home) keep its own mapping, and when that is another project,
+		// or a tie, the checkout keeps its own lane: a fold never mixes projects in a lane.
 		home := subject{repoID: target.RepoID, repoRoot: parentRoot, cwd: parentCwd, branch: seg.Branch, paths: t.FilePaths, checkout: seg}
-		switch {
-		case m.ruleID == "" || r.ruleMatches(m.ruleID, &home):
+		there := home
+		there.checkout, there.paths = nil, rebase(t.FilePaths, cmp.Or(seg.RepoRoot, seg.Cwd), cmp.Or(parentRoot, parentCwd))
+		won := make([]string, 0, 1+len(m.tie))
+		if m.ruleID != "" {
+			won = append(won, m.ruleID)
+		}
+		for _, rule := range m.tie {
+			won = append(won, rule.ID)
+		}
+		if !slices.ContainsFunc(won, func(id string) bool { return !r.ruleMatches(id, &there) }) {
 			m = r.evaluate(&home)
-		case r.evaluate(&home).key.ProjectID != m.key.ProjectID:
+		} else if r.evaluate(&there).key.ProjectID != m.key.ProjectID {
 			target = seg
 		}
 	}

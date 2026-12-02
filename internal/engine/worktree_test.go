@@ -569,6 +569,26 @@ func TestFoldedCheckoutMapsAsItsHome(t *testing.T) {
 		t.Fatalf("a catch-all rule split the folded clone off its home's project: %v", got)
 	}
 
+	// Tied catch-alls that cover the home as well do not leave the clone unmapped in the home's lane.
+	dm = Propose(reviewDay, time.UTC, build(homeRule, catchAll, rule("all2", 10, model.MatchDir, "/Users/me/projects", "other", "")), reviewSettings())
+	if len(dm.Lanes.Agents) != 1 || !slices.Equal(projects(dm.Lanes.Agents[0]), []string{"ml"}) {
+		t.Fatalf("tied catch-alls: %+v", dm.Lanes.Agents)
+	}
+	// An absolute file glob on the clone's folder singles the clone out, like a directory rule.
+	glob := build(homeRule, catchAll, rule("abs", 200, model.MatchPathGlob, clone+"/**", "other", ""))
+	glob.Turns[1].FilePaths = []string{clone + "/x.go"}
+	dm = Propose(reviewDay, time.UTC, glob, reviewSettings())
+	if len(dm.Lanes.Agents) != 2 {
+		t.Fatalf("absolute clone glob should split the clone off: %+v", dm.Lanes.Agents)
+	}
+	// A relative glob matches the same edit made in the home, so the clone maps as the home would.
+	glob = build(homeRule, catchAll, rule("rel", 200, model.MatchPathGlob, "docs/**", "docs", ""))
+	glob.Turns[1].FilePaths = []string{clone + "/docs/a.md"}
+	dm = Propose(reviewDay, time.UTC, glob, reviewSettings())
+	if len(dm.Lanes.Agents) != 1 || !slices.Equal(projects(dm.Lanes.Agents[0]), []string{"docs", "ml"}) {
+		t.Fatalf("relative glob: %+v", dm.Lanes.Agents)
+	}
+
 	// A rule for the clone alone that names the same project keeps it folded.
 	dm = Propose(reviewDay, time.UTC, build(homeRule, catchAll, rule("same", 50, model.MatchDir, clone, "ml", "")), reviewSettings())
 	if len(dm.Lanes.Agents) != 1 || !slices.Equal(projects(dm.Lanes.Agents[0]), []string{"ml"}) {
