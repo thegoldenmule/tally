@@ -281,7 +281,7 @@ func (r *run) mapActivity(t *model.Turn, seg *model.TurnSegment) *mapping {
 		// The same turn made in the home: its paths moved there. Mapping it keeps the checkout's
 		// root too, for file globs relative to it; deciding whether a rule singles the checkout out
 		// does not.
-		moved := rebase(t.FilePaths, cmp.Or(seg.RepoRoot, seg.Cwd), cmp.Or(parentRoot, parentCwd))
+		moved := rebase(t.FilePaths, seg.RepoRoot, cmp.Or(parentRoot, parentCwd)) // repo checkouts only, not scratch folders
 		home := subject{repoID: target.RepoID, repoRoot: parentRoot, cwd: parentCwd, branch: seg.Branch, paths: moved, checkout: seg}
 		there := home
 		there.checkout = nil
