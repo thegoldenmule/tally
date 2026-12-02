@@ -278,9 +278,13 @@ func (r *run) mapActivity(t *model.Turn, seg *model.TurnSegment) *mapping {
 		// the home does. Only rules that single out this checkout (that would not match the
 		// same turn made in the home) keep its own mapping, and when that is another project,
 		// or a tie, the checkout keeps its own lane: a fold never mixes projects in a lane.
-		home := subject{repoID: target.RepoID, repoRoot: parentRoot, cwd: parentCwd, branch: seg.Branch, paths: t.FilePaths, checkout: seg}
+		// The same turn made in the home: its paths moved there. Mapping it keeps the checkout's
+		// root too, for file globs relative to it; deciding whether a rule singles the checkout out
+		// does not.
+		moved := rebase(t.FilePaths, cmp.Or(seg.RepoRoot, seg.Cwd), cmp.Or(parentRoot, parentCwd))
+		home := subject{repoID: target.RepoID, repoRoot: parentRoot, cwd: parentCwd, branch: seg.Branch, paths: moved, checkout: seg}
 		there := home
-		there.checkout, there.paths = nil, rebase(t.FilePaths, cmp.Or(seg.RepoRoot, seg.Cwd), cmp.Or(parentRoot, parentCwd))
+		there.checkout = nil
 		won := make([]string, 0, 1+len(m.tie))
 		if m.ruleID != "" {
 			won = append(won, m.ruleID)
