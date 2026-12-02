@@ -232,6 +232,16 @@ func (r *run) ruleKey(rule *model.Rule) model.ProjectKey {
 
 func (r *run) hasTask(id string) bool { _, ok := r.tasks[id]; return ok }
 
+// ruleMatches reports whether the enabled rule with this id matches s.
+func (r *run) ruleMatches(id string, s *subject) bool {
+	for i := range r.rules {
+		if r.rules[i].r.ID == id {
+			return r.rules[i].matches(s)
+		}
+	}
+	return false
+}
+
 // mapActivity returns the (cached) mapping of an activity piece.
 func (r *run) mapActivity(t *model.Turn, seg *model.TurnSegment) *mapping {
 	target := seg
@@ -246,10 +256,18 @@ func (r *run) mapActivity(t *model.Turn, seg *model.TurnSegment) *mapping {
 	}
 	sub := subject{repoID: seg.RepoID, repoRoot: seg.RepoRoot, cwd: seg.Cwd, branch: seg.Branch, paths: t.FilePaths}
 	m := r.evaluate(&sub)
-	if target != seg && m.ruleID == "" && len(m.tie) == 0 {
-		sub.repoID, sub.repoRoot, sub.cwd = target.RepoID, parentRoot, parentCwd
-		sub.checkout = seg
-		m = r.evaluate(&sub)
+	if target != seg && len(m.tie) == 0 {
+		// A checkout folded into its home is the same project as the home, so it maps as
+		// the home does. Only a rule that singles out this checkout (one the home does not
+		// match) keeps its own mapping, and when that names another project the checkout
+		// keeps its own lane: a lane never mixes projects because of a fold.
+		home := subject{repoID: target.RepoID, repoRoot: parentRoot, cwd: parentCwd, branch: seg.Branch, paths: t.FilePaths, checkout: seg}
+		switch {
+		case m.ruleID == "" || r.ruleMatches(m.ruleID, &home):
+			m = r.evaluate(&home)
+		case r.evaluate(&home).key.ProjectID != m.key.ProjectID:
+			target = seg
+		}
 	}
 	m.lane = laneOf(target)
 	m.root = cleanSlash(target.RepoRoot)
