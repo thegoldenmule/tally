@@ -152,38 +152,14 @@ export interface AgentRow {
   intervals: ClientBand[]
 }
 
-function agentBands(turns: readonly TLBlock[], agent: Agent): ClientBand[] {
+/** An agent's turns as client bands, in the row's one client colour when it has one. */
+function agentBands(turns: readonly TLBlock[], agent: Agent, client?: ClientColour): ClientBand[] {
   return clientBands(turns.filter((b) => b.agents?.includes(agent))
-    .map((b) => ({ start: b.start, end: b.end, client: b.clients?.[0] ?? noClient })))
+    .map((b) => ({ start: b.start, end: b.end, client: client ?? b.clients?.[0] ?? noClient })))
 }
 
-/**
- * Split a folder's agent lanes by the client their blocks map to: one entry per client, the
- * client with the most turn time first. A folder with one client gives one entry, unchanged.
- */
-export function clientRows(agents: ActivityLane[], clientFor: (k?: ProjectKey) => ClientColour): { client: ClientColour; agents: ActivityLane[] }[] {
-  const time = new Map<string, { client: ClientColour; ms: number }>()
-  for (const lane of agents) {
-    for (const b of lane.blocks) {
-      const client = clientFor(b.key)
-      const e = time.get(client.id) ?? { client, ms: 0 }
-      if (b.kind === 'turn') e.ms += t(b.end) - t(b.start)
-      time.set(client.id, e)
-    }
-  }
-  if (time.size <= 1) return [{ client: [...time.values()][0]?.client ?? noClient, agents }]
-  return [...time.values()]
-    .sort((a, b) => b.ms - a.ms || a.client.name.localeCompare(b.client.name))
-    .map(({ client }) => ({
-      client,
-      agents: agents
-        .map((lane) => ({ ...lane, blocks: lane.blocks.filter((b) => clientFor(b.key).id === client.id) }))
-        .filter((lane) => lane.blocks.length > 0),
-    }))
-}
-
-function joinedAgentBands(span: TLBlock, agent: Agent, idle: number): ClientBand[] {
-  const bands = clipClientBands(agentBands(span.turns ?? [], agent), [span])
+function joinedAgentBands(span: TLBlock, agent: Agent, idle: number, client?: ClientColour): ClientBand[] {
+  const bands = clipClientBands(agentBands(span.turns ?? [], agent, client), [span])
   const joined: ClientBand[] = []
   for (const band of bands) {
     const prev = joined.at(-1)
@@ -198,13 +174,58 @@ function joinedAgentBands(span: TLBlock, agent: Agent, idle: number): ClientBand
 }
 
 /** The timeline joins short pauses within a span. The details popover counts raw turn time. */
-export function agentRowsFor(turns: readonly TLBlock[], timeline?: { spans: readonly TLBlock[]; idle: number }): AgentRow[] | undefined {
+export function agentRowsFor(turns: readonly TLBlock[], timeline?: { spans: readonly TLBlock[]; idle: number; client?: ClientColour }): AgentRow[] | undefined {
   const agents = agentsOf(turns.flatMap((b) => b.agents ?? []))
   if (agents.length < 2) return undefined
   return agents.map((agent) => ({
     agent,
-    intervals: timeline ? timeline.spans.flatMap((span) => joinedAgentBands(span, agent, timeline.idle)) : agentBands(turns, agent),
+    intervals: timeline ? timeline.spans.flatMap((span) => joinedAgentBands(span, agent, timeline.idle, timeline.client)) : agentBands(turns, agent),
   }))
+}
+
+/**
+ * A project row is one client's colour. The spans and attention of a folder whose time maps to
+ * several clients go to a row per client, the one with the most active time first. A span split
+ * between clients (split_even) is in each of their rows, in that row's colour; its copies after
+ * the first take the client into their id and leave its commits to the first.
+ */
+export function clientRows(spans: readonly TLBlock[], underlays: readonly ClientBand[]) {
+  type Row = { client: ClientColour; spans: TLBlock[]; underlays: ClientBand[]; time: Interval[]; active: number }
+  const rows = new Map<string, Row>()
+  const rowOf = (client: ClientColour) => {
+    let row = rows.get(client.id)
+    if (!row) rows.set(client.id, (row = { client, spans: [], underlays: [], time: [], active: 0 }))
+    return row
+  }
+  for (const span of spans) for (const client of span.clients?.length ? span.clients : [noClient]) {
+    const row = rowOf(client)
+    row.spans.push(span)
+    row.time.push(...(span.activeIntervals ?? [span]))
+  }
+  for (const band of underlays) for (const client of band.clients) {
+    const row = rowOf(client)
+    row.underlays.push(band)
+    row.time.push(band)
+  }
+  if (rows.size <= 1) {
+    const [row] = rows.values()
+    return [row ? { ...row, spans: [...spans], underlays: [...underlays] } : { client: noClient, spans: [...spans], underlays: [...underlays], time: [], active: 0 }]
+  }
+  for (const row of rows.values()) row.active = union(row.time).reduce((sum, x) => sum + duration(x), 0)
+  const ordered = [...rows.values()].sort((a, b) => b.active - a.active || a.client.name.localeCompare(b.client.name))
+  const seen = new Set<string>()
+  for (const row of ordered) {
+    const only = [row.client]
+    row.underlays = row.underlays.map((band) => ({ ...band, clients: only }))
+    row.spans = row.spans.map((span) => {
+      if (!seen.has(span.id)) {
+        seen.add(span.id)
+        return span.clients?.length === 1 ? span : { ...span, clients: only }
+      }
+      return { ...span, id: `${span.id}#${row.client.id || 'none'}`, clients: only, commits: [] }
+    })
+  }
+  return ordered
 }
 
 /** Catalog lookups used for labels. */
@@ -377,147 +398,122 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
     if (root && !g.agents.some((l) => l.key === c.repo_id) && !g.repoRoots.includes(normPath(root))) g.repoRoots.push(normPath(root))
   }
   const labels = disambiguate(new Map([...groups].map(([k, g]) => [k, { name: g.name, root: g.root }])))
-  for (const [key, group] of groups) {
-    // A row is one client's colour. Activity in one folder that maps to several clients (a
-    // branch or file rule, say) gets a row per client, the one with the most time first; a
-    // commit goes to the first row with a span around it.
-    const rows = clientRows(group.agents, clientFor)
-    // Turn ids come from the engine's lanes, before the split, so they stay unique across rows. A
-    // turn cut at a cwd change can leave two blocks of one prompt in a lane: the later ones take
-    // their start into the id.
-    const turnIds = new Map<ActivityBlock, string>()
-    for (const lane of group.agents) {
+  for (const [key, g] of groups) {
+    const id = `project:${key}`
+    const name = labels.get(key) ?? g.name
+    const turns: TLBlock[] = g.agents.flatMap((lane) => {
+      const worktree = lane.repo_root ?? dirOfKey(lane.key)
+      const where = worktree && isWorktree(worktree) ? `${name} (worktree ${baseName(worktree)})` : name
+      // A turn cut at a cwd change can leave two blocks of one prompt in a lane: the later ones
+      // take their start into the id.
       const seen = new Set<string>()
-      lane.blocks.filter((b) => b.kind === 'turn').forEach((b, n) => {
-        let tid = `turn:${lane.key}:${b.session_id}:${b.prompt_id ?? n}`
-        if (seen.has(tid)) tid += `@${b.start}`
-        seen.add(tid)
-        turnIds.set(b, tid)
-      })
+      return lane.blocks
+        .filter((b) => b.kind === 'turn')
+        .map((b, n) => {
+          const start = t(b.start)
+          const end = t(b.end)
+          const conflictIds = conflictsFor((c) => c.session_ids.includes(b.session_id) && overlaps(iv(c), { start, end }))
+          const agent = agentName(b.agent)
+          const label = [
+            `${agent} turn in ${b.checkout_root ?? where}${b.branch ? ` on ${b.branch}` : ''}`,
+            formatRange(start, end, tz),
+            b.capped ? 'capped at the unattended limit' : '',
+            `maps to ${keyLabel(b.key, cat)}`,
+            conflictText(conflictIds.length),
+          ]
+            .filter(Boolean)
+            .join(', ')
+          let tid = `turn:${lane.key}:${b.session_id}:${b.prompt_id ?? n}`
+          if (seen.has(tid)) tid += `@${b.start}`
+          seen.add(tid)
+          return {
+            id: tid,
+            laneId: id,
+            sourceKey: lane.key,
+            kind: 'turn' as const,
+            start,
+            end,
+            title: b.branch ?? name,
+            label,
+            hover: label,
+            roleDescription: `${agent} turn`,
+            agents: agentsOf([b.agent]),
+            key: b.key,
+            conflictIds,
+            variant: b.capped ? 'capped' : undefined,
+            ref: b,
+            clients: [clientFor(b.key)],
+          }
+        })
+    })
+    const activity = g.agents.flatMap((lane) => lane.blocks)
+    const attention = activity.filter((b) => b.kind === 'attention')
+    const commits: TLBlock[] = onePerSha(g.commits, day, repos).map((c) => {
+      const at = t(c.at)
+      return {
+        // Lane and sha only: which repo's copy survives the dedupe can change when the repo
+        // list arrives, and the id must not.
+        id: `commit:${id}:${c.sha}`,
+        laneId: id,
+        sourceKey: c.repo_id,
+        kind: 'commit' as const,
+        start: at,
+        end: at,
+        title: c.subject,
+        label: `Commit ${c.sha.slice(0, 7)} in ${name}: ${c.subject}, ${formatClock(at, tz)}`,
+        hover: `${c.sha.slice(0, 7)} ${c.subject}`,
+        roleDescription: 'commit',
+        conflictIds: [],
+        ref: c,
+      }
+    })
+    commits.sort(byStart)
+    const spans = spanBlocks(turns, attention, commits, { name, laneId: id, idle }, clientFor, day.conflicts, cat, tz)
+    const attentionBands = clientBands(attention.map((a) => ({ ...iv(a), client: clientFor(a.key) })))
+    const exposedAttention = subtract(attentionBands, spans).filter((u) => duration(u) >= MINUTE)
+    const repoLane = g.agents.find((lane) => dirOfKey(lane.key) === undefined)
+    const repo = repoLane && repos?.find((r) => r.id === repoLane.key)
+    const path = repoLane?.repo_root || repo?.root || g.root
+    const checkoutPaths = new Set([
+      ...g.agents.map(laneRoot),
+      ...activity.map((b) => b.checkout_root),
+      ...g.repoRoots,
+    ].filter((p): p is string => !!p).map(normPath))
+    if (path) checkoutPaths.delete(normPath(path))
+    const info: ProjectLaneInfo = {
+      kind: repoLane ? 'repo' : 'directory',
+      path,
+      remote: repo?.remote_url || undefined,
+      checkouts: [...checkoutPaths].sort().map((path) => ({
+        path, agentWorktree: isWorktree(path) || path.includes('/.codex/worktrees/'),
+      })),
+      branches: [...new Set(activity.flatMap((b) => b.branch?.trim() ? [b.branch] : []))].sort(),
+      activeMinutes: Math.round(union([...turns, ...attentionBands]).reduce((sum, interval) => sum + duration(interval), 0) / MINUTE),
+      sessions: new Set(activity.map((b) => b.session_id).filter(Boolean)).size,
     }
-    // Every client's attention in the folder decides how a row's turns divide and join.
-    const folderAttention = group.agents.flatMap((lane) => lane.blocks.filter((b) => b.kind === 'attention'))
-    const placedCommits = new Set<string>()
+    // Attention the spans do not already cover (they take in the pauses it bridged), as one band
+    // per stretch, however many worktrees it came from.
+    const underlays = clipClientBands(attentionBands, exposedAttention)
+    const rows = clientRows(spans, underlays)
     for (const [n, row] of rows.entries()) {
-      const g = { ...group, agents: row.agents, commits: group.commits.filter((c) => !placedCommits.has(c.sha)) }
-      const id = n === 0 ? `project:${key}` : `project:${key}#${row.client.id || 'none'}`
-      const name = rows.length > 1 ? `${labels.get(key) ?? g.name} · ${row.client.name}` : (labels.get(key) ?? g.name)
-      const turns: TLBlock[] = g.agents.flatMap((lane) => {
-        const worktree = lane.repo_root ?? dirOfKey(lane.key)
-        const where = worktree && isWorktree(worktree) ? `${name} (worktree ${baseName(worktree)})` : name
-        return lane.blocks
-          .filter((b) => b.kind === 'turn')
-          .map((b) => {
-            const start = t(b.start)
-            const end = t(b.end)
-            const conflictIds = conflictsFor((c) => c.session_ids.includes(b.session_id) && overlaps(iv(c), { start, end }))
-            const agent = agentName(b.agent)
-            const label = [
-              `${agent} turn in ${b.checkout_root ?? where}${b.branch ? ` on ${b.branch}` : ''}`,
-              formatRange(start, end, tz),
-              b.capped ? 'capped at the unattended limit' : '',
-              `maps to ${keyLabel(b.key, cat)}`,
-              conflictText(conflictIds.length),
-            ]
-              .filter(Boolean)
-              .join(', ')
-            const tid = turnIds.get(b)!
-            return {
-              id: tid,
-              laneId: id,
-              sourceKey: lane.key,
-              kind: 'turn' as const,
-              start,
-              end,
-              title: b.branch ?? name,
-              label,
-              hover: label,
-              roleDescription: `${agent} turn`,
-              agents: agentsOf([b.agent]),
-              key: b.key,
-              conflictIds,
-              variant: b.capped ? 'capped' : undefined,
-              ref: b,
-              clients: [clientFor(b.key)],
-            }
-          })
-      })
-      const activity = g.agents.flatMap((lane) => lane.blocks)
-      const attention = activity.filter((b) => b.kind === 'attention')
-      const commits: TLBlock[] = onePerSha(g.commits, day, repos).map((c) => {
-        const at = t(c.at)
-        return {
-          // Lane and sha only: which repo's copy survives the dedupe can change when the repo
-          // list arrives, and the id must not.
-          id: `commit:${id}:${c.sha}`,
-          laneId: id,
-          sourceKey: c.repo_id,
-          kind: 'commit' as const,
-          start: at,
-          end: at,
-          title: c.subject,
-          label: `Commit ${c.sha.slice(0, 7)} in ${name}: ${c.subject}, ${formatClock(at, tz)}`,
-          hover: `${c.sha.slice(0, 7)} ${c.subject}`,
-          roleDescription: 'commit',
-          conflictIds: [],
-          ref: c,
-        }
-      })
-      commits.sort(byStart)
-      // A split row's spans also take the conflicts of other clients' turns in their time: those
-      // turns' own rows leave out the time the engine gave this client.
-      const others = rows.length > 1
-        ? group.agents.flatMap((lane) => lane.blocks).filter((b) => b.kind === 'turn' && clientFor(b.key).id !== row.client.id).map((b) => {
-            const span = { start: t(b.start), end: t(b.end) }
-            return { ...span, conflictIds: conflictsFor((c) => c.session_ids.includes(b.session_id) && overlaps(iv(c), span)) }
-          })
-        : undefined
-      const spanLane = { name, laneId: id, idle, client: rows.length > 1 ? row.client : undefined, others }
-      const spans = spanBlocks(turns, rows.length > 1 ? folderAttention : attention, commits, spanLane, clientFor, day.conflicts, cat, tz)
-      const attentionBands = clientBands(attention.map((a) => ({ ...iv(a), client: clientFor(a.key) })))
-      const exposedAttention = subtract(attentionBands, spans).filter((u) => duration(u) >= MINUTE)
-      const underlays = clipClientBands(attentionBands, exposedAttention)
-      // A client whose turns all fell in time the engine gave others has nothing to show here.
-      if (rows.length > 1 && spans.length === 0 && underlays.length === 0) continue
-      const repoLane = g.agents.find((lane) => dirOfKey(lane.key) === undefined)
-      const repo = repoLane && repos?.find((r) => r.id === repoLane.key)
-      const path = repoLane?.repo_root || repo?.root || g.root
-      const checkoutPaths = new Set([
-        ...g.agents.map(laneRoot),
-        ...activity.map((b) => b.checkout_root),
-        ...g.repoRoots,
-      ].filter((p): p is string => !!p).map(normPath))
-      if (path) checkoutPaths.delete(normPath(path))
-      const laneAgents = agentsOf(activity.map((b) => b.agent))
+      const split = rows.length > 1
+      const rowId = n === 0 ? id : `${id}#${row.client.id || 'none'}`
+      const rowName = split ? `${name} · ${row.client.name}` : name
+      const blocks = split ? row.spans.map((s) => ({ ...s, laneId: rowId, commits: s.commits?.map((c) => ({ ...c, laneId: rowId })) })) : row.spans
+      const rowTurns = split ? [...new Set(blocks.flatMap((s) => s.turns ?? []))] : turns
+      const laneAgents = split ? agentsOf(rowTurns.flatMap((b) => b.agents ?? [])) : agentsOf(activity.map((b) => b.agent))
       lanes.push({
-        id,
+        id: rowId,
         kind: 'project',
-        label: name,
-        a11yLabel: `${agentsText(laneAgents)} activity in ${name}`,
+        label: rowName,
+        a11yLabel: `${agentsText(laneAgents)} activity in ${rowName}`,
         agents: laneAgents,
-        agentRows: agentRowsFor(turns, { spans, idle }),
-        info: {
-          kind: repoLane ? 'repo' : 'directory',
-          path,
-          remote: repo?.remote_url || undefined,
-          checkouts: [...checkoutPaths].sort().map((path) => ({
-            path, agentWorktree: isWorktree(path) || path.includes('/.codex/worktrees/'),
-          })),
-          branches: [...new Set(activity.flatMap((b) => b.branch?.trim() ? [b.branch] : []))].sort(),
-          // A split row counts only the time its spans and attention show, not time given to others.
-          activeMinutes: Math.round(
-            union(rows.length > 1 ? [...spans.flatMap((s) => s.activeIntervals ?? []), ...underlays] : [...turns, ...attentionBands])
-              .reduce((sum, interval) => sum + duration(interval), 0) / MINUTE,
-          ),
-          sessions: new Set(activity.map((b) => b.session_id).filter(Boolean)).size,
-        },
+        agentRows: agentRowsFor(rowTurns, { spans: blocks, idle, client: row.client }),
+        info: split ? { ...info, activeMinutes: Math.round(row.active / MINUTE) } : info,
         chips: [],
-        // Attention the spans do not already cover (they take in the pauses it bridged), as one band
-        // per stretch, however many worktrees it came from.
-        underlays,
-        blocks: spans,
+        underlays: row.underlays,
+        blocks,
       })
-      for (const span of spans) for (const c of span.commits ?? []) placedCommits.add((c.ref as CommitMarker).sha)
     }
   }
 
@@ -663,10 +659,6 @@ interface SpanLane {
   laneId: string
   /** Pauses up to this long (ms) join: the `idle_threshold` setting ({@link idleThreshold}). */
   idle: number
-  /** The one client of a row split from a folder by client: only time that client has a share of. */
-  client?: ClientColour
-  /** In a split row, the folder's turns of other clients: their conflicts in this row's time. */
-  others?: { start: number; end: number; conflictIds: string[] }[]
 }
 
 /**
@@ -727,10 +719,7 @@ function spanBlocks(
     return a
   }
   const covers = (a: readonly Interval[], gap: Interval) => a.some((x) => x.start <= gap.start && x.end >= gap.end)
-  // A row of one client keeps only the pieces that client has a share of.
-  const merged = mergeSpans(turns, groupAt, att.flatMap((a) => [a.start, a.end]))
-  const ours = (group: string) => !lane.client || mapsOf(group).some((m) => clientFor(keys.get(m)).id === lane.client!.id)
-  const pieces = lane.client ? merged.filter((p) => ours(p.group)) : merged
+  const pieces = mergeSpans(turns, groupAt, att.flatMap((a) => [a.start, a.end]))
   const runs = joinSpans(pieces, (group, gap) => {
     const maps = mapsOf(group)
     // Counted by the engine for every mapping of the group: joins whatever its length.
@@ -771,12 +760,7 @@ function spanBlocks(
           s.items.flatMap((b) => {
             const part = { start: Math.max(b.start, s.start), end: Math.min(b.end, s.end) }
             return b.conflictIds.filter((c) => byId.has(c) && overlaps(iv(byId.get(c)!), part))
-          }).concat(
-            (lane.others ?? []).filter((o) => overlaps(o, s)).flatMap((o) => {
-              const part = { start: Math.max(o.start, s.start), end: Math.min(o.end, s.end) }
-              return o.conflictIds.filter((c) => byId.has(c) && overlaps(iv(byId.get(c)!), part))
-            }),
-          ),
+          }),
         ),
       ),
     ]
@@ -840,7 +824,7 @@ function spanBlocks(
       owners,
       commits: mine,
       maps: projectKeys,
-      clients: lane.client ? [lane.client] : [...new Set(projectKeys.map(clientFor))],
+      clients: [...new Set(projectKeys.map(clientFor))],
       active,
       activeIntervals: counted,
       joined: { before, after: r + 1 < runs.length && pieces[runs[r + 1][0]].start === end },
