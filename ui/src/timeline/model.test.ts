@@ -481,6 +481,22 @@ describe('spans in a project lane', () => {
     expect(ranges(lanes[1])).toEqual([['15:20', '15:40']])
   })
 
+  it('keeps a turn’s conflict on the row whose client the engine gave its time, and counts only shown time', () => {
+    const api = { project_id: 'prj-acme-api', billable: true }
+    const internal = { project_id: 'prj-internal', billable: true }
+    const day = withLanes([dirLane(TREX, [
+      turn(at('15:00'), at('16:00'), 's1', api), att(at('15:00'), at('15:10'), 's1', api),
+      turn(at('15:10'), at('16:00'), 's2', internal), att(at('15:10'), at('16:00'), 's2', internal),
+      { ...turn(at('15:00'), at('15:50'), 's3', api), agent: 'codex' },
+    ])], [])
+    const lanes = projectLanes({ ...day, conflicts: [conflict('k1', 's3', '15:20', '15:30')] })
+    expect(lanes.map((l) => [l.label, l.blocks.flatMap((b) => b.conflictIds)])).toEqual([
+      [expect.stringMatching(/ · Acme Corp$/), []],
+      [expect.stringMatching(/ · Internal$/), ['k1']],
+    ])
+    expect(lanes.map((l) => l.info?.activeMinutes)).toEqual([10, 50])
+  })
+
   it('shows time two clients share (split_even) in both rows, each in its own colour', () => {
     const from = at('15:00')
     const to = at('16:00')

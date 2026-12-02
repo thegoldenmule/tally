@@ -589,6 +589,14 @@ func TestFoldedCheckoutMapsAsItsHome(t *testing.T) {
 		t.Fatalf("relative glob: %+v", dm.Lanes.Agents)
 	}
 
+	// An absolute glob on the home's folder maps the clone's same edit as it maps the home's.
+	glob = build(homeRule, catchAll, rule("homeabs", 200, model.MatchPathGlob, home+"/docs/**", "docs", ""))
+	glob.Turns[1].FilePaths = []string{clone + "/docs/a.md"}
+	dm = Propose(reviewDay, time.UTC, glob, reviewSettings())
+	if len(dm.Lanes.Agents) != 1 || !slices.Equal(projects(dm.Lanes.Agents[0]), []string{"docs", "fed"}) {
+		t.Fatalf("absolute home glob: %+v", dm.Lanes.Agents)
+	}
+
 	// A rule for the clone alone that names the same project keeps it folded.
 	dm = Propose(reviewDay, time.UTC, build(homeRule, catchAll, rule("same", 50, model.MatchDir, clone, "fed", "")), reviewSettings())
 	if len(dm.Lanes.Agents) != 1 || !slices.Equal(projects(dm.Lanes.Agents[0]), []string{"fed"}) {

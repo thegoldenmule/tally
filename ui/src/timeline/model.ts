@@ -464,7 +464,15 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
         }
       })
       commits.sort(byStart)
-      const spanLane = { name, laneId: id, idle, client: rows.length > 1 ? row.client : undefined }
+      // A split row's spans also take the conflicts of other clients' turns in their time: those
+      // turns' own rows leave out the time the engine gave this client.
+      const others = rows.length > 1
+        ? group.agents.flatMap((lane) => lane.blocks).filter((b) => b.kind === 'turn' && clientFor(b.key).id !== row.client.id).map((b) => {
+            const span = { start: t(b.start), end: t(b.end) }
+            return { ...span, conflictIds: conflictsFor((c) => c.session_ids.includes(b.session_id) && overlaps(iv(c), span)) }
+          })
+        : undefined
+      const spanLane = { name, laneId: id, idle, client: rows.length > 1 ? row.client : undefined, others }
       const spans = spanBlocks(turns, rows.length > 1 ? folderAttention : attention, commits, spanLane, clientFor, day.conflicts, cat, tz)
       const attentionBands = clientBands(attention.map((a) => ({ ...iv(a), client: clientFor(a.key) })))
       const exposedAttention = subtract(attentionBands, spans).filter((u) => duration(u) >= MINUTE)
@@ -496,7 +504,11 @@ export function buildLanes(day: DayModel, entries: Entry[], cat: Catalog, hidden
             path, agentWorktree: isWorktree(path) || path.includes('/.codex/worktrees/'),
           })),
           branches: [...new Set(activity.flatMap((b) => b.branch?.trim() ? [b.branch] : []))].sort(),
-          activeMinutes: Math.round(union([...turns, ...attentionBands]).reduce((sum, interval) => sum + duration(interval), 0) / MINUTE),
+          // A split row counts only the time its spans and attention show, not time given to others.
+          activeMinutes: Math.round(
+            union(rows.length > 1 ? [...spans.flatMap((s) => s.activeIntervals ?? []), ...underlays] : [...turns, ...attentionBands])
+              .reduce((sum, interval) => sum + duration(interval), 0) / MINUTE,
+          ),
           sessions: new Set(activity.map((b) => b.session_id).filter(Boolean)).size,
         },
         chips: [],
@@ -653,6 +665,8 @@ interface SpanLane {
   idle: number
   /** The one client of a row split from a folder by client: only time that client has a share of. */
   client?: ClientColour
+  /** In a split row, the folder's turns of other clients: their conflicts in this row's time. */
+  others?: { start: number; end: number; conflictIds: string[] }[]
 }
 
 /**
@@ -757,7 +771,12 @@ function spanBlocks(
           s.items.flatMap((b) => {
             const part = { start: Math.max(b.start, s.start), end: Math.min(b.end, s.end) }
             return b.conflictIds.filter((c) => byId.has(c) && overlaps(iv(byId.get(c)!), part))
-          }),
+          }).concat(
+            (lane.others ?? []).filter((o) => overlaps(o, s)).flatMap((o) => {
+              const part = { start: Math.max(o.start, s.start), end: Math.min(o.end, s.end) }
+              return o.conflictIds.filter((c) => byId.has(c) && overlaps(iv(byId.get(c)!), part))
+            }),
+          ),
         ),
       ),
     ]
