@@ -99,7 +99,7 @@ func (r *run) inputsHash(changed bool) string {
 				ti := &r.turns[i]
 				if intervals.Overlaps(ti.segmentInterval(j, ti.own), r.bounds) ||
 					intervals.Overlaps(ti.segmentInterval(j, ti.engaged), r.bounds) {
-					w.str("folded-lane/v2", laneOf(parent)) // v2: rules retry with the owner's root and directory
+					w.str("folded-lane/v3", laneOf(parent)) // v3: a checkout maps as its home unless a rule singles it out
 				}
 			}
 		}
