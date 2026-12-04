@@ -4,7 +4,7 @@
   "start": "2026-11-03T06:00:00Z",
   "end": "2026-11-04T06:00:00Z",
   "engine_version": 2,
-  "inputs_hash": "a90491a31fa9c9066548e37bf6ae1e46",
+  "inputs_hash": "747dce39b2d5d9056ee724feb293c547",
   "status": "open",
   "ready_for_review": false,
   "work_hours": [
@@ -54,7 +54,7 @@
     ],
     "agents": [
       {
-        "key": "58eabe78a00ce179",
+        "key": "8942c3661a8cf14c",
         "label": "tern-pilot",
         "repo_root": "/Users/me/src/tern-pilot",
         "blocks": [
@@ -71,7 +71,7 @@
               "project_id": "prj-ini",
               "billable": true
             },
-            "rule_id": "01M3VNBWG0EW34F37978Y3G9FD"
+            "rule_id": "01M3VNBWG0XX1GKB9T23XTS2YF"
           },
           {
             "kind": "turn",
@@ -87,7 +87,7 @@
               "project_id": "prj-ini",
               "billable": true
             },
-            "rule_id": "01M3VNBWG0EW34F37978Y3G9FD"
+            "rule_id": "01M3VNBWG0XX1GKB9T23XTS2YF"
           }
         ]
       },
@@ -233,7 +233,7 @@
   },
   "proposals": [
     {
-      "id": "p-7bc0217fc9ec0a3aca3240ddc6eb8230",
+      "id": "p-71d81552764b21bd4e877352e61bd5bf",
       "start": "2026-11-03T15:00:00Z",
       "end": "2026-11-03T15:07:00Z",
       "key": {
@@ -254,7 +254,7 @@
       "conflict_ids": []
     },
     {
-      "id": "p-b16890adc86752a656a5331cabbc967b",
+      "id": "p-64ed857fdfb6261ae8892e4137f3c150",
       "start": "2026-11-03T15:07:00Z",
       "end": "2026-11-03T15:09:00Z",
       "key": {
@@ -271,11 +271,11 @@
           "label": "tern-pilot · main"
         }
       ],
-      "rule_id": "01M3VNBWG0EW34F37978Y3G9FD",
+      "rule_id": "01M3VNBWG0XX1GKB9T23XTS2YF",
       "conflict_ids": []
     },
     {
-      "id": "p-df50107d8b3308a1511776abdd82f774",
+      "id": "p-9531427ba1bd13149a0d28695ca1d17a",
       "start": "2026-11-03T15:09:00Z",
       "end": "2026-11-03T15:30:00Z",
       "key": {
@@ -296,7 +296,7 @@
       "conflict_ids": []
     },
     {
-      "id": "p-f55bab5552d5106d97c0bd9876fcbd41",
+      "id": "p-6d44417656e218b3bfbbb49a61f491db",
       "start": "2026-11-03T16:30:00Z",
       "end": "2026-11-03T17:00:00Z",
       "key": {

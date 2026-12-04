@@ -14,7 +14,7 @@
       "organizer": "lead@example.com",
       "attendee_count": 4,
       "meeting_url": "https://meet.example.com/lunch",
-      "hash": "a406c48359241abe8f030c2ce955f354"
+      "hash": "53910642b87a7eb9a7b17676ca05c359"
     },
     {
       "occurrence_key": "dsu@example.com/2026-11-03T16:30:00Z",
@@ -30,7 +30,7 @@
       "organizer": "lead@example.com",
       "attendee_count": 4,
       "meeting_url": "https://meet.example.com/dsu",
-      "hash": "8ee17b941ab87321d880488c31fd0a1c"
+      "hash": "00af967fe0ae86d5a39be080455fc93b"
     }
   ],
   "commits": [],
@@ -38,12 +38,12 @@
   "gap_marks": [],
   "rules": [
     {
-      "id": "01M3VNBWG0EW34F37978Y3G9FD",
+      "id": "01M3VNBWG0XX1GKB9T23XTS2YF",
       "priority": 100,
       "enabled": true,
       "match": {
         "kind": "repo",
-        "value": "58eabe78a00ce179"
+        "value": "8942c3661a8cf14c"
       },
       "then": {
         "project_id": "prj-ini"
