@@ -285,9 +285,8 @@ describe('conflicts drawer', () => {
     const getDay = db.getDay.bind(db)
     const spy = vi.spyOn(db, 'getDay').mockImplementation((date) => {
       const model = getDay(date)
-      const candidate = model.conflicts.find((c) => c.id === 'c-1')!.candidates[1]
-      candidate.candidate_id = 'cc-replacement'
-      candidate.label = 'Replacement branch'
+      const candidate = model.conflicts.find((c) => c.id === 'c-1')?.candidates[1]
+      if (candidate) Object.assign(candidate, { candidate_id: 'cc-replacement', label: 'Replacement branch' })
       return model
     })
     onTestFinished(() => spy.mockRestore())
@@ -299,14 +298,16 @@ describe('conflicts drawer', () => {
     const resolve = vi.spyOn(db, 'resolveConflict')
     onTestFinished(() => resolve.mockRestore())
     await userEvent.click(latest)
-    await vi.waitFor(() => expect(resolve).toHaveBeenCalledWith(D, 'c-1', { resolution: 'give', candidate_id: 'cc-replacement' }))
+    await vi.waitFor(() => expect(conflictItem('c-1')).toBeNull())
+    expect(resolve).toHaveBeenCalledWith(D, 'c-1', { resolution: 'give', candidate_id: 'cc-replacement' })
   })
 
   it('preserves drawer nodes, focus and enabled actions through repeated stream refetches', async () => {
     await loaded()
+    const give = drawer().getByRole('button', { name: 'Give 9:30–10:00 am to Internal meetings · Stand-ups' })
+    await expect.element(give).toBeEnabled()
     const list = drawer().element()
     const cards = Array.from(list.querySelectorAll('[data-testid="conflict-item"]'))
-    const give = drawer().getByRole('button', { name: 'Give 9:30–10:00 am to Internal meetings · Stand-ups' })
     const button = give.element() as HTMLButtonElement
     const panel = page.getByTestId('day-summary-panel').element()
     act(() => button.focus())
