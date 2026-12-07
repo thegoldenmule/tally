@@ -40,6 +40,8 @@ type ExportOutcome struct {
 	// Reused is true when one earlier export covers every requested approved
 	// day and its file still exists: nothing was written or appended.
 	Reused bool
+	// Content is the text of the artifact, for copying to the clipboard.
+	Content string
 }
 
 type priorExport struct {
@@ -152,8 +154,8 @@ func (s *Service) Export(ctx context.Context, from, to model.LocalDate, format s
 			same = same && p.artifact == first.artifact
 		}
 		path := filepath.Join(s.ExportDir, first.artifact)
-		if _, err := os.Stat(path); same && err == nil {
-			out.Reused, out.Artifact, out.EntryIDs = true, path, first.entryIDs
+		if data, err := os.ReadFile(path); same && err == nil {
+			out.Reused, out.Artifact, out.EntryIDs, out.Content = true, path, first.entryIDs, string(data)
 			return out, nil
 		}
 	}
@@ -165,6 +167,11 @@ func (s *Service) Export(ctx context.Context, from, to model.LocalDate, format s
 	slices.SortStableFunc(rows, func(a, b export.ApprovedEntry) int { return a.Start.Compare(b.Start) })
 	res, err := exp.Export(ctx, rows, export.Options{From: from, To: to, Dir: s.ExportDir, Location: loc, Now: s.now()})
 	if err != nil {
+		return ExportOutcome{}, err
+	}
+	data, err := os.ReadFile(res.Artifact)
+	if err != nil {
+		_ = os.Remove(res.Artifact)
 		return ExportOutcome{}, err
 	}
 	name := filepath.Base(res.Artifact)
@@ -197,7 +204,7 @@ func (s *Service) Export(ctx context.Context, from, to model.LocalDate, format s
 		_ = os.Remove(res.Artifact)
 		return ExportOutcome{}, err
 	}
-	out.Artifact, out.EntryIDs = res.Artifact, res.EntryIDs
+	out.Artifact, out.EntryIDs, out.Content = res.Artifact, res.EntryIDs, string(data)
 	if out.EntryIDs == nil {
 		out.EntryIDs = []string{}
 	}

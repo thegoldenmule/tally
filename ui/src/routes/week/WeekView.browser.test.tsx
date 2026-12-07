@@ -5,13 +5,15 @@ import { http, HttpResponse } from 'msw'
 import { setupWorker } from 'msw/browser'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 import '@/index.css'
 import type { DayModel, WeekModel } from '@/api/types'
 import { todayLocal } from '@/lib/time'
+import { toastQueue } from '@/lib/toast'
 import { scenarios } from '@/mocks/fixtures'
 import { WeekView } from './WeekView'
+const toasts = () => toastQueue.visibleToasts.map((t) => t.content.message)
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const day = (date: string, status: 'open' | 'approved', unresolved: number, by: { project_id?: string; entry_seconds: number }[]) => ({
@@ -32,6 +34,7 @@ const week = {
 } as WeekModel
 
 let exportBody: Record<string, unknown> | null = null
+let exportFails = false
 let weekRequests = 0
 
 // Today's DayModel gives the review badges their zone and review_time (WP L).
@@ -53,7 +56,17 @@ const worker = setupWorker(
   ),
   http.post('/api/export', async ({ request }) => {
     exportBody = (await request.json()) as Record<string, unknown>
-    return HttpResponse.json({ exporter: 'csv', artifact: '/data/exports/week.csv', entry_ids: ['a', 'b'], days: ['2026-11-02'], skipped: [], already_exported: [], reused: false })
+    if (exportFails) return HttpResponse.json({ title: 'Unprocessable Entity', status: 422, detail: 'no approved days' }, { status: 422 })
+    return HttpResponse.json({
+      exporter: 'csv',
+      artifact: '/data/exports/week.csv',
+      entry_ids: ['a', 'b'],
+      days: ['2026-11-02'],
+      skipped: [],
+      already_exported: [],
+      reused: false,
+      content: 'entry_id,date\na,2026-11-02\n',
+    })
   }),
 )
 
@@ -67,7 +80,9 @@ afterAll(() => worker.stop())
 
 beforeEach(() => {
   exportBody = null
+  exportFails = false
   weekRequests = 0
+  toastQueue.clear()
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -125,5 +140,39 @@ describe('WeekView', () => {
     expect(exportBody).toEqual({ from: '2026-11-02', to: '2026-11-08', format: 'json' })
     // Exporting appends events; the week is refetched.
     await expect.poll(() => weekRequests).toBeGreaterThan(1)
+  })
+
+  it('copies the export to the clipboard', async () => {
+    let copied: string | null = null
+    const write = vi.spyOn(navigator.clipboard, 'write').mockImplementation(async (items) => {
+      copied = await (await items[0].getType('text/plain')).text()
+    })
+    try {
+      await expect.element(page.getByTestId('week-table')).toBeVisible()
+      await userEvent.click(page.getByRole('button', { name: 'Copy' }))
+      await expect.poll(() => copied).toBe('entry_id,date\na,2026-11-02\n')
+      await expect.element(page.getByTestId('export-path')).toBeVisible()
+      expect(exportBody).toEqual({ from: '2026-11-02', to: '2026-11-08', format: 'csv' })
+      await expect.poll(toasts).toContain('Exported 2 entries and copied to the clipboard.')
+    } finally {
+      write.mockRestore()
+    }
+  })
+
+  it('copies nothing when the export fails', async () => {
+    exportFails = true
+    let copied: string | null = null
+    const write = vi.spyOn(navigator.clipboard, 'write').mockImplementation(async (items) => {
+      copied = await (await items[0].getType('text/plain')).text()
+    })
+    try {
+      await expect.element(page.getByTestId('week-table')).toBeVisible()
+      await userEvent.click(page.getByRole('button', { name: 'Copy' }))
+      await expect.poll(toasts).toContain('no approved days')
+      expect(copied).toBeNull()
+      expect(toasts().some((m) => m.includes('Could not copy'))).toBe(false)
+    } finally {
+      write.mockRestore()
+    }
   })
 })

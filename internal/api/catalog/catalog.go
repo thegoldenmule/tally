@@ -294,6 +294,8 @@ type ExportResult struct {
 	// Reused is true when every approved day was already exported: the
 	// artifact is the earlier file and nothing was written.
 	Reused bool `json:"reused"`
+	// Content is the artifact's text, so the UI can copy it to the clipboard.
+	Content string `json:"content" doc:"The artifact's text"`
 }
 
 // Out wraps a response body.
@@ -703,7 +705,7 @@ func (h *handlers) exportEntries(ctx context.Context, in *Body[ExportBody]) (*Ou
 		return nil, mapErr(err)
 	}
 	return &Out[ExportResult]{Body: ExportResult{Exporter: o.Exporter, Artifact: o.Artifact, EntryIDs: o.EntryIDs, Days: o.Days,
-		Skipped: o.Skipped, AlreadyExported: o.AlreadyExported, Reused: o.Reused}}, nil
+		Skipped: o.Skipped, AlreadyExported: o.AlreadyExported, Reused: o.Reused, Content: o.Content}}, nil
 }
 
 // expectedVersion picks the version a conditional PATCH carries: the body

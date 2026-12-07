@@ -1232,6 +1232,9 @@ components:
         artifact:
           description: File path under exports/
           type: string
+        content:
+          description: The artifact's text
+          type: string
         days:
           description: Approved days included
           items:
@@ -1258,6 +1261,7 @@ components:
         - skipped
         - already_exported
         - reused
+        - content
       type: object
     Gap:
       additionalProperties: false

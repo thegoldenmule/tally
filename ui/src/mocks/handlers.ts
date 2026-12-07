@@ -117,7 +117,7 @@ export function makeHandlers(db: MockDb) {
     http.post<never, CorrelationBody>('/api/undo', async ({ request }) => reply(db.undo((await request.json()).correlation_id))),
     http.post<never, CorrelationBody>('/api/redo', async ({ request }) => reply(db.redo((await request.json()).correlation_id))),
     http.post('/api/export', () =>
-      reply({ status: 200, body: { artifact: 'exports/mock.csv', days: [], entry_ids: [], exporter: 'csv', skipped: [] } }),
+      reply({ status: 200, body: { artifact: 'exports/mock.csv', days: [], entry_ids: [], exporter: 'csv', skipped: [], already_exported: [], reused: false, content: 'entry_id\n' } }),
     ),
 
     sse('/api/stream', ({ client }) => {
