@@ -1093,6 +1093,8 @@ type exportDoc struct {
 	Skipped         []model.LocalDate `json:"skipped"`
 	AlreadyExported []model.LocalDate `json:"already_exported"`
 	Reused          bool              `json:"reused"`
+	// Content is the file's text; the tool returns the path, not this.
+	Content string `json:"content"`
 }
 
 type exportOut struct {

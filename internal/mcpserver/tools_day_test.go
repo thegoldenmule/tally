@@ -624,7 +624,7 @@ func TestCommandDocsMatchAPI(t *testing.T) {
 		t.Fatalf("CommandResult %s decodes as %+v", b, doc)
 	}
 	er := apicatalog.ExportResult{Exporter: "csv", Artifact: "/x/exports/a.csv", EntryIDs: []string{"e1"}, Days: []model.LocalDate{date},
-		Skipped: []model.LocalDate{date.AddDays(1)}, AlreadyExported: []model.LocalDate{date}, Reused: true}
+		Skipped: []model.LocalDate{date.AddDays(1)}, AlreadyExported: []model.LocalDate{date}, Reused: true, Content: "entry_id\n"}
 	var ed exportDoc
 	b, _ = json.Marshal(er)
 	if err := json.Unmarshal(b, &ed); err != nil {
