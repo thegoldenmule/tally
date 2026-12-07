@@ -4,11 +4,12 @@
 // resolution is one undo step. Conflicts are marked with a red outline, a hatch and an icon plus
 // a text label, never colour alone.
 import { LoaderCircleIcon, TriangleAlertIcon } from 'lucide-react'
-import { useId, useRef, useState } from 'react'
+import { useId, useMemo, useRef, useState } from 'react'
 import type { Conflict, DayModel, Entry } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { parseInstant } from '@/lib/intervals'
 import { formatRange } from '@/lib/time'
+import { clientColours } from '@/timeline/clientColours'
 import type { DayCommands } from '@/timeline/commands'
 import type { Catalog } from '@/timeline/model'
 import { conflictAgentsText, conflictKindText, conflictParties } from './dayItems'
@@ -70,6 +71,9 @@ type ConflictCardProps = Pick<ConflictsDrawerProps, 'day' | 'entries' | 'catalog
 
 function ConflictCard({ conflict: c, day, entries, catalog, commands, readOnly, focusHeading }: ConflictCardProps) {
   const titleId = useId()
+  const giveId = useId()
+  // The same client colours as the timeline, so each button matches its project's blocks.
+  const clientFor = useMemo(() => clientColours(catalog.clients ?? [], catalog.projects), [catalog])
   const [status, setStatus] = useState<'idle' | 'writing' | 'failed'>('idle')
   const waiting = status === 'writing'
   const Icon = waiting ? LoaderCircleIcon : TriangleAlertIcon
@@ -116,24 +120,30 @@ function ConflictCard({ conflict: c, day, entries, catalog, commands, readOnly, 
           <p className="text-xs text-muted-foreground">Open the suggestion and choose a project, or add a rule with “Remember this”.</p>
         )}
         {parties.length > 0 && (
-          <ul aria-label="Give the time to" className="flex flex-col gap-1">
-            {parties.map((p) => (
-              <li key={p.id}>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="w-full justify-start"
-                  isDisabled={readOnly || waiting}
-                  aria-label={`Give ${when} to ${p.name}`}
-                  onPress={actOnCard(() => commands.resolveConflict(c.id, 'give', p.party, `${when} given to ${p.name}.`))}
-                >
-                  <span className="truncate" title={p.name}>
-                    Give to {p.name}
-                  </span>
-                </Button>
-              </li>
-            ))}
-          </ul>
+          <div className="flex flex-col gap-1">
+            <p id={giveId} className="text-xs text-muted-foreground">
+              Give to…
+            </p>
+            <ul aria-labelledby={giveId} className="flex flex-col gap-1">
+              {parties.map((p) => (
+                <li key={p.id}>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="w-full justify-start border-foreground/20 text-foreground hover:text-foreground hover:brightness-95 dark:border-foreground/20 dark:hover:brightness-110"
+                    style={{ backgroundColor: clientFor(p.key).fill }}
+                    isDisabled={readOnly || waiting}
+                    aria-label={`Give ${when} to ${p.name}`}
+                    onPress={actOnCard(() => commands.resolveConflict(c.id, 'give', p.party, `${when} given to ${p.name}.`))}
+                  >
+                    <span className="truncate" title={p.name}>
+                      {p.name}
+                    </span>
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
         <div className="flex flex-wrap gap-1">
           {parties.length >= 2 && (

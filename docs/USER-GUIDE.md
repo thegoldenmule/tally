@@ -131,7 +131,7 @@ Each choice fills exactly the gap and is one undoable step. Break, Personal and 
 
 ### Conflicts drawer
 
-The drawer shows **No conflicts** on a clean day and a warning icon beside the count when conflicts exist. It shows one card per conflict (as many cards side by side as the panel has room for). Each card is titled **Conflict** and lists the projects that can take the time as **Give to** buttons, one per line, followed by **Split evenly** and **Ignore**. A card with no project to give the time to shows the conflict's kind, time and detail instead. When two candidates map to the same project, the button adds the candidate's label, such as "Give to Acme API (acme-api · main)". Screen readers hear the kind and time of each conflict, and button names say what they do, such as "Give 9:30–10:00 am to Internal meetings · Stand-ups". The kinds are:
+The drawer shows **No conflicts** on a clean day and a warning icon beside the count when conflicts exist. It shows one card per conflict (as many cards side by side as the panel has room for). Each card is titled **Conflict**. Under **Give to…** it lists the projects that can take the time, one button per line in the project's client colour from the timeline, followed by **Split evenly** and **Ignore**. A card with no project to give the time to shows the conflict's kind, time and detail instead. When two candidates map to the same project, the button adds the candidate's label, such as "Acme API (acme-api · main)". Screen readers hear the kind and time of each conflict, and button names say what they do, such as "Give 9:30–10:00 am to Internal meetings · Stand-ups". The kinds are:
 
 | Kind | Meaning |
 |---|---|
