@@ -193,7 +193,10 @@ describe('conflicts drawer', () => {
   it('lists each conflict with a red outline, hatch, icon and a text label', async () => {
     await expect.element(drawer()).toBeVisible()
     const item = conflictItem('c-1')!
-    expect(item.textContent).toContain('Conflict: Claude during a meeting, 9:30–10:00 am')
+    // The visible title is just "Conflict"; the kind and time are for screen readers.
+    expect(item.querySelector('p')!.textContent).toBe('Conflict: Claude during a meeting, 9:30–10:00 am')
+    expect(item.querySelector('p .sr-only')!.textContent).toBe(': Claude during a meeting, 9:30–10:00 am')
+    expect(item.querySelector('[aria-label="Competing for this time"]')).toBeNull()
     expect(item.className).toContain('border-conflict')
     expect(item.querySelector('.tl-conflict-hatch')).not.toBeNull()
     expect(item.querySelector('svg')).not.toBeNull()
@@ -212,8 +215,8 @@ describe('conflicts drawer', () => {
   })
 
   for (const [name, party] of [
-    ['Team standup', 0],
-    ['acme-api', 1],
+    ['Internal meetings · Stand-ups', 0],
+    ['Acme API · Development', 1],
   ] as const) {
     it(`gives the time to ${name}, and one undo restores the conflict`, async () => {
       await expect.element(drawer()).toBeVisible()
@@ -247,10 +250,10 @@ describe('conflicts drawer', () => {
     })
     onTestFinished(() => spy.mockRestore())
     await act(() => qc.invalidateQueries())
-    const button = drawer().getByRole('button', { name: `Give 9:30–10:00 am to ${name}` })
+    const button = drawer().getByRole('button', { name: `Give 9:30–10:00 am to Acme API · Development (${name})` })
     await expect.element(button).toBeEnabled()
     const original = button.element()
-    const rows = () => conflictItem('c-1')!.querySelectorAll('[aria-label="Competing for this time"] > li')
+    const rows = () => conflictItem('c-1')!.querySelectorAll('[aria-label="Give the time to"] > li')
     const originalRow = rows()[name === 'First branch' ? 0 : 1]
 
     reordered = true
@@ -286,9 +289,9 @@ describe('conflicts drawer', () => {
       return model
     })
     onTestFinished(() => spy.mockRestore())
-    await userEvent.click(drawer().getByRole('button', { name: 'Give 9:30–10:00 am to acme-api' }))
+    await userEvent.click(drawer().getByRole('button', { name: 'Give 9:30–10:00 am to Acme API · Development' }))
     await expect.element(page.getByText('This conflict changed; here is the latest')).toBeVisible()
-    await expect.element(drawer().getByRole('button', { name: 'Give 9:30–10:00 am to Replacement branch' })).toBeEnabled()
+    await expect.element(drawer().getByRole('button', { name: 'Give 9:30–10:00 am to Acme API · Development' })).toBeEnabled()
     expect(day().entries.map((e) => e.id)).toEqual([ENTRY])
   })
 
@@ -296,7 +299,7 @@ describe('conflicts drawer', () => {
     await loaded()
     const list = drawer().element()
     const cards = Array.from(list.querySelectorAll('[data-testid="conflict-item"]'))
-    const give = drawer().getByRole('button', { name: 'Give 9:30–10:00 am to Team standup' })
+    const give = drawer().getByRole('button', { name: 'Give 9:30–10:00 am to Internal meetings · Stand-ups' })
     const button = give.element() as HTMLButtonElement
     const panel = page.getByTestId('day-summary-panel').element()
     act(() => button.focus())
@@ -348,7 +351,7 @@ describe('conflicts drawer', () => {
     const card = conflictItem('c-1')
     const panel = page.getByTestId('day-summary-panel').element()
     const height = panel.getBoundingClientRect().height
-    const give = drawer().getByRole('button', { name: 'Give 9:30–10:00 am to Team standup' })
+    const give = drawer().getByRole('button', { name: 'Give 9:30–10:00 am to Internal meetings · Stand-ups' })
     act(() => (give.element() as HTMLButtonElement).focus())
     worker.use(http.get('/api/days/:date', () => HttpResponse.json({ title: 'Refresh failed' }, { status: 500 }), { once: true }))
     await act(() => qc.invalidateQueries())
@@ -470,7 +473,7 @@ describe('conflicts drawer', () => {
     await loaded()
     await userEvent.click(page.getByRole('button', { name: 'Approve day' }))
     await expect.element(page.getByTestId('day-status')).toHaveTextContent('Approved')
-    await expect.element(page.getByRole('button', { name: 'Give 9:30–10:00 am to Team standup' })).toBeDisabled()
+    await expect.element(page.getByRole('button', { name: 'Give 9:30–10:00 am to Internal meetings · Stand-ups' })).toBeDisabled()
     await expect.element(page.getByRole('button', { name: 'Split 9:30–10:00 am evenly' })).toBeDisabled()
     await expect.element(page.getByRole('button', { name: 'Ignore the conflict at 9:30–10:00 am' })).toBeEnabled()
   })

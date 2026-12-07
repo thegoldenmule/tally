@@ -99,33 +99,31 @@ function ConflictCard({ conflict: c, day, entries, catalog, commands, readOnly, 
         <p id={titleId} className="flex items-center gap-1 font-medium">
           <Icon aria-hidden className={`size-4 shrink-0 text-conflict ${waiting ? 'motion-safe:animate-spin' : ''}`} />
           <span>
-            Conflict: {conflictKindText(c.kind, conflictAgentsText(c, day))}, <span className="tabular-nums">{when}</span>
+            Conflict<span className="sr-only">: {conflictKindText(c.kind, conflictAgentsText(c, day))}, {when}</span>
           </span>
         </p>
-        {c.detail && <p className="text-xs text-muted-foreground">{c.detail}</p>}
-        {parties.length > 0 && (
-          <ul aria-label="Competing for this time" className="list-disc pl-5 text-xs">
-            {parties.map((p) => (
-              <li key={p.id}>{p.description}</li>
-            ))}
-          </ul>
-        )}
         {parties.length === 0 && c.kind === 'needs_project' && (
           <p className="text-xs text-muted-foreground">Open the suggestion and choose a project, or add a rule with “Remember this”.</p>
         )}
-        <div className="flex flex-wrap gap-1 pt-1">
-          {parties.map((p) => (
-            <Button
-              key={p.id}
-              size="sm"
-              variant="outline"
-              isDisabled={readOnly || waiting}
-              aria-label={`Give ${when} to ${p.name}`}
-              onPress={actOnCard(() => commands.resolveConflict(c.id, 'give', p.party, `${when} given to ${p.name}.`))}
-            >
-              Give to {p.name}
-            </Button>
-          ))}
+        {parties.length > 0 && (
+          <ul aria-label="Give the time to" className="flex flex-col gap-1">
+            {parties.map((p) => (
+              <li key={p.id}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="w-full justify-start"
+                  isDisabled={readOnly || waiting}
+                  aria-label={`Give ${when} to ${p.name}`}
+                  onPress={actOnCard(() => commands.resolveConflict(c.id, 'give', p.party, `${when} given to ${p.name}.`))}
+                >
+                  <span className="truncate">Give to {p.name}</span>
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="flex flex-wrap gap-1">
           {parties.length >= 2 && (
             <Button
               size="sm"
