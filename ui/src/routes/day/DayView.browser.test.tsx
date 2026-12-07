@@ -197,6 +197,16 @@ describe('conflicts drawer', () => {
     expect(item.querySelector('p')!.textContent).toBe('Conflict: Claude during a meeting, 9:30–10:00 am')
     expect(item.querySelector('p .sr-only')!.textContent).toBe(': Claude during a meeting, 9:30–10:00 am')
     expect(item.querySelector('[aria-label="Competing for this time"]')).toBeNull()
+    // "Give to…" labels a list of buttons named by project, each in its client colour.
+    const gives = item.querySelector('ul')!
+    expect(document.getElementById(gives.getAttribute('aria-labelledby')!)!.textContent).toBe('Give to…')
+    const buttons = Array.from(gives.querySelectorAll('button'))
+    // The catalog (and so the project names and client colours) can load after the day.
+    await vi.waitFor(() => expect(buttons.map((b) => b.textContent)).toEqual(['Internal meetings · Stand-ups', 'Acme API · Development']))
+    // The inline fill: the computed colour can be mid-transition.
+    const fills = () => buttons.map((b) => b.style.backgroundColor)
+    await vi.waitFor(() => expect(fills()[0]).not.toBe(fills()[1]))
+    expect(fills().every((f) => f.includes('var(--client-lightness)'))).toBe(true)
     expect(item.className).toContain('border-conflict')
     expect(item.querySelector('.tl-conflict-hatch')).not.toBeNull()
     expect(item.querySelector('svg')).not.toBeNull()
@@ -255,7 +265,7 @@ describe('conflicts drawer', () => {
     const button = drawer().getByRole('button', { name: `Give 9:30–10:00 am to Acme API · Development (${name})` })
     await expect.element(button).toBeEnabled()
     const original = button.element()
-    const rows = () => conflictItem('c-1')!.querySelectorAll('[aria-label="Give the time to"] > li')
+    const rows = () => conflictItem('c-1')!.querySelectorAll('ul[aria-labelledby] > li')
     const originalRow = rows()[name === 'First branch' ? 0 : 1]
 
     reordered = true
@@ -1153,6 +1163,8 @@ describe('layout: the day summary under a full-width timeline', () => {
       await page.viewport(width, 900)
       host.style.width = `${width}px`
       await loaded()
+      // The panel's legend follows the catalog, which can load after the day.
+      await vi.waitFor(() => expect(page.getByRole('list', { name: 'Client colors' }).element().textContent).toContain('Acme Corp'))
       const top = () => area().getBoundingClientRect().top
       const want = top()
       const positions: [string, number, number][] = []

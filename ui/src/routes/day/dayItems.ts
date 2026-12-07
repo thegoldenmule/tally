@@ -65,6 +65,8 @@ export interface ConflictParty {
   party: Party
   /** The project that gets the time, e.g. "Acme API · Development". */
   name: string
+  /** The project key that gets the time, for its client colour. */
+  key?: Pick<ProjectKey, 'project_id'>
 }
 
 /**
@@ -78,7 +80,7 @@ export function conflictParties(c: Conflict, entries: Entry[], catalog: Catalog,
       const e = entries.find((x) => x.id === id)
       const name = e ? entryProjectLabel(e, catalog) : 'Entry'
       const when = e ? formatRange(parseInstant(e.start), parseInstant(e.end), tz) : ''
-      return { id, party: { entry_id: id }, name, when }
+      return { id, party: { entry_id: id }, name, when, key: e ? { project_id: e.project_id } : undefined }
     })
     // Two entries of one project: tell them apart by their times.
     const same = parties[0].name === parties[1].name
@@ -101,6 +103,7 @@ export function conflictParties(c: Conflict, entries: Entry[], catalog: Catalog,
     return {
       id: cand.candidate_id,
       party: { candidate_id: cand.candidate_id },
+      key: cand.key,
       name: same.length > 1 ? `${withLabels[i]} ${n}` : withLabels[i],
     }
   })
