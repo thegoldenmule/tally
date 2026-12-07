@@ -154,9 +154,11 @@ func (s *Service) Export(ctx context.Context, from, to model.LocalDate, format s
 			same = same && p.artifact == first.artifact
 		}
 		path := filepath.Join(s.ExportDir, first.artifact)
-		if data, err := os.ReadFile(path); same && err == nil {
-			out.Reused, out.Artifact, out.EntryIDs, out.Content = true, path, first.entryIDs, string(data)
-			return out, nil
+		if same {
+			if data, err := os.ReadFile(path); err == nil {
+				out.Reused, out.Artifact, out.EntryIDs, out.Content = true, path, first.entryIDs, string(data)
+				return out, nil
+			}
 		}
 	}
 
@@ -169,10 +171,13 @@ func (s *Service) Export(ctx context.Context, from, to model.LocalDate, format s
 	if err != nil {
 		return ExportOutcome{}, err
 	}
-	data, err := os.ReadFile(res.Artifact)
-	if err != nil {
-		_ = os.Remove(res.Artifact)
-		return ExportOutcome{}, err
+	// A file exporter's artifact is the file; read it back for Content.
+	var data []byte
+	if exp.Capabilities().WritesFile {
+		if data, err = os.ReadFile(res.Artifact); err != nil {
+			_ = os.Remove(res.Artifact)
+			return ExportOutcome{}, err
+		}
 	}
 	name := filepath.Base(res.Artifact)
 	corr := newID()

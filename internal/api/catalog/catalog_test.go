@@ -575,7 +575,8 @@ func TestExportApprovedOnlyAndIdempotent(t *testing.T) {
 	var js catalog.ExportResult
 	e.now = e.now.Add(time.Minute)
 	e.must(200, "POST", "/api/export", map[string]any{"from": "2026-11-02", "to": "2026-11-02", "format": "json"}, &js)
-	if js.Reused || !strings.HasSuffix(js.Artifact, ".json") || !strings.Contains(e.read(js.Artifact), `"duration_seconds": 3600`) || e.exportEvents("2026-11-02") != 2 {
+	if js.Reused || !strings.HasSuffix(js.Artifact, ".json") || !strings.Contains(e.read(js.Artifact), `"duration_seconds": 3600`) || js.Content != e.read(js.Artifact) ||
+		e.exportEvents("2026-11-02") != 2 {
 		t.Fatalf("json: %+v", js)
 	}
 	// Approve the second day: the range export writes a full file of both days.
