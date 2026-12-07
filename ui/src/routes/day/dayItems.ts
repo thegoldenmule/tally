@@ -84,16 +84,24 @@ export function conflictParties(c: Conflict, entries: Entry[], catalog: Catalog,
     const same = parties[0].name === parties[1].name
     return parties.map(({ when, ...p }) => (same && when ? { ...p, name: `${p.name} ${when}` } : p))
   }
+  // A project the catalog does not know falls back to the candidate's label, not a raw ID.
+  const known = (id: string | undefined) => !!id && catalog.projects.some((p) => p.id === id)
   const named = c.candidates.map((cand) => ({
     cand,
-    project: cand.key.project_id ? keyLabel(cand.key, catalog) : cand.label || keyLabel(cand.key, catalog),
+    project: known(cand.key.project_id) ? keyLabel(cand.key, catalog) : cand.label || keyLabel(cand.key, catalog),
   }))
-  return named.map(({ cand, project }) => {
+  const withLabels = named.map(({ cand, project }) => {
     const shared = named.filter((x) => x.project === project).length > 1
+    return shared && cand.label && cand.label !== project ? `${project} (${cand.label})` : project
+  })
+  // Still the same name (same key and label, e.g. tied rules): number them.
+  return named.map(({ cand }, i) => {
+    const same = withLabels.filter((n) => n === withLabels[i])
+    const n = withLabels.slice(0, i + 1).filter((x) => x === withLabels[i]).length
     return {
       id: cand.candidate_id,
       party: { candidate_id: cand.candidate_id },
-      name: shared && cand.label && cand.label !== project ? `${project} (${cand.label})` : project,
+      name: same.length > 1 ? `${withLabels[i]} ${n}` : withLabels[i],
     }
   })
 }

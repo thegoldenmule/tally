@@ -203,6 +203,8 @@ describe('conflicts drawer', () => {
     // The unmapped meeting has nothing to choose between: only Ignore.
     const other = conflictItem('c-2')!
     expect(Array.from(other.querySelectorAll('button'), (b) => b.textContent)).toEqual(['Ignore'])
+    // With no projects to list, the card says what the conflict is.
+    expect(other.textContent).toContain('Meeting without a project, ')
   })
 
   it('tells users to open the suggestion when a conflict needs a project', async () => {
@@ -291,8 +293,13 @@ describe('conflicts drawer', () => {
     onTestFinished(() => spy.mockRestore())
     await userEvent.click(drawer().getByRole('button', { name: 'Give 9:30–10:00 am to Acme API · Development' }))
     await expect.element(page.getByText('This conflict changed; here is the latest')).toBeVisible()
-    await expect.element(drawer().getByRole('button', { name: 'Give 9:30–10:00 am to Acme API · Development' })).toBeEnabled()
+    const latest = drawer().getByRole('button', { name: 'Give 9:30–10:00 am to Acme API · Development' })
+    await expect.element(latest).toBeEnabled()
     expect(day().entries.map((e) => e.id)).toEqual([ENTRY])
+    const resolve = vi.spyOn(db, 'resolveConflict')
+    onTestFinished(() => resolve.mockRestore())
+    await userEvent.click(latest)
+    await vi.waitFor(() => expect(resolve).toHaveBeenCalledWith(D, 'c-1', { resolution: 'give', candidate_id: 'cc-replacement' }))
   })
 
   it('preserves drawer nodes, focus and enabled actions through repeated stream refetches', async () => {
@@ -352,6 +359,7 @@ describe('conflicts drawer', () => {
     const panel = page.getByTestId('day-summary-panel').element()
     const height = panel.getBoundingClientRect().height
     const give = drawer().getByRole('button', { name: 'Give 9:30–10:00 am to Internal meetings · Stand-ups' })
+    await expect.element(give).toBeEnabled()
     act(() => (give.element() as HTMLButtonElement).focus())
     worker.use(http.get('/api/days/:date', () => HttpResponse.json({ title: 'Refresh failed' }, { status: 500 }), { once: true }))
     await act(() => qc.invalidateQueries())

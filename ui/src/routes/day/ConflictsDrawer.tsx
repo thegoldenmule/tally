@@ -102,6 +102,16 @@ function ConflictCard({ conflict: c, day, entries, catalog, commands, readOnly, 
             Conflict<span className="sr-only">: {conflictKindText(c.kind, conflictAgentsText(c, day))}, {when}</span>
           </span>
         </p>
+        {parties.length === 0 && (
+          // Nothing to give the time to: say what the conflict is, since no project list does.
+          <div className="flex flex-col text-xs text-muted-foreground">
+            {/* The title already reads the kind and time to screen readers. */}
+            <span aria-hidden>
+              {conflictKindText(c.kind, conflictAgentsText(c, day))}, <span className="tabular-nums">{when}</span>
+            </span>
+            {c.detail && <span>{c.detail}</span>}
+          </div>
+        )}
         {parties.length === 0 && c.kind === 'needs_project' && (
           <p className="text-xs text-muted-foreground">Open the suggestion and choose a project, or add a rule with “Remember this”.</p>
         )}
@@ -117,7 +127,9 @@ function ConflictCard({ conflict: c, day, entries, catalog, commands, readOnly, 
                   aria-label={`Give ${when} to ${p.name}`}
                   onPress={actOnCard(() => commands.resolveConflict(c.id, 'give', p.party, `${when} given to ${p.name}.`))}
                 >
-                  <span className="truncate">Give to {p.name}</span>
+                  <span className="truncate" title={p.name}>
+                    Give to {p.name}
+                  </span>
                 </Button>
               </li>
             ))}
