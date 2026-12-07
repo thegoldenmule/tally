@@ -131,9 +131,9 @@ Each choice fills exactly the gap and is one undoable step. Break, Personal and 
 
 ### Conflicts drawer
 
-The drawer shows **No conflicts** on a clean day and a warning icon beside the count when conflicts exist. It shows one card per conflict (as many cards side by side as the panel has room for), with the parties and the actions **Give to A**, **Give to B**, **Split evenly** and **Ignore**. Button names say what they do, such as "Give 9:30–10:00 am to Team standup". The kinds are:
+The drawer shows **No conflicts** on a clean day and a warning icon beside the count when conflicts exist. It shows one card per conflict (as many cards side by side as the panel has room for). Each card is titled **Conflict** and lists the projects that can take the time as **Give to** buttons, one per line, followed by **Split evenly** and **Ignore**. A card with no project to give the time to shows the conflict's kind, time and detail instead. When two candidates map to the same project, the button adds the candidate's label, such as "Give to Acme API (acme-api · main)". Screen readers hear the kind and time of each conflict, and button names say what they do, such as "Give 9:30–10:00 am to Internal meetings · Stand-ups". The kinds are:
 
-| Kind (as shown) | Meaning |
+| Kind | Meaning |
 |---|---|
 | Claude during a meeting | You prompted Claude while a meeting was on, with meeting precedence set to **Agent over meeting** or `conflict`. For Codex it reads **Codex during a meeting**, or **Claude and Codex during a meeting**. The default, **Meeting over agent**, gives the meeting the time and raises no card |
 | Overlapping entries | Two of your entries overlap |

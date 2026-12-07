@@ -49,14 +49,37 @@ describe('conflictParties', () => {
     const parties = conflictParties(c, day.entries, catalog, tz)
     expect(parties.map((p) => p.id)).toEqual(c.candidates.map((cand) => cand.candidate_id))
     expect(parties.map((p) => p.party)).toEqual(c.candidates.map((cand) => ({ candidate_id: cand.candidate_id })))
-    expect(parties[0].name).toBe('Team standup')
-    expect(parties[0].description).toMatch(/^Team standup → .+, 30 min$/)
+    expect(parties.map((p) => p.name)).toEqual(['Internal meetings · Stand-ups', 'Acme API · Development'])
   })
 
-  it.each([1, 29, 59])('shows %i seconds of coverage as less than a minute', (seconds) => {
+  it('tells candidates of one project apart by their labels', () => {
     const c = day.conflicts.find((x) => x.kind === 'multitasking')!
-    const [party] = conflictParties({ ...c, candidates: [{ ...c.candidates[0], seconds }] }, [], catalog, tz)
-    expect(party.description).toMatch(/, <1 min$/)
+    const code = c.candidates[1]
+    const twins = [{ ...code, candidate_id: 'a', label: 'main' }, { ...code, candidate_id: 'b', label: 'dev' }]
+    const parties = conflictParties({ ...c, candidates: [c.candidates[0], ...twins] }, [], catalog, tz)
+    expect(parties.map((p) => p.name)).toEqual(['Internal meetings · Stand-ups', 'Acme API · Development (main)', 'Acme API · Development (dev)'])
+  })
+
+  it('numbers candidates whose project and label are the same', () => {
+    const c = day.conflicts.find((x) => x.kind === 'multitasking')!
+    const code = c.candidates[1]
+    const tied = [{ ...code, candidate_id: 'a', label: 'tie' }, { ...code, candidate_id: 'b', label: 'tie' }]
+    expect(conflictParties({ ...c, candidates: tied }, [], catalog, tz).map((p) => p.name)).toEqual([
+      'Acme API · Development (tie) 1',
+      'Acme API · Development (tie) 2',
+    ])
+  })
+
+  it('names a candidate whose project is not in the catalog by its label', () => {
+    const c = day.conflicts.find((x) => x.kind === 'multitasking')!
+    const gone = { ...c.candidates[1], key: { project_id: 'prj-gone', billable: true }, label: 'old · main' }
+    expect(conflictParties({ ...c, candidates: [gone] }, [], catalog, tz)[0].name).toBe('old · main')
+  })
+
+  it('names a candidate without a project by its label', () => {
+    const c = day.conflicts.find((x) => x.kind === 'multitasking')!
+    const loose = { ...c.candidates[1], key: { billable: false }, label: 'scratch · main' }
+    expect(conflictParties({ ...c, candidates: [loose] }, [], catalog, tz)[0].name).toBe('scratch · main')
   })
 
   it('names the two entries of an overlap, with their times when the projects match', () => {
