@@ -35,6 +35,8 @@ const week = {
 
 let exportBody: Record<string, unknown> | null = null
 let exportFails = false
+// While set, /api/export answers only once it resolves.
+let exportGate: Promise<void> | null = null
 let weekRequests = 0
 
 // Today's DayModel gives the review badges their zone and review_time (WP L).
@@ -56,6 +58,7 @@ const worker = setupWorker(
   ),
   http.post('/api/export', async ({ request }) => {
     exportBody = (await request.json()) as Record<string, unknown>
+    if (exportGate) await exportGate
     if (exportFails) return HttpResponse.json({ title: 'Unprocessable Entity', status: 422, detail: 'no approved days' }, { status: 422 })
     return HttpResponse.json({
       exporter: 'csv',
@@ -81,6 +84,7 @@ afterAll(() => worker.stop())
 beforeEach(() => {
   exportBody = null
   exportFails = false
+  exportGate = null
   weekRequests = 0
   toastQueue.clear()
   host = document.createElement('div')
@@ -149,7 +153,14 @@ describe('WeekView', () => {
     })
     try {
       await expect.element(page.getByTestId('week-table')).toBeVisible()
-      await userEvent.click(page.getByRole('button', { name: 'Copy' }))
+      let release!: () => void
+      exportGate = new Promise((r) => (release = r))
+      await userEvent.click(page.getByRole('button', { name: 'Copy export to clipboard' }))
+      // The write starts inside the click, before the export answers: Safari needs the gesture.
+      await expect.poll(() => exportBody).not.toBeNull()
+      expect(write).toHaveBeenCalledOnce()
+      expect(copied).toBeNull()
+      release()
       await expect.poll(() => copied).toBe('entry_id,date\na,2026-11-02\n')
       await expect.element(page.getByTestId('export-path')).toBeVisible()
       expect(exportBody).toEqual({ from: '2026-11-02', to: '2026-11-08', format: 'csv' })
@@ -167,7 +178,7 @@ describe('WeekView', () => {
     })
     try {
       await expect.element(page.getByTestId('week-table')).toBeVisible()
-      await userEvent.click(page.getByRole('button', { name: 'Copy' }))
+      await userEvent.click(page.getByRole('button', { name: 'Copy export to clipboard' }))
       await expect.poll(toasts).toContain('no approved days')
       expect(copied).toBeNull()
       expect(toasts().some((m) => m.includes('Could not copy'))).toBe(false)

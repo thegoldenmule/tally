@@ -235,7 +235,7 @@ function ValidWeek({ isoWeek }: { isoWeek: string }) {
           <Button onPress={() => void runExport()} isDisabled={exporting || approved === 0}>
             <DownloadIcon aria-hidden /> Export
           </Button>
-          <Button variant="outline" onPress={() => void copyExport()} isDisabled={exporting || approved === 0}>
+          <Button variant="outline" aria-label="Copy export to clipboard" onPress={() => void copyExport()} isDisabled={exporting || approved === 0}>
             <CopyIcon aria-hidden /> Copy
           </Button>
         </div>

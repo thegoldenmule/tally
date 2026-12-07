@@ -12,5 +12,8 @@ export async function copyWhenReady(text: Promise<string>): Promise<void> {
     await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })])
     return
   }
-  await navigator.clipboard.writeText(await text)
+  const t = await text
+  // Undefined outside a secure context (e.g. the UI opened by LAN address).
+  if (!navigator.clipboard) throw new Error('clipboard unavailable')
+  await navigator.clipboard.writeText(t)
 }
