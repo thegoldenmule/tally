@@ -42,7 +42,7 @@ On macOS, a binary downloaded with a browser carries the quarantine attribute. C
 3. Open the **Day** screen (the home page). Suggested blocks appear as ghost blocks in the Suggested lane. Click the check mark on a block to accept it, or press **Accept all suggestions**.
 4. Add projects on **Projects** and rules on **Rules** so that suggestions map to the right project. In the day view, **Remember this** turns a project assignment into a rule.
 5. Fill or mark the hatched gaps, resolve conflicts, then press **Approve day**. **Review** shows only what is still unresolved.
-6. Press **Export** on the day, or export a whole week from the **Week** screen. Files land in `<data>/exports/`.
+6. Press **Export** on the day, or export a whole week from the **Week** screen. Files land in `<data>/exports/`; on the Week screen, **Copy** exports and puts the file's text on the clipboard as well.
 
 The screens and their shortcuts are described in the [user guide](docs/USER-GUIDE.md).
 

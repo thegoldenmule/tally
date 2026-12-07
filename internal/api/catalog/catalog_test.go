@@ -551,6 +551,9 @@ func TestExportApprovedOnlyAndIdempotent(t *testing.T) {
 		t.Fatalf("artifact %s", out.Artifact)
 	}
 	csv := e.read(out.Artifact)
+	if out.Content != csv {
+		t.Fatalf("content %q, file %q", out.Content, csv)
+	}
 	if !strings.Contains(csv, "approved work") || strings.Contains(csv, "unapproved work") || !strings.Contains(csv, "ACME,WEB,,") || !strings.Contains(csv, "bizinta=c-1") {
 		t.Fatalf("csv:\n%s", csv)
 	}
@@ -561,7 +564,7 @@ func TestExportApprovedOnlyAndIdempotent(t *testing.T) {
 	// Re-export: same artifact, no new file, no new event.
 	var again catalog.ExportResult
 	e.must(200, "POST", "/api/export", map[string]any{"from": "2026-11-02", "to": "2026-11-03", "format": "csv"}, &again)
-	if !again.Reused || again.Artifact != out.Artifact || len(again.AlreadyExported) != 1 || e.exportEvents("2026-11-02") != 1 {
+	if !again.Reused || again.Artifact != out.Artifact || again.Content != csv || len(again.AlreadyExported) != 1 || e.exportEvents("2026-11-02") != 1 {
 		t.Fatalf("re-export: %+v events %d", again, e.exportEvents("2026-11-02"))
 	}
 	files, _ := os.ReadDir(filepath.Join(e.dir, "exports"))
@@ -572,7 +575,8 @@ func TestExportApprovedOnlyAndIdempotent(t *testing.T) {
 	var js catalog.ExportResult
 	e.now = e.now.Add(time.Minute)
 	e.must(200, "POST", "/api/export", map[string]any{"from": "2026-11-02", "to": "2026-11-02", "format": "json"}, &js)
-	if js.Reused || !strings.HasSuffix(js.Artifact, ".json") || !strings.Contains(e.read(js.Artifact), `"duration_seconds": 3600`) || e.exportEvents("2026-11-02") != 2 {
+	if js.Reused || !strings.HasSuffix(js.Artifact, ".json") || !strings.Contains(e.read(js.Artifact), `"duration_seconds": 3600`) || js.Content != e.read(js.Artifact) ||
+		e.exportEvents("2026-11-02") != 2 {
 		t.Fatalf("json: %+v", js)
 	}
 	// Approve the second day: the range export writes a full file of both days.

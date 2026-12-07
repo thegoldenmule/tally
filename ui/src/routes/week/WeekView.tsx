@@ -1,14 +1,17 @@
 // `#/week/:isoWeek` (PLAN.md §8.1): days × projects totals with a status chip and the unresolved
-// count per day, a link into each day, and the export of the week's approved days.
+// count per day, a link into each day, and the export of the week's approved days (to a file,
+// and optionally to the clipboard).
 import { Link } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
-import { ChevronLeftIcon, ChevronRightIcon, DownloadIcon } from 'lucide-react'
+import { ChevronLeftIcon, ChevronRightIcon, CopyIcon, DownloadIcon } from 'lucide-react'
 import { useState } from 'react'
 import { $api, api } from '@/api/client'
 import { isPathQuery } from '@/api/queryKeys'
+import type { ExportResult } from '@/api/types'
 import { NativeSelect, problemText } from '@/components/form'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
+import { copyWhenReady } from '@/lib/clipboard'
 import { addDays } from '@/lib/intervals'
 import { formatHours, formatLongDate, isoWeekOf } from '@/lib/time'
 import { toast } from '@/lib/toast'
@@ -59,17 +62,42 @@ function ValidWeek({ isoWeek }: { isoWeek: string }) {
   const rows = week ? buildMatrix(week, projectsQ.data ?? []) : []
   const approved = week?.days.filter((d) => d.status === 'approved').length ?? 0
 
-  async function runExport() {
+  /** Exports the week; on failure toasts the problem and resolves null. */
+  async function exportWeek(): Promise<ExportResult | null> {
     setExporting(true)
     setExported(null)
     const { data, response, error } = await api.POST('/api/export', { body: { from: monday, to: sunday, format } })
     setExporting(false)
-    if (data) {
-      setExported(data.artifact)
-      const what = data.reused ? 'Already exported' : `Exported ${data.entry_ids.length} ${data.entry_ids.length === 1 ? 'entry' : 'entries'}`
-      toast(`${what}: ${data.artifact}`, 'success')
-      void qc.invalidateQueries({ predicate: isPathQuery('/api/weeks/{isoWeek}') })
-    } else toast(problemText(error, `Could not export (${response.status}).`), 'error')
+    if (!data) {
+      toast(problemText(error, `Could not export (${response.status}).`), 'error')
+      return null
+    }
+    setExported(data.artifact)
+    void qc.invalidateQueries({ predicate: isPathQuery('/api/weeks/{isoWeek}') })
+    return data
+  }
+
+  function summary(data: ExportResult): string {
+    return data.reused ? 'Already exported' : `Exported ${data.entry_ids.length} ${data.entry_ids.length === 1 ? 'entry' : 'entries'}`
+  }
+
+  async function runExport() {
+    const data = await exportWeek()
+    if (data) toast(`${summary(data)}: ${data.artifact}`, 'success')
+  }
+
+  // Started from the click itself so the clipboard write still counts as the user's gesture.
+  async function copyExport() {
+    const done = exportWeek()
+    try {
+      await copyWhenReady(done.then((d) => (d ? d.content : Promise.reject(new Error('export failed')))))
+      const data = (await done)!
+      toast(`${summary(data)} and copied to the clipboard.`, 'success')
+    } catch {
+      // A failed export has already said so.
+      const data = await done
+      if (data) toast(`Could not copy to the clipboard. The export is in ${data.artifact}`, 'error')
+    }
   }
 
   return (
@@ -206,6 +234,9 @@ function ValidWeek({ isoWeek }: { isoWeek: string }) {
           </NativeSelect>
           <Button onPress={() => void runExport()} isDisabled={exporting || approved === 0}>
             <DownloadIcon aria-hidden /> Export
+          </Button>
+          <Button variant="outline" aria-label="Copy export to clipboard" onPress={() => void copyExport()} isDisabled={exporting || approved === 0}>
+            <CopyIcon aria-hidden /> Copy
           </Button>
         </div>
       )}

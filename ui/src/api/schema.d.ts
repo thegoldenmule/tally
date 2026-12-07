@@ -1592,6 +1592,8 @@ export interface components {
             already_exported: string[];
             /** @description File path under exports/ */
             artifact: string;
+            /** @description The artifact's text */
+            content: string;
             /** @description Approved days included */
             days: string[];
             entry_ids: string[];
