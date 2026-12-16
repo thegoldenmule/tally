@@ -15,6 +15,8 @@ import type {
   SplitBody,
 } from './bodies'
 import type { CreateEntryBody, DayModel, PatchEntryBody, Project, Rule, RuleBody, Settings, Task, Client, LiveModel } from '@/api/types'
+import { addDays } from '@/lib/intervals'
+import { mondayOf } from '@/routes/week/weekModel'
 import { MockDb, type MockReply } from './db'
 
 function replyNow(r: MockReply) {
@@ -48,6 +50,15 @@ export function makeHandlers(db: MockDb) {
     http.get<{ date: string }>('/api/days/:date', ({ params }) => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(params.date)) return reply({ status: 400, body: { title: 'Bad Request', detail: 'bad date' } })
       return HttpResponse.json<DayModel>(db.getDay(params.date))
+    }),
+    http.get<{ week: string }>('/api/weeks/:week', ({ params }) => {
+      const monday = mondayOf(params.week)!
+      const days = Array.from({ length: 7 }, (_, i) => {
+        const { date, status, totals } = db.getDay(addDays(monday, i))
+        return { date, status, entry_seconds: totals.entry_seconds, by_project: totals.by_project, unresolved: 0 }
+      })
+      const entry_seconds = days.reduce((sum, d) => sum + d.entry_seconds, 0)
+      return HttpResponse.json({ week: params.week, days, totals: { entry_seconds, proposed_seconds: 0, gap_seconds: 0, marked_seconds: 0, by_project: [] } })
     }),
     http.get<never, never, Project[]>('/api/projects', () => HttpResponse.json(db.projects)),
     http.get<never, never, Task[]>('/api/tasks', () => HttpResponse.json(db.tasks)),

@@ -39,6 +39,8 @@ export interface TimelineProps {
   zoom: Zoom
   /** The current instant (drives the now-line). */
   now: Instant
+  /** Shared with the weekly pace bar. Use the original daily estimate when the week is unavailable. */
+  finish?: { at?: Instant; reached: boolean; target: number }
   commands: DayCommands
   selection: SelectionState
   onSelection: (a: SelectionAction) => void
@@ -244,15 +246,17 @@ export function Timeline(props: TimelineProps) {
   const view = useMemo(() => viewWindow({ start: dayStart, end: dayEnd }), [dayStart, dayEnd])
   const focus = useMemo(() => workdayWindow({ date: dayDate, timezone: tz, start: dayStart, end: dayEnd }), [dayDate, tz, dayStart, dayEnd])
   const axis = useMemo(() => axisLines(view, tz, gridMinutes), [view, tz, gridMinutes])
-  // Quitting time: where the day's work (all its entries and suggestions, whatever the review
-  // filter hides) reaches 8 hours, or for today, now plus what is still to go.
+  // Use the same finish as the bar. With no week data, keep the original estimate
+  // from entries and suggestions, including blocks hidden by the review filter.
   const grace = idleThreshold(day)
+  const { finish } = props
   const quitAt = useMemo(() => {
+    if (finish) return finish.at
     const worked = allLanes
       .filter((l) => l.kind === 'suggested' || l.kind === 'timesheet')
       .flatMap((l) => l.blocks.filter((b) => b.kind === 'entry' || b.kind === 'proposal'))
     return quittingTime(worked, { now, day: view, grace })
-  }, [allLanes, now, view, grace])
+  }, [finish, allLanes, now, view, grace])
   // Packed rows and heights per lane, shared by the lane headers and the tracks.
   const layout = useMemo(() => new Map(lanes.map((l) => [l.id, { rows: laneRows(l), height: laneHeight(l) }] as const)), [lanes])
 
@@ -1469,7 +1473,7 @@ export function Timeline(props: TimelineProps) {
 
   const nowPct = pct(now, view)
   const quit = quitAt !== undefined && pct(quitAt, view) >= 0 && pct(quitAt, view) <= 100
-    ? { pct: pct(quitAt, view), text: formatClock(quitAt, tz), projected: quitAt > now }
+    ? { pct: pct(quitAt, view), text: formatClock(quitAt, tz), projected: finish ? !finish.reached : quitAt > now, goal: finish ? formatDuration(finish.target) : '8 hours' }
     : undefined
   const menuBlock = menu ? findBlock(lanes, menu.blockId) : undefined
   const menuBulk = menuBlock && usesBulkActions(menuBlock)
@@ -1485,7 +1489,7 @@ export function Timeline(props: TimelineProps) {
         entry, D duplicates, Delete removes, A accepts a suggestion, G snaps to the grid, N adds an entry. Control or Command Z
         undoes. Press question mark for all shortcuts.
       </p>
-      {quit && <p className="sr-only" data-testid="quitting-time">{quit.projected ? 'Projected quitting time' : 'Quitting time'} (8 hours worked) {quit.text}.</p>}
+      {quit && <p className="sr-only" data-testid="quitting-time">{quit.projected ? 'Projected quitting time' : 'Quitting time'} ({quit.goal} worked) {quit.text}.</p>}
       {/* One scroller for the axis and the lanes, so they scroll together; the lane headers (and the
           corner above them) are sticky. Native focus scrolling keeps clear of them (scroll-padding),
           and overscroll-x-contain keeps a sideways swipe at either end from navigating back. */}
@@ -1702,7 +1706,7 @@ export function Timeline(props: TimelineProps) {
               <div
                 data-testid="quitting-line"
                 aria-hidden
-                className="pointer-events-none absolute inset-y-0 z-20 w-0 border-l-2 border-dotted border-quit"
+                className={cn('pointer-events-none absolute inset-y-0 z-20 w-0 border-l-2 border-quit', quit.projected && 'border-dashed')}
                 style={{ left: `${quit.pct}%` }}
               />
             )}

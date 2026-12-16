@@ -11,6 +11,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 import '@/index.css'
+import { dayQueryKey } from '@/api/queryKeys'
 import { Toaster } from '@/app/Toaster'
 import { MockDb } from '@/mocks/db'
 import { makeHandlers } from '@/mocks/handlers'
@@ -353,7 +354,7 @@ describe('conflicts drawer', () => {
           handleStreamEvent(qc, 'day.changed', { date: D })
           await requested
         })
-        expect(qc.isFetching()).toBe(1)
+        expect(qc.isFetching({ queryKey: dayQueryKey(D) })).toBe(1)
         expectSteady()
       } finally {
         release()
@@ -424,7 +425,7 @@ describe('conflicts drawer', () => {
     expect(panel.getBoundingClientRect().height).toBe(height)
 
     write.open()
-    await vi.waitFor(() => expect(qc.isFetching()).toBe(1))
+    await vi.waitFor(() => expect(qc.isFetching({ queryKey: dayQueryKey(D) })).toBe(1))
     await expect.element(ignore).toBeEnabled()
     expect(card.querySelector('button:disabled')).toBeNull()
     expect(conflictItem('c-1')).toBe(card)
@@ -766,10 +767,13 @@ describe('Accept all in the Suggested lane header', () => {
     }
     // Nothing spills out of the Suggested header.
     const header = page.getByTestId('lane-header-suggested').element()
-    const content = header.querySelector<HTMLElement>('[data-header-content]')!.getBoundingClientRect()
-    const outer = header.getBoundingClientRect()
-    expect(content.top).toBeGreaterThanOrEqual(outer.top)
-    expect(content.bottom).toBeLessThanOrEqual(outer.bottom)
+    // Font resizing can take more than one ResizeObserver delivery.
+    await vi.waitFor(() => {
+      const content = header.querySelector<HTMLElement>('[data-header-content]')!.getBoundingClientRect()
+      const outer = header.getBoundingClientRect()
+      expect(content.top).toBeGreaterThanOrEqual(outer.top)
+      expect(content.bottom).toBeLessThanOrEqual(outer.bottom)
+    })
     // The section label (sized in rem) outgrows the 20 px gap, and the gap grows with it.
     const label = page.getByTestId('output-section-label').element()
     const labelBox = label.getBoundingClientRect()
@@ -1165,6 +1169,8 @@ describe('layout: the day summary under a full-width timeline', () => {
       await loaded()
       // The panel's legend follows the catalog, which can load after the day.
       await vi.waitFor(() => expect(page.getByRole('list', { name: 'Client colors' }).element().textContent).toContain('Acme Corp'))
+      // The query cache can settle before React commits the task names.
+      await vi.waitFor(() => expect(conflictItem('c-1')?.textContent).toContain('Acme API · Development'))
       const top = () => area().getBoundingClientRect().top
       const want = top()
       const positions: [string, number, number][] = []

@@ -1,5 +1,5 @@
 // The hour labels above the lanes, thinned to the axis width (axisLabels.ts).
-import { LogOutIcon } from 'lucide-react'
+import { CheckIcon, LogOutIcon } from 'lucide-react'
 import type { Instant, Interval } from '@/lib/intervals'
 import { cn } from '@/lib/utils'
 import { axisLabels } from './axisLabels'
@@ -7,9 +7,10 @@ import { pct } from './geometry'
 
 /** The quitting-time flag on the axis: where (percent of the track) and its clock text. */
 export interface QuitMark {
+  goal: string
   pct: number
   text: string
-  /** Still ahead (projected from now), not already reached. */
+  /** Estimated until confirmed by entries. */
   projected: boolean
 }
 
@@ -17,7 +18,7 @@ export interface QuitMark {
  * The time axis: hour labels across the tracks' width. Decorative (aria-hidden); every time is
  * also in the block labels. `width` is the whole track's width in px (wider than the visible part
  * when the track scrolls), so labels thin by the scaled hour width; 0 (not measured yet) labels
- * every hour. `quit` flags quitting time above its dotted line (the Timeline says it to screen
+ * every hour. `quit` flags quitting time above its line (the Timeline says it to screen
  * readers).
  */
 export function TimeAxis({ hours, view, tz, width, quit }: { hours: readonly Instant[]; view: Interval; tz: string; width: number; quit?: QuitMark }) {
@@ -43,9 +44,9 @@ export function TimeAxis({ hours, view, tz, width, quit }: { hours: readonly Ins
             quit.pct < 3 ? 'translate-x-0' : quit.pct > 97 ? '-translate-x-full' : '-translate-x-1/2',
           )}
           style={{ left: `${quit.pct}%` }}
-          title={`${quit.projected ? 'Projected quitting time' : 'Quitting time'}: 8 hours worked at ${quit.text}`}
+          title={`${quit.projected ? 'Projected quitting time' : 'Quitting time'}: ${quit.goal} worked at ${quit.text}`}
         >
-          <LogOutIcon className="size-2.5" />
+          {quit.projected ? <LogOutIcon className="size-2.5" /> : <CheckIcon className="size-2.5" />}
           {quit.text}
         </span>
       )}
