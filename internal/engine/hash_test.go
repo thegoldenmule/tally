@@ -132,7 +132,7 @@ func TestHasherCoversInputs(t *testing.T) {
 
 // TestInputsHashIgnoresMCP: flipping the MCP switch leaves every day's
 // inputs_hash alone (an open review tab's accept or approve must not turn
-// stale), while any other setting still changes it.
+// stale), as do other preferences unrelated to inference.
 func TestInputsHashIgnoresMCP(t *testing.T) {
 	day := model.MustParseLocalDate("2026-11-03")
 	var in model.Inputs
@@ -157,13 +157,19 @@ func TestInputsHashIgnoresMCP(t *testing.T) {
 	if InputsHash(day, time.UTC, in, on) == InputsHash(day, time.UTC, in, other) {
 		t.Error("grid_minutes no longer changes the inputs hash")
 	}
-	// The hashed JSON is the settings document without "mcp" and "codex", in field order.
+	goal := on
+	goal.WeeklyGoalHours = 37.5
+	if InputsHash(day, time.UTC, in, goal) != InputsHash(day, time.UTC, in, on) {
+		t.Error("weekly goal changed the inputs hash")
+	}
+	// The remaining fields keep their original order.
 	got, err := json.Marshal(hashedSettings{Settings: on})
 	if err != nil {
 		t.Fatal(err)
 	}
 	full, _ := json.Marshal(on)
 	want := strings.Replace(string(full), `,"mcp":{"enabled":true},"codex":{"enabled":true,"home":""}`, "", 1)
+	want = strings.Replace(want, `,"weekly_goal_hours":40`, "", 1)
 	if string(got) != want || strings.Contains(string(got), `"mcp"`) || strings.Contains(string(got), `"codex"`) {
 		t.Errorf("hashed settings\n%s\nwant\n%s", got, want)
 	}

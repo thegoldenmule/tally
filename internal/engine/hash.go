@@ -41,8 +41,10 @@ func InputsHash(day model.LocalDate, tz *time.Location, in model.Inputs, s model
 // change which inputs exist, not how the engine computes from them.
 type hashedSettings struct {
 	model.Settings
-	MCP   *struct{} `json:"mcp,omitempty"`
-	Codex *struct{} `json:"codex,omitempty"`
+	// Changing the display goal must not invalidate a review.
+	WeeklyGoalHours *struct{} `json:"weekly_goal_hours,omitempty"`
+	MCP             *struct{} `json:"mcp,omitempty"`
+	Codex           *struct{} `json:"codex,omitempty"`
 }
 
 // inputsHash is SHA-256 over a length-prefixed encoding of the engine

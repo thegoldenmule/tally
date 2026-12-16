@@ -47,6 +47,7 @@ export const FIELDS: readonly FieldDef[] = [
     optionLabels: { meeting_over_claude: 'Meeting over agent', claude_over_meeting: 'Agent over meeting' }, help: 'What wins when a meeting overlaps coding-agent time (Claude, Codex).', range: 'meeting over agent, agent over meeting or conflict' },
   { key: 'count_tentative', label: 'Count tentative meetings', group: 'Grid and inference', kind: 'bool', help: 'Tentative meetings count, with low confidence.', range: 'on or off' },
 
+  { key: 'weekly_goal_hours', label: 'Weekly goal (hours)', group: 'Work week', kind: 'float', min: 1, max: 168, help: 'The day view divides this target across days with work hours. Use 37.5 for 37 hours and 30 minutes.', range: '1 to 168' },
   { key: 'timezone', label: 'Time zone', group: 'Work week', kind: 'text', help: 'An IANA zone name, or "system" for the OS zone.', range: 'IANA name or system' },
   { key: 'review_time', label: 'Review time', group: 'Work week', kind: 'time', help: 'Local time the day becomes ready for review.', range: '12:00 am to 11:59 pm' },
 
@@ -347,6 +348,7 @@ export const DEFAULT_TEXT: Readonly<Record<string, string>> = {
   meeting_precedence: 'meeting_over_claude',
   'conflicts.prefer_client': 'true',
   count_tentative: 'true',
+  weekly_goal_hours: '40',
   timezone: 'system',
   review_time: '5:30 pm',
   ticket_regex: String.raw`[A-Z][A-Z0-9]+-\d+`,

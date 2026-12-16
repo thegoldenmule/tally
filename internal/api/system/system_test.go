@@ -79,6 +79,26 @@ func TestStubsWithoutDeps(t *testing.T) {
 	}
 }
 
+func TestWeeklyGoal(t *testing.T) {
+	e := newEnv(t)
+	get := func() float64 {
+		return decode[model.Settings](t, e.api.Get("/api/settings").Body.Bytes()).WeeklyGoalHours
+	}
+	if get() != 40 {
+		t.Fatal("expected a 40-hour default")
+	}
+	for _, tc := range []struct {
+		value any
+		code  int
+		want  float64
+	}{{37.5, 200, 37.5}, {0, 422, 37.5}, {169, 422, 37.5}, {nil, 200, 40}} {
+		res := e.api.Put("/api/settings", map[string]any{"weekly_goal_hours": tc.value})
+		if res.Code != tc.code || get() != tc.want {
+			t.Fatalf("patch %v: %d %s", tc.value, res.Code, res.Body)
+		}
+	}
+}
+
 func TestPreferClientSetting(t *testing.T) {
 	e := newEnv(t)
 	get := func() bool {
