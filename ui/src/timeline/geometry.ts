@@ -84,6 +84,25 @@ export function scrollFor(t: Instant, view: Interval, widthPx: number): number {
   return ((t - view.start) / (view.end - view.start)) * widthPx
 }
 
+export const EIGHT_HOUR_WIDTH = 112
+export const ADJUSTED_WIDTH = 140
+export type FlagPosition = 'before' | 'left' | 'center' | 'right' | 'after'
+
+/** Keep a label inside the visible track as its line approaches either edge. */
+export function flagOffset(position: FlagPosition, width: number) {
+  return position === 'left' ? 0 : position === 'right' ? width : width / 2
+}
+
+/** Place a label against its line, or offer a jump when outside the visible track. */
+export function markerPosition(x: number, right: number, width: number): FlagPosition {
+  // Allow for rounding of the scroller's width at the ends of the day.
+  if (x < -1) return 'before'
+  if (x > right + 1) return 'after'
+  if (x < width / 2) return 'left'
+  if (x > right - width / 2) return 'right'
+  return 'center'
+}
+
 /** Horizontal position of `t` as a percentage of the window (may fall outside 0–100). */
 export function pct(t: Instant, view: Interval): number {
   return ((t - view.start) / (view.end - view.start)) * 100

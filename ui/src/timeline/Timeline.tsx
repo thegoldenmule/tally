@@ -1,7 +1,7 @@
 // The custom day timeline (PLAN.md §8.2, Appendix A.3): lanes of evidence above the editable
 // timesheet lane, one pointer state machine with setPointerCapture, and a full keyboard model.
 import { announce } from '@react-aria/live-announcer'
-import { CheckCheckIcon, ChevronLeftIcon, ChevronRightIcon, CircleHelpIcon, FlagIcon, SquareCodeIcon, SquareTerminalIcon, TimerOffIcon, TriangleAlertIcon } from 'lucide-react'
+import { CheckCheckIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, CircleHelpIcon, FlagIcon, SquareCodeIcon, SquareTerminalIcon, TimerOffIcon, TriangleAlertIcon } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useKeyboard } from 'react-aria'
 import { Dialog as AriaDialog, Header, Menu, MenuSection, Popover } from 'react-aria-components'
@@ -19,12 +19,12 @@ import { disclosureFocusTarget } from './disclosureFocus'
 import { clientFill, clipClientBands } from './clientColours'
 import { GAP_MARK_ICONS } from './gapMarkIcons'
 import { entryInterval, snapRange, splitPoint, stepMove, stepResize, nextEntry, type SnapContext } from './entryOps'
-import { axisLines, openingScroll, packRows, pct, scrollFor, timeAt, trackWidth, viewWindow, workdayWindow, type Zoom } from './geometry'
+import { ADJUSTED_WIDTH, EIGHT_HOUR_WIDTH, flagOffset, markerPosition, type FlagPosition, axisLines, openingScroll, packRows, pct, scrollFor, timeAt, trackWidth, viewWindow, workdayWindow, type Zoom } from './geometry'
 import { entryIdOf, findBlock, idleThreshold, proposalIdOf, type BlockFilter, type TLBlock, type TLLane } from './model'
 import { beginPress, endPress, updatePress, type Outcome, type Press, type Preview } from './pointer'
 import { resolveId } from './overlay'
 import { selectedOf, type SelectionAction, type SelectionState } from './selection'
-import { COMBINED_WIDTH, FLAG_WIDTH, TimeAxis, type FlagPosition } from './TimeAxis'
+import { TimeAxis } from './TimeAxis'
 import { quittingTime } from './quittingTime'
 import { toast } from '@/lib/toast'
 
@@ -250,8 +250,9 @@ export function Timeline(props: TimelineProps) {
   // from entries and suggestions, including blocks hidden by the review filter.
   const grace = idleThreshold(day)
   const { finish } = props
-  const quitAt = useMemo(() => {
-    if (finish) return finish.at
+  const quitAt = finish?.at
+  const eightAt = useMemo(() => {
+    if (finish) return finish.eightHour
     const worked = allLanes
       .filter((l) => l.kind === 'suggested' || l.kind === 'timesheet')
       .flatMap((l) => l.blocks.filter((b) => b.kind === 'entry' || b.kind === 'proposal'))
@@ -343,22 +344,21 @@ export function Timeline(props: TimelineProps) {
   const widthPx = scrolls ? trackPx : dayTrackPx
   const markerX = (at?: Instant) => at !== undefined && at >= view.start && at <= view.end ? scrollFor(at, view, widthPx) : undefined
   const finishX = markerX(quitAt)
-  const combined = quitAt !== undefined && quitAt === finish?.eightHour
-  const eightX = combined ? undefined : markerX(finish?.eightHour)
+  const eightX = markerX(eightAt)
   const [flagPosition, setFlagPosition] = useState<FlagPosition>('center')
   const [eightPosition, setEightPosition] = useState<FlagPosition>('center')
   const [cueCounts, setCueCounts] = useState({ before: 0, after: 0 })
   const updateCues = useCallback(
     (px: number) => {
       const o = offscreen(px)
-      if (finishX !== undefined) {
+      if (finishX !== undefined) setFlagPosition(markerPosition(finishX - px, visiblePx, ADJUSTED_WIDTH))
+      if (eightX !== undefined) {
         const right = visiblePx - (o.after.length ? 32 : 0)
-        setFlagPosition(markerPosition(finishX - px, right, combined ? COMBINED_WIDTH : FLAG_WIDTH))
+        setEightPosition(markerPosition(eightX - px, right, EIGHT_HOUR_WIDTH))
       }
-      if (eightX !== undefined) setEightPosition(markerPosition(eightX - px, visiblePx, FLAG_WIDTH))
       setCueCounts((prev) => (prev.before === o.before.length && prev.after === o.after.length ? prev : { before: o.before.length, after: o.after.length }))
     },
-    [offscreen, finishX, eightX, combined, visiblePx],
+    [offscreen, finishX, eightX, visiblePx],
   )
   /** The day and zoom the track was last opened for (openingScroll). */
   const scrolledFor = useRef<string | null>(null)
@@ -1484,14 +1484,14 @@ export function Timeline(props: TimelineProps) {
   const sectionGap = Math.max(SECTION_GAP_PX, headerMin[SECTION_LABEL] ?? 0)
 
   const nowPct = pct(now, view)
-  const quit = quitAt !== undefined && pct(quitAt, view) >= 0 && pct(quitAt, view) <= 100
+  const quit = finish && quitAt !== undefined && finishX !== undefined
     ? {
-        pct: pct(quitAt, view), text: formatClock(quitAt, tz), position: flagPosition, combined,
-        projected: finish ? !finish.reached : quitAt > now, goal: finish ? formatDuration(finish.target) : '8 hours',
+        pct: pct(quitAt, view), text: formatClock(quitAt, tz),
+        projected: !finish.reached, goal: formatDuration(finish.target),
       }
     : undefined
-  const eight = eightX !== undefined && finish?.eightHour !== undefined
-    ? { x: eightX, text: formatClock(finish.eightHour, tz), pct: pct(finish.eightHour, view) }
+  const eight = eightX !== undefined && eightAt !== undefined
+    ? { x: eightX, text: formatClock(eightAt, tz), pct: pct(eightAt, view), position: eightPosition }
     : undefined
   const eightAtEdge = eightPosition === 'before' || eightPosition === 'after'
   const atEdge = flagPosition === 'before' || flagPosition === 'after'
@@ -1515,18 +1515,19 @@ export function Timeline(props: TimelineProps) {
         entry, D duplicates, Delete removes, A accepts a suggestion, G snaps to the grid, N adds an entry. Control or Command Z
         undoes. Press question mark for all shortcuts.
       </p>
-      {quit && <p className="sr-only" data-testid="quitting-time">{quit.projected ? 'Projected quitting time' : 'Quitting time'} ({quit.goal} worked) {quit.text}.</p>}
+      {eight && <p className="sr-only" data-testid="eight-hour-time">Eight-hour mark at {eight.text}.</p>}
+      {quit && <p className="sr-only" data-testid="quitting-time">Adjusted goal of {quit.goal} {quit.projected ? 'projected' : 'met'} at {quit.text}.</p>}
       {/* One scroller for the axis and the lanes, so they scroll together; the lane headers (and the
           corner above them) are sticky. Native focus scrolling keeps clear of them (scroll-padding),
           and overscroll-x-contain keeps a sideways swipe at either end from navigating back. */}
       <div className="relative">
       {quit && atEdge && finishX !== undefined && (
-        <MarkerEdge side={flagPosition} label={combined ? 'Finish · 8 h' : 'Finish'} time={quit.text}
-          header={box.header} inset={cueCounts.after ? 32 : 0} onPress={() => showMarker(finishX)} />
+        <MarkerEdge side={flagPosition} label="Adjusted" time={quit.text}
+          header={box.header} inset={0} onPress={() => showMarker(finishX)} />
       )}
       {eight && eightAtEdge && (
         <MarkerEdge side={eightPosition} label="8 h" time={eight.text}
-          header={box.header} inset={0} onPress={() => showMarker(eight.x)} />
+          header={box.header} inset={cueCounts.after ? 32 : 0} onPress={() => showMarker(eight.x)} />
       )}
       {scrolls && cueCounts.before > 0 && (
         <OffscreenCue side="before" count={cueCounts.before} onPress={() => revealNearest('before')} style={{ right: `calc(100% - ${box.header}px)` }} />
@@ -1551,7 +1552,7 @@ export function Timeline(props: TimelineProps) {
         >
           {/* Hides the labels scrolled past (the workday's margin keeps 8 am clear of it when the day opens). */}
           <div aria-hidden className={cn('sticky left-0 z-30 h-6', scrolls && 'bg-background')} />
-          <TimeAxis hours={axis.hours} view={view} tz={tz} width={widthPx} quit={atEdge ? undefined : quit} />
+          <TimeAxis hours={axis.hours} view={view} tz={tz} width={widthPx} eight={eightAtEdge ? undefined : eight} />
           <div ref={headerColRef} className="sticky left-0 z-30 flex flex-col bg-background" data-testid="lane-headers">
             {lanes.map((lane) => {
               const output = isOutputLane(lane)
@@ -1736,7 +1737,7 @@ export function Timeline(props: TimelineProps) {
                 }}
               />
             )}
-            {eight && (
+            {eight && eightAt !== quitAt && (
               <div
                 data-testid="eight-hour-line"
                 aria-hidden
@@ -1752,8 +1753,8 @@ export function Timeline(props: TimelineProps) {
                 style={{ left: `${quit.pct}%` }}
               >
                 <span className={cn('absolute inset-0 border-l-[3px] border-quit', quit.projected && 'border-dashed')} />
-                <span className="absolute -top-1 left-1/2 size-2.5 -translate-x-1/2 rotate-45 bg-quit" />
-                <span className="absolute bottom-0 left-1/2 h-1 w-3 -translate-x-1/2 rounded-full bg-quit" />
+                <span className="absolute -bottom-1 left-1/2 size-2.5 -translate-x-1/2 rotate-45 bg-quit" />
+                <span className="absolute top-0 left-1/2 h-1 w-3 -translate-x-1/2 rounded-full bg-quit" />
               </div>
             )}
             {nowPct >= 0 && nowPct <= 100 && (
@@ -1768,18 +1769,18 @@ export function Timeline(props: TimelineProps) {
               </div>
             )}
           </div>
-          {/* Separate rows keep close finish and eight-hour labels legible at either zoom. */}
-          {eight && (
-            <div className="relative col-start-2 h-6">
-              <span className="sr-only">Eight-hour mark at {eight.text}.</span>
-              {!eightAtEdge && (
+          {/* The two labels stay on opposite ends even when they share a line. */}
+          {quit && (
+            <div aria-hidden className="relative col-start-2 h-6">
+              {!atEdge && (
                 <span
-                  aria-hidden
-                  data-testid="eight-hour-flag"
-                  className="absolute top-0 flex h-[22px] items-center justify-center rounded-md bg-violet-100 text-xs font-semibold whitespace-nowrap text-violet-900 dark:bg-violet-950 dark:text-violet-200"
-                  style={{ left: `${eight.pct}%`, width: FLAG_WIDTH, marginLeft: eightPosition === 'left' ? 0 : eightPosition === 'right' ? -FLAG_WIDTH : -FLAG_WIDTH / 2 }}
+                  data-testid="quitting-flag"
+                  className="absolute top-0 flex h-[22px] items-center justify-center gap-1 rounded-md bg-quit text-xs font-semibold whitespace-nowrap text-background shadow-sm"
+                  style={{ left: `${quit.pct}%`, width: ADJUSTED_WIDTH, marginLeft: -flagOffset(flagPosition, ADJUSTED_WIDTH) }}
+                  title={`Adjusted goal of ${quit.goal} ${quit.projected ? 'projected' : 'met'} at ${quit.text}`}
                 >
-                  8 h · {eight.text}
+                  {quit.projected ? <FlagIcon className="size-3 fill-current" /> : <CheckIcon className="size-3.5" />}
+                  Adjusted {quit.text}
                 </span>
               )}
             </div>
@@ -2068,19 +2069,9 @@ function AcceptShown(p: { day: DayModel; lane: TLLane; hidden: ReadonlySet<strin
   )
 }
 
-/** Place a label against its line, or offer a jump when outside the visible track. */
-function markerPosition(x: number, right: number, width: number): FlagPosition {
-  // Allow for rounding of the scroller's width at the ends of the day.
-  if (x < -1) return 'before'
-  if (x > right + 1) return 'after'
-  if (x < width / 2) return 'left'
-  if (x > right - width / 2) return 'right'
-  return 'center'
-}
-
 function MarkerEdge({ side, label, time, header, inset, onPress }: {
   side: 'before' | 'after'
-  label: 'Finish' | 'Finish · 8 h' | '8 h'
+  label: 'Adjusted' | '8 h'
   time: string
   header: number
   inset: number
@@ -2091,10 +2082,10 @@ function MarkerEdge({ side, label, time, header, inset, onPress }: {
     <button
       type="button"
       data-testid={eight ? 'eight-hour-edge' : 'finish-edge'}
-      aria-label={`Show ${eight ? 'eight-hour mark' : 'finish line'} at ${time}`}
+      aria-label={`Show ${eight ? 'eight-hour mark' : 'adjusted target'} at ${time}`}
       className={cn(
         'absolute z-40 flex h-[22px] cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-semibold whitespace-nowrap shadow-sm focus-visible:ring-2 focus-visible:ring-ring',
-        eight ? 'bottom-1 bg-violet-100 text-violet-900 dark:bg-violet-950 dark:text-violet-200' : 'top-0 bg-quit text-background',
+        eight ? 'top-0 bg-violet-100 text-violet-900 dark:bg-violet-950 dark:text-violet-200' : 'bottom-1 bg-quit text-background',
       )}
       style={side === 'before' ? { left: header } : { right: inset }}
       onClick={onPress}

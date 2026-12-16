@@ -54,7 +54,7 @@ function finishLabel(day: DayModel, pace: WeeklyPace, finish: DayFinish, past: b
   if (finish.at !== undefined) {
     const time = formatClockAt(finish.at, day.timezone)
     if (finish.reached) return `Goal met at ${time}`
-    return finish.overdue ? `Planned finish ${time}` : `Finish at ${time}`
+    return finish.overdue ? `Adjusted target was ${time}` : `Adjusted target ${time}`
   }
   if (pace.before >= pace.goal) return 'Week complete'
   if (!pace.selected.scheduled) return 'Day off'
@@ -137,7 +137,7 @@ export function GoalBar({ day, today, pace, finish, options, change }: GoalBarPr
                       <span>Marked time excluded · {formatDuration(finish.breaks)}</span>
                       <label className="flex items-center gap-2">
                         <input type="checkbox" checked={options.pauseForGaps} onChange={(e) => change({ pauseForGaps: e.target.checked })} />
-                        Extend finish for unmarked gaps ({formatDuration(finish.gaps)})
+                        Account for unmarked gaps ({formatDuration(finish.gaps)})
                       </label>
                     </>
                   )}
