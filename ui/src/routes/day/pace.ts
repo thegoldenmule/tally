@@ -2,7 +2,7 @@ import type { DayModel, Settings, WeekModel } from '@/api/types'
 import { duration, fromWire, intersect, MINUTE, SECOND, subtract, union, type Interval } from '@/lib/intervals'
 import { fromWallClock } from '@/lib/time'
 import { idleThreshold, type TLLane } from '@/timeline/model'
-import { quittingTime } from '@/timeline/quittingTime'
+import { quittingTime, WORKDAY_MS } from '@/timeline/quittingTime'
 import { WEEKDAYS } from '../settings/settingsSchema'
 
 export type Strategy = 'even' | 'first' | 'last'
@@ -64,26 +64,33 @@ export function dayFinish(day: DayModel, lanes: TLLane[], now: number, target: n
   const start = options.start ? fromWallClock(day.date, options.start, day.timezone) : first ?? scheduled
   const source = options.start ? 'Manual' : first === undefined ? 'Work hours' : entries.some((b) => b.start === first) ? 'Entry' : 'Suggestion'
   const elapsed = intersect(entries, [{ start: bounds.start, end: Math.min(now, bounds.end) }])
-  const reached = target > 0 && total(elapsed) >= target
+  const confirmed = total(elapsed)
   const marked = day.gap_marks.filter((m) => m.kind !== 'unknown_ack').map(fromWire)
   const last = worked.findLast((b) => b.start <= now)
   const until = last && now - last.end <= idleThreshold(day) ? Math.min(now, last.end) : now
   const gaps = start === undefined ? [] : subtract([{ start, end: Math.min(until, bounds.end) }], [...worked, ...marked])
-  let at: number | undefined
-  let breaks = 0
-  if (reached) {
-    at = quittingTime(elapsed, { day: bounds, now, target })
-  } else if (target > 0 && start !== undefined && now < bounds.end) {
-    at = start + target
-    // Extending for one pause can bring a later one into the workday.
-    for (const pause of union(options.pauseForGaps ? [...marked, ...gaps] : marked)) {
-      if (pause.start >= at) break
-      at += Math.max(0, pause.end - Math.max(start, pause.start))
+  const pauses = union(options.pauseForGaps ? [...marked, ...gaps] : marked)
+
+  // Both markers use the same start and exclusions, even when today's
+  // adjusted goal falls before a break and the eight-hour mark falls after it.
+  function timeFor(amount: number) {
+    if (amount <= 0) return undefined
+    if (confirmed >= amount) return quittingTime(elapsed, { day: bounds, now, target: amount })
+    if (start === undefined || now >= bounds.end) return undefined
+    let end = start + amount
+    for (const pause of pauses) {
+      if (pause.start >= end) break
+      end += Math.max(0, pause.end - Math.max(start, pause.start))
     }
-    breaks = total(intersect(marked, [{ start, end: at }]))
+    return end
   }
+
+  const at = timeFor(target)
+  const reached = target > 0 && confirmed >= target
+  const breaks = start !== undefined && at !== undefined ? total(intersect(marked, [{ start, end: at }])) : 0
   return {
     start, source, at, reached, target, breaks, gaps: total(gaps),
+    eightHour: timeFor(WORKDAY_MS),
     pastEnd: at !== undefined && at > bounds.end,
     overdue: at !== undefined && !reached && at <= now,
   }

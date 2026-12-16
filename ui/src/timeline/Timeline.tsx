@@ -1,7 +1,7 @@
 // The custom day timeline (PLAN.md §8.2, Appendix A.3): lanes of evidence above the editable
 // timesheet lane, one pointer state machine with setPointerCapture, and a full keyboard model.
 import { announce } from '@react-aria/live-announcer'
-import { CheckCheckIcon, ChevronRightIcon, CircleHelpIcon, SquareCodeIcon, SquareTerminalIcon, TimerOffIcon, TriangleAlertIcon } from 'lucide-react'
+import { CheckCheckIcon, ChevronLeftIcon, ChevronRightIcon, CircleHelpIcon, FlagIcon, SquareCodeIcon, SquareTerminalIcon, TimerOffIcon, TriangleAlertIcon } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useKeyboard } from 'react-aria'
 import { Dialog as AriaDialog, Header, Menu, MenuSection, Popover } from 'react-aria-components'
@@ -24,7 +24,7 @@ import { entryIdOf, findBlock, idleThreshold, proposalIdOf, type BlockFilter, ty
 import { beginPress, endPress, updatePress, type Outcome, type Press, type Preview } from './pointer'
 import { resolveId } from './overlay'
 import { selectedOf, type SelectionAction, type SelectionState } from './selection'
-import { TimeAxis } from './TimeAxis'
+import { COMBINED_WIDTH, FLAG_WIDTH, TimeAxis, type FlagPosition } from './TimeAxis'
 import { quittingTime } from './quittingTime'
 import { toast } from '@/lib/toast'
 
@@ -40,7 +40,7 @@ export interface TimelineProps {
   /** The current instant (drives the now-line). */
   now: Instant
   /** Shared with the weekly pace bar. Use the original daily estimate when the week is unavailable. */
-  finish?: { at?: Instant; reached: boolean; target: number }
+  finish?: { at?: Instant; reached: boolean; target: number; eightHour?: Instant }
   commands: DayCommands
   selection: SelectionState
   onSelection: (a: SelectionAction) => void
@@ -339,14 +339,26 @@ export function Timeline(props: TimelineProps) {
     },
     [scrolls, trackPx, view, visiblePx, lanes],
   )
-  /** The off-screen cue counts; state changes only when a count does, so a scroll re-renders nothing else. */
+  // Update the flag only when it crosses an edge, never for each pixel scrolled.
+  const widthPx = scrolls ? trackPx : dayTrackPx
+  const markerX = (at?: Instant) => at !== undefined && at >= view.start && at <= view.end ? scrollFor(at, view, widthPx) : undefined
+  const finishX = markerX(quitAt)
+  const combined = quitAt !== undefined && quitAt === finish?.eightHour
+  const eightX = combined ? undefined : markerX(finish?.eightHour)
+  const [flagPosition, setFlagPosition] = useState<FlagPosition>('center')
+  const [eightPosition, setEightPosition] = useState<FlagPosition>('center')
   const [cueCounts, setCueCounts] = useState({ before: 0, after: 0 })
   const updateCues = useCallback(
     (px: number) => {
       const o = offscreen(px)
+      if (finishX !== undefined) {
+        const right = visiblePx - (o.after.length ? 32 : 0)
+        setFlagPosition(markerPosition(finishX - px, right, combined ? COMBINED_WIDTH : FLAG_WIDTH))
+      }
+      if (eightX !== undefined) setEightPosition(markerPosition(eightX - px, visiblePx, FLAG_WIDTH))
       setCueCounts((prev) => (prev.before === o.before.length && prev.after === o.after.length ? prev : { before: o.before.length, after: o.after.length }))
     },
-    [offscreen],
+    [offscreen, finishX, eightX, combined, visiblePx],
   )
   /** The day and zoom the track was last opened for (openingScroll). */
   const scrolledFor = useRef<string | null>(null)
@@ -390,9 +402,9 @@ export function Timeline(props: TimelineProps) {
     // The popover's anchor was the block's place in sight: scrolled away, it closes.
     const open = popRef.current
     if (open && open.n === scrollDismissFor.current && sc.scrollLeft !== open.scrollLeft) closePopover(true)
+    updateCues(sc.scrollLeft)
     if (!scrolls || trackPx <= 0) return
     leftAt.current = timeOfPx(sc.scrollLeft)
-    updateCues(sc.scrollLeft)
     if (hoverX.current !== null) cursorRef.current = tAt(hoverX.current)
   }
 
@@ -1473,8 +1485,22 @@ export function Timeline(props: TimelineProps) {
 
   const nowPct = pct(now, view)
   const quit = quitAt !== undefined && pct(quitAt, view) >= 0 && pct(quitAt, view) <= 100
-    ? { pct: pct(quitAt, view), text: formatClock(quitAt, tz), projected: finish ? !finish.reached : quitAt > now, goal: finish ? formatDuration(finish.target) : '8 hours' }
+    ? {
+        pct: pct(quitAt, view), text: formatClock(quitAt, tz), position: flagPosition, combined,
+        projected: finish ? !finish.reached : quitAt > now, goal: finish ? formatDuration(finish.target) : '8 hours',
+      }
     : undefined
+  const eight = eightX !== undefined && finish?.eightHour !== undefined
+    ? { x: eightX, text: formatClock(finish.eightHour, tz), pct: pct(finish.eightHour, view) }
+    : undefined
+  const eightAtEdge = eightPosition === 'before' || eightPosition === 'after'
+  const atEdge = flagPosition === 'before' || flagPosition === 'after'
+  const showMarker = (x: number) => {
+    const sc = scrollerRef.current
+    if (!sc) return
+    sc.scrollLeft = x - visiblePx / 2
+    updateCues(sc.scrollLeft)
+  }
   const menuBlock = menu ? findBlock(lanes, menu.blockId) : undefined
   const menuBulk = menuBlock && usesBulkActions(menuBlock)
 
@@ -1494,6 +1520,14 @@ export function Timeline(props: TimelineProps) {
           corner above them) are sticky. Native focus scrolling keeps clear of them (scroll-padding),
           and overscroll-x-contain keeps a sideways swipe at either end from navigating back. */}
       <div className="relative">
+      {quit && atEdge && finishX !== undefined && (
+        <MarkerEdge side={flagPosition} label={combined ? 'Finish · 8 h' : 'Finish'} time={quit.text}
+          header={box.header} inset={cueCounts.after ? 32 : 0} onPress={() => showMarker(finishX)} />
+      )}
+      {eight && eightAtEdge && (
+        <MarkerEdge side={eightPosition} label="8 h" time={eight.text}
+          header={box.header} inset={0} onPress={() => showMarker(eight.x)} />
+      )}
       {scrolls && cueCounts.before > 0 && (
         <OffscreenCue side="before" count={cueCounts.before} onPress={() => revealNearest('before')} style={{ right: `calc(100% - ${box.header}px)` }} />
       )}
@@ -1517,7 +1551,7 @@ export function Timeline(props: TimelineProps) {
         >
           {/* Hides the labels scrolled past (the workday's margin keeps 8 am clear of it when the day opens). */}
           <div aria-hidden className={cn('sticky left-0 z-30 h-6', scrolls && 'bg-background')} />
-          <TimeAxis hours={axis.hours} view={view} tz={tz} width={scrolls ? trackPx : dayTrackPx} quit={quit} />
+          <TimeAxis hours={axis.hours} view={view} tz={tz} width={widthPx} quit={atEdge ? undefined : quit} />
           <div ref={headerColRef} className="sticky left-0 z-30 flex flex-col bg-background" data-testid="lane-headers">
             {lanes.map((lane) => {
               const output = isOutputLane(lane)
@@ -1702,13 +1736,25 @@ export function Timeline(props: TimelineProps) {
                 }}
               />
             )}
+            {eight && (
+              <div
+                data-testid="eight-hour-line"
+                aria-hidden
+                className="pointer-events-none absolute inset-y-0 z-20 w-[3px] -translate-x-1/2 border-l-[3px] border-dotted border-violet-700 bg-background/80 dark:border-violet-300"
+                style={{ left: `${eight.pct}%` }}
+              />
+            )}
             {quit && (
               <div
                 data-testid="quitting-line"
                 aria-hidden
-                className={cn('pointer-events-none absolute inset-y-0 z-20 w-0 border-l-2 border-quit', quit.projected && 'border-dashed')}
+                className="pointer-events-none absolute inset-y-0 z-[21] w-[3px] -translate-x-1/2 bg-background/80 ring-[3px] ring-quit/20"
                 style={{ left: `${quit.pct}%` }}
-              />
+              >
+                <span className={cn('absolute inset-0 border-l-[3px] border-quit', quit.projected && 'border-dashed')} />
+                <span className="absolute -top-1 left-1/2 size-2.5 -translate-x-1/2 rotate-45 bg-quit" />
+                <span className="absolute bottom-0 left-1/2 h-1 w-3 -translate-x-1/2 rounded-full bg-quit" />
+              </div>
             )}
             {nowPct >= 0 && nowPct <= 100 && (
               <div
@@ -1722,6 +1768,22 @@ export function Timeline(props: TimelineProps) {
               </div>
             )}
           </div>
+          {/* Separate rows keep close finish and eight-hour labels legible at either zoom. */}
+          {eight && (
+            <div className="relative col-start-2 h-6">
+              <span className="sr-only">Eight-hour mark at {eight.text}.</span>
+              {!eightAtEdge && (
+                <span
+                  aria-hidden
+                  data-testid="eight-hour-flag"
+                  className="absolute top-0 flex h-[22px] items-center justify-center rounded-md bg-violet-100 text-xs font-semibold whitespace-nowrap text-violet-900 dark:bg-violet-950 dark:text-violet-200"
+                  style={{ left: `${eight.pct}%`, width: FLAG_WIDTH, marginLeft: eightPosition === 'left' ? 0 : eightPosition === 'right' ? -FLAG_WIDTH : -FLAG_WIDTH / 2 }}
+                >
+                  8 h · {eight.text}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       </div>
       </div>
@@ -2003,6 +2065,45 @@ function AcceptShown(p: { day: DayModel; lane: TLLane; hidden: ReadonlySet<strin
       <CheckCheckIcon aria-hidden />
       Accept {ids.length}
     </Button>
+  )
+}
+
+/** Place a label against its line, or offer a jump when outside the visible track. */
+function markerPosition(x: number, right: number, width: number): FlagPosition {
+  // Allow for rounding of the scroller's width at the ends of the day.
+  if (x < -1) return 'before'
+  if (x > right + 1) return 'after'
+  if (x < width / 2) return 'left'
+  if (x > right - width / 2) return 'right'
+  return 'center'
+}
+
+function MarkerEdge({ side, label, time, header, inset, onPress }: {
+  side: 'before' | 'after'
+  label: 'Finish' | 'Finish · 8 h' | '8 h'
+  time: string
+  header: number
+  inset: number
+  onPress: () => void
+}) {
+  const eight = label === '8 h'
+  return (
+    <button
+      type="button"
+      data-testid={eight ? 'eight-hour-edge' : 'finish-edge'}
+      aria-label={`Show ${eight ? 'eight-hour mark' : 'finish line'} at ${time}`}
+      className={cn(
+        'absolute z-40 flex h-[22px] cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-semibold whitespace-nowrap shadow-sm focus-visible:ring-2 focus-visible:ring-ring',
+        eight ? 'bottom-1 bg-violet-100 text-violet-900 dark:bg-violet-950 dark:text-violet-200' : 'top-0 bg-quit text-background',
+      )}
+      style={side === 'before' ? { left: header } : { right: inset }}
+      onClick={onPress}
+    >
+      {side === 'before' && <ChevronLeftIcon aria-hidden className="size-3" />}
+      {!eight && <FlagIcon aria-hidden className="size-3 fill-current" />}
+      {label} {time}
+      {side === 'after' && <ChevronRightIcon aria-hidden className="size-3" />}
+    </button>
   )
 }
 

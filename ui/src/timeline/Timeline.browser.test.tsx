@@ -1516,23 +1516,33 @@ describe('block popover', () => {
 })
 
 describe('quitting time', () => {
-  it('draws a dotted line where 8 hours of work will land, flagged on the axis', () => {
+  it('draws a high-contrast finish line, keeping the label visible near the right edge', () => {
     // By 10:30 am (16:30Z) the suggestions hold 1h15m (9–10, 10:15–now): 6h45m to go.
     const line = host.querySelector<HTMLElement>('[data-testid="quitting-line"]')!
     const flag = host.querySelector<HTMLElement>('[data-testid="quitting-flag"]')!
     expect(line).not.toBeNull()
-    expect(flag.textContent).toBe('5:15 pm')
+    expect(flag.textContent).toBe('Finish 5:15 pm')
+    expect(getComputedStyle(line.firstElementChild!).borderLeft).toContain('3px dashed')
+    expect(getComputedStyle(line).pointerEvents).toBe('none')
     expect(host.querySelector('[data-testid="quitting-time"]')!.textContent).toBe('Projected quitting time (8 hours worked) 5:15 pm.')
     const at = xOf('2026-11-02T23:15:00Z')
     expect(Math.abs(line.getBoundingClientRect().left - at)).toBeLessThan(2)
-    expect(Math.abs(flag.getBoundingClientRect().left + flag.getBoundingClientRect().width / 2 - at)).toBeLessThan(2)
+    expect(Math.abs(flag.getBoundingClientRect().right - at)).toBeLessThan(2)
+    expect(flag.getBoundingClientRect().right).toBeLessThan(host.getBoundingClientRect().right)
   })
 
   it('moves later as the day goes on without work', () => {
     now = parseInstant('2026-11-02T18:00:00Z')
     render()
     // 1h45m worked by noon; the 1h idle since 11 am pushes it back.
-    expect(host.querySelector('[data-testid="quitting-flag"]')!.textContent).toBe('6:15 pm')
+    const edge = host.querySelector<HTMLButtonElement>('[data-testid="finish-edge"]')!
+    expect(edge.textContent).toBe('Finish 6:15 pm')
+    act(() => edge.click())
+    expect(host.querySelector('[data-testid="finish-edge"]')).toBeNull()
+    expect(host.querySelector('[data-testid="quitting-flag"]')!.textContent).toBe('Finish 6:15 pm')
+    const line = host.querySelector('[data-testid="quitting-line"]')!.getBoundingClientRect()
+    expect(line.left).toBeGreaterThan(host.querySelector('[data-testid="lane-headers"]')!.getBoundingClientRect().right)
+    expect(line.right).toBeLessThan(host.getBoundingClientRect().right)
   })
 
   it('marks where a past day reached 8 hours', () => {
@@ -1540,13 +1550,37 @@ describe('quitting time', () => {
     const worked: DayModel = { ...day, proposals: [{ ...day.proposals[0], start: '2026-11-02T15:00:00Z', end: '2026-11-02T23:00:00Z' }] }
     now = parseInstant('2026-11-04T12:00:00Z')
     render(worked)
-    expect(host.querySelector('[data-testid="quitting-flag"]')!.textContent).toBe('5:00 pm')
+    expect(host.querySelector('[data-testid="quitting-flag"]')!.textContent).toBe('Met 5:00 pm')
+    expect(getComputedStyle(host.querySelector('[data-testid="quitting-line"] span')!).borderLeftStyle).toBe('solid')
     expect(host.querySelector('[data-testid="quitting-time"]')!.textContent).toMatch(/^Quitting time/)
+  })
+
+  it('brings a finish hidden behind the lane headers back into view at either zoom', async () => {
+    host.style.width = '390px'
+    const sc = host.querySelector<HTMLElement>('[data-testid="timeline-scroller"]')!
+    // Wait for the ResizeObserver to rescale the track as well as the host.
+    await vi.waitFor(() => expect(tracks().getBoundingClientRect().width).toBe(960))
+    const early = { ...day, proposals: [{ ...day.proposals[0], start: '2026-11-02T07:00:00Z', end: '2026-11-02T15:00:00Z' }] }
+    for (const level of ['work', 'day'] as const) {
+      zoom = level
+      render(early)
+      act(() => {
+        sc.scrollLeft = sc.scrollWidth
+        sc.dispatchEvent(new Event('scroll'))
+      })
+      const edge = host.querySelector<HTMLButtonElement>('[data-testid="finish-edge"]')!
+      expect(edge.getAttribute('aria-label')).toBe('Show finish line at 9:00 am')
+      act(() => edge.click())
+      const rect = host.querySelector('[data-testid="quitting-flag"]')!.getBoundingClientRect()
+      expect(rect.left).toBeGreaterThanOrEqual(host.querySelector('[data-testid="lane-headers"]')!.getBoundingClientRect().right)
+      expect(rect.right).toBeLessThanOrEqual(sc.getBoundingClientRect().right)
+    }
   })
 
   it('keeps the flag inside the axis near the end of the day', () => {
     now = parseInstant('2026-11-03T05:50:00Z')
     render({ ...day, proposals: [{ ...day.proposals[0], start: '2026-11-02T22:00:00Z', end: '2026-11-03T05:50:00Z' }] })
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="finish-edge"]')!.click())
     const flag = host.querySelector<HTMLElement>('[data-testid="quitting-flag"]')!
     const axis = host.querySelector<HTMLElement>('[data-testid="time-axis"]')!
     expect(flag.getBoundingClientRect().right).toBeLessThanOrEqual(axis.getBoundingClientRect().right + 0.5)

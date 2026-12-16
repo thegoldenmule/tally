@@ -46,7 +46,7 @@ The balance shows how far ahead or behind you were at the start of the day. Only
 
 For example, after 18 h 15 min on Monday and Tuesday, you have 21 h 45 min left. **Spread evenly** gives you 7 h 15 min each on Wednesday, Thursday and Friday. You can put the difference on the first or last remaining workday instead. Starting Wednesday at 8:45 am gives a 4:00 pm finish with even pacing, before breaks.
 
-The dashed green line uses your first entry or suggestion, falling back to the start of your work hours. You can override **Start** in the bar. Time marked as a break, personal or non-billable extends the estimate. Select **Extend finish for unmarked gaps** to also exclude time without entries or suggestions, including gaps left unknown. The line turns solid with a check once elapsed entries cover your goal. This tab remembers your pacing choice for the week and your start and gap choices for each date. Planning never creates entries.
+The green **Finish** flag and dashed line mark your estimated finish time. The dotted purple line marks eight hours, with the time below the timesheet. When the times coincide, one flag shows both. Click an arrow at the edge of the timeline to bring an offscreen marker into view. The estimate uses your first entry or suggestion, falling back to the start of your work hours. You can override **Start** in the bar. Time marked as a break, personal or non-billable extends the estimate. Select **Extend finish for unmarked gaps** to also exclude time without entries or suggestions, including gaps left unknown. The line turns solid with a check once elapsed entries cover your goal. This tab remembers your pacing choice for the week and your start and gap choices for each date. Planning never creates entries.
 
 ### Lanes
 

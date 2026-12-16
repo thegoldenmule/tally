@@ -69,6 +69,14 @@ describe('day finish', () => {
     expect(result).toMatchObject({ source: 'Suggestion', at: at('16:00'), reached: false, overdue: true })
   })
 
+  it('compares the goal with eight hours using the same start and only the breaks before each marker', () => {
+    const d = { ...day, gap_marks: [mark('16:15', '16:30')] }
+    const work = lanes(span('08:45', '10:00'))
+    expect(dayFinish(d, work, at('10:00'), target, defaults)).toMatchObject({ at: at('16:00'), eightHour: at('17:00') })
+    expect(dayFinish(d, work, at('10:00'), 9 * HOUR, defaults)).toMatchObject({ at: at('18:00'), eightHour: at('17:00') })
+    expect(dayFinish(d, work, at('10:00'), 0, defaults)).toMatchObject({ at: undefined, eightHour: at('17:00') })
+  })
+
   it('defaults to work hours and honors a manual start in the day zone', () => {
     expect(dayFinish(day, [], at('07:30'), target, defaults).at).toBe(at('15:15'))
     expect(dayFinish(day, [], at('07:30'), target, { ...defaults, start: '08:45' }).at).toBe(at('16:00'))
