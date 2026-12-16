@@ -2040,6 +2040,11 @@ export interface components {
             /** @description IANA zone name or "system" */
             timezone: string;
             update: components["schemas"]["UpdateSettings"];
+            /**
+             * Format: double
+             * @description Weekly time target in hours for the day view
+             */
+            weekly_goal_hours: number;
             work_hours: components["schemas"]["WorkHours"];
         };
         ShiftEntriesBody: {

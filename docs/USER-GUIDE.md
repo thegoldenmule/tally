@@ -38,6 +38,16 @@ Route `#/day/<date>`. The home page is today.
 
 The header keeps one height whatever the day's state, so the timeline never moves when you save, approve, reopen, export or turn review mode on or off.
 
+### Weekly pace
+
+Open the bar above the timeline to see tracked hours and planned hours by day. Set **Weekly goal (hours)** under **Settings → Preferences → Work week**. The default is 40 hours. Each day with work hours gets an equal share, even if the work windows differ in length.
+
+The balance shows how far ahead or behind you were at the start of the day. Only timesheet entries count, including entries on open days and days off. The daily goal stays fixed as you log time. Correcting an earlier day updates the goal.
+
+For example, after 18 h 15 min on Monday and Tuesday, you have 21 h 45 min left. **Spread evenly** gives you 7 h 15 min each on Wednesday, Thursday and Friday. You can put the difference on the first or last remaining workday instead. Starting Wednesday at 8:45 am gives a 4:00 pm finish with even pacing, before breaks.
+
+The purple **8 h** label above the timeline marks eight hours with a dotted line. The green **Adjusted** label below the timesheet marks your daily target for the weekly pace with a dashed line. When the times coincide, the two labels share one line. Click an arrow at the edge of the timeline to bring an offscreen marker into view. The estimate uses your first entry or suggestion, falling back to the start of your work hours. You can override **Start** in the bar. Time marked as a break, personal or non-billable extends the estimate. Select **Account for unmarked gaps** to also exclude time without entries or suggestions, including gaps left unknown. The line turns solid with a check once elapsed entries cover your goal. This tab remembers your pacing choice for the week and your start and gap choices for each date. Planning never creates entries.
+
 ### Lanes
 
 From top to bottom, the evidence tally gathered (calendar, repos and folders), then, under a **Your day** label, the two lanes you act on (Suggested and Timesheet). Those two have a tinted background and a bold heading, so the evidence above them reads as input. With larger text a lane grows to fit its heading.
@@ -546,7 +556,8 @@ Settings → Preferences, route `#/settings/preferences`. Change fields, then **
 | | Client work takes precedence over internal work (`conflicts.prefer_client`) | on | Billable work on a project linked to a catalog client wins its overlap with mapped internal work. Turn off to use meeting precedence alone. |
 | | Meeting precedence (`meeting_precedence`) | Meeting over agent (`meeting_over_claude`) | Meeting over agent, Agent over meeting (`claude_over_meeting`), `conflict`. Applies to Claude and Codex |
 | | Count tentative meetings (`count_tentative`) | on | on or off |
-| Work week | Time zone (`timezone`) | `system` | An IANA name such as `Europe/Berlin`, or `system` |
+| Work week | Weekly goal (hours) (`weekly_goal_hours`) | 40 | 1 to 168, including fractions |
+| | Time zone (`timezone`) | `system` | An IANA name such as `Europe/Berlin`, or `system` |
 | | Review time (`review_time`) | 5:30 pm | Any time of day, typed as `5:30 pm` or `17:30` (stored as `17:30`) |
 | | Work hours (`work_hours`) | Mon to Fri 8:00 am to 6:00 pm | Per weekday, any number of sorted, non-overlapping ranges (`12 am` as an end is the end of the day; stored as `HH:MM`, `24:00`) |
 | Descriptions and identity | Ticket pattern (`ticket_regex`) | `[A-Z][A-Z0-9]+-\d+` | A regular expression |

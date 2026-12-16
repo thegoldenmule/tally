@@ -7,6 +7,8 @@ import { announce } from '@react-aria/live-announcer'
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
 import { $api } from '@/api/client'
 import type { Gap, GridMinutes, RuleBody } from '@/api/types'
+import { localDateOf } from '@/lib/intervals'
+import { isoWeekOf } from '@/lib/time'
 import { BlockDetails, SelectionDetails } from '@/timeline/BlockDetails'
 import { HelpDialog } from '@/timeline/HelpDialog'
 import { RememberThisDialog } from '@/timeline/RememberThisDialog'
@@ -18,6 +20,8 @@ import { applyOps, hiddenProposals, resolveId, useOverlay } from '@/timeline/ove
 import { reviewFilter, unresolvedItems, useReviewBadge } from '@/timeline/review'
 import { emptySelection, selectionReducer } from '@/timeline/selection'
 import { ConflictsDrawer } from './ConflictsDrawer'
+import { GoalBar } from './GoalBar'
+import { dayFinish, defaults, weeklyPace, type PlanOptions } from './pace'
 import { DayHeader } from './DayHeader'
 import { DaySummaryPanel } from './DaySummaryPanel'
 import { useDayActions } from './dayActions'
@@ -63,9 +67,44 @@ function isTextInput(el: EventTarget | null): boolean {
   return el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT'
 }
 
+// DayView is keyed by date. Keep the pacing strategy for the week, but never
+// carry a start override or gap choice into another day.
+function usePlanOptions(date: string, isoWeek: string) {
+  const weekKey = `tally.pacing.${isoWeek}`
+  const dayKey = `tally.plan.${date}`
+  const [options, setOptions] = useState<PlanOptions>(() => {
+    try {
+      const strategy = sessionStorage.getItem(weekKey)
+      const saved = JSON.parse(sessionStorage.getItem(dayKey) ?? 'null')
+      return {
+        strategy: strategy === 'first' || strategy === 'last' ? strategy : 'even',
+        start: /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(saved?.start) ? saved.start : '',
+        pauseForGaps: saved?.pauseForGaps === true,
+      }
+    } catch {
+      return defaults
+    }
+  })
+  function change(patch: Partial<PlanOptions>) {
+    const next = { ...options, ...patch }
+    setOptions(next)
+    try {
+      sessionStorage.setItem(weekKey, next.strategy)
+      sessionStorage.setItem(dayKey, JSON.stringify({ start: next.start, pauseForGaps: next.pauseForGaps }))
+    } catch {
+      // The forecast still works without storage.
+    }
+  }
+  return [options, change] as const
+}
+
 /** The day screen. */
 export function DayView({ date, review, onReview, slots }: DayViewProps) {
   const dayQ = $api.useQuery('get', '/api/days/{date}', { params: { path: { date } } })
+  const isoWeek = isoWeekOf(date)
+  const weekQ = $api.useQuery('get', '/api/weeks/{isoWeek}', { params: { path: { isoWeek } } })
+  const settingsQ = $api.useQuery('get', '/api/settings')
+  const [options, changePlan] = usePlanOptions(date, isoWeek)
   const list = { params: { query: { include_archived: true } } }
   const clientsQ = $api.useQuery('get', '/api/clients', list)
   const projectsQ = $api.useQuery('get', '/api/projects', list)
@@ -167,6 +206,9 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
       </p>
     )
   }
+  const today = localDateOf(now, day.timezone)
+  const pace = weekQ.data && settingsQ.data ? weeklyPace(day, weekQ.data, settingsQ.data, today, options.strategy) : undefined
+  const finish = pace && dayFinish(day, lanes, now, pace.selected.target, options)
   const readOnly = day.status === 'approved'
   const grid = gridOverride ?? day.settings.grid_minutes
   const writing = ops.length > 0
@@ -199,6 +241,13 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
         onReview={setReview}
         unresolved={unresolved!}
       />
+      {pace && finish ? (
+        <GoalBar day={day} today={today} pace={pace} finish={finish} options={options} change={changePlan} />
+      ) : (
+        <div className="border-b px-4 py-2 text-sm text-muted-foreground">
+          {weekQ.isError || settingsQ.isError ? 'Weekly pace unavailable. The timeline uses an 8 h goal.' : 'Loading weekly pace…'}
+        </div>
+      )}
       <div className="flex min-h-0 flex-1 flex-col">
         {/* The full width of the page. Not a scroller: the timeline scrolls itself sideways (its
             lane names sticky), at any width and either zoom. */}
@@ -216,6 +265,7 @@ export function DayView({ date, review, onReview, slots }: DayViewProps) {
             gridMinutes={grid}
             zoom={zoom}
             now={now}
+            finish={finish}
             commands={commands}
             selection={selection}
             onSelection={dispatch}

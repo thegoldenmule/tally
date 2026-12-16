@@ -36,7 +36,7 @@ function scenario(name: string, day: unknown, extra: unknown): Scenario {
   const x = extra as Extra
   const model = day as DayModel
   const config = configs[`../../../testdata/fixtures/days/${name.replace(/^sample:/, '')}/scenario.json`]
-  const settings = { ...model.settings, conflicts: config?.settings.conflicts ?? { prefer_client: true } }
+  const settings = { ...model.settings, weekly_goal_hours: config?.settings.weekly_goal_hours ?? 40, conflicts: config?.settings.conflicts ?? { prefer_client: true } }
   return { name, day: model, settings, catalog: x.catalog, rules: x.rules }
 }
 

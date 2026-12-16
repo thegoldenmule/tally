@@ -230,6 +230,8 @@ type Totals struct {
 type DaySettings struct {
 	Settings
 	Conflicts ConflictSettings `json:"conflicts,omitzero"`
+	// The weekly goal is a display preference, excluded from engine snapshots.
+	WeeklyGoalHours *float64 `json:"weekly_goal_hours,omitempty" hidden:"true"`
 }
 
 // DayModel is the engine output for one local day plus the stored state the

@@ -1484,6 +1484,7 @@ type Exporter interface {
 | `conflicts.prefer_client` | true | Give a single billable client key its actual overlap with internal work before applying meeting precedence (§6.1). The day uses the version 2 settings snapshot and inputs hash only when enabling the preference changes its proposals or conflicts. Other days retain their version 1 snapshot and hash. |
 | `meeting_precedence` | `meeting_over_claude` | `meeting_over_claude`, `claude_over_meeting`, `conflict`. Applies to every coding agent; the UI labels them "Meeting over agent" and "Agent over meeting" (stored names unchanged, CODEX-PLAN.md §3.5) |
 | `count_tentative` | true | bool |
+| `weekly_goal_hours` | 40 | 1–168 hours, including fractions. Used for weekly pace in the day view. |
 | `work_hours` | Mon–Fri 08:00–18:00 | per weekday ranges |
 | `timezone` | system | IANA name |
 | `review_time` | 17:30 | local time |

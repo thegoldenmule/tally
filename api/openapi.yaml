@@ -2264,6 +2264,12 @@ components:
           type: string
         update:
           $ref: "#/components/schemas/UpdateSettings"
+        weekly_goal_hours:
+          description: Weekly time target in hours for the day view
+          format: double
+          maximum: 168
+          minimum: 1
+          type: number
         work_hours:
           $ref: "#/components/schemas/WorkHours"
       required:
@@ -2278,6 +2284,7 @@ components:
         - meeting_precedence
         - conflicts
         - count_tentative
+        - weekly_goal_hours
         - work_hours
         - timezone
         - review_time

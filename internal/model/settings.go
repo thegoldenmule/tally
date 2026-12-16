@@ -153,6 +153,7 @@ type Settings struct {
 	MeetingPrecedence   MeetingPrecedence   `json:"meeting_precedence" enum:"meeting_over_claude,claude_over_meeting,conflict"`
 	Conflicts           ConflictSettings    `json:"conflicts"`
 	CountTentative      bool                `json:"count_tentative" doc:"Count tentative meetings (low confidence)"`
+	WeeklyGoalHours     float64             `json:"weekly_goal_hours" minimum:"1" maximum:"168" doc:"Weekly time target in hours for the day view"`
 	WorkHours           WorkHours           `json:"work_hours"`
 	Timezone            string              `json:"timezone" doc:"IANA zone name or \"system\""`
 	ReviewTime          ClockTime           `json:"review_time" doc:"Local time the day becomes ready for review, HH:MM"`
@@ -193,6 +194,7 @@ func DefaultSettings(updateSource string) Settings {
 		MeetingPrecedence:   MeetingOverClaude,
 		Conflicts:           ConflictSettings{PreferClient: true},
 		CountTentative:      true,
+		WeeklyGoalHours:     40,
 		WorkHours:           DefaultWorkHours(),
 		Timezone:            TimezoneSystem,
 		ReviewTime:          "17:30",
@@ -219,7 +221,7 @@ func DefaultSettings(updateSource string) Settings {
 var SettingKeys = []string{
 	"grid_minutes", "min_cell_fill", "lead_in", "tail_after_stop", "idle_threshold",
 	"max_unattended_turn", "parallel_attribution", "meeting_precedence", "conflicts.prefer_client", "count_tentative",
-	"work_hours", "timezone", "review_time", "ticket_regex", "identity.emails",
+	"weekly_goal_hours", "work_hours", "timezone", "review_time", "ticket_regex", "identity.emails",
 	"description_template", "prompt_retention_days", "calendar_poll", "git_scan",
 	"update.source", "update.channel", "update.check_interval", "server.preferred_port",
 	"backups.daily_keep", "mcp.enabled", "codex.enabled", "codex.home",
@@ -240,6 +242,9 @@ func (s Settings) Validate() error {
 	}
 	if !slices.Contains(GridMinuteOptions, s.GridMinutes) {
 		bad("grid_minutes", "%d is not one of %v", s.GridMinutes, GridMinuteOptions)
+	}
+	if s.WeeklyGoalHours < 1 || s.WeeklyGoalHours > 168 {
+		bad("weekly_goal_hours", "%v is outside 1–168", s.WeeklyGoalHours)
 	}
 	if s.MinCellFill < 0.1 || s.MinCellFill > 1.0 {
 		bad("min_cell_fill", "%v is outside 0.1–1.0", s.MinCellFill)
